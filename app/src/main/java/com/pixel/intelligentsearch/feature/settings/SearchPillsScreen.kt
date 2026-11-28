@@ -286,6 +286,7 @@ fun SearchPillsScreen(
         if (showMaxWarning) {
             AlertDialog(
                 onDismissRequest = { showMaxWarning = false },
+                properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
                 title = { Text("Quick App Panel Is Full", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
                 text = { Text("It holds up to ${SearchPillProfiles.MAX_PILLS} apps. Remove one to add another.", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.verticalScroll(rememberScrollState())) },
                 confirmButton = {
@@ -313,7 +314,7 @@ fun SearchPillsScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 if (isAppsLoading) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(modifier = Modifier.testTag(com.pixel.intelligentsearch.core.ui.LOADING_INDICATOR_TAG))
+                        com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator(modifier = Modifier.testTag(com.pixel.intelligentsearch.core.ui.LOADING_INDICATOR_TAG))
                     }
                 } else {
                     // The same container and rows as Manage Hidden Apps, without the switch: tapping an app adds it.

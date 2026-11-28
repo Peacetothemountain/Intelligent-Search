@@ -111,29 +111,41 @@ internal fun AtAGlanceSettingsCard() {
     val ready = GlancePrerequisites(notificationAccess, contactsPermission, searchContacts, calendarPermission)
 
     SettingsSectionHeader("At a Glance")
-    SettingsCard {
-        var enabled by rememberSetting(SettingsManager.GLANCE_ENABLED)
-        SettingsRowToggle(
-            title = "At a Glance",
-            subtitle = "Show Timely Cards Above the Empty Search.",
-            icon = Symbols.Outlined.Today,
-            isChecked = enabled,
-            onCheckedChange = { enabled = it },
-            showDivider = enabled
-        )
-        AttachedRows(visible = enabled) {
-            Column {
-                var timers by rememberSetting(SettingsManager.GLANCE_TIMERS)
-                var media by rememberSetting(SettingsManager.GLANCE_MEDIA)
-                // Timers and media share the one notification access grant.
-                val timersAccess = rememberNotificationAccessRequest { granted ->
-                    notificationAccess = NotificationAccess.isGranted(context)
-                    if (granted) {
-                        timers = true
-                        NotificationAccess.start(context)
-                    }
-                }
-                NotificationAccessDialog(timersAccess)
+    var enabled by rememberSetting(SettingsManager.GLANCE_ENABLED)
+    var timers by rememberSetting(SettingsManager.GLANCE_TIMERS)
+    var media by rememberSetting(SettingsManager.GLANCE_MEDIA)
+    var showClock by rememberSetting(SettingsManager.GLANCE_CLOCK)
+    // Timers and media share the one notification access grant.
+    val timersAccess = rememberNotificationAccessRequest { granted ->
+        notificationAccess = NotificationAccess.isGranted(context)
+        if (granted) {
+            timers = true
+            NotificationAccess.start(context)
+        }
+    }
+    NotificationAccessDialog(timersAccess)
+    val mediaAccess = rememberNotificationAccessRequest { granted ->
+        notificationAccess = NotificationAccess.isGranted(context)
+        if (granted) {
+            media = true
+            NotificationAccess.start(context)
+        }
+    }
+    NotificationAccessDialog(mediaAccess)
+
+    SegmentedSettingsCard {
+        item {
+            SettingsRowToggle(
+                title = "At a Glance",
+                subtitle = "Show Timely Cards Above the Empty Search.",
+                icon = Symbols.Outlined.Today,
+                isChecked = enabled,
+                onCheckedChange = { enabled = it },
+                showDivider = false
+            )
+        }
+        attached(visible = enabled) {
+            item {
                 SettingsRowToggle(
                     title = "Timers and Stopwatches",
                     subtitle = "Show Running Timers and Stopwatches. Uses Notification Access.",
@@ -145,24 +157,22 @@ internal fun AtAGlanceSettingsCard() {
                             ready.timers -> timers = true
                             else -> timersAccess.request()
                         }
-                    }
+                    },
+                    showDivider = false
                 )
+            }
+            item {
                 var alarm by rememberSetting(SettingsManager.GLANCE_ALARM)
                 SettingsRowToggle(
                     title = "Next Alarm",
                     subtitle = "Show Your Next Alarm Within 12 Hours.",
                     icon = Symbols.Outlined.Alarm,
                     isChecked = alarm,
-                    onCheckedChange = { alarm = it }
+                    onCheckedChange = { alarm = it },
+                    showDivider = false
                 )
-                val mediaAccess = rememberNotificationAccessRequest { granted ->
-                    notificationAccess = NotificationAccess.isGranted(context)
-                    if (granted) {
-                        media = true
-                        NotificationAccess.start(context)
-                    }
-                }
-                NotificationAccessDialog(mediaAccess)
+            }
+            item {
                 SettingsRowToggle(
                     title = "Media Controls",
                     subtitle = "Play, Pause and Skip What's Playing. Uses Notification Access.",
@@ -174,8 +184,11 @@ internal fun AtAGlanceSettingsCard() {
                             ready.media -> media = true
                             else -> mediaAccess.request()
                         }
-                    }
+                    },
+                    showDivider = false
                 )
+            }
+            item {
                 var calendar by rememberSetting(SettingsManager.GLANCE_CALENDAR)
                 // Setup no longer asks for the calendar; this switch is where it is asked for, and it turns on only
                 // once allowed (here, or on App info after a decline for good).
@@ -194,8 +207,11 @@ internal fun AtAGlanceSettingsCard() {
                             ready.calendar -> calendar = true
                             else -> calendarRequest.request()
                         }
-                    }
+                    },
+                    showDivider = false
                 )
+            }
+            item {
                 var birthdays by rememberSetting(SettingsManager.GLANCE_BIRTHDAYS)
                 val contactsRequest = rememberContactsRequest { granted ->
                     contactsPermission = contactsAllowed(context)
@@ -217,9 +233,11 @@ internal fun AtAGlanceSettingsCard() {
                             ready.birthdays -> birthdays = true
                             else -> contactsRequest.request()
                         }
-                    }
+                    },
+                    showDivider = false
                 )
-                var showClock by rememberSetting(SettingsManager.GLANCE_CLOCK)
+            }
+            item {
                 SettingsRowToggle(
                     title = "Show Clock",
                     subtitle = "Show a Clock in the Corner of At a Glance.",
@@ -228,7 +246,9 @@ internal fun AtAGlanceSettingsCard() {
                     onCheckedChange = { showClock = it },
                     showDivider = false
                 )
-                AttachedRows(visible = showClock) {
+            }
+            attached(visible = showClock) {
+                item {
                     var style by rememberSetting(SettingsManager.GLANCE_CLOCK_STYLE)
                     ClockStylePicker(
                         selected = GlanceClockStyle.from(style),

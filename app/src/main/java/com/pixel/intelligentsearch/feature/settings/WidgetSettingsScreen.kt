@@ -356,7 +356,6 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     var showUnsavedChangesDialog by remember { mutableStateOf(false) }
 
     val saveSettings: () -> Unit = {
-        hapticEngine.performPredictiveBackHaptic(view)
         val editor = prefs.edit()
         for ((key, type) in pendingCustomShortcutTypes) {
             editor.putString("${key}_custom_type", type)
@@ -967,11 +966,13 @@ internal fun shortcutDisplayName(key: String): String = when (key) {
 internal fun SaveBeforePinDialog(onSaveAndAdd: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
         title = { Text("Save and Add to Home Screen?") },
         text = {
             Text(
                 "The widget is added with the design in the preview, so your unsaved changes are saved first. " +
-                    "Search bar widgets already on your Home screen change to it too."
+                    "Search bar widgets already on your Home screen change to it too.",
+                modifier = Modifier.verticalScroll(rememberScrollState())
             )
         },
         confirmButton = { TextButton(onClick = onSaveAndAdd) { Text("Save and Add") } },

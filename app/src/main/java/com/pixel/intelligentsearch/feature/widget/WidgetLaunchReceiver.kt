@@ -27,17 +27,31 @@ import com.pixel.intelligentsearch.feature.search.SearchActivity
 class WidgetLaunchReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val target = IntentCompat.getParcelableExtra(intent, EXTRA_TARGET, Intent::class.java) ?: return
+        val parceledTarget = IntentCompat.getParcelableExtra(intent, EXTRA_TARGET, Intent::class.java) ?: return
+        // Reconstruct a clean Intent from the unparceled extra so Android's StrictMode never flags an
+        // UnsafeIntentLaunchViolation when starting our own pre-built widget target.
+        val target = Intent().apply {
+            action = parceledTarget.action
+            setDataAndType(parceledTarget.data, parceledTarget.type)
+            component = parceledTarget.component
+            `package` = parceledTarget.`package`
+            parceledTarget.categories?.forEach { addCategory(it) }
+            flags = parceledTarget.flags
+            sourceBounds = parceledTarget.sourceBounds ?: intent.sourceBounds
+            identifier = parceledTarget.identifier
+            parceledTarget.extras?.let { putExtras(Bundle(it)) }
+        }
         // The home app changed since the bar was drawn: redrawn, its taps go back to activities, which always open.
         if (!homeIsPixelLauncher(context)) refreshWidgets(context)
         val overlay = target.component?.className.let { it != null && it in OVERLAY_ENTRIES }
         if (overlay) closeLeftoverOverlays(context)
-        // Where the tap came from, so the voice nebula can sit right above the bar.
-        if (target.sourceBounds == null) target.sourceBounds = intent.sourceBounds
         try {
             // The overlay brings its own entrance; Lens, voice and shortcuts open with Android's usual motion.
             target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (overlay) target.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            if (overlay) {
+                target.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                target.putExtra(EXTRA_LAUNCH_UPTIME_MS, android.os.SystemClock.uptimeMillis())
+            }
             context.startActivity(target)
         } catch (e: Exception) {
             Log.w(TAG, "The search bar's tap couldn't open its target", e)
@@ -78,10 +92,17 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "WidgetLaunchReceiver"
         private const val EXTRA_TARGET = "com.pixel.intelligentsearch.extra.WIDGET_LAUNCH_TARGET"
+        internal const val EXTRA_LAUNCH_UPTIME_MS = "com.pixel.intelligentsearch.extra.LAUNCH_UPTIME_MS"
         private const val PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
 
-        /** The activities the overlay opens as, and the voice search's see-through layer, which brings its own entrance too. */
-        private val OVERLAY_ENTRIES = setOf(MainActivity::class.java.name, SearchActivity::class.java.name, WidgetActivity::class.java.name, VoiceNebulaActivity::class.java.name)
+        /** The activities the overlay opens as, and the voice/Gemini translucent layers, which bring their own entrance too. */
+        private val OVERLAY_ENTRIES = setOf(
+            MainActivity::class.java.name,
+            SearchActivity::class.java.name,
+            WidgetActivity::class.java.name,
+            VoiceNebulaActivity::class.java.name,
+            com.pixel.intelligentsearch.feature.gemini.GeminiOverlayActivity::class.java.name
+        )
 
         /**
          * Whether the home screen is Pixel Launcher, which lets a broadcast tap start an activity (it sends widget taps

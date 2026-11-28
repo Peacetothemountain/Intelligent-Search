@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.DeleteSweep
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -129,11 +128,13 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     if (confirmClearMedia) {
         AlertDialog(
             onDismissRequest = { confirmClearMedia = false },
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
             title = { Text("Stop Searching Chosen Photos and Videos?") },
             text = {
                 Text(
                     if (mediaCount == 1) "The photo or video you chose will no longer appear in search results. Nothing in it is changed."
-                    else "The $mediaCount photos and videos you chose will no longer appear in search results. Nothing in them is changed."
+                    else "The $mediaCount photos and videos you chose will no longer appear in search results. Nothing in them is changed.",
+                    modifier = Modifier.verticalScroll(rememberScrollState())
                 )
             },
             confirmButton = {
@@ -154,8 +155,9 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     folderPendingRemoval?.let { uri ->
         AlertDialog(
             onDismissRequest = { folderPendingRemoval = null },
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
             title = { Text("Stop Searching This Folder?") },
-            text = { Text("\"${folderNames[uri] ?: "This folder"}\" will no longer appear in search results. Nothing in the folder is changed.") },
+            text = { Text("\"${folderNames[uri] ?: "This folder"}\" will no longer appear in search results. Nothing in the folder is changed.", modifier = Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {
                 TextButton(onClick = {
                     UserGrantedFiles.removeFolder(context, prefs, uri)
@@ -177,95 +179,107 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            SettingsCard {
-                FileSearchScopeNote()
+            SegmentedSettingsCard {
+                item { FileSearchScopeNote() }
                 folderUris.sortedBy { folderNames[it] ?: it }.forEach { uri ->
-                    SettingsRow(
-                        title = folderNames[uri] ?: "Folder",
-                        subtitle = if (folderAccessLost[uri] == true) {
-                            "Access Was Removed. Tap to Remove, Then Add It Again."
-                        } else {
-                            "Searching This Folder. Tap to Remove."
-                        },
-                        icon = Symbols.Outlined.Folder,
-                        onClick = { folderPendingRemoval = uri },
-                        showDivider = true
-                    )
+                    item {
+                        SettingsRow(
+                            title = folderNames[uri] ?: "Folder",
+                            subtitle = if (folderAccessLost[uri] == true) {
+                                "Access Was Removed. Tap to Remove, Then Add It Again."
+                            } else {
+                                "Searching This Folder. Tap to Remove."
+                            },
+                            icon = Symbols.Outlined.Folder,
+                            onClick = { folderPendingRemoval = uri },
+                            showDivider = false
+                        )
+                    }
                 }
                 excludedFolders.sortedBy { excludedNames[it] ?: it }.forEach { uri ->
-                    SettingsRow(
-                        title = excludedNames[uri] ?: "Subfolder",
-                        subtitle = "Skipped in Search. Tap to Search It Again.",
-                        icon = Symbols.Outlined.FolderOff,
-                        onClick = { UserGrantedFiles.removeExcludedFolder(prefs, uri) },
-                        showDivider = true
-                    )
-                }
-                SettingsRow(
-                    title = "Add Folder",
-                    subtitle = "Pick a Folder Such as Documents. Android Doesn't Allow the Download Folder Itself, but Folders Inside It Work.",
-                    icon = Symbols.Outlined.CreateNewFolder,
-                    onClick = { folderPicker.launch(null) },
-                    showDivider = true
-                )
-                if (folderUris.isNotEmpty()) {
-                    SettingsRow(
-                        title = "Skip a Subfolder",
-                        subtitle = "Leave a Folder Inside a Chosen One Out of Search. Hidden Folders and App Data Are Always Skipped.",
-                        icon = Symbols.Outlined.FolderOff,
-                        onClick = {
-                            val start = folderUris.minByOrNull { folderNames[it] ?: it }
-                            excludePicker.launch(start?.let(UserGrantedFiles::folderRootDocumentUri))
-                        },
-                        showDivider = true
-                    )
-                }
-                SettingsRow(
-                    title = "Choose Photos and Videos",
-                    subtitle = if (mediaCount > 0) "$mediaCount Chosen. Tap to Add More." else "Pick Photos and Videos with the Android Photo Picker.",
-                    icon = Symbols.Outlined.Image,
-                    onClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                    item {
+                        SettingsRow(
+                            title = excludedNames[uri] ?: "Subfolder",
+                            subtitle = "Skipped in Search. Tap to Search It Again.",
+                            icon = Symbols.Outlined.FolderOff,
+                            onClick = { UserGrantedFiles.removeExcludedFolder(prefs, uri) },
+                            showDivider = false
                         )
-                    },
-                    showDivider = true
-                )
-                if (mediaCount > 0) {
+                    }
+                }
+                item {
                     SettingsRow(
-                        title = "Clear Chosen Photos and Videos",
-                        subtitle = if (mediaCount == 1) "Stop Searching the Photo or Video Chosen Above."
-                            else "Stop Searching the $mediaCount Photos and Videos Chosen Above.",
-                        icon = Symbols.Outlined.DeleteSweep,
-                        onClick = { confirmClearMedia = true },
-                        showDivider = true
+                        title = "Add Folder",
+                        subtitle = "Pick a Folder Such as Documents. Android Doesn't Allow the Download Folder Itself, but Folders Inside It Work.",
+                        icon = Symbols.Outlined.CreateNewFolder,
+                        onClick = { folderPicker.launch(null) },
+                        showDivider = false
                     )
                 }
-                var hiddenFiles by rememberSetting(SettingsManager.FILES_HIDDEN_FILES)
-                SettingsRowToggle(
-                    title = "Show Hidden Files",
-                    subtitle = "Include Files Whose Names Start with a Dot.",
-                    icon = Symbols.Outlined.Visibility,
-                    isChecked = hiddenFiles,
-                    onCheckedChange = { hiddenFiles = it },
-                    showDivider = true
-                )
-                var thumbnails by rememberSetting(SettingsManager.FILES_THUMBNAILS)
-                SettingsRowToggle(
-                    title = "Show Thumbnails",
-                    subtitle = "Show Previews of Photos and Videos in Results.",
-                    icon = Symbols.Outlined.Image,
-                    isChecked = thumbnails,
-                    onCheckedChange = { thumbnails = it },
-                    showDivider = true
-                )
-                OpenFilesWithRow(showDivider = true)
-
-                ResultsCountSetting(SettingsManager.FILE_RESULTS_COUNT, "File", defaultCount = 5)
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-                PrioritySetting(SettingsManager.SEARCH_WEIGHT_FILES, "File")
+                if (folderUris.isNotEmpty()) {
+                    item {
+                        SettingsRow(
+                            title = "Skip a Subfolder",
+                            subtitle = "Leave a Folder Inside a Chosen One Out of Search. Hidden Folders and App Data Are Always Skipped.",
+                            icon = Symbols.Outlined.FolderOff,
+                            onClick = {
+                                val start = folderUris.minByOrNull { folderNames[it] ?: it }
+                                excludePicker.launch(start?.let(UserGrantedFiles::folderRootDocumentUri))
+                            },
+                            showDivider = false
+                        )
+                    }
+                }
+                item {
+                    SettingsRow(
+                        title = "Choose Photos and Videos",
+                        subtitle = if (mediaCount > 0) "$mediaCount Chosen. Tap to Add More." else "Pick Photos and Videos with the Android Photo Picker.",
+                        icon = Symbols.Outlined.Image,
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
+                        showDivider = false
+                    )
+                }
+                if (mediaCount > 0) {
+                    item {
+                        SettingsRow(
+                            title = "Clear Chosen Photos and Videos",
+                            subtitle = if (mediaCount == 1) "Stop Searching the Photo or Video Chosen Above."
+                                else "Stop Searching the $mediaCount Photos and Videos Chosen Above.",
+                            icon = Symbols.Outlined.DeleteSweep,
+                            onClick = { confirmClearMedia = true },
+                            showDivider = false
+                        )
+                    }
+                }
+                item {
+                    var hiddenFiles by rememberSetting(SettingsManager.FILES_HIDDEN_FILES)
+                    SettingsRowToggle(
+                        title = "Show Hidden Files",
+                        subtitle = "Include Files Whose Names Start with a Dot.",
+                        icon = Symbols.Outlined.Visibility,
+                        isChecked = hiddenFiles,
+                        onCheckedChange = { hiddenFiles = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    var thumbnails by rememberSetting(SettingsManager.FILES_THUMBNAILS)
+                    SettingsRowToggle(
+                        title = "Show Thumbnails",
+                        subtitle = "Show Previews of Photos and Videos in Results.",
+                        icon = Symbols.Outlined.Image,
+                        isChecked = thumbnails,
+                        onCheckedChange = { thumbnails = it },
+                        showDivider = false
+                    )
+                }
+                item { OpenFilesWithRow(showDivider = false) }
+                item { ResultsCountSetting(SettingsManager.FILE_RESULTS_COUNT, "File", defaultCount = 5) }
+                item { PrioritySetting(SettingsManager.SEARCH_WEIGHT_FILES, "File") }
             }
         }
     }

@@ -100,36 +100,40 @@ fun AlwaysWithinReachSection() {
     }
 
     SettingsSectionHeader("Always Within Reach")
-    SettingsCard {
-        SettingsRowToggle(
-            title = "Notification Shortcut",
-            subtitle = notificationShortcutSubtitle(lens),
-            icon = Symbols.Outlined.NotificationsActive,
-            isChecked = notification && canPost,
-            onCheckedChange = { on ->
-                when {
-                    !on -> notification = false
-                    NotificationShortcut.canPost(context) -> notification = true
-                    NotificationShortcut.needsPermission(context) -> showNotificationRationale = true
-                    else -> showNotificationSettings = true
-                }
-            },
-            showDivider = true
-        )
-        SettingsRowToggle(
-            title = "Floating Search Button",
-            subtitle = "A Bubble over Other Apps That Opens Search. Drag to Move, Hold to Hide Until You Unlock.",
-            icon = Symbols.Outlined.BubbleChart,
-            isChecked = button && canDraw,
-            onCheckedChange = { on ->
-                when {
-                    !on -> button = false
-                    FloatingSearchOverlays.canDraw(context) -> button = true
-                    else -> showOverlayRationale = true
-                }
-            },
-            showDivider = false
-        )
+    SegmentedSettingsCard {
+        item {
+            SettingsRowToggle(
+                title = "Notification Shortcut",
+                subtitle = notificationShortcutSubtitle(lens),
+                icon = Symbols.Outlined.NotificationsActive,
+                isChecked = notification && canPost,
+                onCheckedChange = { on ->
+                    when {
+                        !on -> notification = false
+                        NotificationShortcut.canPost(context) -> notification = true
+                        NotificationShortcut.needsPermission(context) -> showNotificationRationale = true
+                        else -> showNotificationSettings = true
+                    }
+                },
+                showDivider = false
+            )
+        }
+        item {
+            SettingsRowToggle(
+                title = "Floating Search Button",
+                subtitle = "A Bubble over Other Apps That Opens Search. Drag to Move, Hold to Hide Until You Unlock.",
+                icon = Symbols.Outlined.BubbleChart,
+                isChecked = button && canDraw,
+                onCheckedChange = { on ->
+                    when {
+                        !on -> button = false
+                        FloatingSearchOverlays.canDraw(context) -> button = true
+                        else -> showOverlayRationale = true
+                    }
+                },
+                showDivider = false
+            )
+        }
     }
 
     if (showNotificationRationale) {

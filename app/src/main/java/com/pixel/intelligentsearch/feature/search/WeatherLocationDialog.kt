@@ -9,8 +9,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLengthTrim
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.LocationOn
@@ -55,17 +58,19 @@ internal fun WeatherLocationDialog(
     val context = LocalContext.current
     val engine = remember(context) { context.appEntryPoint.liveAnswerEngine() }
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf("") }
+    val nameState = rememberTextFieldState()
+    val name = nameState.text.toString()
     var results by remember { mutableStateOf<List<GeoPlace>?>(null) }
     var searching by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
 
     fun search() {
-        if (name.isBlank() || searching) return
+        val currentName = nameState.text.toString()
+        if (currentName.isBlank() || searching) return
         searching = true
         failed = false
         scope.launch {
-            val found = engine.findPlaces(name)
+            val found = engine.findPlaces(currentName)
             failed = found == null
             results = found
             searching = false
@@ -74,6 +79,7 @@ internal fun WeatherLocationDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
         title = { Text("Set Location", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
@@ -82,12 +88,12 @@ internal fun WeatherLocationDialog(
             ) {
                 Text("Search for your city. What you type is sent to Open-Meteo to find it.", style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(60) },
-                    singleLine = true,
+                    state = nameState,
+                    inputTransformation = InputTransformation.maxLengthTrim(60),
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     label = { Text("City") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { search() }),
+                    onKeyboardAction = { search() },
                     shape = ExpressiveCornerTokens.ShapeExtraLarge,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -117,7 +123,10 @@ internal fun WeatherLocationDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = ::search, enabled = name.isNotBlank() && !searching) {
+            TextButton(
+                onClick = ::search,
+                enabled = name.isNotBlank() && !searching
+            ) {
                 Text("Search", style = MaterialTheme.typography.labelLarge)
             }
         },

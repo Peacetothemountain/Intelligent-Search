@@ -529,7 +529,6 @@ internal fun BatteryAndMemoryDiagnosticsPage(
                         Text(
                             text = batteryDetailLine(batteryTemp, temperatureUnit, batteryVolt, batteryTechnology),
                             style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.5.sp,
                             color = scheme.onSurfaceVariant,
                             maxLines = 3,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -585,6 +584,8 @@ internal fun BatteryAndMemoryDiagnosticsPage(
             DiagnosticsHeroRow(
                 graphWeight = 1.25f,
                 detailsWeight = 1f,
+                // Extra vertical room at large text so the dedicated axis rows keep the curve tall.
+                graphHeight = HeroGraphHeight + 22.dp * (androidx.compose.ui.platform.LocalDensity.current.fontScale - 1f).coerceAtLeast(0f),
                 graph = { graphModifier ->
                     RamPeaksGraph(
                         state = ramPeaks,
@@ -605,7 +606,6 @@ internal fun BatteryAndMemoryDiagnosticsPage(
                         Text(
                             text = "Used Memory",
                             style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = scheme.secondary
                         )
@@ -614,7 +614,6 @@ internal fun BatteryAndMemoryDiagnosticsPage(
                             Text(
                                 text = if (breakdownAvailable) "Reading memory…" else "Breakdown unavailable",
                                 style = MaterialTheme.typography.bodySmall,
-                                fontSize = 10.5.sp,
                                 color = scheme.onSurfaceVariant
                             )
                         } else {
@@ -711,6 +710,7 @@ private val HeroGraphHeight = 104.dp
 private fun DiagnosticsHeroRow(
     graphWeight: Float,
     detailsWeight: Float,
+    graphHeight: androidx.compose.ui.unit.Dp = HeroGraphHeight,
     graph: @Composable (Modifier) -> Unit,
     details: @Composable (Modifier) -> Unit
 ) {
@@ -723,7 +723,7 @@ private fun DiagnosticsHeroRow(
                 horizontalArrangement = Arrangement.spacedBy(gap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                graph(Modifier.weight(graphWeight).height(HeroGraphHeight))
+                graph(Modifier.weight(graphWeight).height(graphHeight))
                 details(Modifier.weight(detailsWeight))
             }
         } else {
@@ -731,7 +731,7 @@ private fun DiagnosticsHeroRow(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(gap)
             ) {
-                graph(Modifier.fillMaxWidth().height(HeroGraphHeight))
+                graph(Modifier.fillMaxWidth().height(graphHeight))
                 details(Modifier.fillMaxWidth())
             }
         }
@@ -774,7 +774,6 @@ private fun RamLegendRow(
         Text(
             text = name,
             style = MaterialTheme.typography.labelSmall,
-            fontSize = 10.5.sp,
             fontWeight = if (picked) FontWeight.Bold else null,
             color = nameColor,
             maxLines = 1,
@@ -784,7 +783,6 @@ private fun RamLegendRow(
         Text(
             text = value,
             style = MaterialTheme.typography.labelSmall,
-            fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             color = valueColor,
             maxLines = 1

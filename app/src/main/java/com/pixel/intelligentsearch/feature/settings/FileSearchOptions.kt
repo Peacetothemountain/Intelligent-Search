@@ -122,6 +122,7 @@ internal fun OpenFilesWithDialog(onDismiss: () -> Unit) {
     val group = editing
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
         title = {
             Text(
                 text = group?.let { "Open ${it.label} With" } ?: "Open Files With",

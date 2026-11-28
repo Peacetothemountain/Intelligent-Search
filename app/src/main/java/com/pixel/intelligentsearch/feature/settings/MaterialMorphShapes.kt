@@ -22,8 +22,8 @@ import kotlin.random.Random
  * `androidx.compose.material3.MaterialShapes`, the set Pixel's expressive UI (the Setup Wizard, the loading indicator,
  * Pixel launcher icon shapes) is drawn from, https://m3.material.io/styles/shape/overview-principles.
  *
- * `MaterialShapes` itself is still experimental and not in the stable Compose Material 3 this app is built with
- * (1.4.0), so its definitions are reproduced here from the AndroidX source, the same vertices and corner roundings
+ * `MaterialShapes` itself is still behind `@ExperimentalMaterial3ExpressiveApi` in Compose Material 3 1.5.0,
+ * so its definitions are reproduced here from the AndroidX source, the same vertices and corner roundings
  * point for point, built with androidx.graphics.shapes (already a dependency):
  * https://android.googlesource.com/platform/frameworks/support/+/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/MaterialShapes.kt
  * (Copyright 2024 The Android Open Source Project, Apache License 2.0). Every polygon is normalized, as there, so it

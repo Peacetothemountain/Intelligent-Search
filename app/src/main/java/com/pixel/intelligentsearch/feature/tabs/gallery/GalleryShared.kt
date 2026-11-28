@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -294,11 +295,11 @@ internal fun LookChips(look: Look, phoneDark: Boolean, today: LocalDate, bg: Col
 @Composable
 private fun FactChip(text: String, bg: Color, fg: Color, icon: @Composable () -> Unit) {
     Row(
-        Modifier.height(26.dp).background(bg, RoundedCornerShape(13.dp)).padding(start = 6.dp, end = 9.dp),
+        Modifier.heightIn(min = 26.dp).background(bg, RoundedCornerShape(percent = 50)).padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         icon()
-        Text(text, color = fg, maxLines = 1, style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp))
+        Text(text, color = fg, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp))
     }
 }
 

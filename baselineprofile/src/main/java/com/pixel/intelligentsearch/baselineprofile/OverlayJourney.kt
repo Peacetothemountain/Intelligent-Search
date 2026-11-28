@@ -41,12 +41,17 @@ fun MacrobenchmarkScope.browseSettings() {
         val row = device.wait(Until.findObject(By.text(title)), 5_000) ?: continue
         row.click()
         device.waitForIdle()
-        device.findObject(By.scrollable(true))?.let { list ->
-            list.setGestureMargin(device.displayWidth / 5)
-            list.fling(Direction.DOWN)
-            list.fling(Direction.UP)
+        // Wait for the transition to settle and re-query the scrollable node before each fling so a
+        // recomposition or retiring page node cannot trigger StaleObjectException.
+        for (dir in listOf(Direction.DOWN, Direction.UP)) {
+            runCatching {
+                device.findObject(By.scrollable(true))?.let { list ->
+                    list.setGestureMargin(device.displayWidth / 5)
+                    list.fling(dir)
+                }
+            }
+            device.waitForIdle()
         }
-        device.waitForIdle()
         device.pressBack()
         device.wait(Until.hasObject(By.text(SETTINGS_PAGES.first())), 5_000)
     }

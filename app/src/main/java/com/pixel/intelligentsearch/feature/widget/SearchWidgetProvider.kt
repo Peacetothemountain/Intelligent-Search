@@ -827,7 +827,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.widget_sound_background, View.VISIBLE)
                 val circleActionIntent = Intent(when (config.actionIconStr) {
                     "Search" -> getGeminiSearchIntent(context)
-                    "Assistant", "Voice", "Gemini" -> getGeminiSearchIntent(context)
+                    "Assistant", "Voice", "Gemini" -> getVoiceActionIntent(context)
                     "Now Playing" -> getNowPlayingIntent(context)
                     "Google Lens" -> getLensSearchIntent(context)
                     else -> getGeminiSearchIntent(context)
@@ -959,6 +959,14 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 Intent(context, WidgetActivity::class.java).apply {
                     identifier = "widget_${appWidgetId}_slot_${if (query == null) "pill" else "doodle"}"
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                }
+            } else if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)) {
+                return if (!query.isNullOrBlank()) {
+                    torTopicSearch(context, query)!!
+                } else {
+                    com.pixel.intelligentsearch.core.security.SafeWebLaunch.installedTorBrowser(context)
+                        ?.let { context.packageManager.getLaunchIntentForPackage(it)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        ?: torTopicSearch(context, "")!!
                 }
             } else {
                 Intent("android.search.action.GLOBAL_SEARCH").apply {

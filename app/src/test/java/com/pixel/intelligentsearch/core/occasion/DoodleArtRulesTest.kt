@@ -1,15 +1,19 @@
 package com.pixel.intelligentsearch.core.occasion
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
 import java.io.File
+import java.math.BigInteger
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Rules every doodle's animated vector must follow. The launcher plays them on its render thread, where an animation
- * of a property a shape doesn't have is not skipped but crashes the launcher, so these are checked for every doodle
+ * of a property a shape doesn't have is not skipped but crashes the launcher, and a keyframed pathData morph freezes
+ * silently on RenderThread even when Robolectric's UI-thread path plays it, so these are checked for every doodle
  * rather than trusted.
  */
 class DoodleArtRulesTest {
@@ -67,21 +71,74 @@ class DoodleArtRulesTest {
         }
     }
 
+    /**
+     * RenderThread's VectorDrawableAnimatorRT.createRTAnimatorForPath only forwards the first and last PathData of a
+     * keyframed holder, so a seamless loop (start == end) freezes silently on real launchers. Keep every pathData
+     * animation (on both path and clip-path) as a 2-state valueFrom/valueTo morph with valueType="pathType".
+     */
+    @Test
+    fun pathDataIsOnlyAMorphBetweenTwoStates() {
+        for (file in drawables) {
+            val root = parse(file)
+            for (holder in root.descendants("propertyValuesHolder")) {
+                assertFalse(
+                    "${file.name}: keyframed pathData freezes on RenderThread; use 2-state valueFrom/valueTo",
+                    holder.attr("propertyName") == "pathData"
+                )
+            }
+            for (animator in root.descendants("objectAnimator").filter { it.attr("propertyName") == "pathData" }) {
+                assertNotNull("${file.name}: pathData animator missing valueFrom", animator.attr("valueFrom"))
+                assertNotNull("${file.name}: pathData animator missing valueTo", animator.attr("valueTo"))
+                assertEquals("${file.name}: pathData animator must use pathType", "pathType", animator.attr("valueType"))
+            }
+        }
+    }
+
     @Test
     fun morphingPathsHaveMatchingCommands() {
         for (file in drawables) {
             for (animator in parse(file).descendants("objectAnimator").filter { it.attr("propertyName") == "pathData" }) {
-                val from = commands(animator.attr("valueFrom")!!)
-                val to = commands(animator.attr("valueTo")!!)
+                val from = pathSignature(animator.attr("valueFrom")!!)
+                val to = pathSignature(animator.attr("valueTo")!!)
                 assertEquals("${file.name}: path morph shapes differ", from, to)
             }
         }
     }
 
-    private fun commands(path: String) = path.filter { it.isLetter() }
+    /**
+     * Every doodle shares one master clock of at most 12 s so secondary motions land on the main beats and the 12 s
+     * pill bounds check sees a full cycle.
+     */
+    @Test
+    fun everyDoodleLoopsWithinTwelveSeconds() {
+        val longLoops = mutableMapOf<String, BigInteger>()
+        for (file in drawables) {
+            var loop = BigInteger.ONE
+            for (animator in parse(file).descendants("objectAnimator")) {
+                val duration = animator.attr("duration")!!.toLong()
+                val period = BigInteger.valueOf(if (animator.attr("repeatMode") == "reverse") duration * 2 else duration)
+                loop = lcm(loop, period)
+            }
+            if (loop > MAX_LOOP_MS) longLoops[file.name] = loop
+        }
+        assertTrue("Doodles exceeding 12 s loop: $longLoops", longLoops.isEmpty())
+    }
+
+    private fun lcm(a: BigInteger, b: BigInteger): BigInteger = a.divide(a.gcd(b)).multiply(b)
+
+    /** Command letters paired with their coordinate-argument count, ignoring scientific notation exponents. */
+    private fun pathSignature(path: String): List<Pair<Char, Int>> =
+        PATH_COMMAND.findAll(path).map { match ->
+            val cmd = match.groupValues[1][0]
+            val argCount = PATH_NUMBER.findAll(match.groupValues[2]).count()
+            cmd to argCount
+        }.toList()
 
     private companion object {
         const val ANDROID = "http://schemas.android.com/apk/res/android"
+        val MAX_LOOP_MS: BigInteger = BigInteger.valueOf(12_000L)
+        val PATH_COMMAND = Regex("""([MmZzLlHhVvCcSsQqTtAa])([^MmZzLlHhVvCcSsQqTtAa]*)""")
+        val PATH_NUMBER = Regex("""[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?""")
         val ALLOWED = mapOf(
             "group" to setOf("rotation", "pivotX", "pivotY", "scaleX", "scaleY", "translateX", "translateY"),
             "path" to setOf(

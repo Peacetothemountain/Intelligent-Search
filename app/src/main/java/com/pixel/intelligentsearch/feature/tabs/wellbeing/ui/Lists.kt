@@ -119,6 +119,7 @@ private fun FillRow(
     val frac by animateFloatAsState(r.sec.toFloat() / max(1, max), Springs.spatial(), label = "fill")
     val fillColor by animateColorAsState(if (open && colors.ring == null) colors.openFill else colors.fill, Springs.effects(), label = "fillc")
     val textColor by animateColorAsState(if (open && colors.ring == null) colors.openText else colors.text, Springs.effects(), label = "text")
+    val subColor by animateColorAsState(if (open && colors.ring == null) colors.openText else MaterialTheme.colorScheme.onSurfaceVariant, Springs.effects(), label = "sub")
     val d = r.delta
     val moved = showDelta && d != null && (d.dir == Dir.Less || d.dir == Dir.More)
     // An app with no time on your usual days is new, not "more than usual" by all of its time.
@@ -129,7 +130,7 @@ private fun FillRow(
     // The row's top: the list segment's corners, and its bottom ones too while it is closed.
     val rowShape: Shape = if (open) RoundedCornerShape(16.dp, 16.dp, 0.dp, 0.dp) else base
     Column(
-        Modifier.fillMaxWidth().padding(vertical = if (index == 0 || index == count - 1) 0.dp else margin / 2).padding(top = if (index == 0) 0.dp else margin / 2)
+        Modifier.fillMaxWidth().padding(top = if (index == 0) 0.dp else margin, bottom = if (index == count - 1) 0.dp else margin)
             .background(colors.row, shape)
             .then(if (open && colors.ring != null) Modifier.border(2.dp, colors.ring, shape) else Modifier)
     ) {
@@ -160,10 +161,10 @@ private fun FillRow(
                     Text(Fmt.dur(r.sec) + unit, style = WbType.title16, color = textColor, maxLines = 1)
                     // The change is in the row's own unit: a day when the row is an average day.
                     if (moved) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (d.dir == Dir.Less) Symbols.ArrowDownward else Symbols.ArrowUpward, null, Modifier.size(16.dp), tint = LocalContentColor.current.copy(alpha = 0.8f))
-                        Text(Fmt.durMin(abs(d.diffMin).toDouble()) + if (d.perDay && !r.perDay) " a day" else "", style = WbType.label12, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Icon(if (d.dir == Dir.Less) Symbols.ArrowDownward else Symbols.ArrowUpward, null, Modifier.size(16.dp), tint = subColor)
+                        Text(Fmt.durMin(abs(d.diffMin).toDouble()) + if (d.perDay && !r.perDay) " a day" else "", style = WbType.label12, color = subColor, maxLines = 1)
                     }
-                    if (isNew) Text(d.text.removeSuffix("."), style = WbType.label12, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    if (isNew) Text(d.text.removeSuffix("."), style = WbType.label12, color = subColor, maxLines = 1)
                 }
             }
         }

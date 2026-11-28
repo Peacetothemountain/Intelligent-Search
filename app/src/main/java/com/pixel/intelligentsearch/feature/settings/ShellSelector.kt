@@ -3,6 +3,7 @@ package com.pixel.intelligentsearch.feature.settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +41,10 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -87,17 +91,44 @@ fun <T> ShellSelector(
     indicatorColor: (T) -> Color = ShellSelectorDefaults.NoOverride,
     unselectedColor: (T) -> Color = ShellSelectorDefaults.NoFill,
     unselectedBorder: BorderStroke? = null,
+    /**
+     * When true, unselected items use Material 3 1.5 Connected Button Group corner geometry (outer pill/rounded ends,
+     * 8.dp inner corners) while the chosen option pops into [indicatorShape].
+     */
+    connected: Boolean = false,
+    /**
+     * When false, the selector stays at its full size with the active option muted and non-interactive
+     * (e.g. a setting not supported by the chosen model) so surrounding layouts never shift height.
+     */
+    enabled: Boolean = true,
     itemContent: @Composable BoxScope.(option: T, isSelected: Boolean) -> Unit
 ) {
     val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
     val defaultIndicator = MaterialTheme.colorScheme.primaryContainer
+    val disabledIndicator = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
     val currentIndicatorColor by rememberUpdatedState(indicatorColor)
     val currentUnselectedColor by rememberUpdatedState(unselectedColor)
     val currentOptions by rememberUpdatedState(options)
     val animationsOn by rememberAnimationsEnabled()
     val indicator = remember { ShellIndicatorState(selectedIndex) }
+    val enabledIndicatorMix = animateFloatAsState(
+        targetValue = if (enabled) 1f else 0f,
+        animationSpec = if (animationsOn) ExpressiveMotionTokens.Effects.ExpressiveDefault() else tween(0),
+        label = "shell_selector_enabled_mix"
+    )
 
     LaunchedEffect(selectedIndex) { indicator.moveTo(selectedIndex, animate = animationsOn) }
+
+    fun unselectedShapeFor(index: Int, count: Int): Shape {
+        if (!connected || count <= 1) return indicatorShape
+        val outer = 20.dp
+        val inner = 8.dp
+        return when (index) {
+            0 -> RoundedCornerShape(topStart = outer, bottomStart = outer, topEnd = inner, bottomEnd = inner)
+            count - 1 -> RoundedCornerShape(topStart = inner, bottomStart = inner, topEnd = outer, bottomEnd = outer)
+            else -> RoundedCornerShape(inner)
+        }
+    }
 
     val row: @Composable ColumnScope.() -> Unit = {
         Row(
@@ -108,14 +139,16 @@ fun <T> ShellSelector(
                     val count = currentOptions.size
                     if (count == 0) return@drawBehind
                     val layout = SelectorLayout(contentPadding.toPx(), gap.toPx(), count)
+                    val mix = enabledIndicatorMix.value
                     // The options that aren't chosen, each in its own fill and outline where it has them.
                     for (index in 0 until count) {
                         if (index == indicator.current) continue
-                        drawOption(layout, index, currentUnselectedColor(currentOptions[index]), unselectedBorder, indicatorShape)
+                        drawOption(layout, index, currentUnselectedColor(currentOptions[index]), unselectedBorder, unselectedShapeFor(index, count))
                     }
                     fun colorAt(index: Int): Color {
-                        val option = currentOptions.getOrNull(index) ?: return defaultIndicator
-                        return currentIndicatorColor(option).takeIf { it != Color.Unspecified } ?: defaultIndicator
+                        val option = currentOptions.getOrNull(index) ?: return lerp(disabledIndicator, defaultIndicator, mix)
+                        val active = currentIndicatorColor(option).takeIf { it != Color.Unspecified } ?: defaultIndicator
+                        return if (mix >= 0.999f) active else lerp(disabledIndicator, active, mix)
                     }
                     val previous = indicator.previous
                     val fade = indicator.fadeOut.value
@@ -134,19 +167,34 @@ fun <T> ShellSelector(
         ) {
             options.forEachIndexed { index, option ->
                 val isSelected = index == selectedIndex
+                val targetContentColor = when {
+                    !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
                 val contentColor by animateColorAsState(
-                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = ExpressiveMotionTokens.Effects.ExpressiveDefault(),
+                    targetValue = targetContentColor,
+                    animationSpec = if (animationsOn) ExpressiveMotionTokens.Effects.ExpressiveDefault() else tween(0),
                     label = "shell_selector_content"
                 )
+                val optionShape = if (isSelected) indicatorShape else unselectedShapeFor(index, options.size)
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         // At least [itemHeight], taller where large text needs it; all options as tall as the row.
                         .heightIn(min = itemHeight)
                         .fillMaxHeight()
-                        .semantics { this.selected = isSelected }
-                        .bouncyClickable(shape = indicatorShape, role = role) { onSelect(option) },
+                        .semantics(mergeDescendants = !enabled) {
+                            this.selected = isSelected
+                            if (!enabled) {
+                                this.role = role
+                                disabled()
+                            }
+                        }
+                        .then(
+                            if (enabled) Modifier.bouncyClickable(shape = optionShape, role = role) { onSelect(option) }
+                            else Modifier
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     CompositionLocalProvider(LocalContentColor provides contentColor) {

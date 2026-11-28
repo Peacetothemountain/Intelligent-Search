@@ -39,20 +39,36 @@ object OccasionCalendar {
     @Volatile
     internal var region: () -> String = { Locale.getDefault().country.uppercase(Locale.ROOT) }
 
-    /** Today's occasion where the phone is, or null on an ordinary day. */
+    /** Today's primary occasion where the phone is, or null on an ordinary day. */
     fun today(): Occasion? = now().let { on(it.toLocalDate(), it.zone, region()) }
 
-    /** The occasion [date] is in [zone] and [region]; when two fall on one day, the rarer one wins. */
-    fun on(date: LocalDate, zone: ZoneId, region: String = ""): Occasion? =
-        local(date, region) ?: movable(date, region) ?: regional(date, region) ?: fixed(date, region) ?: season(date, zone) ?:
-            worldDay(date)
+    /** Every occasion that falls on today where the phone is, in priority order (empty on an ordinary day). */
+    fun todayAll(): List<Occasion> = now().let { allOn(it.toLocalDate(), it.zone, region()) }
 
-    /** The next time the doodle changes after [from]: the start of the first later day whose occasion differs. */
+    /** The primary occasion [date] is in [zone] and [region]; when two fall on one day, the rarer one wins. */
+    fun on(date: LocalDate, zone: ZoneId, region: String = ""): Occasion? = allOn(date, zone, region).firstOrNull()
+
+    /**
+     * Every occasion that falls on [date] in [zone] and [region], ordered from rarest/most specific to broadest.
+     * When multiple occasions share a day, the widget rotates randomly among them through the day instead of hiding
+     * the rest. Equinox/solstice-sharing fun days ([Occasion.HAPPINESS_DAY], [Occasion.MUSIC_DAY]) still yield to
+     * their season when both fall on the same date.
+     */
+    fun allOn(date: LocalDate, zone: ZoneId, region: String = ""): List<Occasion> = buildList {
+        local(date, region)?.let(::add)
+        movable(date, region)?.let { if (it !in this) add(it) }
+        regional(date, region)?.let { if (it !in this) add(it) }
+        fixed(date, region)?.let { if (it !in this) add(it) }
+        givingWay(date, region)?.let { if (it !in this) add(it) }
+        (season(date, zone) ?: worldDay(date))?.let { if (it !in this) add(it) }
+    }
+
+    /** The next time the day's occasions change after [from]: the start of the first later day whose set differs. */
     fun nextChange(from: ZonedDateTime, region: String = ""): ZonedDateTime {
-        val today = on(from.toLocalDate(), from.zone, region)
+        val today = allOn(from.toLocalDate(), from.zone, region)
         var date = from.toLocalDate().plusDays(1)
         // Every month has occasions, so this ends within weeks.
-        while (on(date, from.zone, region) == today) date = date.plusDays(1)
+        while (allOn(date, from.zone, region) == today) date = date.plusDays(1)
         return date.atStartOfDay(from.zone)
     }
 
@@ -85,8 +101,12 @@ object OccasionCalendar {
     /** Fixed days kept only where they're celebrated. */
     private fun regional(date: LocalDate, region: String): Occasion? = when (date.monthValue * 100 + date.dayOfMonth) {
         202 -> Occasion.GROUNDHOG_DAY.takeIf { region == "US" || region == "CA" }
+        505 -> Occasion.CINCO_DE_MAYO.takeIf { region == "US" || region == "MX" }
+        614 -> Occasion.FLAG_DAY.takeIf { region == "US" }
         701 -> Occasion.CANADA_DAY.takeIf { region == "CA" }
         704 -> Occasion.INDEPENDENCE_DAY.takeIf { region == "US" }
+        917 -> Occasion.CONSTITUTION_DAY.takeIf { region == "US" }
+        1226 -> Occasion.KWANZAA.takeIf { region == "US" }
         106, 107 -> Occasion.HOLIDAYS.takeIf { region in JANUARY_CHRISTMAS_REGIONS }
         else -> null
     }
@@ -123,6 +143,7 @@ object OccasionCalendar {
                 Occasion.ARBOR_DAY
             date == kingsDay(year) && region == "NL" -> Occasion.KINGS_DAY
             date == LocalDate.of(year, 5, 5) && region == "JP" -> Occasion.CHILDRENS_DAY
+            date == nth(year, 6, DayOfWeek.FRIDAY, 1) && region == "US" -> Occasion.DONUT_DAY
             date == midsummer(year, region) -> Occasion.MIDSUMMER
             date == LocalDate.of(year, 7, 7) && region == "JP" -> Occasion.TANABATA
             date == LocalDate.of(year, 7, 14) && region == "FR" -> Occasion.BASTILLE_DAY
@@ -133,6 +154,8 @@ object OccasionCalendar {
             date == LocalDate.of(year, 11, 2) && region == "MX" -> Occasion.DAY_OF_THE_DEAD
             date == DIWALI[year] && region == "IN" -> Occasion.DIWALI
             date == LocalDate.of(year, 11, 5) && region == "GB" -> Occasion.BONFIRE_NIGHT
+            year % 2 == 0 && date == nth(year, 11, DayOfWeek.MONDAY, 1).plusDays(1) && region == "US" ->
+                Occasion.ELECTION_DAY
             else -> null
         }
     }
@@ -245,6 +268,30 @@ object OccasionCalendar {
         1121 -> Occasion.HELLO_DAY
         else -> null
     }
+
+    /**
+     * Holidays that yield their primary slot to fixed/movable holidays when they share a date (while still rotating
+     * with them throughout the day on the widget via [allOn]): Mardi Gras (Shrove Tuesday in the US, yielding primary
+     * precedence to Lunar New Year, Pizza Day, Leap Day and Valentine's Day) and Hanukkah (25 Kislev, yielding primary
+     * precedence to Christmas Day in 2027 and Kwanzaa in 2035, while winning over the winter solstice in 2030).
+     */
+    private fun givingWay(date: LocalDate, region: String): Occasion? = when {
+        region == "US" && date == easter(date.year).minusDays(47) -> Occasion.MARDI_GRAS
+        date == HANUKKAH[date.year] -> Occasion.HANUKKAH
+        else -> null
+    }
+
+    /**
+     * First full day of Hanukkah (25 Kislev, candles lit the evening before), verified against Hebcal for 2026–2040;
+     * there's no doodle for it after 2040.
+     */
+    private val HANUKKAH = mapOf(
+        2026 to LocalDate.of(2026, 12, 5), 2027 to LocalDate.of(2027, 12, 25), 2028 to LocalDate.of(2028, 12, 13),
+        2029 to LocalDate.of(2029, 12, 2), 2030 to LocalDate.of(2030, 12, 21), 2031 to LocalDate.of(2031, 12, 10),
+        2032 to LocalDate.of(2032, 11, 28), 2033 to LocalDate.of(2033, 12, 17), 2034 to LocalDate.of(2034, 12, 7),
+        2035 to LocalDate.of(2035, 12, 26), 2036 to LocalDate.of(2036, 12, 14), 2037 to LocalDate.of(2037, 12, 3),
+        2038 to LocalDate.of(2038, 12, 22), 2039 to LocalDate.of(2039, 12, 12), 2040 to LocalDate.of(2040, 11, 30)
+    )
 
     /**
      * Global days that give way to everything else: the Day of the Programmer (the 256th day of the year), World Smile

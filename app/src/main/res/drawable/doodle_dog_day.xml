@@ -71,9 +71,28 @@
         </vector>
     </aapt:attr>
 
+    <!-- 3.6s: wags steadily, then wags extra briskly while the puppy tilts its head at the floating bone. -->
     <target android:name="tail">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="320" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="rotation" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="-14" android:valueTo="16" android:valueType="floatType" />
+            <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="-13" />
+                    <keyframe android:fraction="0.08" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="14" />
+                    <keyframe android:fraction="0.16" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-13" />
+                    <keyframe android:fraction="0.24" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="14" />
+                    <keyframe android:fraction="0.3" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-16" />
+                    <keyframe android:fraction="0.36" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="18" />
+                    <keyframe android:fraction="0.42" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-16" />
+                    <keyframe android:fraction="0.48" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="18" />
+                    <keyframe android:fraction="0.54" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-16" />
+                    <keyframe android:fraction="0.6" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="18" />
+                    <keyframe android:fraction="0.66" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-16" />
+                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="16" />
+                    <keyframe android:fraction="0.81" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-13" />
+                    <keyframe android:fraction="0.9" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="14" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-13" />
+                </propertyValuesHolder>
+            </objectAnimator>
         </aapt:attr>
     </target>
     <target android:name="tongue">
@@ -138,12 +157,12 @@
         </aapt:attr>
     </target>
 
-    <!-- The bone floats: it rocks gently and bobs on a different beat, like a treat the puppy is dreaming of. -->
+    <!-- The bone floats: it rocks gently and bobs on a 2:1 beat, like a treat the puppy is dreaming of. -->
     <target android:name="bone">
         <aapt:attr name="android:animation">
             <set>
                 <objectAnimator android:duration="1800" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="rotation" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="-14" android:valueTo="8" android:valueType="floatType" />
-                <objectAnimator android:duration="1200" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="translateY" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="9" android:valueTo="7.6" android:valueType="floatType" />
+                <objectAnimator android:duration="900" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="translateY" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="9" android:valueTo="7.6" android:valueType="floatType" />
             </set>
         </aapt:attr>
     </target>

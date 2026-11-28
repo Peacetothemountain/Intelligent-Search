@@ -12,6 +12,12 @@ import com.pixel.intelligentsearch.core.util.queryIntentActivitiesCompat
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 
 fun getVoiceSearchIntent(context: Context): Intent {
+    if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
+            com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+        )
+    ) {
+        return Intent(context, VoiceNebulaActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
     val googleVoice = Intent(Intent.ACTION_MAIN).apply {
         setClassName(GoogleApps.GOOGLE_APP, GoogleApps.VOICE_SEARCH_ACTIVITY)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -93,10 +99,10 @@ fun getShortcutIconRes(shortcut: String, isMaterialYou: Boolean = true): Int {
 
 /** The widget's Lens shortcut: Google Lens ([GoogleApps.lensIntent]), else Lens on the web, else the search overlay. */
 fun getLensSearchIntent(context: Context): Intent {
+    torUrlIntent(context, "https://lens.google.com")?.let { return it }
     GoogleApps.lensIntent(context)?.let { return it }
-    val webLens = Intent(Intent.ACTION_VIEW, "https://lens.google.com".toUri()).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+    val webLens = com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent("https://lens.google.com".toUri())
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     if (context.packageManager.resolveActivityCompat(webLens) != null) {
         return webLens
     }
@@ -107,18 +113,20 @@ fun getLensSearchIntent(context: Context): Intent {
 }
 
 /** The widget's camera translate shortcut: Google Lens translating, else the search overlay's hand-off to it. */
-fun getLensTranslateIntent(context: Context): Intent =
-    GoogleApps.lensIntent(context, translate = true) ?: Intent(context, WidgetActivity::class.java).apply {
+fun getLensTranslateIntent(context: Context): Intent {
+    torUrlIntent(context, GoogleTranslate.WEB_HOME)?.let { return it }
+    return GoogleApps.lensIntent(context, translate = true) ?: Intent(context, WidgetActivity::class.java).apply {
         action = "com.pixel.intelligentsearch.LAUNCH_LENS_TRANSLATE"
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
     }
+}
+
+/** Extra telling [WidgetActivity] to open Google's official Gemini Live experience directly. */
+const val EXTRA_LAUNCH_GEMINI_LIVE = "launch_gemini_live"
 
 /**
- * Opens the Gemini corner-swipe overlay for the widget's Search and Assistant buttons, exactly as the
- * corner swipe gesture does: SearchManager.launchAssist with the gesture invocation type. That method
- * is hidden, so if a future Android blocks it the assistant is opened directly instead of the tap doing
- * nothing. ACTION_ASSIST itself is avoided because this app registers for it and would loop back into
- * its own overlay.
+ * Opens Google's corner-swipe Gemini overlay via `SearchManager.launchAssist` (`invocation_type = 1`,
+ * `INVOCATION_TYPE_GESTURE`). `ACTION_ASSIST` is avoided so Intelligent Search never loops back into itself.
  */
 fun launchGeminiCornerOverlay(context: Context): Boolean {
     // launchAssist shows whichever app holds the assistant role. When that is Intelligent Search itself, it would only
@@ -131,7 +139,7 @@ fun launchGeminiCornerOverlay(context: Context): Boolean {
         val launchAssist = launchAssistMethod(searchManager)
         if (launchAssist != null && !isTheAssistant && !noAssistant) {
             val args = android.os.Bundle().apply {
-                putInt("invocation_type", 1) // INVOCATION_TYPE_GESTURE: the corner swipe
+                putInt("invocation_type", 1)
                 putBoolean("launch_gemini_overlay", true)
             }
             launchAssist.invoke(searchManager, args)
@@ -208,17 +216,36 @@ fun getVoiceActionIntent(context: Context): Intent {
     }
 }
 
-fun getGeminiSearchIntent(context: Context): Intent = getVoiceActionIntent(context)
+/** Opens Google's official floating Gemini Live overlay (`Floaty$ConversationMode`). */
+fun getGeminiLiveActionIntent(context: Context): Intent {
+    return Intent(context, WidgetActivity::class.java).apply {
+        action = "com.pixel.intelligentsearch.LAUNCH_GEMINI_OVERLAY"
+        putExtra("launch_gemini_overlay", true)
+        putExtra(EXTRA_LAUNCH_GEMINI_LIVE, true)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+    }
+}
+
+/** Opens the new Material You floating Gemini pill overlay anchored at the bottom of the screen. */
+fun getGeminiSearchIntent(context: Context): Intent {
+    return Intent(context, com.pixel.intelligentsearch.feature.gemini.GeminiOverlayActivity::class.java).apply {
+        action = "com.pixel.intelligentsearch.OPEN_GEMINI_PILL_OVERLAY"
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+    }
+}
 
 fun getShortcutIntent(context: Context, shortcut: String): Intent {
     return when (shortcut) {
         "Voice Search" -> getVoiceSearchIntent(context)
-        "Assistant", "Live", "Gemini" -> getVoiceActionIntent(context)
+        "Live" -> getGeminiLiveActionIntent(context)
+        "Assistant", "Gemini" -> getVoiceActionIntent(context)
         "Search" -> getGeminiSearchIntent(context)
         "Song Search", "Now Playing" -> getNowPlayingIntent(context)
         "Google Lens" -> getLensSearchIntent(context)
-        "Translate (text)" -> context.packageManager.getLaunchIntentForPackage(GoogleTranslate.PACKAGE)
-            ?: Intent(Intent.ACTION_VIEW, GoogleTranslate.WEB_HOME.toUri()).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        "Translate (text)" -> torUrlIntent(context, GoogleTranslate.WEB_HOME)
+            ?: context.packageManager.getLaunchIntentForPackage(GoogleTranslate.PACKAGE)
+            ?: com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent(GoogleTranslate.WEB_HOME.toUri())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         "Translate (camera)" -> getLensTranslateIntent(context)
         "Weather" -> getCustomIntentOrDefault(context, "Weather") {
             torTopicSearch(context, "Weather")?.let { return@getCustomIntentOrDefault it }
@@ -234,9 +261,8 @@ fun getShortcutIntent(context: Context, shortcut: String): Intent {
                     intentSearchWeather
                 } else {
                     // Any browser: the Google app is already known to be missing by this point.
-                    Intent(Intent.ACTION_VIEW, "https://google.com/search?q=weather".toUri()).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
+                    com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent("https://google.com/search?q=weather".toUri())
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             }
         }
@@ -250,28 +276,35 @@ fun getShortcutIntent(context: Context, shortcut: String): Intent {
             if (context.packageManager.resolveActivityCompat(intent) != null) {
                 intent
             } else {
-                Intent(Intent.ACTION_VIEW, "https://www.google.com/search?q=Sports".toUri()).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent("https://www.google.com/search?q=Sports".toUri())
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
         "Dictionary" -> getCustomIntentOrDefault(context, "Dictionary") {
+            torTopicSearch(context, "Dictionary")?.let { return@getCustomIntentOrDefault it }
             val intent = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.books")
             if (intent != null) {
                 intent.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             } else {
-                playStorePage("com.google.android.apps.books")
+                playStorePage(context, "com.google.android.apps.books")
             }
         }
         "Homework" -> {
+            torTopicSearch(context, "Homework")?.let { return it }
             val pm = context.packageManager
             val intent = pm.getLaunchIntentForPackage("com.google.android.apps.labs.language.tailwind")
             intent?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                ?: playStorePage("com.google.android.apps.labs.language.tailwind")
+                ?: playStorePage(context, "com.google.android.apps.labs.language.tailwind")
         }
         "Finance" -> torTopicSearch(context, "Finance")
-            ?: Intent(Intent.ACTION_VIEW, "https://www.google.com/finance".toUri()).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-        "Saved" -> Intent(Intent.ACTION_VIEW, "https://google.com/save".toUri()).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            ?: com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent("https://www.google.com/finance".toUri())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        "Saved" -> torUrlIntent(context, "https://google.com/save")
+            ?: com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent("https://google.com/save".toUri())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         "News" -> torTopicSearch(context, "News")
-            ?: Intent(Intent.ACTION_VIEW, "https://news.google.com".toUri()).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            ?: com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent("https://news.google.com".toUri())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         "Calculator" -> getCalculatorIntent(context)
         "Discover" -> getDiscoverIntent(context)
         "Voice Nebula" -> Intent(context, VoiceNebulaActivity::class.java)
@@ -293,6 +326,27 @@ internal fun torTopicSearch(context: Context, topic: String): Intent? {
             Intent.ACTION_VIEW,
             "market://details?id=${com.pixel.intelligentsearch.core.security.SafeWebLaunch.TOR_BROWSER_PACKAGES.first()}".toUri()
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}
+
+/**
+ * With Tor as the search engine, routes a web shortcut's [url] through Tor Browser only (or its Play Store page
+ * when Tor Browser isn't installed). Null when Tor isn't the engine.
+ */
+internal fun torUrlIntent(context: Context, url: String): Intent? {
+    val prefs = com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+    if (!com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)) return null
+    val engine = prefs.getString(
+        com.pixel.intelligentsearch.core.data.SettingsManager.SEARCH_ENGINE.name,
+        com.pixel.intelligentsearch.core.data.SettingsManager.SEARCH_ENGINE.default
+    ).orEmpty()
+    return when (val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, url, engine)) {
+        is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open -> launch.intent
+        is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.NeedsTorBrowser -> Intent(
+            Intent.ACTION_VIEW,
+            "market://details?id=${com.pixel.intelligentsearch.core.security.SafeWebLaunch.TOR_BROWSER_PACKAGES.first()}".toUri()
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.NotAWebAddress -> null
     }
 }
 
@@ -322,13 +376,17 @@ fun isDiscoverAvailable(context: Context): Boolean = context.packageManager.getL
  * tab is the Discover feed. Without the Google app it opens the app's Play Store page.
  */
 fun getDiscoverIntent(context: Context): Intent =
-    context.packageManager.getLaunchIntentForPackage(GoogleApps.GOOGLE_APP)?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-        ?: playStorePage(GoogleApps.GOOGLE_APP)
+    torTopicSearch(context, "News")
+        ?: context.packageManager.getLaunchIntentForPackage(GoogleApps.GOOGLE_APP)?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        ?: playStorePage(context, GoogleApps.GOOGLE_APP)
 
 /** The Play Store page of [packageName], for a shortcut whose app isn't installed. */
-private fun playStorePage(packageName: String): Intent =
-    Intent(Intent.ACTION_VIEW, "https://play.google.com/store/apps/details?id=$packageName".toUri())
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+private fun playStorePage(context: Context, packageName: String): Intent {
+    val url = "https://play.google.com/store/apps/details?id=$packageName"
+    return torUrlIntent(context, url)
+        ?: com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent(url.toUri())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+}
 
 fun getCustomIntentOrDefault(context: Context, shortcut: String, defaultIntent: () -> Intent): Intent {
     val prefs = com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
@@ -336,8 +394,16 @@ fun getCustomIntentOrDefault(context: Context, shortcut: String, defaultIntent: 
     val customValue = prefs.getString("${shortcut}_custom_value", "")
 
     if (customType == "url" && !customValue.isNullOrEmpty()) {
-        return Intent(Intent.ACTION_VIEW, customShortcutUri(customValue)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-    } else if (customType == "app" && !customValue.isNullOrEmpty()) {
+        val trimmed = customValue.trim()
+        if (com.pixel.intelligentsearch.core.security.CustomSearchUrl.isValidShortcutUrl(trimmed)) {
+            val uri = customShortcutUri(trimmed)
+            torUrlIntent(context, uri.toString())?.let { return it }
+            return com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent(uri)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    } else if (customType == "app" && !customValue.isNullOrEmpty() &&
+        !com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)
+    ) {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(customValue)
         if (launchIntent != null) {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -408,6 +474,9 @@ fun getNowPlayingIntent(context: Context): Intent {
         }
     } catch (_: Throwable) {}
 
+    // With Tor selected, stop before cloud audio recognition (Google Sound Search / Shazam / SoundHound).
+    torTopicSearch(context, "what song is this")?.let { return it }
+
     // 5. Google Sound Search / Assistant Music Search
     try {
         val googleSoundSearchIntent = Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH").apply {
@@ -445,8 +514,8 @@ fun getNowPlayingIntent(context: Context): Intent {
         }
     } catch (_: Throwable) {}
 
-    // 7. Universal Google voice music search query
-    return Intent(Intent.ACTION_VIEW, "https://www.google.com/search?q=what+song+is+this".toUri()).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+    // 7. Universal Google voice music search query (Tor Browser only when Tor is selected)
+    return torTopicSearch(context, "what song is this")
+        ?: com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent("https://www.google.com/search?q=what+song+is+this".toUri())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }

@@ -128,6 +128,26 @@ object CustomSearchUrl {
      */
     fun browsableViewIntent(uri: Uri): Intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
 
+    /** Valid Android package name (at least two dot-separated segments) for custom app shortcuts. */
+    val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+
+    /**
+     * Validates a widget shortcut's custom website URL: rejects whitespace, control characters, userinfo (`@`),
+     * non-http(s) schemes (`javascript:`, `intent:`, `file:`), and missing/malformed hosts.
+     */
+    fun isValidShortcutUrl(raw: String): Boolean {
+        if (raw.isEmpty() || raw.any { it.isWhitespace() || it.isISOControl() }) return false
+        val withScheme = when {
+            raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true) -> raw
+            raw.contains(':') -> return false
+            else -> "https://$raw"
+        }
+        val uri = withScheme.toUri()
+        if (uri.userInfo != null) return false
+        val host = uri.host ?: return false
+        return host.contains('.') && !host.startsWith('.') && !host.endsWith('.')
+    }
+
     /** Cleans a user-typed engine name for display: no control characters, at most 40 characters. */
     fun sanitizeEngineName(raw: String): String = raw.filterNot { it.isISOControl() }.take(40)
 }

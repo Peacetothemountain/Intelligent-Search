@@ -1,6 +1,5 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -22,13 +21,12 @@ import com.pixel.intelligentsearch.feature.search.today.TodayIcon
  * Discover Overlay (the Today page), then, while it is on, one switch per part of the page. Up Next reads the calendar, so it shows as on only while the
  * calendar is allowed, and turning it on without that asks for it the app's usual way.
  */
-@Composable
-internal fun androidx.compose.foundation.layout.ColumnScope.TodaySettingsRows() {
-    val button by rememberSetting(SettingsManager.TODAY_BUTTON)
-    val context = androidx.compose.ui.platform.LocalContext.current
-    DiscoverOverlaySwitchRow(showDivider = button)
-    AttachedRows(visible = button) {
-        Column {
+internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
+    item {
+        DiscoverOverlaySwitchRow(showDivider = false)
+    }
+    attached(visible = button) {
+        item {
             var upNext by rememberSetting(SettingsManager.TODAY_UP_NEXT)
             val calendarAllowed = rememberCalendarAllowed()
             val calendarRequest = rememberCalendarRequest { upNext = true }
@@ -43,8 +41,11 @@ internal fun androidx.compose.foundation.layout.ColumnScope.TodaySettingsRows() 
                         calendarAllowed -> upNext = true
                         else -> calendarRequest.request()
                     }
-                }
+                },
+                showDivider = false
             )
+        }
+        item {
             var leaveBy by rememberSetting(SettingsManager.TODAY_LEAVE_BY)
             val locationAllowed = rememberPermissionState { com.pixel.intelligentsearch.core.answers.AndroidDeviceLocation(it).permitted() }
             val locationRequest = rememberTodayLocationRequest { leaveBy = true }
@@ -59,9 +60,15 @@ internal fun androidx.compose.foundation.layout.ColumnScope.TodaySettingsRows() 
                         locationAllowed -> leaveBy = true
                         else -> locationRequest.request()
                     }
-                }
+                },
+                showDivider = false
             )
-            PartRow(SettingsManager.TODAY_WEATHER, "Weather", "Weather Now, the Next Hours and Tomorrow. Needs Web Suggestions On.", Symbols.Filled.WbSunny)
+        }
+        item {
+            PartRow(SettingsManager.TODAY_WEATHER, "Weather", "Weather Now, the Next Hours and Tomorrow. Needs Web Suggestions On.", Symbols.Filled.WbSunny, last = true)
+        }
+        item {
+            val context = androidx.compose.ui.platform.LocalContext.current
             var catchUp by rememberSetting(SettingsManager.TODAY_CATCH_UP)
             val notificationsAllowed = rememberNotificationAccessGranted()
             val notificationsRequest = rememberNotificationAccessRequest { granted ->
@@ -82,11 +89,20 @@ internal fun androidx.compose.foundation.layout.ColumnScope.TodaySettingsRows() 
                         notificationsAllowed -> catchUp = true
                         else -> notificationsRequest.request()
                     }
-                }
+                },
+                showDivider = false
             )
-            PartRow(SettingsManager.TODAY_CONTROLS, "Quick Controls", "The Switches You Choose, from Do Not Disturb and Internet to Auto-Rotate.", Symbols.Outlined.Tune)
-            PartRow(SettingsManager.TODAY_PHONE, "Your Phone Today", "Battery and Screen Time.", Symbols.Outlined.Speed)
-            PartRow(SettingsManager.TODAY_LEFT_OFF, "Pick Up Where You Left Off", "Your Last Searches, One Tap to Search Again.", Symbols.Outlined.History)
+        }
+        item {
+            PartRow(SettingsManager.TODAY_CONTROLS, "Quick Controls", "The Switches You Choose, from Do Not Disturb and Internet to Auto-Rotate.", Symbols.Outlined.Tune, last = true)
+        }
+        item {
+            PartRow(SettingsManager.TODAY_PHONE, "Your Phone Today", "Battery and Screen Time.", Symbols.Outlined.Speed, last = true)
+        }
+        item {
+            PartRow(SettingsManager.TODAY_LEFT_OFF, "Pick Up Where You Left Off", "Your Last Searches, One Tap to Search Again.", Symbols.Outlined.History, last = true)
+        }
+        item {
             PartRow(SettingsManager.TODAY_EXTRAS, "Word of the Day and Countdown", "A New Word Each Day and the Days Until the Next Holiday.", Symbols.Outlined.Spellcheck, last = true)
         }
     }

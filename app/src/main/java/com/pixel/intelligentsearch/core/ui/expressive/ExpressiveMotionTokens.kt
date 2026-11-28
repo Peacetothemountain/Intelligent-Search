@@ -28,12 +28,18 @@ object ExpressiveMotionTokens {
     const val SPATIAL_FAST_DAMPING = 0.6f
     const val SPATIAL_FAST_STIFFNESS = 800f
 
+    const val SPATIAL_SLOW_DAMPING = 0.8f
+    const val SPATIAL_SLOW_STIFFNESS = 200f
+
     // Explicit physics constants for Effects motion (opacity, color, elevation, scale)
     const val EFFECTS_FAST_DAMPING = 1.0f
     const val EFFECTS_FAST_STIFFNESS = 3800f
 
     const val EFFECTS_DEFAULT_DAMPING = 1.0f
     const val EFFECTS_DEFAULT_STIFFNESS = 1600f
+
+    const val EFFECTS_SLOW_DAMPING = 1.0f
+    const val EFFECTS_SLOW_STIFFNESS = 800f
 
     // Explicit physics constants for Specialized springs
     const val CRITICALLY_DAMPED_DAMPING = 1.0f
@@ -75,6 +81,16 @@ object ExpressiveMotionTokens {
             visibilityThreshold = visibilityThreshold
         )
 
+        /**
+         * Material 3 Expressive Slow Spatial spring (matching MotionScheme.expressive().slowSpatialSpec()).
+         * Damping: 0.8f, Stiffness: 200f.
+         */
+        fun <T> SlowSpatial(visibilityThreshold: T? = null) = spring<T>(
+            dampingRatio = SPATIAL_SLOW_DAMPING,
+            stiffness = SPATIAL_SLOW_STIFFNESS,
+            visibilityThreshold = visibilityThreshold
+        )
+
     }
 
     /**
@@ -101,6 +117,16 @@ object ExpressiveMotionTokens {
         fun <T> ExpressiveDefault(visibilityThreshold: T? = null) = spring<T>(
             dampingRatio = EFFECTS_DEFAULT_DAMPING,
             stiffness = EFFECTS_DEFAULT_STIFFNESS,
+            visibilityThreshold = visibilityThreshold
+        )
+
+        /**
+         * Material 3 Expressive Slow Effects spring (matching MotionScheme.expressive().slowEffectsSpec()).
+         * Damping: 1.0f (critically damped), Stiffness: 800f.
+         */
+        fun <T> SlowEffects(visibilityThreshold: T? = null) = spring<T>(
+            dampingRatio = EFFECTS_SLOW_DAMPING,
+            stiffness = EFFECTS_SLOW_STIFFNESS,
             visibilityThreshold = visibilityThreshold
         )
 

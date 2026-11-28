@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -41,12 +42,20 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -124,8 +133,9 @@ internal fun Modifier.bouncyClickable(
 }
 
 /**
- * The press of Android 17's Material 3 Expressive controls: nothing shrinks; a rounded control's corners tighten on the
- * fast spatial spring while held and spring back on release, and a square-cornered row rounds its corners so its
+ * The press of Material 3 1.5 Expressive controls: nothing shrinks; a rounded control's corners morph toward its
+ * expressive pressed radius (tightening 60%, e.g. 20dp pill -> 8dp rounded square as in [ButtonDefaults.shapes]) on
+ * the fast spatial spring while held and spring back on release, and a square-cornered row rounds its corners so its
  * pressed highlight reads as a rounded key. With animations off the shape simply stays at rest.
  */
 internal fun Modifier.expressivePress(interactionSource: InteractionSource, rest: Shape?, enabled: Boolean = true): Modifier = composed {
@@ -148,7 +158,7 @@ private class PressedShape(private val rest: Shape, private val progress: Float)
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val maxR = minOf(size.width, size.height) / 2f
         if (rest is CornerBasedShape) {
-            val keep = (1f - 0.35f * progress).coerceIn(0f, 1.2f)
+            val keep = (1f - 0.55f * progress).coerceIn(0.25f, 1.2f)
             fun r(c: CornerSize) = CornerRadius((c.toPx(size, density) * keep).coerceIn(0f, maxR))
             return Outline.Rounded(RoundRect(0f, 0f, size.width, size.height, r(rest.topStart), r(rest.topEnd), r(rest.bottomEnd), r(rest.bottomStart)))
         }
@@ -194,31 +204,79 @@ internal fun PreviewButton(
         ButtonKind.Text, ButtonKind.Outlined -> scheme.primary
     }
     val h = if (tall) 56.dp else 40.dp
+    val minHitHeight = if (tall) 56.dp else 48.dp
+    val minWidth = if (kind == ButtonKind.Text) 48.dp else 76.dp
     val shape = RoundedCornerShape(h / 2)
-    Box(
-        modifier
-            .padding(vertical = if (tall) 0.dp else 4.dp)
-            .defaultMinSize(minWidth = if (kind == ButtonKind.Text) 48.dp else 76.dp, minHeight = h)
-            .bouncyClickable(shape, enabled = enabled) { onClick() }
-            .background(bg)
-            .then(if (kind == ButtonKind.Outlined) Modifier.border(1.dp, scheme.outlineVariant, shape) else Modifier)
-            .then(if (contentDescription != null) Modifier.semantics(mergeDescendants = true) { this.contentDescription = contentDescription } else Modifier)
-            .padding(horizontal = if (kind == ButtonKind.Text) 12.dp else if (tall) 24.dp else 18.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        val tint = if (enabled) fg else fg.copy(alpha = 0.38f)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (icon != null) Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
-            Text(
-                text,
-                color = tint,
-                style = textStyle ?: if (tall) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
-                fontWeight = if (textStyle != null) null else if (kind == ButtonKind.Filled && tall) FontWeight.Bold else FontWeight.Medium,
-                textAlign = TextAlign.Center
-            )
-            if (trailingIcon != null) Icon(trailingIcon, null, tint = tint, modifier = Modifier.size(18.dp))
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val tick = rememberTick()
+    LaunchedEffect(pressed) { if (pressed && enabled) tick() }
+    val currentOnClick by rememberUpdatedState(onClick)
+    // Measure the visual pill with incoming width constraints (preserving fillMaxWidth() and SheetButtonGroup's
+    // fixedWidth) while keeping visual height at `h` centered inside the `minHitHeight` (48 dp+) clickable target.
+    val hitTargetPolicy = remember(minHitHeight) {
+        object : MeasurePolicy {
+            override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+                val pill = measurables.first().measure(constraints.copy(minHeight = 0))
+                val targetHeight = maxOf(pill.height, minHitHeight.roundToPx()).coerceIn(constraints.minHeight, constraints.maxHeight)
+                return layout(pill.width, targetHeight) {
+                    pill.placeRelative(0, (targetHeight - pill.height) / 2)
+                }
+            }
+
+            override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
+                measurables.firstOrNull()?.minIntrinsicWidth(height) ?: 0
+
+            override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
+                measurables.firstOrNull()?.maxIntrinsicWidth(height) ?: 0
+
+            override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
+                maxOf(measurables.firstOrNull()?.minIntrinsicHeight(width) ?: 0, minHitHeight.roundToPx())
+
+            override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
+                maxOf(measurables.firstOrNull()?.maxIntrinsicHeight(width) ?: 0, minHitHeight.roundToPx())
         }
     }
+    Layout(
+        modifier = modifier
+            .clickable(
+                interactionSource = interactions,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = {
+                    tick()
+                    currentOnClick()
+                }
+            )
+            .then(if (contentDescription != null) Modifier.semantics(mergeDescendants = true) { this.contentDescription = contentDescription } else Modifier),
+        measurePolicy = hitTargetPolicy,
+        content = {
+            Box(
+                Modifier
+                    .defaultMinSize(minWidth = minWidth, minHeight = h)
+                    .expressivePress(interactions, shape, enabled)
+                    .indication(interactions, ripple())
+                    .background(bg)
+                    .then(if (kind == ButtonKind.Outlined) Modifier.border(1.dp, scheme.outlineVariant, shape) else Modifier)
+                    .padding(horizontal = if (kind == ButtonKind.Text) 12.dp else if (tall) 24.dp else 18.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val tint = if (enabled) fg else fg.copy(alpha = 0.38f)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (icon != null) Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
+                    Text(
+                        text,
+                        color = tint,
+                        style = textStyle ?: if (tall) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
+                        fontWeight = if (textStyle != null) null else if (kind == ButtonKind.Filled && tall) FontWeight.Bold else FontWeight.Medium,
+                        textAlign = TextAlign.Center
+                    )
+                    if (trailingIcon != null) Icon(trailingIcon, null, tint = tint, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    )
 }
 
 /**
@@ -236,13 +294,33 @@ internal fun PreviewIconButton(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    Box(modifier.size(maxOf(size, 48.dp)), contentAlignment = Alignment.Center) {
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val tick = rememberTick()
+    LaunchedEffect(pressed) { if (pressed && enabled) tick() }
+    val currentOnClick by rememberUpdatedState(onClick)
+    Box(
+        modifier
+            .size(maxOf(size, 48.dp))
+            .clickable(
+                interactionSource = interactions,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = {
+                    tick()
+                    currentOnClick()
+                }
+            )
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center
+    ) {
         Box(
             Modifier
                 .size(size)
-                .bouncyClickable(RoundedCornerShape(size / 2), enabled = enabled, onClick = onClick)
-                .background(container)
-                .semantics { this.contentDescription = contentDescription },
+                .expressivePress(interactions, RoundedCornerShape(size / 2), enabled)
+                .indication(interactions, ripple())
+                .background(container),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, null, tint = if (enabled) tint else tint.copy(alpha = 0.38f), modifier = Modifier.size(24.dp))

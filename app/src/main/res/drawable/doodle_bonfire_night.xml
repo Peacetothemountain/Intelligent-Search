@@ -98,7 +98,7 @@
             <!-- Bonfire -->
             <path
                 android:name="glow"
-                android:fillAlpha="1"
+                android:fillAlpha="0.8"
                 android:pathData="M3.6,35.6a6.4,6.4 0,1 0,12.8 0a6.4,6.4 0,1 0,-12.8 0Z">
                 <aapt:attr name="android:fillColor">
                     <gradient
@@ -153,18 +153,18 @@
         </vector>
     </aapt:attr>
 
-    <!-- The fire flickers, each layer on its own rhythm. -->
+    <!-- 4s master loop: fire layers crackle on 1s / 0.8s / 0.5s harmonics, with glow locked to the outer flame. -->
     <target android:name="flame_outer">
         <aapt:attr name="android:animation">
             <objectAnimator
-                android:duration="1100"
+                android:duration="1000"
                 android:interpolator="@android:interpolator/linear"
                 android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.1" />
+                    <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.12" />
                     <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.92" />
-                    <keyframe android:fraction="0.75" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.06" />
+                    <keyframe android:fraction="0.75" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.07" />
                     <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
                 </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
@@ -209,17 +209,19 @@
     <target android:name="flame_inner">
         <aapt:attr name="android:animation">
             <objectAnimator
-                android:duration="600"
+                android:duration="500"
                 android:interpolator="@android:interpolator/linear"
                 android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.2" />
+                    <keyframe android:fraction="0.36" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.22" />
+                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.92" />
                     <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
                 </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="0" />
-                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-7" />
+                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-7" />
+                    <keyframe android:fraction="0.76" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="4" />
                     <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
                 </propertyValuesHolder>
             </objectAnimator>
@@ -229,23 +231,25 @@
     <target android:name="glow">
         <aapt:attr name="android:animation">
             <objectAnimator
-                android:duration="1300"
+                android:duration="1000"
                 android:interpolator="@android:interpolator/linear"
-                android:repeatCount="infinite"
-                android:repeatMode="reverse">
+                android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="fillAlpha" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.6" />
+                    <keyframe android:fraction="0" android:value="0.8" />
+                    <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
+                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.62" />
+                    <keyframe android:fraction="0.75" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.94" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.8" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>
 
-    <!-- Sparks rise, wander and wink out, each on its own phase. -->
+    <!-- Sparks rise, wander and wink out on 2s, each on its own phase. -->
     <target android:name="spark_1">
         <aapt:attr name="android:animation">
             <objectAnimator
-                android:duration="2100"
+                android:duration="2000"
                 android:interpolator="@android:interpolator/linear"
                 android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
@@ -274,7 +278,7 @@
     <target android:name="spark_2">
         <aapt:attr name="android:animation">
             <objectAnimator
-                android:duration="2100"
+                android:duration="2000"
                 android:interpolator="@android:interpolator/linear"
                 android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
@@ -309,7 +313,7 @@
     <target android:name="spark_3">
         <aapt:attr name="android:animation">
             <objectAnimator
-                android:duration="2100"
+                android:duration="2000"
                 android:interpolator="@android:interpolator/linear"
                 android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
@@ -429,6 +433,13 @@
                     <keyframe android:fraction="0.58" android:value="1.12" />
                     <keyframe android:fraction="0.581" android:value="0" />
                     <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="5" />
+                    <keyframe android:fraction="0.42" android:value="5" />
+                    <keyframe android:fraction="0.58" android:interpolator="@android:interpolator/accelerate_quad" android:value="5.8" />
+                    <keyframe android:fraction="0.581" android:value="5" />
+                    <keyframe android:fraction="1" android:value="5" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>

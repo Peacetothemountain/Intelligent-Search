@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-    Memorial Day: a quiet, respectful scene. The flag on the right flies at half-staff, stirring in a light
-    breeze, and four red remembrance poppies sway slowly around the foot of the G. No sparkle or bounce: everything moves at
-    the pace of a breath.
-
-    Every doodle is a 48dp square drawn around the widget's own 24dp G; see doodle_halloween.xml for the layout.
--->
+<!-- Memorial Day: a quiet, deeply moving tribute. Four crimson remembrance poppies bow gracefully in a slow left-to-right
+     breeze around the foot of the G while three soft crimson poppy petals lift gently from the blooms and drift
+     serenely upward around the G and fade away; on the right, the flag remains strictly at half-staff, rippling clearly
+     in the solemn wind beneath a warm sun-glint on the brass finial. Plain style fitting both pill curves. -->
 <animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt">
     <aapt:attr name="android:drawable">
@@ -15,11 +12,25 @@
             android:viewportWidth="48"
             android:viewportHeight="48">
 
-            <!-- Four remembrance poppies around the foot of the G, each swaying slowly from its root -->
+            <!-- Three soft crimson poppy petals drifting serenely upward in the remembrance breeze -->
+            <group android:name="petal_1" android:translateX="10.6" android:translateY="36.5" android:scaleX="0" android:scaleY="0" android:rotation="-12">
+                <path android:name="petal_1_art" android:fillColor="#FFE53935" android:fillAlpha="0.92"
+                    android:pathData="M-1.5,0C-1.2,-1.1 0.8,-1.3 1.5,0C0.9,1.1 -1.1,1.1 -1.5,0Z" />
+            </group>
+            <group android:name="petal_2" android:translateX="15.9" android:translateY="39.5" android:scaleX="0" android:scaleY="0" android:rotation="16">
+                <path android:name="petal_2_art" android:fillColor="#FFB31412" android:fillAlpha="0.9"
+                    android:pathData="M-1.35,0C-1.1,-0.95 0.75,-1.15 1.35,0C0.8,0.95 -0.95,0.95 -1.35,0Z" />
+            </group>
+            <group android:name="petal_3" android:translateX="22.4" android:translateY="41" android:scaleX="0" android:scaleY="0" android:rotation="-24">
+                <path android:name="petal_3_art" android:fillColor="#FFE53935" android:fillAlpha="0.88"
+                    android:pathData="M-1.3,0C-1,-0.95 0.7,-1.1 1.3,0C0.75,0.95 -0.9,0.95 -1.3,0Z" />
+            </group>
+
+            <!-- Four remembrance poppies swaying gracefully in one slow 6.0s left-to-right breeze -->
             <group android:name="poppy_1" android:pivotX="10.36" android:pivotY="45.322">
-                <path android:pathData="M10.6,38.576Q10,41.261 10.36,45.322" android:strokeColor="#FF1E8E3E" android:strokeWidth="0.5" android:strokeLineCap="round" />
+                <path android:pathData="M10.6,38.576Q10,41.261 10.36,45.322" android:strokeColor="#FF1E8E3E" android:strokeWidth="0.52" android:strokeLineCap="round" />
                 <path android:fillColor="#FF34A853" android:pathData="M10.27,41.8q-1.6,-0.4 -2.2,-1.7q1.2,0.1 2.2,1.7Z" />
-                <group android:translateX="10.6" android:translateY="37.2" android:scaleX="0.86" android:scaleY="0.86" android:rotation="-6">
+                <group android:name="poppy_1_head" android:translateX="10.6" android:translateY="37.2" android:scaleX="0.88" android:scaleY="0.88" android:rotation="-6">
                     <path android:fillColor="#FFB31412" android:pathData="M-1.55,-1.05a1.55,1.25 0,1 0,3.1 0a1.55,1.25 0,1 0,-3.1 0Z M-1.55,1.05a1.55,1.25 0,1 0,3.1 0a1.55,1.25 0,1 0,-3.1 0Z" />
                     <path android:fillColor="#FFE53935" android:pathData="M-2.4,0.05a1.3,1.5 0,1 0,2.6 0a1.3,1.5 0,1 0,-2.6 0Z M-0.2,0.05a1.3,1.5 0,1 0,2.6 0a1.3,1.5 0,1 0,-2.6 0Z" />
                     <path android:fillColor="#FFF28B82" android:fillAlpha="0.8" android:pathData="M-1.9,-0.55a0.55,0.35 0,1 0,1.1 0a0.55,0.35 0,1 0,-1.1 0Z" />
@@ -28,9 +39,9 @@
                 </group>
             </group>
             <group android:name="poppy_2" android:pivotX="15.74" android:pivotY="47.009">
-                <path android:pathData="M15.9,42.628Q15.5,43.954 15.74,47.009" android:strokeColor="#FF1E8E3E" android:strokeWidth="0.5" android:strokeLineCap="round" />
+                <path android:pathData="M15.9,42.628Q15.5,43.954 15.74,47.009" android:strokeColor="#FF1E8E3E" android:strokeWidth="0.52" android:strokeLineCap="round" />
                 <path android:fillColor="#FF34A853" android:pathData="M15.68,45.5q-1.6,-0.4 -2.2,-1.7q1.2,0.1 2.2,1.7Z" />
-                <group android:translateX="15.9" android:translateY="40.9" android:scaleX="1.08" android:scaleY="1.08" android:rotation="-6">
+                <group android:name="poppy_2_head" android:translateX="15.9" android:translateY="40.9" android:scaleX="1.08" android:scaleY="1.08" android:rotation="-6">
                     <path android:fillColor="#FFB31412" android:pathData="M-1.55,-1.05a1.55,1.25 0,1 0,3.1 0a1.55,1.25 0,1 0,-3.1 0Z M-1.55,1.05a1.55,1.25 0,1 0,3.1 0a1.55,1.25 0,1 0,-3.1 0Z" />
                     <path android:fillColor="#FFE53935" android:pathData="M-2.4,0.05a1.3,1.5 0,1 0,2.6 0a1.3,1.5 0,1 0,-2.6 0Z M-0.2,0.05a1.3,1.5 0,1 0,2.6 0a1.3,1.5 0,1 0,-2.6 0Z" />
                     <path android:fillColor="#FFF28B82" android:fillAlpha="0.8" android:pathData="M-1.9,-0.55a0.55,0.35 0,1 0,1.1 0a0.55,0.35 0,1 0,-1.1 0Z" />
@@ -39,9 +50,9 @@
                 </group>
             </group>
             <group android:name="poppy_3" android:pivotX="22.6" android:pivotY="48.6">
-                <path android:pathData="M22.4,43.772Q22.9,45.45 22.6,48.6" android:strokeColor="#FF1E8E3E" android:strokeWidth="0.5" android:strokeLineCap="round" />
+                <path android:pathData="M22.4,43.772Q22.9,45.45 22.6,48.6" android:strokeColor="#FF1E8E3E" android:strokeWidth="0.52" android:strokeLineCap="round" />
                 <path android:fillColor="#FF34A853" android:pathData="M22.675,46.9q1.6,-0.4 2.2,-1.7q-1.2,0.1 -2.2,1.7Z" />
-                <group android:translateX="22.4" android:translateY="42.3" android:scaleX="0.92" android:scaleY="0.92" android:rotation="6">
+                <group android:name="poppy_3_head" android:translateX="22.4" android:translateY="42.3" android:scaleX="0.92" android:scaleY="0.92" android:rotation="6">
                     <path android:fillColor="#FFB31412" android:pathData="M-1.55,-1.05a1.55,1.25 0,1 0,3.1 0a1.55,1.25 0,1 0,-3.1 0Z M-1.55,1.05a1.55,1.25 0,1 0,3.1 0a1.55,1.25 0,1 0,-3.1 0Z" />
                     <path android:fillColor="#FFE53935" android:pathData="M-2.4,0.05a1.3,1.5 0,1 0,2.6 0a1.3,1.5 0,1 0,-2.6 0Z M-0.2,0.05a1.3,1.5 0,1 0,2.6 0a1.3,1.5 0,1 0,-2.6 0Z" />
                     <path android:fillColor="#FFF28B82" android:fillAlpha="0.8" android:pathData="M-1.9,-0.55a0.55,0.35 0,1 0,1.1 0a0.55,0.35 0,1 0,-1.1 0Z" />
@@ -50,9 +61,9 @@
                 </group>
             </group>
             <group android:name="poppy_4" android:pivotX="28.92" android:pivotY="48.6">
-                <path android:pathData="M28.6,42.48Q29.4,44.9 28.92,48.6" android:strokeColor="#FF1E8E3E" android:strokeWidth="0.5" android:strokeLineCap="round" />
+                <path android:pathData="M28.6,42.48Q29.4,44.9 28.92,48.6" android:strokeColor="#FF1E8E3E" android:strokeWidth="0.52" android:strokeLineCap="round" />
                 <path android:fillColor="#FF34A853" android:pathData="M29.04,45.8q1.6,-0.4 2.2,-1.7q-1.2,0.1 -2.2,1.7Z" />
-                <group android:translateX="28.6" android:translateY="41.2" android:scaleX="0.8" android:scaleY="0.8" android:rotation="6">
+                <group android:name="poppy_4_head" android:translateX="28.6" android:translateY="41.2" android:scaleX="0.82" android:scaleY="0.82" android:rotation="6">
                     <path android:fillColor="#FFB31412" android:pathData="M-1.55,-1.05a1.55,1.25 0,1 0,3.1 0a1.55,1.25 0,1 0,-3.1 0Z M-1.55,1.05a1.55,1.25 0,1 0,3.1 0a1.55,1.25 0,1 0,-3.1 0Z" />
                     <path android:fillColor="#FFE53935" android:pathData="M-2.4,0.05a1.3,1.5 0,1 0,2.6 0a1.3,1.5 0,1 0,-2.6 0Z M-0.2,0.05a1.3,1.5 0,1 0,2.6 0a1.3,1.5 0,1 0,-2.6 0Z" />
                     <path android:fillColor="#FFF28B82" android:fillAlpha="0.8" android:pathData="M-1.9,-0.55a0.55,0.35 0,1 0,1.1 0a0.55,0.35 0,1 0,-1.1 0Z" />
@@ -60,98 +71,462 @@
                     <path android:fillColor="#FF5F6368" android:pathData="M-0.38,-0.13a0.2,0.2 0,1 0,0.4 0a0.2,0.2 0,1 0,-0.4 0Z" />
                 </group>
             </group>
-            <!-- The flag on the right, lowered to half-staff, stirring in a light breeze -->
-            <path android:pathData="M38.6,5.6L38.6,43" android:strokeColor="#FF9AA0A6" android:strokeWidth="0.75" android:strokeLineCap="round" />
-            <path android:pathData="M38.48,6L38.48,42.6" android:strokeColor="#FFDADCE0" android:strokeWidth="0.22" android:strokeLineCap="round" />
-            <path android:fillColor="#FFF9AB00" android:pathData="M37.88,5.05a0.72,0.72 0,1 0,1.44 0a0.72,0.72 0,1 0,-1.44 0Z" />
-            <path android:fillColor="#FFFDD663" android:pathData="M38.12,4.82a0.26,0.26 0,1 0,0.52 0a0.26,0.26 0,1 0,-0.52 0Z" />
-            <path android:fillColor="#FF80868B" android:pathData="M37.4,43.2L39.8,43.2L40.3,44.3L36.9,44.3Z" />
-            <path android:name="flag_field" android:pathData="M38.9,16.6L40,16.646L41.1,16.742L42.2,16.8L43.3,16.745L44.4,16.587L45.5,16.428L46.6,16.41L47.7,16.63L47.7,21.53L46.6,21.31L45.5,21.328L44.4,21.487L43.3,21.645L42.2,21.7L41.1,21.642L40,21.546L38.9,21.5Z" android:fillColor="#FFFFFFFF" />
-            <path android:name="flag_stripes" android:pathData="M38.9,16.6L40,16.646L41.1,16.742L42.2,16.8L43.3,16.745L44.4,16.587L45.5,16.428L46.6,16.41L47.7,16.63L47.7,17.61L46.6,17.39L45.5,17.408L44.4,17.567L43.3,17.725L42.2,17.78L41.1,17.722L40,17.626L38.9,17.58Z M38.9,18.56L40,18.606L41.1,18.702L42.2,18.76L43.3,18.705L44.4,18.547L45.5,18.388L46.6,18.37L47.7,18.59L47.7,19.57L46.6,19.35L45.5,19.368L44.4,19.527L43.3,19.685L42.2,19.74L41.1,19.682L40,19.586L38.9,19.54Z M38.9,20.52L40,20.566L41.1,20.662L42.2,20.72L43.3,20.665L44.4,20.507L45.5,20.348L46.6,20.33L47.7,20.55L47.7,21.53L46.6,21.31L45.5,21.328L44.4,21.487L43.3,21.645L42.2,21.7L41.1,21.642L40,21.546L38.9,21.5Z" android:fillColor="#FFE53935" />
-            <path android:name="flag_canton" android:pathData="M38.9,16.6L40.191,16.661L41.481,16.772L42.772,16.787L42.772,19.727L41.481,19.712L40.191,19.601L38.9,19.54Z" android:fillColor="#FF1A5DC8" />
-            <path android:name="flag_stars" android:pathData="M39.404,17.359a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M40.566,17.454a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M41.728,17.531a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M39.985,18.666a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M41.147,18.766a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z" android:fillColor="#FFFFFFFF" />
-            <path android:name="flag_fold" android:pathData="M41.32,16.76L42.53,16.797L43.74,16.691L44.95,16.499L46.16,16.392L46.16,21.292L44.95,21.399L43.74,21.591L42.53,21.697L41.32,21.66Z" android:fillColor="#FF0B1A3A" android:fillAlpha="0.13" />
+
+            <!-- Accurate 13-stripe, 50-star US flag (1.9:1) strictly at true half-staff (midpoint y=24.25 on pole 5.8..42.8) -->
+            <path android:pathData="M37.6,5.8L37.6,42.8" android:strokeColor="#FF9AA0A6" android:strokeWidth="0.75" android:strokeLineCap="round" />
+            <path android:pathData="M37.48,6.2L37.48,42.4" android:strokeColor="#FFDADCE0" android:strokeWidth="0.22" android:strokeLineCap="round" />
+            <path android:fillColor="#FFF9AB00" android:pathData="M36.88,5.25a0.72,0.72 0,1 0,1.44 0a0.72,0.72 0,1 0,-1.44 0Z" />
+            <path android:name="finial_glow" android:fillColor="#FFFFF59D" android:fillAlpha="0"
+                android:pathData="M35.6,5.25a2,2 0,1 0,4 0a2,2 0,1 0,-4 0Z" />
+            <path android:fillColor="#FF80868B" android:pathData="M36.4,43L38.8,43L39.3,44.1L35.9,44.1Z" />
+            <group android:name="flag_gust" android:pivotX="37.9" android:pivotY="21.65">
+                <clip-path android:name="flag_clip"
+                    android:pathData="M37.9,21.65C39.55,21.65 41.19,21.82 42.84,21.73C44.49,21.64 46.13,21.52 47.78,21.87L47.78,27.07C46.13,26.72 44.49,26.84 42.84,26.93C41.19,27.02 39.55,26.85 37.9,26.85Z" />
+                <!-- White flag field (13 stripes: 7 Old Glory Red, 6 White) with subtle edge definition for light pills -->
+                <path android:name="flag_field" android:fillColor="#FFFFFFFF" android:strokeColor="#4A5F6368" android:strokeWidth="0.18"
+                    android:pathData="M37.9,21.65C39.55,21.65 41.19,21.82 42.84,21.73C44.49,21.64 46.13,21.52 47.78,21.87L47.78,27.07C46.13,26.72 44.49,26.84 42.84,26.93C41.19,27.02 39.55,26.85 37.9,26.85Z" />
+                <path android:name="flag_stripes_upper" android:fillColor="#FFC41E3A"
+                    android:pathData="M41.65,21.76C43.7,21.76 45.74,21.44 47.78,21.87L47.78,22.27C45.74,21.84 43.7,22.16 41.65,22.16Z M41.65,22.56C43.7,22.56 45.74,22.24 47.78,22.67L47.78,23.07C45.74,22.64 43.7,22.96 41.65,22.96Z M41.65,23.36C43.7,23.36 45.74,23.04 47.78,23.47L47.78,23.87C45.74,23.44 43.7,23.76 41.65,23.76Z M41.65,24.16C43.7,24.16 45.74,23.84 47.78,24.27L47.78,24.67C45.74,24.24 43.7,24.56 41.65,24.56Z" />
+                <path android:name="flag_stripes_lower" android:fillColor="#FFC41E3A"
+                    android:pathData="M37.9,24.85C39.55,24.85 41.19,25.02 42.84,24.93C44.49,24.84 46.13,24.72 47.78,25.07L47.78,25.47C46.13,25.12 44.49,25.24 42.84,25.33C41.19,25.42 39.55,25.25 37.9,25.25Z M37.9,25.65C39.55,25.65 41.19,25.82 42.84,25.73C44.49,25.64 46.13,25.52 47.78,25.87L47.78,26.27C46.13,25.92 44.49,26.04 42.84,26.13C41.19,26.22 39.55,26.05 37.9,26.05Z M37.9,26.45C39.55,26.45 41.19,26.62 42.84,26.53C44.49,26.44 46.13,26.32 47.78,26.67L47.78,27.07C46.13,26.72 44.49,26.84 42.84,26.93C41.19,27.02 39.55,26.85 37.9,26.85Z" />
+                <!-- Old Glory Blue canton: exact 40% fly width x 7/13 hoist height (resting cleanly above white stripe #8) -->
+                <path android:name="flag_canton" android:fillColor="#FF0F2D6B"
+                    android:pathData="M37.9,21.65C39.22,21.65 40.53,21.78 41.85,21.76L41.85,24.56C40.53,24.58 39.22,24.45 37.9,24.45Z" />
+                <!-- Exact 50 five-pointed white stars in 9 staggered rows (6-5-6-5-6-5-6-5-6) -->
+                <path android:name="flag_stars_1" android:fillColor="#FFFFFFFF" android:pathData="M38.23,21.73L38.28,21.86L38.42,21.87L38.31,21.96L38.35,22.1L38.23,22.02L38.11,22.1L38.15,21.96L38.04,21.87L38.18,21.86Z M38.89,21.75L38.94,21.88L39.08,21.89L38.97,21.98L39.01,22.11L38.89,22.03L38.77,22.11L38.81,21.98L38.7,21.89L38.84,21.88Z M39.55,21.77L39.6,21.91L39.74,21.91L39.63,22L39.67,22.14L39.55,22.06L39.43,22.14L39.47,22L39.35,21.91L39.5,21.91Z M40.21,21.8L40.26,21.94L40.4,21.94L40.29,22.03L40.32,22.17L40.21,22.09L40.09,22.17L40.12,22.03L40.01,21.94L40.16,21.94Z M40.86,21.83L40.91,21.96L41.06,21.97L40.95,22.06L40.98,22.2L40.86,22.12L40.74,22.2L40.78,22.06L40.67,21.97L40.81,21.96Z M41.52,21.84L41.57,21.98L41.72,21.98L41.6,22.07L41.64,22.21L41.52,22.13L41.4,22.21L41.44,22.07L41.33,21.98L41.47,21.98Z" />
+                <path android:name="flag_stars_2" android:fillColor="#FFFFFFFF" android:pathData="M38.56,22.02L38.61,22.15L38.75,22.16L38.64,22.25L38.68,22.38L38.56,22.3L38.44,22.38L38.48,22.25L38.37,22.16L38.51,22.15Z M39.22,22.04L39.27,22.17L39.41,22.18L39.3,22.27L39.34,22.41L39.22,22.33L39.1,22.41L39.14,22.27L39.02,22.18L39.17,22.17Z M39.88,22.07L39.93,22.2L40.07,22.21L39.96,22.3L40,22.44L39.88,22.36L39.76,22.44L39.79,22.3L39.68,22.21L39.83,22.2Z M40.53,22.1L40.58,22.23L40.73,22.24L40.62,22.33L40.65,22.47L40.53,22.39L40.42,22.47L40.45,22.33L40.34,22.24L40.48,22.23Z M41.19,22.12L41.24,22.25L41.39,22.26L41.27,22.35L41.31,22.48L41.19,22.41L41.07,22.48L41.11,22.35L41,22.26L41.14,22.25Z" />
+                <path android:name="flag_stars_3" android:fillColor="#FFFFFFFF" android:pathData="M38.23,22.29L38.28,22.42L38.42,22.43L38.31,22.52L38.35,22.66L38.23,22.58L38.11,22.66L38.15,22.52L38.04,22.43L38.18,22.42Z M38.89,22.31L38.94,22.44L39.08,22.45L38.97,22.54L39.01,22.67L38.89,22.59L38.77,22.67L38.81,22.54L38.7,22.45L38.84,22.44Z M39.55,22.33L39.6,22.47L39.74,22.47L39.63,22.56L39.67,22.7L39.55,22.62L39.43,22.7L39.47,22.56L39.35,22.47L39.5,22.47Z M40.21,22.36L40.26,22.5L40.4,22.5L40.29,22.59L40.32,22.73L40.21,22.65L40.09,22.73L40.12,22.59L40.01,22.5L40.16,22.5Z M40.86,22.39L40.91,22.52L41.06,22.53L40.95,22.62L40.98,22.76L40.86,22.68L40.74,22.76L40.78,22.62L40.67,22.53L40.81,22.52Z M41.52,22.4L41.57,22.54L41.72,22.54L41.6,22.63L41.64,22.77L41.52,22.69L41.4,22.77L41.44,22.63L41.33,22.54L41.47,22.54Z" />
+                <path android:name="flag_stars_4" android:fillColor="#FFFFFFFF" android:pathData="M38.56,22.58L38.61,22.71L38.75,22.72L38.64,22.81L38.68,22.94L38.56,22.86L38.44,22.94L38.48,22.81L38.37,22.72L38.51,22.71Z M39.22,22.6L39.27,22.73L39.41,22.74L39.3,22.83L39.34,22.97L39.22,22.89L39.1,22.97L39.14,22.83L39.02,22.74L39.17,22.73Z M39.88,22.63L39.93,22.76L40.07,22.77L39.96,22.86L40,23L39.88,22.92L39.76,23L39.79,22.86L39.68,22.77L39.83,22.76Z M40.53,22.66L40.58,22.79L40.73,22.8L40.62,22.89L40.65,23.03L40.53,22.95L40.42,23.03L40.45,22.89L40.34,22.8L40.48,22.79Z M41.19,22.68L41.24,22.81L41.39,22.82L41.27,22.91L41.31,23.04L41.19,22.97L41.07,23.04L41.11,22.91L41,22.82L41.14,22.81Z" />
+                <path android:name="flag_stars_5" android:fillColor="#FFFFFFFF" android:pathData="M38.23,22.85L38.28,22.98L38.42,22.99L38.31,23.08L38.35,23.22L38.23,23.14L38.11,23.22L38.15,23.08L38.04,22.99L38.18,22.98Z M38.89,22.87L38.94,23L39.08,23.01L38.97,23.1L39.01,23.23L38.89,23.15L38.77,23.23L38.81,23.1L38.7,23.01L38.84,23Z M39.55,22.89L39.6,23.03L39.74,23.03L39.63,23.12L39.67,23.26L39.55,23.18L39.43,23.26L39.47,23.12L39.35,23.03L39.5,23.03Z M40.21,22.92L40.26,23.06L40.4,23.06L40.29,23.15L40.32,23.29L40.21,23.21L40.09,23.29L40.12,23.15L40.01,23.06L40.16,23.06Z M40.86,22.95L40.91,23.08L41.06,23.09L40.95,23.18L40.98,23.32L40.86,23.24L40.74,23.32L40.78,23.18L40.67,23.09L40.81,23.08Z M41.52,22.96L41.57,23.1L41.72,23.1L41.6,23.19L41.64,23.33L41.52,23.25L41.4,23.33L41.44,23.19L41.33,23.1L41.47,23.1Z" />
+                <path android:name="flag_stars_6" android:fillColor="#FFFFFFFF" android:pathData="M38.56,23.14L38.61,23.27L38.75,23.28L38.64,23.37L38.68,23.5L38.56,23.42L38.44,23.5L38.48,23.37L38.37,23.28L38.51,23.27Z M39.22,23.16L39.27,23.29L39.41,23.3L39.3,23.39L39.34,23.53L39.22,23.45L39.1,23.53L39.14,23.39L39.02,23.3L39.17,23.29Z M39.88,23.19L39.93,23.32L40.07,23.33L39.96,23.42L40,23.56L39.88,23.48L39.76,23.56L39.79,23.42L39.68,23.33L39.83,23.32Z M40.53,23.22L40.58,23.35L40.73,23.36L40.62,23.45L40.65,23.59L40.53,23.51L40.42,23.59L40.45,23.45L40.34,23.36L40.48,23.35Z M41.19,23.24L41.24,23.37L41.39,23.38L41.27,23.47L41.31,23.6L41.19,23.53L41.07,23.6L41.11,23.47L41,23.38L41.14,23.37Z" />
+                <path android:name="flag_stars_7" android:fillColor="#FFFFFFFF" android:pathData="M38.23,23.41L38.28,23.54L38.42,23.55L38.31,23.64L38.35,23.78L38.23,23.7L38.11,23.78L38.15,23.64L38.04,23.55L38.18,23.54Z M38.89,23.43L38.94,23.56L39.08,23.57L38.97,23.66L39.01,23.79L38.89,23.71L38.77,23.79L38.81,23.66L38.7,23.57L38.84,23.56Z M39.55,23.45L39.6,23.59L39.74,23.59L39.63,23.68L39.67,23.82L39.55,23.74L39.43,23.82L39.47,23.68L39.35,23.59L39.5,23.59Z M40.21,23.48L40.26,23.62L40.4,23.62L40.29,23.71L40.32,23.85L40.21,23.77L40.09,23.85L40.12,23.71L40.01,23.62L40.16,23.62Z M40.86,23.51L40.91,23.64L41.06,23.65L40.95,23.74L40.98,23.88L40.86,23.8L40.74,23.88L40.78,23.74L40.67,23.65L40.81,23.64Z M41.52,23.52L41.57,23.66L41.72,23.66L41.6,23.75L41.64,23.89L41.52,23.81L41.4,23.89L41.44,23.75L41.33,23.66L41.47,23.66Z" />
+                <path android:name="flag_stars_8" android:fillColor="#FFFFFFFF" android:pathData="M38.56,23.7L38.61,23.83L38.75,23.84L38.64,23.93L38.68,24.06L38.56,23.98L38.44,24.06L38.48,23.93L38.37,23.84L38.51,23.83Z M39.22,23.72L39.27,23.85L39.41,23.86L39.3,23.95L39.34,24.09L39.22,24.01L39.1,24.09L39.14,23.95L39.02,23.86L39.17,23.85Z M39.88,23.75L39.93,23.88L40.07,23.89L39.96,23.98L40,24.12L39.88,24.04L39.76,24.12L39.79,23.98L39.68,23.89L39.83,23.88Z M40.53,23.78L40.58,23.91L40.73,23.92L40.62,24.01L40.65,24.15L40.53,24.07L40.42,24.15L40.45,24.01L40.34,23.92L40.48,23.91Z M41.19,23.8L41.24,23.93L41.39,23.94L41.27,24.03L41.31,24.16L41.19,24.09L41.07,24.16L41.11,24.03L41,23.94L41.14,23.93Z" />
+                <path android:name="flag_stars_9" android:fillColor="#FFFFFFFF" android:pathData="M38.23,23.97L38.28,24.1L38.42,24.11L38.31,24.2L38.35,24.34L38.23,24.26L38.11,24.34L38.15,24.2L38.04,24.11L38.18,24.1Z M38.89,23.99L38.94,24.12L39.08,24.13L38.97,24.22L39.01,24.35L38.89,24.27L38.77,24.35L38.81,24.22L38.7,24.13L38.84,24.12Z M39.55,24.01L39.6,24.15L39.74,24.15L39.63,24.24L39.67,24.38L39.55,24.3L39.43,24.38L39.47,24.24L39.35,24.15L39.5,24.15Z M40.21,24.04L40.26,24.18L40.4,24.18L40.29,24.27L40.32,24.41L40.21,24.33L40.09,24.41L40.12,24.27L40.01,24.18L40.16,24.18Z M40.86,24.07L40.91,24.2L41.06,24.21L40.95,24.3L40.98,24.44L40.86,24.36L40.74,24.44L40.78,24.3L40.67,24.21L40.81,24.2Z M41.52,24.08L41.57,24.22L41.72,24.22L41.6,24.31L41.64,24.45L41.52,24.37L41.4,24.45L41.44,24.31L41.33,24.22L41.47,24.22Z" />
+                <group android:name="flag_ripple" android:translateX="0">
+                    <path android:fillColor="#FF09142B" android:fillAlpha="0.13"
+                        android:pathData="M35.1,20.77L36.5,20.77L36.5,27.93L35.1,27.93Z M37.9,20.77L39.3,20.77L39.3,27.93L37.9,27.93Z M40.7,20.77L42.1,20.77L42.1,27.93L40.7,27.93Z M43.5,20.77L44.9,20.77L44.9,27.93L43.5,27.93Z M46.3,20.77L47.7,20.77L47.7,27.93L46.3,27.93Z M49.1,20.77L50.5,20.77L50.5,27.93L49.1,27.93Z" />
+                    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.10"
+                        android:pathData="M36.5,20.77L37.9,20.77L37.9,27.93L36.5,27.93Z M39.3,20.77L40.7,20.77L40.7,27.93L39.3,27.93Z M42.1,20.77L43.5,20.77L43.5,27.93L42.1,27.93Z M44.9,20.77L46.3,20.77L46.3,27.93L44.9,27.93Z M47.7,20.77L49.1,20.77L49.1,27.93L47.7,27.93Z M50.5,20.77L51.9,20.77L51.9,27.93L50.5,27.93Z" />
+                </group>
+            </group>
         </vector>
     </aapt:attr>
 
+    <!-- Three soft crimson poppy petals lift gently and drift serenely up and over the G across 6.0s -->
+    <target android:name="petal_1">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="10.6" />
+                    <keyframe android:fraction="0.08" android:value="10.6" />
+                    <keyframe android:fraction="0.26" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="6.2" />
+                    <keyframe android:fraction="0.46" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="11.4" />
+                    <keyframe android:fraction="0.66" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="24.5" />
+                    <keyframe android:fraction="0.68" android:value="10.6" />
+                    <keyframe android:fraction="1" android:value="10.6" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="36.5" />
+                    <keyframe android:fraction="0.08" android:value="36.5" />
+                    <keyframe android:fraction="0.26" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="22.8" />
+                    <keyframe android:fraction="0.46" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="10.2" />
+                    <keyframe android:fraction="0.66" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="5.6" />
+                    <keyframe android:fraction="0.68" android:value="36.5" />
+                    <keyframe android:fraction="1" android:value="36.5" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.08" android:value="0" />
+                    <keyframe android:fraction="0.16" android:value="1.15" />
+                    <keyframe android:fraction="0.54" android:value="1.05" />
+                    <keyframe android:fraction="0.66" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.08" android:value="0" />
+                    <keyframe android:fraction="0.16" android:value="1.15" />
+                    <keyframe android:fraction="0.54" android:value="1.05" />
+                    <keyframe android:fraction="0.66" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="-12" />
+                    <keyframe android:fraction="0.08" android:value="-12" />
+                    <keyframe android:fraction="0.36" android:value="45" />
+                    <keyframe android:fraction="0.66" android:value="-30" />
+                    <keyframe android:fraction="1" android:value="-12" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="petal_2">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="15.9" />
+                    <keyframe android:fraction="0.34" android:value="15.9" />
+                    <keyframe android:fraction="0.54" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="8.4" />
+                    <keyframe android:fraction="0.74" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="14.5" />
+                    <keyframe android:fraction="0.94" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="29.5" />
+                    <keyframe android:fraction="0.96" android:value="15.9" />
+                    <keyframe android:fraction="1" android:value="15.9" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="39.5" />
+                    <keyframe android:fraction="0.34" android:value="39.5" />
+                    <keyframe android:fraction="0.54" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="27" />
+                    <keyframe android:fraction="0.74" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="10.4" />
+                    <keyframe android:fraction="0.94" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="6.8" />
+                    <keyframe android:fraction="0.96" android:value="39.5" />
+                    <keyframe android:fraction="1" android:value="39.5" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.34" android:value="0" />
+                    <keyframe android:fraction="0.42" android:value="1.12" />
+                    <keyframe android:fraction="0.82" android:value="1" />
+                    <keyframe android:fraction="0.94" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.34" android:value="0" />
+                    <keyframe android:fraction="0.42" android:value="1.12" />
+                    <keyframe android:fraction="0.82" android:value="1" />
+                    <keyframe android:fraction="0.94" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="16" />
+                    <keyframe android:fraction="0.34" android:value="16" />
+                    <keyframe android:fraction="0.64" android:value="-48" />
+                    <keyframe android:fraction="0.94" android:value="35" />
+                    <keyframe android:fraction="1" android:value="16" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="petal_3">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="19.5" />
+                    <keyframe android:fraction="0.32" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="32.5" />
+                    <keyframe android:fraction="0.34" android:value="22.4" />
+                    <keyframe android:fraction="0.62" android:value="22.4" />
+                    <keyframe android:fraction="0.82" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="9.2" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="19.5" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="7.2" />
+                    <keyframe android:fraction="0.32" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="9.6" />
+                    <keyframe android:fraction="0.34" android:value="41" />
+                    <keyframe android:fraction="0.62" android:value="41" />
+                    <keyframe android:fraction="0.82" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="20" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="7.2" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="1.05" />
+                    <keyframe android:fraction="0.2" android:value="1" />
+                    <keyframe android:fraction="0.32" android:value="0" />
+                    <keyframe android:fraction="0.62" android:value="0" />
+                    <keyframe android:fraction="0.72" android:value="1.12" />
+                    <keyframe android:fraction="1" android:value="1.05" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="1.05" />
+                    <keyframe android:fraction="0.2" android:value="1" />
+                    <keyframe android:fraction="0.32" android:value="0" />
+                    <keyframe android:fraction="0.62" android:value="0" />
+                    <keyframe android:fraction="0.72" android:value="1.12" />
+                    <keyframe android:fraction="1" android:value="1.05" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="20" />
+                    <keyframe android:fraction="0.32" android:value="-45" />
+                    <keyframe android:fraction="0.62" android:value="-24" />
+                    <keyframe android:fraction="1" android:value="20" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+
+    <!-- Graceful, visibly legible solemn sway across the four poppies (6.0s breeze wave) -->
     <target android:name="poppy_1">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="4600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite" android:repeatMode="reverse">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="-2.5" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="2" />
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.06" android:value="0" />
+                    <keyframe android:fraction="0.28" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="8.5" />
+                    <keyframe android:fraction="0.52" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-4.5" />
+                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="2" />
+                    <keyframe android:fraction="0.86" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="poppy_1_head">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="-6" />
+                    <keyframe android:fraction="0.1" android:value="-6" />
+                    <keyframe android:fraction="0.32" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="5" />
+                    <keyframe android:fraction="0.56" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-12" />
+                    <keyframe android:fraction="0.88" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-6" />
+                    <keyframe android:fraction="1" android:value="-6" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>
     <target android:name="poppy_2">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="5400" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite" android:repeatMode="reverse">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="2.2" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-2.2" />
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.12" android:value="0" />
+                    <keyframe android:fraction="0.34" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="9" />
+                    <keyframe android:fraction="0.58" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-5" />
+                    <keyframe android:fraction="0.78" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="2" />
+                    <keyframe android:fraction="0.92" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="poppy_2_head">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="-6" />
+                    <keyframe android:fraction="0.16" android:value="-6" />
+                    <keyframe android:fraction="0.38" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="6" />
+                    <keyframe android:fraction="0.62" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-13" />
+                    <keyframe android:fraction="0.92" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-6" />
+                    <keyframe android:fraction="1" android:value="-6" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>
     <target android:name="poppy_3">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="5000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite" android:repeatMode="reverse">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="-1.8" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="2.6" />
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.18" android:value="0" />
+                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="8" />
+                    <keyframe android:fraction="0.64" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-4.5" />
+                    <keyframe android:fraction="0.94" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="poppy_3_head">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="6" />
+                    <keyframe android:fraction="0.22" android:value="6" />
+                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="16" />
+                    <keyframe android:fraction="0.68" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-2" />
+                    <keyframe android:fraction="0.96" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="6" />
+                    <keyframe android:fraction="1" android:value="6" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>
     <target android:name="poppy_4">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="5800" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite" android:repeatMode="reverse">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="2.4" />
-                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-1.6" />
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.24" android:value="0" />
+                    <keyframe android:fraction="0.46" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="7.5" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-4" />
+                    <keyframe android:fraction="0.96" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>
-    <target android:name="flag_field">
+    <target android:name="poppy_4_head">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="3200" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
-                android:valueFrom="M38.9,16.6L40,16.646L41.1,16.742L42.2,16.8L43.3,16.745L44.4,16.587L45.5,16.428L46.6,16.41L47.7,16.63L47.7,21.53L46.6,21.31L45.5,21.328L44.4,21.487L43.3,21.645L42.2,21.7L41.1,21.642L40,21.546L38.9,21.5Z"
-                android:valueTo="M38.9,16.6L40,16.557L41.1,16.601L42.2,16.744L43.3,16.915L44.4,17.001L45.5,16.925L46.6,16.706L47.7,16.479L47.7,21.379L46.6,21.606L45.5,21.825L44.4,21.901L43.3,21.815L42.2,21.644L41.1,21.501L40,21.457L38.9,21.5Z"
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="6" />
+                    <keyframe android:fraction="0.28" android:value="6" />
+                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="15" />
+                    <keyframe android:fraction="0.74" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-1" />
+                    <keyframe android:fraction="0.98" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="6" />
+                    <keyframe android:fraction="1" android:value="6" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+
+    <!-- Synchronized solemn cubic cloth wave across all 13 stripes, canton, and 50 stars (1500ms reverse = 3000ms period) -->
+    <target android:name="flag_clip">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M37.9,21.65C39.55,21.65 41.19,21.82 42.84,21.73C44.49,21.64 46.13,21.52 47.78,21.87L47.78,27.07C46.13,26.72 44.49,26.84 42.84,26.93C41.19,27.02 39.55,26.85 37.9,26.85Z"
+                android:valueTo="M37.9,21.65C39.55,21.66 41.19,21.54 42.84,21.67C44.49,21.8 46.13,22.18 47.78,22L47.78,27.2C46.13,27.38 44.49,27 42.84,26.87C41.19,26.74 39.55,26.86 37.9,26.85Z"
                 android:valueType="pathType" />
         </aapt:attr>
     </target>
-    <target android:name="flag_stripes">
+    <target android:name="flag_field">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="3200" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
-                android:valueFrom="M38.9,16.6L40,16.646L41.1,16.742L42.2,16.8L43.3,16.745L44.4,16.587L45.5,16.428L46.6,16.41L47.7,16.63L47.7,17.61L46.6,17.39L45.5,17.408L44.4,17.567L43.3,17.725L42.2,17.78L41.1,17.722L40,17.626L38.9,17.58Z M38.9,18.56L40,18.606L41.1,18.702L42.2,18.76L43.3,18.705L44.4,18.547L45.5,18.388L46.6,18.37L47.7,18.59L47.7,19.57L46.6,19.35L45.5,19.368L44.4,19.527L43.3,19.685L42.2,19.74L41.1,19.682L40,19.586L38.9,19.54Z M38.9,20.52L40,20.566L41.1,20.662L42.2,20.72L43.3,20.665L44.4,20.507L45.5,20.348L46.6,20.33L47.7,20.55L47.7,21.53L46.6,21.31L45.5,21.328L44.4,21.487L43.3,21.645L42.2,21.7L41.1,21.642L40,21.546L38.9,21.5Z"
-                android:valueTo="M38.9,16.6L40,16.557L41.1,16.601L42.2,16.744L43.3,16.915L44.4,17.001L45.5,16.925L46.6,16.706L47.7,16.479L47.7,17.459L46.6,17.686L45.5,17.905L44.4,17.981L43.3,17.895L42.2,17.724L41.1,17.581L40,17.537L38.9,17.58Z M38.9,18.56L40,18.517L41.1,18.561L42.2,18.704L43.3,18.875L44.4,18.961L45.5,18.885L46.6,18.666L47.7,18.439L47.7,19.419L46.6,19.646L45.5,19.865L44.4,19.941L43.3,19.855L42.2,19.684L41.1,19.541L40,19.497L38.9,19.54Z M38.9,20.52L40,20.477L41.1,20.521L42.2,20.664L43.3,20.835L44.4,20.921L45.5,20.845L46.6,20.626L47.7,20.399L47.7,21.379L46.6,21.606L45.5,21.825L44.4,21.901L43.3,21.815L42.2,21.644L41.1,21.501L40,21.457L38.9,21.5Z"
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M37.9,21.65C39.55,21.65 41.19,21.82 42.84,21.73C44.49,21.64 46.13,21.52 47.78,21.87L47.78,27.07C46.13,26.72 44.49,26.84 42.84,26.93C41.19,27.02 39.55,26.85 37.9,26.85Z"
+                android:valueTo="M37.9,21.65C39.55,21.66 41.19,21.54 42.84,21.67C44.49,21.8 46.13,22.18 47.78,22L47.78,27.2C46.13,27.38 44.49,27 42.84,26.87C41.19,26.74 39.55,26.86 37.9,26.85Z"
+                android:valueType="pathType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_stripes_upper">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M41.65,21.76C43.7,21.76 45.74,21.44 47.78,21.87L47.78,22.27C45.74,21.84 43.7,22.16 41.65,22.16Z M41.65,22.56C43.7,22.56 45.74,22.24 47.78,22.67L47.78,23.07C45.74,22.64 43.7,22.96 41.65,22.96Z M41.65,23.36C43.7,23.36 45.74,23.04 47.78,23.47L47.78,23.87C45.74,23.44 43.7,23.76 41.65,23.76Z M41.65,24.16C43.7,24.16 45.74,23.84 47.78,24.27L47.78,24.67C45.74,24.24 43.7,24.56 41.65,24.56Z"
+                android:valueTo="M41.65,21.62C43.7,21.64 45.74,22.22 47.78,22L47.78,22.4C45.74,22.62 43.7,22.04 41.65,22.02Z M41.65,22.42C43.7,22.44 45.74,23.02 47.78,22.8L47.78,23.2C45.74,23.42 43.7,22.84 41.65,22.82Z M41.65,23.22C43.7,23.24 45.74,23.82 47.78,23.6L47.78,24C45.74,24.22 43.7,23.64 41.65,23.62Z M41.65,24.02C43.7,24.04 45.74,24.62 47.78,24.4L47.78,24.8C45.74,25.02 43.7,24.44 41.65,24.42Z"
+                android:valueType="pathType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_stripes_lower">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M37.9,24.85C39.55,24.85 41.19,25.02 42.84,24.93C44.49,24.84 46.13,24.72 47.78,25.07L47.78,25.47C46.13,25.12 44.49,25.24 42.84,25.33C41.19,25.42 39.55,25.25 37.9,25.25Z M37.9,25.65C39.55,25.65 41.19,25.82 42.84,25.73C44.49,25.64 46.13,25.52 47.78,25.87L47.78,26.27C46.13,25.92 44.49,26.04 42.84,26.13C41.19,26.22 39.55,26.05 37.9,26.05Z M37.9,26.45C39.55,26.45 41.19,26.62 42.84,26.53C44.49,26.44 46.13,26.32 47.78,26.67L47.78,27.07C46.13,26.72 44.49,26.84 42.84,26.93C41.19,27.02 39.55,26.85 37.9,26.85Z"
+                android:valueTo="M37.9,24.85C39.55,24.86 41.19,24.74 42.84,24.87C44.49,25 46.13,25.38 47.78,25.2L47.78,25.6C46.13,25.78 44.49,25.4 42.84,25.27C41.19,25.14 39.55,25.26 37.9,25.25Z M37.9,25.65C39.55,25.66 41.19,25.54 42.84,25.67C44.49,25.8 46.13,26.18 47.78,26L47.78,26.4C46.13,26.58 44.49,26.2 42.84,26.07C41.19,25.94 39.55,26.06 37.9,26.05Z M37.9,26.45C39.55,26.46 41.19,26.34 42.84,26.47C44.49,26.6 46.13,26.98 47.78,26.8L47.78,27.2C46.13,27.38 44.49,27 42.84,26.87C41.19,26.74 39.55,26.86 37.9,26.85Z"
                 android:valueType="pathType" />
         </aapt:attr>
     </target>
     <target android:name="flag_canton">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="3200" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
-                android:valueFrom="M38.9,16.6L40.191,16.661L41.481,16.772L42.772,16.787L42.772,19.727L41.481,19.712L40.191,19.601L38.9,19.54Z"
-                android:valueTo="M38.9,16.6L40.191,16.557L41.481,16.641L42.772,16.836L42.772,19.776L41.481,19.581L40.191,19.497L38.9,19.54Z"
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M37.9,21.65C39.22,21.65 40.53,21.78 41.85,21.76L41.85,24.56C40.53,24.58 39.22,24.45 37.9,24.45Z"
+                android:valueTo="M37.9,21.65C39.22,21.66 40.53,21.59 41.85,21.62L41.85,24.42C40.53,24.39 39.22,24.46 37.9,24.45Z"
                 android:valueType="pathType" />
         </aapt:attr>
     </target>
-    <target android:name="flag_stars">
+    <target android:name="flag_stars_1">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="3200" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
-                android:valueFrom="M39.404,17.359a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M40.566,17.454a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M41.728,17.531a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M39.985,18.666a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M41.147,18.766a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z"
-                android:valueTo="M39.404,17.299a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M40.566,17.316a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M41.728,17.447a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M39.985,18.557a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z M41.147,18.633a0.27,0.27 0,1 0,0.54 0a0.27,0.27 0,1 0,-0.54 0Z"
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M38.23,21.73L38.28,21.86L38.42,21.87L38.31,21.96L38.35,22.1L38.23,22.02L38.11,22.1L38.15,21.96L38.04,21.87L38.18,21.86Z M38.89,21.75L38.94,21.88L39.08,21.89L38.97,21.98L39.01,22.11L38.89,22.03L38.77,22.11L38.81,21.98L38.7,21.89L38.84,21.88Z M39.55,21.77L39.6,21.91L39.74,21.91L39.63,22L39.67,22.14L39.55,22.06L39.43,22.14L39.47,22L39.35,21.91L39.5,21.91Z M40.21,21.8L40.26,21.94L40.4,21.94L40.29,22.03L40.32,22.17L40.21,22.09L40.09,22.17L40.12,22.03L40.01,21.94L40.16,21.94Z M40.86,21.83L40.91,21.96L41.06,21.97L40.95,22.06L40.98,22.2L40.86,22.12L40.74,22.2L40.78,22.06L40.67,21.97L40.81,21.96Z M41.52,21.84L41.57,21.98L41.72,21.98L41.6,22.07L41.64,22.21L41.52,22.13L41.4,22.21L41.44,22.07L41.33,21.98L41.47,21.98Z"
+                android:valueTo="M38.23,21.73L38.28,21.86L38.42,21.87L38.31,21.96L38.35,22.1L38.23,22.02L38.11,22.1L38.15,21.96L38.04,21.87L38.18,21.86Z M38.89,21.73L38.94,21.86L39.08,21.87L38.97,21.96L39.01,22.1L38.89,22.02L38.77,22.1L38.81,21.96L38.7,21.87L38.84,21.86Z M39.55,21.72L39.6,21.86L39.74,21.86L39.63,21.95L39.67,22.09L39.55,22.01L39.43,22.09L39.47,21.95L39.35,21.86L39.5,21.86Z M40.21,21.71L40.26,21.84L40.4,21.85L40.29,21.94L40.32,22.07L40.21,22L40.09,22.07L40.12,21.94L40.01,21.85L40.16,21.84Z M40.86,21.69L40.91,21.83L41.06,21.83L40.95,21.92L40.98,22.06L40.86,21.98L40.74,22.06L40.78,21.92L40.67,21.83L40.81,21.83Z M41.52,21.69L41.57,21.83L41.72,21.83L41.6,21.92L41.64,22.06L41.52,21.98L41.4,22.06L41.44,21.92L41.33,21.83L41.47,21.83Z"
                 android:valueType="pathType" />
         </aapt:attr>
     </target>
-    <target android:name="flag_fold">
+    <target android:name="flag_stars_2">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="3200" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
-                android:valueFrom="M41.32,16.76L42.53,16.797L43.74,16.691L44.95,16.499L46.16,16.392L46.16,21.292L44.95,21.399L43.74,21.591L42.53,21.697L41.32,21.66Z"
-                android:valueTo="M43.74,16.966L44.73,16.997L45.72,16.889L46.71,16.681L47.7,16.479L47.7,21.379L46.71,21.581L45.72,21.789L44.73,21.897L43.74,21.866Z"
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M38.56,22.02L38.61,22.15L38.75,22.16L38.64,22.25L38.68,22.38L38.56,22.3L38.44,22.38L38.48,22.25L38.37,22.16L38.51,22.15Z M39.22,22.04L39.27,22.17L39.41,22.18L39.3,22.27L39.34,22.41L39.22,22.33L39.1,22.41L39.14,22.27L39.02,22.18L39.17,22.17Z M39.88,22.07L39.93,22.2L40.07,22.21L39.96,22.3L40,22.44L39.88,22.36L39.76,22.44L39.79,22.3L39.68,22.21L39.83,22.2Z M40.53,22.1L40.58,22.23L40.73,22.24L40.62,22.33L40.65,22.47L40.53,22.39L40.42,22.47L40.45,22.33L40.34,22.24L40.48,22.23Z M41.19,22.12L41.24,22.25L41.39,22.26L41.27,22.35L41.31,22.48L41.19,22.41L41.07,22.48L41.11,22.35L41,22.26L41.14,22.25Z"
+                android:valueTo="M38.56,22.01L38.61,22.15L38.75,22.15L38.64,22.24L38.68,22.38L38.56,22.3L38.44,22.38L38.48,22.24L38.37,22.15L38.51,22.15Z M39.22,22.01L39.27,22.14L39.41,22.15L39.3,22.24L39.34,22.37L39.22,22.3L39.1,22.37L39.14,22.24L39.02,22.15L39.17,22.14Z M39.88,22L39.93,22.13L40.07,22.14L39.96,22.22L40,22.36L39.88,22.28L39.76,22.36L39.79,22.22L39.68,22.14L39.83,22.13Z M40.53,21.98L40.58,22.11L40.73,22.12L40.62,22.21L40.65,22.35L40.53,22.27L40.42,22.35L40.45,22.21L40.34,22.12L40.48,22.11Z M41.19,21.97L41.24,22.1L41.39,22.11L41.27,22.2L41.31,22.34L41.19,22.26L41.07,22.34L41.11,22.2L41,22.11L41.14,22.1Z"
                 android:valueType="pathType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_stars_3">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M38.23,22.29L38.28,22.42L38.42,22.43L38.31,22.52L38.35,22.66L38.23,22.58L38.11,22.66L38.15,22.52L38.04,22.43L38.18,22.42Z M38.89,22.31L38.94,22.44L39.08,22.45L38.97,22.54L39.01,22.67L38.89,22.59L38.77,22.67L38.81,22.54L38.7,22.45L38.84,22.44Z M39.55,22.33L39.6,22.47L39.74,22.47L39.63,22.56L39.67,22.7L39.55,22.62L39.43,22.7L39.47,22.56L39.35,22.47L39.5,22.47Z M40.21,22.36L40.26,22.5L40.4,22.5L40.29,22.59L40.32,22.73L40.21,22.65L40.09,22.73L40.12,22.59L40.01,22.5L40.16,22.5Z M40.86,22.39L40.91,22.52L41.06,22.53L40.95,22.62L40.98,22.76L40.86,22.68L40.74,22.76L40.78,22.62L40.67,22.53L40.81,22.52Z M41.52,22.4L41.57,22.54L41.72,22.54L41.6,22.63L41.64,22.77L41.52,22.69L41.4,22.77L41.44,22.63L41.33,22.54L41.47,22.54Z"
+                android:valueTo="M38.23,22.29L38.28,22.42L38.42,22.43L38.31,22.52L38.35,22.66L38.23,22.58L38.11,22.66L38.15,22.52L38.04,22.43L38.18,22.42Z M38.89,22.29L38.94,22.42L39.08,22.43L38.97,22.52L39.01,22.66L38.89,22.58L38.77,22.66L38.81,22.52L38.7,22.43L38.84,22.42Z M39.55,22.28L39.6,22.42L39.74,22.42L39.63,22.51L39.67,22.65L39.55,22.57L39.43,22.65L39.47,22.51L39.35,22.42L39.5,22.42Z M40.21,22.27L40.26,22.4L40.4,22.41L40.29,22.5L40.32,22.63L40.21,22.56L40.09,22.63L40.12,22.5L40.01,22.41L40.16,22.4Z M40.86,22.25L40.91,22.39L41.06,22.39L40.95,22.48L40.98,22.62L40.86,22.54L40.74,22.62L40.78,22.48L40.67,22.39L40.81,22.39Z M41.52,22.25L41.57,22.39L41.72,22.39L41.6,22.48L41.64,22.62L41.52,22.54L41.4,22.62L41.44,22.48L41.33,22.39L41.47,22.39Z"
+                android:valueType="pathType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_stars_4">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M38.56,22.58L38.61,22.71L38.75,22.72L38.64,22.81L38.68,22.94L38.56,22.86L38.44,22.94L38.48,22.81L38.37,22.72L38.51,22.71Z M39.22,22.6L39.27,22.73L39.41,22.74L39.3,22.83L39.34,22.97L39.22,22.89L39.1,22.97L39.14,22.83L39.02,22.74L39.17,22.73Z M39.88,22.63L39.93,22.76L40.07,22.77L39.96,22.86L40,23L39.88,22.92L39.76,23L39.79,22.86L39.68,22.77L39.83,22.76Z M40.53,22.66L40.58,22.79L40.73,22.8L40.62,22.89L40.65,23.03L40.53,22.95L40.42,23.03L40.45,22.89L40.34,22.8L40.48,22.79Z M41.19,22.68L41.24,22.81L41.39,22.82L41.27,22.91L41.31,23.04L41.19,22.97L41.07,23.04L41.11,22.91L41,22.82L41.14,22.81Z"
+                android:valueTo="M38.56,22.57L38.61,22.71L38.75,22.71L38.64,22.8L38.68,22.94L38.56,22.86L38.44,22.94L38.48,22.8L38.37,22.71L38.51,22.71Z M39.22,22.57L39.27,22.7L39.41,22.71L39.3,22.8L39.34,22.93L39.22,22.86L39.1,22.93L39.14,22.8L39.02,22.71L39.17,22.7Z M39.88,22.56L39.93,22.69L40.07,22.7L39.96,22.78L40,22.92L39.88,22.84L39.76,22.92L39.79,22.78L39.68,22.7L39.83,22.69Z M40.53,22.54L40.58,22.67L40.73,22.68L40.62,22.77L40.65,22.91L40.53,22.83L40.42,22.91L40.45,22.77L40.34,22.68L40.48,22.67Z M41.19,22.53L41.24,22.66L41.39,22.67L41.27,22.76L41.31,22.9L41.19,22.82L41.07,22.9L41.11,22.76L41,22.67L41.14,22.66Z"
+                android:valueType="pathType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_stars_5">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M38.23,22.85L38.28,22.98L38.42,22.99L38.31,23.08L38.35,23.22L38.23,23.14L38.11,23.22L38.15,23.08L38.04,22.99L38.18,22.98Z M38.89,22.87L38.94,23L39.08,23.01L38.97,23.1L39.01,23.23L38.89,23.15L38.77,23.23L38.81,23.1L38.7,23.01L38.84,23Z M39.55,22.89L39.6,23.03L39.74,23.03L39.63,23.12L39.67,23.26L39.55,23.18L39.43,23.26L39.47,23.12L39.35,23.03L39.5,23.03Z M40.21,22.92L40.26,23.06L40.4,23.06L40.29,23.15L40.32,23.29L40.21,23.21L40.09,23.29L40.12,23.15L40.01,23.06L40.16,23.06Z M40.86,22.95L40.91,23.08L41.06,23.09L40.95,23.18L40.98,23.32L40.86,23.24L40.74,23.32L40.78,23.18L40.67,23.09L40.81,23.08Z M41.52,22.96L41.57,23.1L41.72,23.1L41.6,23.19L41.64,23.33L41.52,23.25L41.4,23.33L41.44,23.19L41.33,23.1L41.47,23.1Z"
+                android:valueTo="M38.23,22.85L38.28,22.98L38.42,22.99L38.31,23.08L38.35,23.22L38.23,23.14L38.11,23.22L38.15,23.08L38.04,22.99L38.18,22.98Z M38.89,22.85L38.94,22.98L39.08,22.99L38.97,23.08L39.01,23.22L38.89,23.14L38.77,23.22L38.81,23.08L38.7,22.99L38.84,22.98Z M39.55,22.84L39.6,22.98L39.74,22.98L39.63,23.07L39.67,23.21L39.55,23.13L39.43,23.21L39.47,23.07L39.35,22.98L39.5,22.98Z M40.21,22.83L40.26,22.96L40.4,22.97L40.29,23.06L40.32,23.19L40.21,23.12L40.09,23.19L40.12,23.06L40.01,22.97L40.16,22.96Z M40.86,22.81L40.91,22.95L41.06,22.95L40.95,23.04L40.98,23.18L40.86,23.1L40.74,23.18L40.78,23.04L40.67,22.95L40.81,22.95Z M41.52,22.81L41.57,22.95L41.72,22.95L41.6,23.04L41.64,23.18L41.52,23.1L41.4,23.18L41.44,23.04L41.33,22.95L41.47,22.95Z"
+                android:valueType="pathType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_stars_6">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M38.56,23.14L38.61,23.27L38.75,23.28L38.64,23.37L38.68,23.5L38.56,23.42L38.44,23.5L38.48,23.37L38.37,23.28L38.51,23.27Z M39.22,23.16L39.27,23.29L39.41,23.3L39.3,23.39L39.34,23.53L39.22,23.45L39.1,23.53L39.14,23.39L39.02,23.3L39.17,23.29Z M39.88,23.19L39.93,23.32L40.07,23.33L39.96,23.42L40,23.56L39.88,23.48L39.76,23.56L39.79,23.42L39.68,23.33L39.83,23.32Z M40.53,23.22L40.58,23.35L40.73,23.36L40.62,23.45L40.65,23.59L40.53,23.51L40.42,23.59L40.45,23.45L40.34,23.36L40.48,23.35Z M41.19,23.24L41.24,23.37L41.39,23.38L41.27,23.47L41.31,23.6L41.19,23.53L41.07,23.6L41.11,23.47L41,23.38L41.14,23.37Z"
+                android:valueTo="M38.56,23.13L38.61,23.27L38.75,23.27L38.64,23.36L38.68,23.5L38.56,23.42L38.44,23.5L38.48,23.36L38.37,23.27L38.51,23.27Z M39.22,23.13L39.27,23.26L39.41,23.27L39.3,23.36L39.34,23.49L39.22,23.42L39.1,23.49L39.14,23.36L39.02,23.27L39.17,23.26Z M39.88,23.12L39.93,23.25L40.07,23.26L39.96,23.34L40,23.48L39.88,23.4L39.76,23.48L39.79,23.34L39.68,23.26L39.83,23.25Z M40.53,23.1L40.58,23.23L40.73,23.24L40.62,23.33L40.65,23.47L40.53,23.39L40.42,23.47L40.45,23.33L40.34,23.24L40.48,23.23Z M41.19,23.09L41.24,23.22L41.39,23.23L41.27,23.32L41.31,23.46L41.19,23.38L41.07,23.46L41.11,23.32L41,23.23L41.14,23.22Z"
+                android:valueType="pathType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_stars_7">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M38.23,23.41L38.28,23.54L38.42,23.55L38.31,23.64L38.35,23.78L38.23,23.7L38.11,23.78L38.15,23.64L38.04,23.55L38.18,23.54Z M38.89,23.43L38.94,23.56L39.08,23.57L38.97,23.66L39.01,23.79L38.89,23.71L38.77,23.79L38.81,23.66L38.7,23.57L38.84,23.56Z M39.55,23.45L39.6,23.59L39.74,23.59L39.63,23.68L39.67,23.82L39.55,23.74L39.43,23.82L39.47,23.68L39.35,23.59L39.5,23.59Z M40.21,23.48L40.26,23.62L40.4,23.62L40.29,23.71L40.32,23.85L40.21,23.77L40.09,23.85L40.12,23.71L40.01,23.62L40.16,23.62Z M40.86,23.51L40.91,23.64L41.06,23.65L40.95,23.74L40.98,23.88L40.86,23.8L40.74,23.88L40.78,23.74L40.67,23.65L40.81,23.64Z M41.52,23.52L41.57,23.66L41.72,23.66L41.6,23.75L41.64,23.89L41.52,23.81L41.4,23.89L41.44,23.75L41.33,23.66L41.47,23.66Z"
+                android:valueTo="M38.23,23.41L38.28,23.54L38.42,23.55L38.31,23.64L38.35,23.78L38.23,23.7L38.11,23.78L38.15,23.64L38.04,23.55L38.18,23.54Z M38.89,23.41L38.94,23.54L39.08,23.55L38.97,23.64L39.01,23.78L38.89,23.7L38.77,23.78L38.81,23.64L38.7,23.55L38.84,23.54Z M39.55,23.4L39.6,23.54L39.74,23.54L39.63,23.63L39.67,23.77L39.55,23.69L39.43,23.77L39.47,23.63L39.35,23.54L39.5,23.54Z M40.21,23.39L40.26,23.52L40.4,23.53L40.29,23.62L40.32,23.75L40.21,23.68L40.09,23.75L40.12,23.62L40.01,23.53L40.16,23.52Z M40.86,23.37L40.91,23.51L41.06,23.51L40.95,23.6L40.98,23.74L40.86,23.66L40.74,23.74L40.78,23.6L40.67,23.51L40.81,23.51Z M41.52,23.37L41.57,23.51L41.72,23.51L41.6,23.6L41.64,23.74L41.52,23.66L41.4,23.74L41.44,23.6L41.33,23.51L41.47,23.51Z"
+                android:valueType="pathType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_stars_8">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M38.56,23.7L38.61,23.83L38.75,23.84L38.64,23.93L38.68,24.06L38.56,23.98L38.44,24.06L38.48,23.93L38.37,23.84L38.51,23.83Z M39.22,23.72L39.27,23.85L39.41,23.86L39.3,23.95L39.34,24.09L39.22,24.01L39.1,24.09L39.14,23.95L39.02,23.86L39.17,23.85Z M39.88,23.75L39.93,23.88L40.07,23.89L39.96,23.98L40,24.12L39.88,24.04L39.76,24.12L39.79,23.98L39.68,23.89L39.83,23.88Z M40.53,23.78L40.58,23.91L40.73,23.92L40.62,24.01L40.65,24.15L40.53,24.07L40.42,24.15L40.45,24.01L40.34,23.92L40.48,23.91Z M41.19,23.8L41.24,23.93L41.39,23.94L41.27,24.03L41.31,24.16L41.19,24.09L41.07,24.16L41.11,24.03L41,23.94L41.14,23.93Z"
+                android:valueTo="M38.56,23.69L38.61,23.83L38.75,23.83L38.64,23.92L38.68,24.06L38.56,23.98L38.44,24.06L38.48,23.92L38.37,23.83L38.51,23.83Z M39.22,23.69L39.27,23.82L39.41,23.83L39.3,23.92L39.34,24.05L39.22,23.98L39.1,24.05L39.14,23.92L39.02,23.83L39.17,23.82Z M39.88,23.68L39.93,23.81L40.07,23.82L39.96,23.9L40,24.04L39.88,23.96L39.76,24.04L39.79,23.9L39.68,23.82L39.83,23.81Z M40.53,23.66L40.58,23.79L40.73,23.8L40.62,23.89L40.65,24.03L40.53,23.95L40.42,24.03L40.45,23.89L40.34,23.8L40.48,23.79Z M41.19,23.65L41.24,23.78L41.39,23.79L41.27,23.88L41.31,24.02L41.19,23.94L41.07,24.02L41.11,23.88L41,23.79L41.14,23.78Z"
+                android:valueType="pathType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_stars_9">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:propertyName="pathData" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:valueFrom="M38.23,23.97L38.28,24.1L38.42,24.11L38.31,24.2L38.35,24.34L38.23,24.26L38.11,24.34L38.15,24.2L38.04,24.11L38.18,24.1Z M38.89,23.99L38.94,24.12L39.08,24.13L38.97,24.22L39.01,24.35L38.89,24.27L38.77,24.35L38.81,24.22L38.7,24.13L38.84,24.12Z M39.55,24.01L39.6,24.15L39.74,24.15L39.63,24.24L39.67,24.38L39.55,24.3L39.43,24.38L39.47,24.24L39.35,24.15L39.5,24.15Z M40.21,24.04L40.26,24.18L40.4,24.18L40.29,24.27L40.32,24.41L40.21,24.33L40.09,24.41L40.12,24.27L40.01,24.18L40.16,24.18Z M40.86,24.07L40.91,24.2L41.06,24.21L40.95,24.3L40.98,24.44L40.86,24.36L40.74,24.44L40.78,24.3L40.67,24.21L40.81,24.2Z M41.52,24.08L41.57,24.22L41.72,24.22L41.6,24.31L41.64,24.45L41.52,24.37L41.4,24.45L41.44,24.31L41.33,24.22L41.47,24.22Z"
+                android:valueTo="M38.23,23.97L38.28,24.1L38.42,24.11L38.31,24.2L38.35,24.34L38.23,24.26L38.11,24.34L38.15,24.2L38.04,24.11L38.18,24.1Z M38.89,23.97L38.94,24.1L39.08,24.11L38.97,24.2L39.01,24.34L38.89,24.26L38.77,24.34L38.81,24.2L38.7,24.11L38.84,24.1Z M39.55,23.96L39.6,24.1L39.74,24.1L39.63,24.19L39.67,24.33L39.55,24.25L39.43,24.33L39.47,24.19L39.35,24.1L39.5,24.1Z M40.21,23.95L40.26,24.08L40.4,24.09L40.29,24.18L40.32,24.31L40.21,24.24L40.09,24.31L40.12,24.18L40.01,24.09L40.16,24.08Z M40.86,23.93L40.91,24.07L41.06,24.07L40.95,24.16L40.98,24.3L40.86,24.22L40.74,24.3L40.78,24.16L40.67,24.07L40.81,24.07Z M41.52,23.93L41.57,24.07L41.72,24.07L41.6,24.16L41.64,24.3L41.52,24.22L41.4,24.3L41.44,24.16L41.33,24.07L41.47,24.07Z"
+                android:valueType="pathType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_ripple">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="2000" android:interpolator="@android:interpolator/linear"
+                android:propertyName="translateX" android:repeatCount="infinite"
+                android:valueFrom="0" android:valueTo="2.8" android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="flag_gust">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.3" android:value="0" />
+                    <keyframe android:fraction="0.48" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-4.5" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="2" />
+                    <keyframe android:fraction="0.9" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="finial_glow">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="fillAlpha" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.56" android:value="0" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/decelerate_quad" android:value="0.72" />
+                    <keyframe android:fraction="0.86" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+            </objectAnimator>
         </aapt:attr>
     </target>
 </animated-vector>

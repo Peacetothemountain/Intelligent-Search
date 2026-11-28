@@ -89,7 +89,7 @@ internal fun SearchRoleInfoDialog(context: Context, onDismiss: () -> Unit) {
         // A little wider than Android's own dialog width, 12 dp from each side of the screen (up to the 560 dp every
         // Material dialog keeps to), so the Settings page's bugdroid doesn't show around the card's sides.
         modifier = Modifier.padding(horizontal = 12.dp).matteShell(shellLook, shellShape),
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(usePlatformDefaultWidth = false),
         shape = shellShape,
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
         tonalElevation = 0.dp,

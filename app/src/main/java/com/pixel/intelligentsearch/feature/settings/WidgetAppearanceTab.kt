@@ -105,34 +105,38 @@ internal fun WidgetAppearanceTab(
     val isMaterialYou = localThemeStyle == "Material You (Minimal)" || localThemeStyle == "Material Design"
 
     // G Icon options
-    SettingsCard(lit = false) {
-        SettingsRowToggle(
-            title = "Display G Icon",
-            subtitle = "Show Google Logo on Search Bar Widget.",
-            icon = null,
-            customIcon = {
-                Image(
-                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_g_logo_colored),
-                    contentDescription = "G Icon",
-                    modifier = Modifier.size(24.dp)
-                )
-            },
-            isChecked = localShowGIcon,
-            onCheckedChange = { localShowGIcon = it },
-            showDivider = true
-        )
-        AttachedRows(visible = localShowGIcon) {
+    SegmentedSettingsCard {
+        item {
             SettingsRowToggle(
-                title = "Doodles",
-                subtitle = "Show Mini Doodles Around the G Icon for Holidays and Special Events.",
-                icon = DoodleBrushIcon,
-                isChecked = localShowDoodles,
-                onCheckedChange = {
-                    localShowDoodles = it
-                    onShowDoodlesChanged(it)
+                title = "Display G Icon",
+                subtitle = "Show Google Logo on Search Bar Widget.",
+                icon = null,
+                customIcon = {
+                    Image(
+                        painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_g_logo_colored),
+                        contentDescription = "G Icon",
+                        modifier = Modifier.size(24.dp)
+                    )
                 },
+                isChecked = localShowGIcon,
+                onCheckedChange = { localShowGIcon = it },
                 showDivider = false
             )
+        }
+        attached(visible = localShowGIcon) {
+            item {
+                SettingsRowToggle(
+                    title = "Doodles",
+                    subtitle = "Show Mini Doodles Around the G Icon for Holidays and Special Events.",
+                    icon = DoodleBrushIcon,
+                    isChecked = localShowDoodles,
+                    onCheckedChange = {
+                        localShowDoodles = it
+                        onShowDoodlesChanged(it)
+                    },
+                    showDivider = false
+                )
+            }
         }
     }
 
@@ -147,7 +151,7 @@ internal fun WidgetAppearanceTab(
         val actionTile = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
         // Taps on each option, so every tap, the chosen option's included, replays that icon's animation.
         val actionTaps = remember { mutableStateMapOf<String, Int>() }
-        // In a settings card as it always was, each option its own soft tile and the chosen one primary.
+        // Connected Material 3 1.5 expressive group inside the card: 2dp inner gaps, soft outer corners, active pill.
         SettingsCard(lit = false, title = "Widget Action Icon") {
             ShellSelector(
                 options = actionOptions,
@@ -158,9 +162,10 @@ internal fun WidgetAppearanceTab(
                 },
                 itemHeight = 64.dp,
                 contentPadding = 6.dp,
-                gap = 6.dp,
+                gap = ButtonGroupDefaults.ConnectedSpaceBetween,
                 indicatorShape = RoundedCornerShape(20.dp),
-                unselectedColor = { actionTile }
+                unselectedColor = { actionTile },
+                connected = true
             ) { (optionKey, label, iconRes), isSel ->
                 val tint = LocalContentColor.current
                 // Choosing an option plays its icon's own short animation, clipped within the column's padding
@@ -249,63 +254,30 @@ internal fun WidgetAppearanceTab(
 
     if (localMaterialGIconTheme == "Custom G Icon") {
         SettingsCard(lit = false, title = "Custom Icon Colors") {
-            Column(modifier = Modifier.padding(16.dp)) {
-                // 0. Default Google Color Palette Switch Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Default Google Color Palette", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                        Text(
-                            "Preserve Multi-Colored Google Logo While Customizing Shortcuts and Action Button.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            SettingsRowToggle(
+                title = "Default Google Color Palette",
+                subtitle = "Preserve Multi-Colored Google Logo While Customizing Shortcuts and Action Button.",
+                isChecked = localKeepSystemG,
+                onCheckedChange = { keep -> localKeepSystemG = keep },
+                showDivider = true
+            )
+            SettingsRowToggle(
+                title = "Sync All Colors",
+                subtitle = if (localKeepSystemG) "Set Shortcuts and Action Icon to the Same Color." else "Set the G Icon, Shortcuts and Action Icon to the Same Color.",
+                isChecked = localCustomSyncColors,
+                onCheckedChange = { synced ->
+                    localCustomSyncColors = synced
+                    if (synced) {
+                        localCustomMicColor = localCustomGIconColor
+                        localCustomShortcut1Color = localCustomGIconColor
+                        localCustomShortcut2Color = localCustomGIconColor
+                        localCustomShortcut3Color = localCustomGIconColor
+                        localCustomActionColor = localCustomGIconColor
                     }
-                    com.pixel.intelligentsearch.core.ui.expressive.GoogleMessagesSwitch(
-                        checked = localKeepSystemG,
-                        onCheckedChange = { keep ->
-                            hapticEngine.performPredictiveBackHaptic(view)
-                            localKeepSystemG = keep
-                        },
-                        label = "Default Google Color Palette"
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // 1. Sync All Colors Switch Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Sync All Colors", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                        Text(
-                            if (localKeepSystemG) "Set Shortcuts and Action Icon to the Same Color." else "Set the G Icon, Shortcuts and Action Icon to the Same Color.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    com.pixel.intelligentsearch.core.ui.expressive.GoogleMessagesSwitch(
-                        checked = localCustomSyncColors,
-                        onCheckedChange = { synced ->
-                            hapticEngine.performPredictiveBackHaptic(view)
-                            localCustomSyncColors = synced
-                            if (synced) {
-                                localCustomMicColor = localCustomGIconColor
-                                localCustomShortcut1Color = localCustomGIconColor
-                                localCustomShortcut2Color = localCustomGIconColor
-                                localCustomShortcut3Color = localCustomGIconColor
-                                localCustomActionColor = localCustomGIconColor
-                            }
-                        },
-                        label = "Sync All Colors"
-                    )
-                }
+                },
+                showDivider = true
+            )
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
 
                 // 2. Intelligent Shortcut / Element Selector (When Sync All is disabled)
                 val activeElements = remember(localShowGIcon, localKeepSystemG, localShowVoice, localShortcut1, localShortcut2, localShortcut3, localActionIcon, localSlotOrderStr, isMaterialYou, localCustomGIconColor, localCustomMicColor, localCustomShortcut1Color, localCustomShortcut2Color, localCustomShortcut3Color, localCustomActionColor) {
@@ -359,7 +331,7 @@ internal fun WidgetAppearanceTab(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
+                                .heightIn(min = 52.dp)
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                                 .border(
@@ -395,51 +367,55 @@ internal fun WidgetAppearanceTab(
                             )
                         }
 
-                        MaterialTheme(
-                            shapes = MaterialTheme.shapes.copy(extraSmall = RoundedCornerShape(24.dp))
+                        DropdownMenuPopup(
+                            expanded = elementDropdownExpanded,
+                            onDismissRequest = { elementDropdownExpanded = false },
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties()
                         ) {
-                            androidx.compose.material3.DropdownMenu(
-                                expanded = elementDropdownExpanded,
-                                onDismissRequest = { elementDropdownExpanded = false },
-                                modifier = Modifier
-                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(24.dp))
-                                    .clip(RoundedCornerShape(24.dp))
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(0, 1),
+                                containerColor = com.pixel.intelligentsearch.core.ui.MenuStyle.containerColor(),
+                                border = com.pixel.intelligentsearch.core.ui.MenuStyle.border()
                             ) {
-                                activeElements.forEach { element ->
+                                activeElements.forEachIndexed { index, element ->
                                     val isSelected = element.key == activeCustomColorTarget
-                                    androidx.compose.material3.DropdownMenuItem(
-                                        leadingIcon = {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clip(androidx.compose.foundation.shape.CircleShape)
-                                                    .background(androidx.compose.ui.graphics.Color(element.color))
-                                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape)
-                                            )
+                                    val dot: @Composable () -> Unit = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                                .background(androidx.compose.ui.graphics.Color(element.color))
+                                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape)
+                                        )
+                                    }
+                                    SelectableDropdownMenuItem(
+                                        selected = isSelected,
+                                        onClick = {
+                                            hapticEngine.performPredictiveBackHaptic(view)
+                                            activeCustomColorTarget = element.key
+                                            elementDropdownExpanded = false
                                         },
                                         text = {
                                             Text(
                                                 text = element.label,
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
-                                        trailingIcon = if (isSelected) {
+                                        shapes = MenuDefaults.itemShape(index, activeElements.size),
+                                        colors = MenuDefaults.selectableItemColors(),
+                                        leadingIcon = dot,
+                                        selectedLeadingIcon = dot,
+                                        trailingContent = if (isSelected) {
                                             {
                                                 Icon(
                                                     imageVector = Symbols.Filled.Check,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
-                                        } else null,
-                                        onClick = {
-                                            hapticEngine.performPredictiveBackHaptic(view)
-                                            activeCustomColorTarget = element.key
-                                            elementDropdownExpanded = false
-                                        }
+                                        } else null
                                     )
                                 }
                             }

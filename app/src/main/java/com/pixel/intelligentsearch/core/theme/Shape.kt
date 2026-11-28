@@ -1,16 +1,21 @@
 package com.pixel.intelligentsearch.core.theme
 
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ShapeDefaults
 import androidx.compose.material3.Shapes
-import androidx.compose.ui.unit.dp
 
 /**
- * Material 3 standard Shape hierarchy.
+ * Material 3 1.5 Expressive 8-tier Shape hierarchy.
+ * Preserves exact official M3 1.5 token progression so Expressive components
+ * (SegmentedListItem, DropdownMenuGroup, ButtonShapes, ToggleButton, ModalBottomSheet)
+ * derive consistent outer and inner corner geometry.
  */
 val Shapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    extraSmall = ShapeDefaults.ExtraSmall,
+    small = ShapeDefaults.Small,
+    medium = ShapeDefaults.Medium,
+    large = ShapeDefaults.Large,
+    largeIncreased = ShapeDefaults.LargeIncreased,
+    extraLarge = ShapeDefaults.ExtraLarge,
+    extraLargeIncreased = ShapeDefaults.ExtraLargeIncreased,
+    extraExtraLarge = ShapeDefaults.ExtraExtraLarge
 )

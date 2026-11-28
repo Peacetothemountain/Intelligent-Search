@@ -188,7 +188,7 @@ internal fun SquigglySeekBar(
     val stroke = remember(density) { with(density) { Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round) } }
     val path = remember { Path() }
     val played = scheme.primary
-    val remaining = scheme.onSurfaceVariant.copy(alpha = 0.38f)
+    val remaining = scheme.outline
     val timeText = "${mediaTimeLabel(shownMs)} of ${mediaTimeLabel(progress.durationMs)}"
 
     Column(modifier.fillMaxWidth()) {
@@ -272,11 +272,12 @@ private fun TransportPill(media: GlanceMedia, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = { media.controls.previous() }) {
+        IconButton(onClick = { media.controls.previous() }, shapes = IconButtonDefaults.shapes()) {
             Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Track", tint = scheme.onSurfaceVariant)
         }
         IconButton(
             onClick = { if (media.isPlaying) media.controls.pause() else media.controls.play() },
+            shapes = IconButtonDefaults.shapes(),
             colors = IconButtonDefaults.filledIconButtonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
         ) {
             Icon(
@@ -285,7 +286,7 @@ private fun TransportPill(media: GlanceMedia, modifier: Modifier = Modifier) {
                 modifier = Modifier.size(24.dp)
             )
         }
-        IconButton(onClick = { media.controls.next() }) {
+        IconButton(onClick = { media.controls.next() }, shapes = IconButtonDefaults.shapes()) {
             Icon(Icons.Rounded.SkipNext, contentDescription = "Next Track", tint = scheme.onSurfaceVariant)
         }
     }

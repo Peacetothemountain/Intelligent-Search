@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.PushPin
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Delete
@@ -26,10 +28,13 @@ import com.pixel.intelligentsearch.core.ui.icons.outlined.Info
 import com.pixel.intelligentsearch.core.ui.icons.outlined.PushPin
 import com.pixel.intelligentsearch.core.ui.icons.outlined.VerticalSplit
 import com.pixel.intelligentsearch.core.ui.icons.outlined.VisibilityOff
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorPosition
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -297,29 +302,37 @@ private fun ResultActionMenu(s: OverlayScope, target: ResultMenuTarget, onDismis
     val uninstallable = remember(app) { app != null && canUninstall(context, app) }
     val groups = resultMenuCommands(target, s.uiState.shortcuts, splitScreen, uninstallable)
     val contactActions = (target as? ResultMenuTarget.Contact)?.let { ContactActions.forContact(it.contact, s.contactActionTargets) }.orEmpty()
-    DropdownMenu(
+    DropdownMenuPopup(
         expanded = true,
         onDismissRequest = onDismiss,
-        offset = DpOffset(16.dp, 0.dp),
-        shape = MenuStyle.shape,
-        containerColor = MenuStyle.containerColor(),
-        border = MenuStyle.border()
-    ) {
-        ResultActionMenuItems(
-            title = target.title,
-            groups = groups,
-            contactActions = contactActions,
-            activeIconPack = s.settingsState.activeIconPack,
-            onCommand = { command ->
-                onDismiss()
-                runCommand(context, s, target, command)
-            },
-            onContactAction = { action ->
-                onDismiss()
-                s.ui.hasStartedTyping = false
-                launchSafeIntent(context, Intent(action.intent))
-            }
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties(),
+        popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(
+            dropdownMenuAnchorPosition = MenuAnchorPosition.Below,
+            offset = DpOffset(16.dp, 0.dp)
         )
+    ) {
+        DropdownMenuGroup(
+            shapes = MenuDefaults.groupShape(0, 1),
+            containerColor = MenuStyle.containerColor(),
+            border = MenuStyle.border()
+        ) {
+            ResultActionMenuItems(
+                title = target.title,
+                groups = groups,
+                contactActions = contactActions,
+                activeIconPack = s.settingsState.activeIconPack,
+                onCommand = { command ->
+                    onDismiss()
+                    runCommand(context, s, target, command)
+                },
+                onContactAction = { action ->
+                    onDismiss()
+                    s.ui.hasStartedTyping = false
+                    launchSafeIntent(context, Intent(action.intent))
+                }
+            )
+        }
     }
 }
 

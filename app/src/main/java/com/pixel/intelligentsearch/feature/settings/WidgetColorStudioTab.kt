@@ -8,6 +8,9 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
@@ -100,10 +103,19 @@ internal fun GradientSliderRow(
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
         Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(modifier = Modifier.weight(1f))
-                Text(valueText, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TitleWithTrailing {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = valueText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
             }
             Box(modifier = Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
                 Box(
@@ -322,7 +334,7 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
         pillColor = MaterialYouPaletteHelper.seedColor(next.hue, next.saturation, next.lightness) or 0xFF000000.toInt()
     }
     var showHex by remember { mutableStateOf(false) }
-    var hexInput by remember { mutableStateOf("") }
+    val hexInputState = rememberTextFieldState()
     val hex = String.format("#%06X", 0xFFFFFF and opaque)
 
     SettingsCard(lit = false, title = "Inner Pill & Circle Color Palette") {
@@ -386,7 +398,7 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
                     trailing = Symbols.Filled.Edit,
                     trailingDescription = "Edit Inner Pill & Circle Hex",
                     onClick = {
-                        hexInput = hex
+                        hexInputState.setTextAndPlaceCursorAtEnd(hex)
                         showHex = true
                     }
                 )
@@ -395,17 +407,18 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
     }
 
     if (showHex) {
+        val hexInput = hexInputState.text.toString()
         val parsed = parseHexColor(hexInput)
         AlertDialog(
             onDismissRequest = { showHex = false },
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
             title = { Text("Inner Pill & Circle Hex") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(
-                        value = hexInput,
-                        onValueChange = { hexInput = it },
+                        state = hexInputState,
                         label = { Text("Hex Code") },
-                        singleLine = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         isError = hexInput.isNotBlank() && parsed == null,
                         supportingText = if (hexInput.isNotBlank() && parsed == null) {
                             { Text("Enter six hex digits, e.g. #121212") }

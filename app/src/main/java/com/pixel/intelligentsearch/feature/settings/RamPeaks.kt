@@ -9,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,7 +52,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
@@ -654,91 +654,102 @@ internal fun RamPeaksGraph(
     val painter = remember { RamPainter() }
     val scene = state.scene
     val density = LocalDensity.current.density
-    val labelColor = scheme.onSurfaceVariant.copy(alpha = 0.65f)
-    Box(
+    val labelColor = scheme.onSurfaceVariant
+    val axisStyle = MaterialTheme.typography.labelSmall
+    Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(scheme.surfaceVariant.copy(alpha = 0.45f))
-            // The scene is laid out in dp, so it is the same on every screen density.
-            .onSizeChanged { scene.resize(it.width / density, it.height / density) }
-            .then(
-                if (animate) Modifier.pointerInput(scene) { detectTapGestures { scene.tap(it.x / density, it.y / density) } }
-                else Modifier
-            )
             // Read as one picture; the list beside it says each category's share.
             .clearAndSetSemantics { contentDescription = "Memory by category" },
-        contentAlignment = Alignment.Center
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            // With animations off, the still picture of this reading; with them on, whatever frame the scene is at.
-            if (animate) state.frame.longValue else scene.settle(state.reading.value)
-            scale(this.density, this.density, Offset.Zero) { with(painter) { paint(scene, tones) } }
-        }
-
+        // Kept in its own row above the plot so the ceiling never crosses the tallest peak at large text.
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 6.dp, top = 3.dp)
         ) {
             Text(
                 text = ramCeilingLabel(ramCeilingMb(parts.maxOfOrNull { it.ramMb } ?: 0f)),
-                fontSize = 7.5.sp,
+                style = axisStyle,
                 fontWeight = FontWeight.Bold,
                 color = labelColor,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    // It steps aside for a tapped peak's label.
-                    .graphicsLayer {
-                        state.frame.longValue
-                        alpha = 1f - scene.labelAlpha
-                    }
-            )
-            Text(
-                text = "0",
-                fontSize = 7.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = labelColor,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(bottom = 10.dp)
-            )
-            Text(
-                text = "RAM by Category",
-                fontSize = 7.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = labelColor,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 1.dp)
-            )
-        }
-
-        val picked = state.picked.intValue
-        if (picked in parts.indices && picked < RamScene.MAX_PARTS) {
-            Text(
-                text = "${parts[picked].name}  ${ramPartSize(parts[picked].ramMb)}",
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (colors[picked % colors.size].luminance() > 0.4f) Color.Black else Color.White,
                 maxLines = 1,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    // It rides just above its peak, or below it when there is no room, and stays inside the graph.
-                    .graphicsLayer {
-                        state.frame.longValue
-                        val peak = scene.peakX[picked]
-                        val x = peak * this.density
-                        val y = scene.curve(peak, false) * this.density
-                        val edge = 3.dp.toPx()
-                        val gap = 9.dp.toPx()
-                        translationX = (x - size.width / 2f).coerceIn(edge, max(edge, scene.w * this.density - size.width - edge))
-                        translationY = if (y - gap - size.height < edge) y + gap else y - gap - size.height
-                        alpha = scene.labelAlpha
-                    }
-                    .background(colors[picked % colors.size], CircleShape)
-                    .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                modifier = Modifier.align(Alignment.CenterStart)
             )
         }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                // The scene is laid out in dp, so it is the same on every screen density.
+                .onSizeChanged { scene.resize(it.width / density, it.height / density) }
+                .then(
+                    if (animate) Modifier.pointerInput(scene) { detectTapGestures { scene.tap(it.x / density, it.y / density) } }
+                    else Modifier
+                )
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // With animations off, the still picture of this reading; with them on, whatever frame the scene is at.
+                if (animate) state.frame.longValue else scene.settle(state.reading.value)
+                scale(this.density, this.density, Offset.Zero) { with(painter) { paint(scene, tones) } }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "0",
+                    style = axisStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = labelColor,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(bottom = 2.dp)
+                )
+            }
+
+            val picked = state.picked.intValue
+            if (picked in parts.indices && picked < RamScene.MAX_PARTS) {
+                Text(
+                    text = "${parts[picked].name}  ${ramPartSize(parts[picked].ramMb)}",
+                    style = axisStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = if (colors[picked % colors.size].luminance() > 0.4f) Color.Black else Color.White,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        // It rides just above its peak, or below it when there is no room, and stays inside the graph.
+                        .graphicsLayer {
+                            state.frame.longValue
+                            val peak = scene.peakX[picked]
+                            val x = peak * this.density
+                            val y = scene.curve(peak, false) * this.density
+                            val edge = 3.dp.toPx()
+                            val gap = 9.dp.toPx()
+                            translationX = (x - size.width / 2f).coerceIn(edge, max(edge, scene.w * this.density - size.width - edge))
+                            translationY = if (y - gap - size.height < edge) y + gap else y - gap - size.height
+                            alpha = scene.labelAlpha
+                        }
+                        .background(colors[picked % colors.size], CircleShape)
+                        .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                )
+            }
+        }
+        // Kept in its own row under the plot so large text never crosses the curve or the 0 label.
+        Text(
+            text = "RAM by Category",
+            style = axisStyle,
+            fontWeight = FontWeight.Medium,
+            color = labelColor,
+            maxLines = 1,
+            autoSize = oneLineAutoSize(axisStyle),
+            modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 3.dp)
+        )
     }
 }
 

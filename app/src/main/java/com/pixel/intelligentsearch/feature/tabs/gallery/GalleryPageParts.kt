@@ -263,22 +263,29 @@ internal fun YoursRowB(
                     badge = kind == "now", onClick = { onOpen(look) }, label = spoken
                 ) {
                     Box(Modifier.fillMaxWidth().height(84.dp)) {
+                        // Full 48dp corner hit area around the 30dp menu circle so taps on More never open the tile.
                         Box(
                             Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(6.dp)
-                                .size(30.dp)
-                                .onGloballyPositioned { more = it }
-                                .background(Color(0x6B1E181A), CircleShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
+                                .size(48.dp)
                                 .bouncyClickable(CircleShape) {
                                     val root = rootCoords()
                                     val c = more
                                     if (root != null && c != null && c.isAttached) onMenu(root.localBoundingBoxOf(c, clipBounds = false), kind, look)
                                 }
                                 .semantics { contentDescription = "More for $spoken" },
-                            contentAlignment = Alignment.Center
-                        ) { Icon(Symbols.MoreVert, null, tint = Color.White, modifier = Modifier.size(19.dp)) }
+                            contentAlignment = Alignment.TopEnd
+                        ) {
+                            Box(
+                                Modifier
+                                    .padding(6.dp)
+                                    .size(30.dp)
+                                    .onGloballyPositioned { more = it }
+                                    .background(Color(0xA61E181A), CircleShape)
+                                    .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) { Icon(Symbols.MoreVert, null, tint = Color.White, modifier = Modifier.size(19.dp)) }
+                        }
                     }
                 }
                 Text(name, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 7.dp))
@@ -353,7 +360,7 @@ internal fun SeasonSection(
                                     .align(Alignment.TopEnd)
                                     .padding(8.dp)
                                     .height(32.dp)
-                                    .background(Color(0x6B1E181A), RoundedCornerShape(16.dp))
+                                    .background(Color(0xA61E181A), RoundedCornerShape(16.dp))
                                     .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
                                     .bouncyClickable(RoundedCornerShape(16.dp), onClickLabel = "try ${look.name}") { onOpen(look) }
                                     .padding(start = 9.dp, end = 12.dp),

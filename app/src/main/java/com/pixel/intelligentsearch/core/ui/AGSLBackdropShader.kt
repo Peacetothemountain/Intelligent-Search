@@ -8,11 +8,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.blur.BlurRadiusSpec
+import androidx.compose.ui.graphics.blur.BlurStop
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -115,42 +120,53 @@ object AGSLBackdropShader {
 }
 
 /**
- * Per-modifier cache for [progressiveEdgeBlur]. The blur band is a fixed height in px, so the
- * normalized fractions depend on the content's size; the effect is rebuilt only when the size changes
- * (Skia snapshots uniforms at effect creation). [originY] is where the band's layer starts in the content.
+ * Per-modifier cache for [progressiveEdgeBlur] using Compose 1.13's true multi-pass GPU gradient blur
+ * ([BlurRadiusSpec.verticalGradient]) so large blur radii stay smooth and creamy without discrete multi-tap ghosting.
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private class EdgeBlurEffectCache(
-    private val shader: RuntimeShader,
-    private val maxBlurPx: Float,
-    private val edgePx: Float,
-    private val edge: ProgressiveBlurDirection
+    private val maxBlur: Dp,
+    private val edge: ProgressiveBlurDirection,
+    private val density: Density
 ) {
     private var lastWidth = -1f
-    private var lastHeight = -1f
+    private var lastLayerHeight = -1f
+    private var lastBlurred = -1f
     private var effect: androidx.compose.ui.graphics.RenderEffect? = null
 
-    fun effectFor(width: Float, height: Float, originY: Float): androidx.compose.ui.graphics.RenderEffect? {
+    fun effectFor(width: Float, layerHeight: Float, blurred: Float): androidx.compose.ui.graphics.RenderEffect? {
         val cached = effect
-        if (cached != null && width == lastWidth && height == lastHeight) return cached
-        val frac = (edgePx / height).coerceIn(0.001f, 1f)
-        val (start, end) = when (edge) {
-            ProgressiveBlurDirection.BottomToTop -> (1f - frac) to 1f
-            else -> 0f to frac
+        if (cached != null && width == lastWidth && layerHeight == lastLayerHeight && blurred == lastBlurred) return cached
+        val safeH = layerHeight.coerceAtLeast(1f)
+        val steps = 6
+        val stops = buildList {
+            if (edge == ProgressiveBlurDirection.BottomToTop) {
+                val sharpFrac = ((safeH - blurred) / safeH).coerceIn(0f, 0.99f)
+                if (sharpFrac > 0.001f) add(BlurStop(0f, 0.dp))
+                for (k in 0..steps) {
+                    val u = k.toFloat() / steps
+                    val ramp = u * u * (3f - 2f * u)
+                    add(BlurStop(sharpFrac + u * (1f - sharpFrac), maxBlur * ramp))
+                }
+            } else {
+                val blurEndFrac = (blurred / safeH).coerceIn(0.01f, 1f)
+                for (k in 0..steps) {
+                    val u = k.toFloat() / steps
+                    val t = 1f - u
+                    val ramp = t * t * (3f - 2f * t)
+                    add(BlurStop(u * blurEndFrac, maxBlur * ramp))
+                }
+                if (blurEndFrac < 0.999f) add(BlurStop(1f, 0.dp))
+            }
         }
         val rebuilt = runCatching {
-            shader.setColorUniform("uMonetTint", 0)
-            shader.setFloatUniform("uResolution", width, height)
-            shader.setFloatUniform("uOrigin", 0f, originY)
-            shader.setFloatUniform("uMaxBlurPx", maxBlurPx)
-            shader.setFloatUniform("uStartFraction", start)
-            shader.setFloatUniform("uEndFraction", end)
-            shader.setIntUniform("uDirection", edge.id)
-            RenderEffect.createRuntimeShaderEffect(shader, "compositedImage").asComposeRenderEffect()
+            BlurRadiusSpec.verticalGradient(stops)
+                .createRenderEffect(Size(width.coerceAtLeast(1f), safeH), density, TileMode.Clamp)
         }.getOrNull()
         effect = rebuilt
         lastWidth = width
-        lastHeight = height
+        lastLayerHeight = layerHeight
+        lastBlurred = blurred
         return rebuilt
     }
 }
@@ -224,9 +240,8 @@ fun Modifier.progressiveEdgeBlur(
     val blurPx = with(density) { maxBlur.toPx().coerceAtLeast(1f) }
     val edgePx = with(density) { edgeHeight.toPx().coerceAtLeast(1f) }
 
-    val shader = remember { AGSLBackdropShader.createProgressiveShader() } ?: return this
-    val effectCache = remember(shader, blurPx, edgePx, edge) {
-        EdgeBlurEffectCache(shader, blurPx, edgePx, edge)
+    val effectCache = remember(maxBlur, edge, density) {
+        EdgeBlurEffectCache(maxBlur, edge, density)
     }
     val band = rememberGraphicsLayer()
 
@@ -242,7 +257,7 @@ fun Modifier.progressiveEdgeBlur(
         clipRect(0f, if (fromBottom) 0f else blurred, width, if (fromBottom) bandTop else height) {
             this@drawWithContent.drawContent()
         }
-        band.renderEffect = effectCache.effectFor(width, height, layerTop)
+        band.renderEffect = effectCache.effectFor(width, layerHeight, blurred)
         band.record(IntSize(kotlin.math.ceil(width).toInt(), kotlin.math.ceil(layerHeight).toInt())) {
             translate(top = -layerTop) { this@drawWithContent.drawContent() }
         }

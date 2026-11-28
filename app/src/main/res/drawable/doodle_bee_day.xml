@@ -248,10 +248,10 @@
         </aapt:attr>
     </target>
 
-    <!-- A constant hover bob. -->
+    <!-- A constant hover bob, synced to the 7s route. -->
     <target android:name="bee_bob">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="320" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
+            <objectAnimator android:duration="350" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
                 <propertyValuesHolder android:propertyName="translateY" android:valueFrom="-0.35" android:valueTo="0.35" android:valueType="floatType" />
             </objectAnimator>
         </aapt:attr>
@@ -366,10 +366,22 @@
         </aapt:attr>
     </target>
 
+    <!-- The hive sways softly and gives a damped wiggle whenever the bee ducks in and zips back out. -->
     <target android:name="hive">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="3200" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
-                <propertyValuesHolder android:propertyName="rotation" android:valueFrom="-1.5" android:valueTo="1.5" android:valueType="floatType" />
+            <objectAnimator android:duration="7000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="-1.5" />
+                    <keyframe android:fraction="0.06" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="2.4" />
+                    <keyframe android:fraction="0.13" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-1.2" />
+                    <keyframe android:fraction="0.22" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.8" />
+                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-1.4" />
+                    <keyframe android:fraction="0.68" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.4" />
+                    <keyframe android:fraction="0.88" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-1" />
+                    <keyframe android:fraction="0.92" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="2.8" />
+                    <keyframe android:fraction="0.96" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-2.2" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-1.5" />
+                </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>

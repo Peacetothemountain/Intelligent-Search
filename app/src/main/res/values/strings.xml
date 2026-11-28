@@ -110,4 +110,13 @@
     <string name="occasion_juneteenth">Juneteenth</string>
     <string name="occasion_labor_day">Labor Day</string>
     <string name="occasion_veterans_day">Veterans Day</string>
+    <!-- Additional US & cultural holidays. -->
+    <string name="occasion_mardi_gras">Mardi Gras</string>
+    <string name="occasion_cinco_de_mayo">Cinco de Mayo</string>
+    <string name="occasion_donut_day">National Donut Day</string>
+    <string name="occasion_flag_day">Flag Day</string>
+    <string name="occasion_constitution_day">Constitution Day</string>
+    <string name="occasion_election_day">Election Day</string>
+    <string name="occasion_hanukkah">Hanukkah</string>
+    <string name="occasion_kwanzaa">Kwanzaa</string>
 </resources>

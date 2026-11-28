@@ -19,6 +19,7 @@ internal fun IconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    shapes: IconButtonShapes = IconButtonDefaults.shapes(),
     colors: IconButtonColors = IconButtonDefaults.iconButtonColors(),
     interactionSource: MutableInteractionSource? = null,
     content: @Composable () -> Unit
@@ -30,6 +31,7 @@ internal fun IconButton(
             playButtonHaptic(context, view)
             onClick()
         },
+        shapes = shapes,
         modifier = modifier,
         enabled = enabled,
         colors = colors,
@@ -58,9 +60,9 @@ internal fun TextButton(
             playButtonHaptic(context, view)
             onClick()
         },
+        shapes = ButtonDefaults.shapes(shape = shape),
         modifier = modifier,
         enabled = enabled,
-        shape = shape,
         colors = colors,
         elevation = elevation,
         border = border,
@@ -90,9 +92,9 @@ internal fun Button(
             playButtonHaptic(context, view)
             onClick()
         },
+        shapes = ButtonDefaults.shapes(shape = shape),
         modifier = modifier,
         enabled = enabled,
-        shape = shape,
         colors = colors,
         elevation = elevation,
         border = border,
@@ -122,9 +124,9 @@ internal fun FilledTonalButton(
             playButtonHaptic(context, view)
             onClick()
         },
+        shapes = ButtonDefaults.shapes(shape = shape),
         modifier = modifier,
         enabled = enabled,
-        shape = shape,
         colors = colors,
         elevation = elevation,
         border = border,
@@ -154,9 +156,9 @@ internal fun OutlinedButton(
             playButtonHaptic(context, view)
             onClick()
         },
+        shapes = ButtonDefaults.shapes(shape = shape),
         modifier = modifier,
         enabled = enabled,
-        shape = shape,
         colors = colors,
         elevation = elevation,
         border = border,
@@ -183,9 +185,9 @@ internal fun FilledIconButton(
             playButtonHaptic(context, view)
             onClick()
         },
+        shapes = IconButtonDefaults.shapes(shape = shape),
         modifier = modifier,
         enabled = enabled,
-        shape = shape,
         colors = colors,
         interactionSource = interactionSource,
         content = content
@@ -209,9 +211,9 @@ internal fun FilledTonalIconButton(
             playButtonHaptic(context, view)
             onClick()
         },
+        shapes = IconButtonDefaults.shapes(shape = shape),
         modifier = modifier,
         enabled = enabled,
-        shape = shape,
         colors = colors,
         interactionSource = interactionSource,
         content = content

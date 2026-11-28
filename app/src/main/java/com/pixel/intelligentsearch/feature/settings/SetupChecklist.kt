@@ -139,6 +139,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
     if (showSearchBarHelp) {
         AlertDialog(
             onDismissRequest = { showSearchBarHelp = false },
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
             title = { Text("Home Screen Search Bar", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
@@ -148,7 +149,8 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
                         "3. In a terminal on the computer, type adb shell and press Enter.\n" +
                         "4. Paste the commands you copy below and press Enter.\n\n" +
                         "Then come back here and choose Intelligent Search.",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
                 )
             },
             confirmButton = {
@@ -184,8 +186,8 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
-            SettingsCard {
-                steps.forEachIndexed { index, step ->
+            SegmentedSettingsCard {
+                steps.forEach { step ->
                     val isDone = done[step] == true
                     val (title, why, icon) = when (step) {
                         SetupStep.WIDGET -> Triple("Search Bar Widget", "Add the Search Bar to Your Home Screen.", Symbols.Outlined.Widgets)
@@ -194,43 +196,45 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
                         SetupStep.FILES -> Triple("Files", "Choose the Folders to Search. Nothing Else Is Read.", Symbols.Outlined.Folder)
                         SetupStep.SEARCH_BAR -> Triple("Home Screen Search Bar", "Use Intelligent Search in Your Home Screen's Search Bar.", Symbols.Outlined.Search)
                     }
-                    SettingsRow(
-                        title = title,
-                        subtitle = if (isDone) "Done." else why,
-                        icon = if (isDone) Symbols.Outlined.CheckCircle else icon,
-                        onClick = {
-                            when (step) {
-                                // The launcher's own add-widget dialog, with the design saved in Widget Customization.
-                                SetupStep.WIDGET -> if (isDone) onNavigate(Route.WidgetCustomization) else scope.launch {
-                                    val isMaterial = prefs[SettingsManager.WIDGET_THEME_STYLE] != "System Default"
-                                    val asked = com.pixel.intelligentsearch.feature.widget.PinWidgetReceiver
-                                        .requestPinWidget(context, isMaterial = isMaterial)
-                                    if (!asked) Toast.makeText(
-                                        context,
-                                        "Touch and hold your home screen, tap Widgets, then Intelligent Search.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                    item {
+                        SettingsRow(
+                            title = title,
+                            subtitle = if (isDone) "Done." else why,
+                            icon = if (isDone) Symbols.Outlined.CheckCircle else icon,
+                            onClick = {
+                                when (step) {
+                                    // The launcher's own add-widget dialog, with the design saved in Widget Customization.
+                                    SetupStep.WIDGET -> if (isDone) onNavigate(Route.WidgetCustomization) else scope.launch {
+                                        val isMaterial = prefs[SettingsManager.WIDGET_THEME_STYLE] != "System Default"
+                                        val asked = com.pixel.intelligentsearch.feature.widget.PinWidgetReceiver
+                                            .requestPinWidget(context, isMaterial = isMaterial)
+                                        if (!asked) Toast.makeText(
+                                            context,
+                                            "Touch and hold your home screen, tap Widgets, then Intelligent Search.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                    SetupStep.CONTACTS ->
+                                        if (isDone) {
+                                            onNavigate(Route.ContactSearch)
+                                        } else {
+                                            contactsRationaleBefore = rationaleShown(context, Manifest.permission.READ_CONTACTS)
+                                            contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                        }
+                                    SetupStep.NOTIFICATIONS ->
+                                        if (isDone) openSettingsPage(context, *NotificationAccess.settingsIntents(context).toTypedArray()) else notificationAccess.request()
+                                    SetupStep.FILES -> onNavigate(Route.FileSearch)
+                                    SetupStep.SEARCH_BAR ->
+                                        if (isDone || SearchRoleManager.isListedAsSearchEngine(context)) {
+                                            SearchRoleManager.openDefaultSearchEngineSettings(context)
+                                        } else {
+                                            showSearchBarHelp = true
+                                        }
                                 }
-                                SetupStep.CONTACTS ->
-                                    if (isDone) {
-                                        onNavigate(Route.ContactSearch)
-                                    } else {
-                                        contactsRationaleBefore = rationaleShown(context, Manifest.permission.READ_CONTACTS)
-                                        contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
-                                    }
-                                SetupStep.NOTIFICATIONS ->
-                                    if (isDone) openSettingsPage(context, *NotificationAccess.settingsIntents(context).toTypedArray()) else notificationAccess.request()
-                                SetupStep.FILES -> onNavigate(Route.FileSearch)
-                                SetupStep.SEARCH_BAR ->
-                                    if (isDone || SearchRoleManager.isListedAsSearchEngine(context)) {
-                                        SearchRoleManager.openDefaultSearchEngineSettings(context)
-                                    } else {
-                                        showSearchBarHelp = true
-                                    }
-                            }
-                        },
-                        showDivider = index < steps.lastIndex
-                    )
+                            },
+                            showDivider = false
+                        )
+                    }
                 }
             }
             TextButton(

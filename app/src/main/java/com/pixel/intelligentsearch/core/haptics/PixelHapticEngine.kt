@@ -53,6 +53,10 @@ class PixelHapticEngine @Inject constructor(@param:ApplicationContext private va
 
         /** The scale of the TICK primitive the system plays for [HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE]. */
         internal const val DEACTIVATE_TICK_SCALE = 0.4f
+
+        /** The Gemini opening squeeze: the swell's and the landing click's scales. */
+        internal const val GEMINI_SQUEEZE_RISE_SCALE = 0.45f
+        internal const val GEMINI_SQUEEZE_CLICK_SCALE = 0.85f
     }
 
     private val vibrator: Vibrator? = run {
@@ -93,6 +97,37 @@ class PixelHapticEngine @Inject constructor(@param:ApplicationContext private va
     )
 
     fun performFanLand(view: View) = performViewEffect(view, HapticFeedbackConstants.CONFIRM)
+
+    /**
+     * The Gemini overlay opening, its one other feel: the corner-swipe assistant's squeeze, a quick swell
+     * into a firm click as the screen pinches in. Where the vibrator lacks those primitives, a heavy click.
+     * Like every haptic here, nothing plays with the Vibration setting off.
+     */
+    fun performGeminiSqueeze() {
+        val prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs[SettingsManager.VIBRATION]) return
+        if (vibrator == null || !vibrator.hasVibrator()) return
+        try {
+            val effect = if (
+                vibrator.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                    VibrationEffect.Composition.PRIMITIVE_CLICK
+                )
+            ) {
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, GEMINI_SQUEEZE_RISE_SCALE)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, GEMINI_SQUEEZE_CLICK_SCALE, 12)
+                    .compose()
+            } else {
+                VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                vibrator.vibrate(effect, touchVibrationAttributes)
+            } else {
+                vibrator.vibrate(effect)
+            }
+        } catch (_: Exception) {}
+    }
 
     private fun performViewEffect(view: View, constant: Int) {
         val prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)

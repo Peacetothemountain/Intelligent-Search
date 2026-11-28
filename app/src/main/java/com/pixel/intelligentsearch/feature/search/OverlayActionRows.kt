@@ -14,7 +14,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Flag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.TextButton
+import com.pixel.intelligentsearch.feature.settings.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -362,6 +362,7 @@ private fun ReportAiAnswerDialog(onDismiss: () -> Unit, onReport: (AiReportReaso
     var reason by remember { mutableStateOf(AiReportReason.Offensive) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
         icon = { Icon(Icons.Outlined.Flag, contentDescription = null) },
         title = { Text("Report This Answer", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
         text = {

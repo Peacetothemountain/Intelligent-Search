@@ -20,6 +20,10 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.*
@@ -137,23 +141,28 @@ internal fun WebQuickShortcutsCard() {
             )
 
             if (customMode) {
-                var customInputText by remember(customMode) {
-                    mutableStateOf(if (isPredefined) "" else shortcutTriggerSymbol)
+                val customInputState = key(customMode) {
+                    rememberTextFieldState(initialText = if (isPredefined) "" else shortcutTriggerSymbol)
                 }
-                OutlinedTextField(
-                    value = customInputText,
-                    onValueChange = { input ->
-                        // Symbols only: the query parser skips triggers that start with a letter or digit, so a
-                        // shortcut behind one would never fire.
-                        val clean = input.filter { !it.isWhitespace() && !it.isLetterOrDigit() }
-                        customInputText = clean
-                        if (clean.isNotBlank()) {
+                LaunchedEffect(customInputState) {
+                    snapshotFlow { customInputState.text.toString() }.collect { clean ->
+                        if (clean.isNotBlank() && clean != shortcutTriggerSymbol) {
                             shortcutTriggerSymbol = clean
                         }
+                    }
+                }
+                OutlinedTextField(
+                    state = customInputState,
+                    // Symbols only: the query parser skips triggers that start with a letter or digit, so a
+                    // shortcut behind one would never fire.
+                    inputTransformation = InputTransformation {
+                        val current = asCharSequence().toString()
+                        val clean = current.filter { !it.isWhitespace() && !it.isLetterOrDigit() }
+                        if (clean != current) replace(0, length, clean)
                     },
                     label = { Text("Custom Trigger Symbol") },
                     placeholder = { Text("e.g. @ or ?") },
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -539,7 +548,6 @@ internal fun WebQuickShortcutsCard() {
 
                                     OutlinedButton(
                                         onClick = {
-                                            hapticEngine.performPredictiveBackHaptic(view)
                                             // It may have been removed under another trigger symbol; drop every form.
                                             val canonical = SearchBangManager.canonicalBuiltInPrefix(bang.displayPrefix)
                                             localDismissedPrefixes = localDismissedPrefixes
@@ -565,9 +573,9 @@ internal fun WebQuickShortcutsCard() {
             }
 
             if (showAddDialog) {
-                var prefixInput by remember(editingBang) { mutableStateOf(editingBang?.displayPrefix ?: shortcutTriggerSymbol) }
-                var targetPackageInput by remember(editingBang) { mutableStateOf(editingBang?.targetPackage.orEmpty()) }
-                var urlInput by remember(editingBang) { mutableStateOf(editingBang?.urlTemplate ?: "") }
+                val prefixState = key(editingBang) { rememberTextFieldState(initialText = editingBang?.displayPrefix ?: shortcutTriggerSymbol) }
+                val targetPackageState = key(editingBang) { rememberTextFieldState(initialText = editingBang?.targetPackage.orEmpty()) }
+                val urlState = key(editingBang) { rememberTextFieldState(initialText = editingBang?.urlTemplate ?: "") }
                 // What the app picker last filled in: a later pick may replace that, never what the user typed.
                 var lastSuggestedPrefix by remember(editingBang) { mutableStateOf<String?>(null) }
                 var lastSuggestedUrl by remember(editingBang) { mutableStateOf<String?>(null) }
@@ -592,7 +600,8 @@ internal fun WebQuickShortcutsCard() {
                 }
 
                 if (showAppPicker) {
-                    var pickerQuery by remember { mutableStateOf("") }
+                    val pickerQueryState = rememberTextFieldState()
+                    val pickerQuery = pickerQueryState.text.toString()
                     val displayedApps = remember(pickerQuery, installedApps) {
                         val apps = installedApps
                         if (apps == null || pickerQuery.isBlank()) {
@@ -607,6 +616,7 @@ internal fun WebQuickShortcutsCard() {
 
                     AlertDialog(
                         onDismissRequest = { showAppPicker = false },
+                        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
                         title = {
                             Text(
                                 "Select Installed App",
@@ -621,8 +631,7 @@ internal fun WebQuickShortcutsCard() {
                                     .heightIn(max = 380.dp)
                             ) {
                                 OutlinedTextField(
-                                    value = pickerQuery,
-                                    onValueChange = { pickerQuery = it },
+                                    state = pickerQueryState,
                                     placeholder = { Text("Search installed apps") },
                                     leadingIcon = {
                                         Icon(
@@ -630,7 +639,7 @@ internal fun WebQuickShortcutsCard() {
                                             contentDescription = null
                                         )
                                     },
-                                    singleLine = true,
+                                    lineLimits = TextFieldLineLimits.SingleLine,
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -638,22 +647,24 @@ internal fun WebQuickShortcutsCard() {
                                 )
 
                                 InstalledAppList(displayedApps) { appName, pkgName ->
-                                    targetPackageInput = pkgName
+                                    targetPackageState.setTextAndPlaceCursorAtEnd(pkgName)
+                                    val currentPrefix = prefixState.text.toString()
+                                    val currentUrl = urlState.text.toString()
                                     val (prefix, url) = fieldsForPickedApp(
                                         pkg = pkgName,
                                         appName = appName,
                                         trigger = shortcutTriggerSymbol,
-                                        prefix = prefixInput,
-                                        url = urlInput,
+                                        prefix = currentPrefix,
+                                        url = currentUrl,
                                         lastSuggestedPrefix = lastSuggestedPrefix,
                                         lastSuggestedUrl = lastSuggestedUrl
                                     )
-                                    if (prefix != prefixInput) {
-                                        prefixInput = prefix
+                                    if (prefix != currentPrefix) {
+                                        prefixState.setTextAndPlaceCursorAtEnd(prefix)
                                         lastSuggestedPrefix = prefix
                                     }
-                                    if (url != urlInput) {
-                                        urlInput = url
+                                    if (url != currentUrl) {
+                                        urlState.setTextAndPlaceCursorAtEnd(url)
                                         lastSuggestedUrl = url
                                     }
                                     showAppPicker = false
@@ -674,6 +685,7 @@ internal fun WebQuickShortcutsCard() {
                         editingBang = null
                         showAddDialog = false
                     },
+                    properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
                     title = {
                         Text(
                             if (editingBang != null) "Edit Web Shortcut" else "Add Web Shortcut",
@@ -687,24 +699,23 @@ internal fun WebQuickShortcutsCard() {
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             OutlinedTextField(
-                                value = prefixInput,
-                                onValueChange = {
-                                    prefixInput = it.filter { c -> !c.isWhitespace() }
+                                state = prefixState,
+                                inputTransformation = InputTransformation {
+                                    val current = asCharSequence().toString()
+                                    val clean = current.filter { c -> !c.isWhitespace() }
+                                    if (clean != current) replace(0, length, clean)
                                     errorMsg = null
                                 },
                                 label = { Text("Shortcut Trigger") },
                                 placeholder = { Text("${shortcutTriggerSymbol}wiki") },
-                                singleLine = true,
+                                lineLimits = TextFieldLineLimits.SingleLine,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
 
                             OutlinedTextField(
-                                value = targetPackageInput,
-                                onValueChange = {
-                                    targetPackageInput = it
-                                    errorMsg = null
-                                },
+                                state = targetPackageState,
+                                inputTransformation = InputTransformation { errorMsg = null },
                                 label = { Text("Package Name") },
                                 placeholder = { Text("com.example.app") },
                                 trailingIcon = {
@@ -716,20 +727,17 @@ internal fun WebQuickShortcutsCard() {
                                         )
                                     }
                                 },
-                                singleLine = true,
+                                lineLimits = TextFieldLineLimits.SingleLine,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
 
                             OutlinedTextField(
-                                value = urlInput,
-                                onValueChange = {
-                                    urlInput = it
-                                    errorMsg = null
-                                },
+                                state = urlState,
+                                inputTransformation = InputTransformation { errorMsg = null },
                                 label = { Text("Search URL (use %s for query)") },
                                 placeholder = { Text("https://en.wikipedia.org/wiki/%s") },
-                                singleLine = true,
+                                lineLimits = TextFieldLineLimits.SingleLine,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -745,9 +753,9 @@ internal fun WebQuickShortcutsCard() {
                     confirmButton = {
                         TextButton(
                             onClick = {
-                                val trimmedPrefix = prefixInput.trim()
-                                val trimmedPackage = targetPackageInput.trim()
-                                var trimmedUrl = urlInput.trim()
+                                val trimmedPrefix = prefixState.text.toString().trim()
+                                val trimmedPackage = targetPackageState.text.toString().trim()
+                                var trimmedUrl = urlState.text.toString().trim()
 
                                 if (trimmedPrefix.length < 2) {
                                     errorMsg = "Trigger must be at least 2 characters (e.g. ${shortcutTriggerSymbol}wiki)"
@@ -845,7 +853,7 @@ internal fun InstalledAppList(apps: List<Pair<String, String>>?, onPick: (appNam
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(modifier = Modifier.testTag(com.pixel.intelligentsearch.core.ui.LOADING_INDICATOR_TAG))
+            com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator(modifier = Modifier.testTag(com.pixel.intelligentsearch.core.ui.LOADING_INDICATOR_TAG))
         }
         apps.isEmpty() -> Box(
             modifier = Modifier
@@ -859,13 +867,18 @@ internal fun InstalledAppList(apps: List<Pair<String, String>>?, onPick: (appNam
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        else -> LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            items(apps, key = { it.second }) { (appName, pkgName) ->
-                Surface(
-                    onClick = { onPick(appName, pkgName) },
+        else -> {
+            val pickView = androidx.compose.ui.platform.LocalView.current
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items(apps, key = { it.second }) { (appName, pkgName) ->
+                    Surface(
+                        onClick = {
+                            com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.playButtonTap(context, pickView)
+                            onPick(appName, pkgName)
+                        },
                     shape = RoundedCornerShape(12.dp),
                     color = Color.Transparent,
                     modifier = Modifier.fillMaxWidth()
@@ -916,4 +929,5 @@ internal fun InstalledAppList(apps: List<Pair<String, String>>?, onPick: (appNam
             }
         }
     }
+}
 }

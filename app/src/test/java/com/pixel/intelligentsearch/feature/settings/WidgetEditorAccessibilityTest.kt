@@ -170,8 +170,8 @@ class WidgetEditorAccessibilityTest {
             .commit()
         openEditor()
 
-        compose.onNode(hasContentDescription("Sync All Colors") and isToggleable()).assertExists()
-        compose.onNode(hasContentDescription("Default Google Color Palette") and isToggleable()).assertExists()
+        compose.onNode(hasText("Sync All Colors") and isToggleable()).assertExists()
+        compose.onNode(hasText("Default Google Color Palette") and isToggleable()).assertExists()
         compose.onNodeWithText("Default Google Color Palette").assertExists()
         for (name in listOf("Hue", "Saturation", "Brightness")) {
             compose.onNode(hasContentDescription(name) and isAdjustable).assertExists()

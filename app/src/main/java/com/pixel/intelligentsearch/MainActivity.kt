@@ -54,7 +54,8 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
     /** True while a [translucentLaunch] holds the wallpaper back. */
     private var wallpaperHeld by androidx.compose.runtime.mutableStateOf(false)
 
-    /** True while the overlay has opened its own settings above it, which may come back to it (Back Swipe to Overlay). */
+    /**
+     * True while the overlay has opened its own settings above it, which may come back to it (Back Swipe to Overlay). */
     private var awayInOwnSettings = false
 
     /**
@@ -775,21 +776,67 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             this is com.pixel.intelligentsearch.feature.search.SearchActivity -> return false
             intent.action == "com.pixel.intelligentsearch.LAUNCH_GEMINI_OVERLAY" ||
                 intent.getBooleanExtra("launch_gemini_overlay", false) -> {
-                // Its last fallback is this app's own voice search: run here, as the launcher's shortcut below does.
-                val ownVoice = com.pixel.intelligentsearch.feature.widget.ownVoiceSearchForAssistant(this)
-                if (ownVoice != null) {
-                    if (fresh) recognizeSpeechIfAsked(ownVoice)
-                    return false
+                if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
+                    android.widget.Toast.makeText(
+                        applicationContext,
+                        com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(
+                            com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.TOR
+                        ),
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    closeWithoutAnimation()
+                    return true
                 }
-                launchGeminiCornerOverlay(this)
+                if (intent.getBooleanExtra(com.pixel.intelligentsearch.feature.widget.EXTRA_LAUNCH_GEMINI_LIVE, false)) {
+                    window.decorView.alpha = 0f
+                    if (!phoneLocked()) {
+                        val opened = com.pixel.intelligentsearch.feature.gemini.GeminiOverlayHandoff.openGeminiLive(this)
+                        if (!opened) {
+                            android.widget.Toast.makeText(
+                                applicationContext,
+                                "Couldn't open Gemini Live.",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                    closeWithoutAnimation()
+                    return true
+                } else {
+                    // Its last fallback is this app's own voice search: run here, as the launcher's shortcut below does.
+                    val ownVoice = com.pixel.intelligentsearch.feature.widget.ownVoiceSearchForAssistant(this)
+                    if (ownVoice != null) {
+                        if (fresh) recognizeSpeechIfAsked(ownVoice)
+                        return false
+                    }
+                    launchGeminiCornerOverlay(this)
+                }
             }
-            intent.action == "com.pixel.intelligentsearch.LAUNCH_LENS" -> launchLens(translate = false)
-            intent.action == "com.pixel.intelligentsearch.LAUNCH_LENS_TRANSLATE" -> launchLens(translate = true)
+            intent.action == "com.pixel.intelligentsearch.LAUNCH_LENS" -> {
+                if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
+                    com.pixel.intelligentsearch.feature.widget.torUrlIntent(this, "https://lens.google.com")?.let {
+                        runCatching { startActivity(it) }
+                    }
+                    closeWithoutAnimation()
+                    return true
+                }
+                launchLens(translate = false)
+            }
+            intent.action == "com.pixel.intelligentsearch.LAUNCH_LENS_TRANSLATE" -> {
+                if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
+                    com.pixel.intelligentsearch.feature.widget.torUrlIntent(
+                        this,
+                        com.pixel.intelligentsearch.core.answers.GoogleTranslate.WEB_HOME
+                    )?.let { runCatching { startActivity(it) } }
+                    closeWithoutAnimation()
+                    return true
+                }
+                launchLens(translate = true)
+            }
             intent.action == com.pixel.intelligentsearch.feature.widget.ACTION_SEARCH_WEB -> searchWebFromWidget(intent)
             // The launcher's "Voice search" shortcut. With no recognizer installed, the overlay opens instead.
             intent.getBooleanExtra("auto_voice", false) -> {
                 val voice = com.pixel.intelligentsearch.feature.widget.getVoiceSearchIntent(this)
-                if (voice.component?.packageName == packageName) {
+                if (voice.component?.className == com.pixel.intelligentsearch.feature.widget.WidgetActivity::class.java.name) {
                     if (fresh) recognizeSpeechIfAsked(voice)
                     return false
                 }
@@ -966,8 +1013,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
 
     private fun checkAndForwardIfSearchOverlayDisabled(): Boolean {
         if (searchOverlayEnabled()) return false
-        // A speech recognizer this search started is still listening: what is said is handed on once it comes back
-        // (speechRecognizer). Already handed on, there is nothing left to do.
+        // A speech recognizer this search started is still in flight; already handed on, nothing left to do.
         if (awaitingSpeech || isFinishing) return true
         return forwardSearch((intent?.getStringExtra("query") ?: intent?.getStringExtra(SearchManager.QUERY) ?: "").take(512))
     }
@@ -977,6 +1023,18 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
      * web, and closes. False, staying open, when this activity was itself picked for a web search with nowhere else to go.
      */
     private fun forwardSearch(queryExtra: String): Boolean {
+        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
+            val torIntent = if (queryExtra.isNotEmpty()) {
+                com.pixel.intelligentsearch.feature.widget.torTopicSearch(this, queryExtra)
+            } else {
+                com.pixel.intelligentsearch.core.security.SafeWebLaunch.installedTorBrowser(this)
+                    ?.let { packageManager.getLaunchIntentForPackage(it)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    ?: com.pixel.intelligentsearch.feature.widget.torTopicSearch(this, "")
+            }
+            if (torIntent != null) runCatching { startActivity(torIntent) }
+            closeWithoutAnimation()
+            return true
+        }
         val fallbackIntent = Intent("android.search.action.GLOBAL_SEARCH").apply {
             setPackage(com.pixel.intelligentsearch.core.system.GoogleApps.GOOGLE_APP)
             if (queryExtra.isNotEmpty()) {

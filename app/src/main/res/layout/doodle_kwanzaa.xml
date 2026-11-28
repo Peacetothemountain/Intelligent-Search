@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A doodle over the widget's G (see Occasion): plain style (not mirrored) so the kinara's red, black and green
+     candle order never reverses in RTL locales. -->
+<ProgressBar xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/WidgetDoodle"
+    android:indeterminateDrawable="@drawable/doodle_kwanzaa" />

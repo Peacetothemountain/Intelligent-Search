@@ -45,8 +45,7 @@ import kotlin.math.roundToInt
  * Permission: it needs "Display over other apps" (SYSTEM_ALERT_WINDOW), which the user grants on Android's own page
  * after the in-app explanation. Google Play allows it for a user-visible utility like this one, a launcher for the
  * app's own search that the user turns on; it is a sensitive permission, so the option is off by default, nothing
- * is drawn without the grant, and a backup can never switch it on. No AccessibilityService is used: Play forbids
- * one for anything but accessibility.
+ * is drawn without the grant, and a backup can never switch it on. No AccessibilityService is used.
  *
  * No foreground service: Android keeps a process that shows an overlay window at perceptible priority, and the
  * window is added again at every app start (including the one after a reboot, through StartupSync), so a service
@@ -182,15 +181,20 @@ object FloatingSearchOverlays {
             unlockReceiver = null
         }
 
+        private fun isSearchOverlay(activity: Activity): Boolean =
+            activity is MainActivity ||
+                activity is com.pixel.intelligentsearch.feature.gemini.GeminiOverlayActivity ||
+                activity is com.pixel.intelligentsearch.feature.widget.VoiceNebulaActivity
+
         override fun onActivityStarted(activity: Activity) {
-            if (activity is MainActivity) {
+            if (isSearchOverlay(activity)) {
                 searchScreens++
                 refreshVisibility()
             }
         }
 
         override fun onActivityStopped(activity: Activity) {
-            if (activity is MainActivity) {
+            if (isSearchOverlay(activity)) {
                 searchScreens = max(0, searchScreens - 1)
                 refreshVisibility()
             }

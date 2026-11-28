@@ -26,22 +26,14 @@ import com.pixel.intelligentsearch.feature.search.SearchIconPaths
 import com.pixel.intelligentsearch.feature.search.SearchLensDrawing
 import androidx.core.net.toUri
 
-internal val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+internal val PACKAGE_NAME_REGEX = com.pixel.intelligentsearch.core.security.CustomSearchUrl.PACKAGE_NAME_REGEX
 
 /**
  * The widget opens custom shortcut URLs as https unless they start with http(s)://, so anything
  * else with a scheme (javascript:, intent:, file:) or without a host is rejected up front.
  */
-internal fun isValidShortcutUrl(raw: String): Boolean {
-    if (raw.isEmpty() || raw.any { it.isWhitespace() }) return false
-    val withScheme = when {
-        raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true) -> raw
-        raw.contains(':') -> return false
-        else -> "https://$raw"
-    }
-    val host = withScheme.toUri().host ?: return false
-    return host.contains('.') && !host.startsWith('.') && !host.endsWith('.')
-}
+internal fun isValidShortcutUrl(raw: String): Boolean =
+    com.pixel.intelligentsearch.core.security.CustomSearchUrl.isValidShortcutUrl(raw)
 
 private val searchActionPath1 by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(SearchIconPaths.LENS_RIM).toPath() }
 private val searchActionPath2 by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(SearchIconPaths.LENS_TOP).toPath() }

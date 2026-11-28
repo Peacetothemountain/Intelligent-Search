@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
@@ -158,47 +160,58 @@ internal fun WidgetEditorDialogs(
                                             .background(MaterialTheme.colorScheme.surface, androidx.compose.foundation.shape.CircleShape),
                                         tint = MaterialTheme.colorScheme.onSurface
                                     )
-                                    androidx.compose.material3.DropdownMenu(
+                                    DropdownMenuPopup(
                                         expanded = expandedDropdownFor == option.first,
-                                        onDismissRequest = { expandedDropdownFor = null }
+                                        onDismissRequest = { expandedDropdownFor = null },
+                                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                                        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties()
                                     ) {
-                                        androidx.compose.material3.DropdownMenuItem(
-                                            text = { Text("Default (Google)") },
-                                            onClick = {
-                                                // Drop any custom URL/app override so the slot really returns to the default target.
-                                                val shortcutKey = option.first
-                                                if (prefs.getString("${shortcutKey}_custom_type", "default") == "default") {
-                                                    pendingCustomShortcutTypes.remove(shortcutKey)
-                                                    pendingCustomShortcutValues.remove(shortcutKey)
-                                                } else {
-                                                    pendingCustomShortcutTypes[shortcutKey] = "default"
-                                                    pendingCustomShortcutValues.remove(shortcutKey)
-                                                }
-                                                when (activeShortcutSlot) {
-                                                    1 -> localShortcut1 = option.first
-                                                    2 -> localShortcut2 = option.first
-                                                    3 -> localShortcut3 = option.first
-                                                }
-                                                showShortcutSheet = false
-                                                expandedDropdownFor = null
-                                            }
-                                        )
-                                        androidx.compose.material3.DropdownMenuItem(
-                                            text = { Text("Custom Website (URL)") },
-                                            onClick = {
-                                                customInputValue = ""
-                                                showCustomUrlDialogFor = option.first
-                                                expandedDropdownFor = null
-                                            }
-                                        )
-                                        androidx.compose.material3.DropdownMenuItem(
-                                            text = { Text("Custom App") },
-                                            onClick = {
-                                                customInputValue = ""
-                                                showCustomAppDialogFor = option.first
-                                                expandedDropdownFor = null
-                                            }
-                                        )
+                                        DropdownMenuGroup(
+                                            shapes = MenuDefaults.groupShape(0, 1),
+                                            containerColor = com.pixel.intelligentsearch.core.ui.MenuStyle.containerColor(),
+                                            border = com.pixel.intelligentsearch.core.ui.MenuStyle.border()
+                                        ) {
+                                            DropdownMenuItem(
+                                                onClick = {
+                                                    // Drop any custom URL/app override so the slot really returns to the default target.
+                                                    val shortcutKey = option.first
+                                                    if (prefs.getString("${shortcutKey}_custom_type", "default") == "default") {
+                                                        pendingCustomShortcutTypes.remove(shortcutKey)
+                                                        pendingCustomShortcutValues.remove(shortcutKey)
+                                                    } else {
+                                                        pendingCustomShortcutTypes[shortcutKey] = "default"
+                                                        pendingCustomShortcutValues.remove(shortcutKey)
+                                                    }
+                                                    when (activeShortcutSlot) {
+                                                        1 -> localShortcut1 = option.first
+                                                        2 -> localShortcut2 = option.first
+                                                        3 -> localShortcut3 = option.first
+                                                    }
+                                                    showShortcutSheet = false
+                                                    expandedDropdownFor = null
+                                                },
+                                                text = { Text("Default (Google)") },
+                                                shape = MenuDefaults.itemShape(0, 3).shape
+                                            )
+                                            DropdownMenuItem(
+                                                onClick = {
+                                                    customInputValue = ""
+                                                    showCustomUrlDialogFor = option.first
+                                                    expandedDropdownFor = null
+                                                },
+                                                text = { Text("Custom Website (URL)") },
+                                                shape = MenuDefaults.itemShape(1, 3).shape
+                                            )
+                                            DropdownMenuItem(
+                                                onClick = {
+                                                    customInputValue = ""
+                                                    showCustomAppDialogFor = option.first
+                                                    expandedDropdownFor = null
+                                                },
+                                                text = { Text("Custom App") },
+                                                shape = MenuDefaults.itemShape(2, 3).shape
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -216,19 +229,24 @@ internal fun WidgetEditorDialogs(
     }
 
     if (showHexInput) {
-        val parsed = parseHexColor(tempHexInput)
+        val hexState = rememberTextFieldState(initialText = tempHexInput)
+        val hexText = hexState.text.toString()
+        LaunchedEffect(hexState) {
+            snapshotFlow { hexState.text.toString() }.collect { tempHexInput = it }
+        }
+        val parsed = parseHexColor(hexText)
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showHexInput = false },
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
             title = { Text("Enter Hex Color") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     androidx.compose.material3.OutlinedTextField(
-                        value = tempHexInput,
-                        onValueChange = { tempHexInput = it },
+                        state = hexState,
                         label = { Text("Hex Code") },
-                        singleLine = true,
-                        isError = tempHexInput.isNotBlank() && parsed == null,
-                        supportingText = if (tempHexInput.isNotBlank() && parsed == null) {
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        isError = hexText.isNotBlank() && parsed == null,
+                        supportingText = if (hexText.isNotBlank() && parsed == null) {
                             { Text(HEX_COLOR_HINT) }
                         } else null
                     )
@@ -253,19 +271,24 @@ internal fun WidgetEditorDialogs(
     }
 
     if (showCustomHexDialog) {
-        val parsed = parseHexColor(tempCustomHexInput)
+        val customHexState = rememberTextFieldState(initialText = tempCustomHexInput)
+        val customHexText = customHexState.text.toString()
+        LaunchedEffect(customHexState) {
+            snapshotFlow { customHexState.text.toString() }.collect { tempCustomHexInput = it }
+        }
+        val parsed = parseHexColor(customHexText)
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showCustomHexDialog = false },
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
             title = { Text("Enter Hex Color") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     androidx.compose.material3.OutlinedTextField(
-                        value = tempCustomHexInput,
-                        onValueChange = { tempCustomHexInput = it },
+                        state = customHexState,
                         label = { Text("Hex Code (e.g. #4285F4)") },
-                        singleLine = true,
-                        isError = tempCustomHexInput.isNotBlank() && parsed == null,
-                        supportingText = if (tempCustomHexInput.isNotBlank() && parsed == null) {
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        isError = customHexText.isNotBlank() && parsed == null,
+                        supportingText = if (customHexText.isNotBlank() && parsed == null) {
                             { Text(HEX_COLOR_HINT) }
                         } else null
                     )
@@ -310,91 +333,99 @@ internal fun WidgetEditorDialogs(
         )
     }
 
-    if (showCustomUrlDialogFor != null) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showCustomUrlDialogFor = null },
-            title = { Text("Custom URL for ${showCustomUrlDialogFor}") },
-            text = {
-                val candidate = customInputValue.trim()
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    androidx.compose.material3.OutlinedTextField(
-                        value = customInputValue,
-                        onValueChange = { customInputValue = it },
-                        label = { Text("Enter URL") },
-                        singleLine = true,
-                        isError = candidate.isNotEmpty() && !isValidShortcutUrl(candidate),
-                        supportingText = if (candidate.isNotEmpty() && !isValidShortcutUrl(candidate)) {
-                            { Text("Enter a web address, e.g. example.com or https://example.com") }
-                        } else null
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = isValidShortcutUrl(customInputValue.trim()), onClick = {
-                    val slot = showCustomUrlDialogFor
-                    if (slot != null) {
-                        pendingCustomShortcutTypes[slot] = "url"
-                        pendingCustomShortcutValues[slot] = customInputValue.trim()
-                        when (activeShortcutSlot) {
-                            1 -> localShortcut1 = slot
-                            2 -> localShortcut2 = slot
-                            3 -> localShortcut3 = slot
-                        }
-                    }
-                    showShortcutSheet = false
-                    showCustomUrlDialogFor = null
-                }) { Text("Confirm") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomUrlDialogFor = null }) { Text("Cancel") }
+    showCustomUrlDialogFor?.let { urlSlot ->
+        key(urlSlot) {
+            val urlState = rememberTextFieldState(initialText = customInputValue)
+            val urlValue = urlState.text.toString()
+            LaunchedEffect(urlState) {
+                snapshotFlow { urlState.text.toString() }.collect { customInputValue = it }
             }
-        )
+            val candidate = urlValue.trim()
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showCustomUrlDialogFor = null },
+                properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
+                title = { Text("Custom URL for $urlSlot") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        androidx.compose.material3.OutlinedTextField(
+                            state = urlState,
+                            label = { Text("Enter URL") },
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            isError = candidate.isNotEmpty() && !isValidShortcutUrl(candidate),
+                            supportingText = if (candidate.isNotEmpty() && !isValidShortcutUrl(candidate)) {
+                                { Text("Enter a web address, e.g. example.com or https://example.com") }
+                            } else null
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = isValidShortcutUrl(candidate), onClick = {
+                        pendingCustomShortcutTypes[urlSlot] = "url"
+                        pendingCustomShortcutValues[urlSlot] = candidate
+                        when (activeShortcutSlot) {
+                            1 -> localShortcut1 = urlSlot
+                            2 -> localShortcut2 = urlSlot
+                            3 -> localShortcut3 = urlSlot
+                        }
+                        showShortcutSheet = false
+                        showCustomUrlDialogFor = null
+                    }) { Text("Confirm") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCustomUrlDialogFor = null }) { Text("Cancel") }
+                }
+            )
+        }
     }
 
-    if (showCustomAppDialogFor != null) {
-        // The widget opens the app through its launch intent and falls back to the default target without one,
-        // so only an installed app that can be launched is accepted.
-        val packageManager = LocalContext.current.packageManager
-        val packageName = customInputValue.trim()
-        val installed = remember(packageName) {
-            PACKAGE_NAME_REGEX.matches(packageName) && packageManager.getLaunchIntentForPackage(packageName) != null
-        }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showCustomAppDialogFor = null },
-            title = { Text("Custom App for ${showCustomAppDialogFor}") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    androidx.compose.material3.OutlinedTextField(
-                        value = customInputValue,
-                        onValueChange = { customInputValue = it },
-                        label = { Text("Enter Package Name") },
-                        singleLine = true,
-                        isError = packageName.isNotEmpty() && !installed,
-                        supportingText = if (packageName.isNotEmpty() && !installed) {
-                            { Text("No installed app with that package name") }
-                        } else null
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = installed, onClick = {
-                    val slot = showCustomAppDialogFor
-                    if (slot != null) {
-                        pendingCustomShortcutTypes[slot] = "app"
-                        pendingCustomShortcutValues[slot] = customInputValue.trim()
-                        when (activeShortcutSlot) {
-                            1 -> localShortcut1 = slot
-                            2 -> localShortcut2 = slot
-                            3 -> localShortcut3 = slot
-                        }
-                    }
-                    showShortcutSheet = false
-                    showCustomAppDialogFor = null
-                }) { Text("Confirm") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomAppDialogFor = null }) { Text("Cancel") }
+    showCustomAppDialogFor?.let { appSlot ->
+        key(appSlot) {
+            // The widget opens the app through its launch intent and falls back to the default target without one,
+            // so only an installed app that can be launched is accepted.
+            val packageManager = LocalContext.current.packageManager
+            val appState = rememberTextFieldState(initialText = customInputValue)
+            val appValue = appState.text.toString()
+            LaunchedEffect(appState) {
+                snapshotFlow { appState.text.toString() }.collect { customInputValue = it }
             }
-        )
+            val packageName = appValue.trim()
+            val installed = remember(packageName) {
+                PACKAGE_NAME_REGEX.matches(packageName) && packageManager.getLaunchIntentForPackage(packageName) != null
+            }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showCustomAppDialogFor = null },
+                properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
+                title = { Text("Custom App for $appSlot") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        androidx.compose.material3.OutlinedTextField(
+                            state = appState,
+                            label = { Text("Enter Package Name") },
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            isError = packageName.isNotEmpty() && !installed,
+                            supportingText = if (packageName.isNotEmpty() && !installed) {
+                                { Text("No installed app with that package name") }
+                            } else null
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = installed, onClick = {
+                        pendingCustomShortcutTypes[appSlot] = "app"
+                        pendingCustomShortcutValues[appSlot] = packageName
+                        when (activeShortcutSlot) {
+                            1 -> localShortcut1 = appSlot
+                            2 -> localShortcut2 = appSlot
+                            3 -> localShortcut3 = appSlot
+                        }
+                        showShortcutSheet = false
+                        showCustomAppDialogFor = null
+                    }) { Text("Confirm") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCustomAppDialogFor = null }) { Text("Cancel") }
+                }
+            )
+        }
     }
 }

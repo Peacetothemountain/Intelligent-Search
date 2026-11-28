@@ -158,6 +158,7 @@ internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: 
         val formed = { fade.value * smoothStep(0.82f, 1f, reveal.value) }
         IconButton(
             onClick = onBack,
+            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = BAR_BUTTON_INSET)
@@ -182,6 +183,7 @@ internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: 
         )
         IconButton(
             onClick = onOpenSettings,
+            shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .offset {

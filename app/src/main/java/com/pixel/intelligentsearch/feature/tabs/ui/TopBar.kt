@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,7 +36,6 @@ import com.pixel.intelligentsearch.core.ui.symbols.Symbols
  *
  * [onTitleClick], when given, springs the page back to its top (Android 18's scroll to top).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PageTopBar(
     title: String,

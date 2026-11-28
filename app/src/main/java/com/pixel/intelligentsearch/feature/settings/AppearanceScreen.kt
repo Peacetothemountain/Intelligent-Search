@@ -61,199 +61,212 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                 // Three sections, like Search Behavior's: the app as a whole, the search overlay (with the back swipe into it and
                 // its wallpaper), and how the wallpaper behind it is shown.
                 SettingsSectionHeader("App")
-                SettingsCard {
-                    var rawThemeMode by rememberSetting(SettingsManager.THEME)
-                    val themeMode = ThemeMode.from(rawThemeMode).storedValue
+                SegmentedSettingsCard {
+                    item {
+                        var rawThemeMode by rememberSetting(SettingsManager.THEME)
+                        val themeMode = ThemeMode.from(rawThemeMode).storedValue
 
-                    SettingsDropdownRow(
-                        title = "App Theme",
-                        subtitle = themeMode,
-                        icon = Symbols.Outlined.BrightnessMedium,
-                        options = ThemeMode.entries.map { it.storedValue },
-                        selectedOption = themeMode,
-                        onOptionSelected = {
-                            rawThemeMode = it
-                            // The widgets follow the app theme, so redraw them all (both designs).
-                            updateWidgets(context)
-                        },
-                        showDivider = true
-                    )
-
-                    // Weather in search answers and on the Discover Overlay. Automatic names the scale it picked.
-                    var temperatureChoice by rememberSetting(SettingsManager.TEMPERATURE_UNIT)
-                    val temperature = TemperatureChoice.from(temperatureChoice)
-                    SettingsDropdownRow(
-                        title = "Temperature",
-                        subtitle = if (temperature == TemperatureChoice.AUTOMATIC) {
-                            "Automatic (${TemperatureUnit.forLocale(androidx.compose.ui.platform.LocalLocale.current.platformLocale).symbol}), From Your Region"
-                        } else temperature.label,
-                        icon = Symbols.Outlined.Thermostat,
-                        options = TemperatureChoice.entries.map { it.label },
-                        selectedOption = temperature.label,
-                        onOptionSelected = { label ->
-                            TemperatureChoice.entries.firstOrNull { it.label == label }?.let { temperatureChoice = it.storedValue }
-                        },
-                        showDivider = true
-                    )
-
-                    var activeIconPack by rememberSetting(SettingsManager.ACTIVE_ICON_PACK)
-                    val activeIconPackLabel = remember(activeIconPack) {
-                        if (activeIconPack == "system_default") {
-                            "System Default"
-                        } else {
-                            try {
-                                val pm = context.packageManager
-                                val info = pm.getApplicationInfo(activeIconPack, 0)
-                                pm.getApplicationLabel(info).toString()
-                            } catch (e: Exception) {
-                                // The pack is no longer on the phone, so the system's icons are the ones showing.
+                        SettingsDropdownRow(
+                            title = "App Theme",
+                            subtitle = themeMode,
+                            icon = Symbols.Outlined.BrightnessMedium,
+                            options = ThemeMode.entries.map { it.storedValue },
+                            selectedOption = themeMode,
+                            onOptionSelected = {
+                                rawThemeMode = it
+                                // The widgets follow the app theme, so redraw them all (both designs).
+                                updateWidgets(context)
+                            },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        // Weather in search answers and on the Discover Overlay. Automatic names the scale it picked.
+                        var temperatureChoice by rememberSetting(SettingsManager.TEMPERATURE_UNIT)
+                        val temperature = TemperatureChoice.from(temperatureChoice)
+                        SettingsDropdownRow(
+                            title = "Temperature",
+                            subtitle = if (temperature == TemperatureChoice.AUTOMATIC) {
+                                "Automatic (${TemperatureUnit.forLocale(androidx.compose.ui.platform.LocalLocale.current.platformLocale).symbol}), From Your Region"
+                            } else temperature.label,
+                            icon = Symbols.Outlined.Thermostat,
+                            options = TemperatureChoice.entries.map { it.label },
+                            selectedOption = temperature.label,
+                            onOptionSelected = { label ->
+                                TemperatureChoice.entries.firstOrNull { it.label == label }?.let { temperatureChoice = it.storedValue }
+                            },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        var activeIconPack by rememberSetting(SettingsManager.ACTIVE_ICON_PACK)
+                        val activeIconPackLabel = remember(activeIconPack) {
+                            if (activeIconPack == "system_default") {
                                 "System Default"
+                            } else {
+                                try {
+                                    val pm = context.packageManager
+                                    val info = pm.getApplicationInfo(activeIconPack, 0)
+                                    pm.getApplicationLabel(info).toString()
+                                } catch (e: Exception) {
+                                    // The pack is no longer on the phone, so the system's icons are the ones showing.
+                                    "System Default"
+                                }
                             }
                         }
+                        SettingsRow(
+                            title = "Custom Icons",
+                            subtitle = activeIconPackLabel,
+                            icon = Symbols.Outlined.Palette,
+                            onClick = { onNavigate(Route.CustomIcons) },
+                            showDivider = false
+                        )
                     }
-                    SettingsRow(
-                        title = "Custom Icons",
-                        subtitle = activeIconPackLabel,
-                        icon = Symbols.Outlined.Palette,
-                        onClick = { onNavigate(Route.CustomIcons) },
-                        showDivider = true
-                    )
-
-                    var vibrationEnabled by rememberSetting(SettingsManager.VIBRATION)
-                    SettingsRowToggle(
-                        title = "System Vibration",
-                        subtitle = "A Light Vibration as You Tap and Swipe in Intelligent Search.",
-                        icon = Symbols.Outlined.Vibration,
-                        isChecked = vibrationEnabled,
-                        // The haptic engines read this setting on every haptic, so saving it is enough.
-                        onCheckedChange = { vibrationEnabled = it },
-                        showDivider = false
-                    )
+                    item {
+                        var vibrationEnabled by rememberSetting(SettingsManager.VIBRATION)
+                        SettingsRowToggle(
+                            title = "System Vibration",
+                            subtitle = "A Light Vibration as You Tap and Swipe in Intelligent Search.",
+                            icon = Symbols.Outlined.Vibration,
+                            isChecked = vibrationEnabled,
+                            // The haptic engines read this setting on every haptic, so saving it is enough.
+                            onCheckedChange = { vibrationEnabled = it },
+                            showDivider = false
+                        )
+                    }
                 }
 
                 // Read by the Search Overlay section (its switch) and the Background one (blur and transparency show with it).
                 var showWall by rememberSetting(SettingsManager.SHOW_WALLPAPER)
                 SettingsSectionHeader("Search Overlay")
-                SettingsCard {
-                    var enableSearchOverlay by rememberSetting(SettingsManager.SEARCH_OVERLAY_ENABLED) {
-                        updateWidgets(context)
-                        if (!prefs[SettingsManager.SEARCH_OVERLAY_ENABLED]) {
-                            com.pixel.intelligentsearch.core.system.OverlayDismissal.request()
+                SegmentedSettingsCard {
+                    item {
+                        var enableSearchOverlay by rememberSetting(SettingsManager.SEARCH_OVERLAY_ENABLED) {
+                            updateWidgets(context)
+                            if (!prefs[SettingsManager.SEARCH_OVERLAY_ENABLED]) {
+                                com.pixel.intelligentsearch.core.system.OverlayDismissal.request()
+                            }
                         }
+                        SettingsRowToggle(
+                            title = "Enable Search Overlay Page",
+                            subtitle = "When Off, the Search Bar Widget Opens the Google App's Search Instead.",
+                            icon = Symbols.Outlined.Layers,
+                            isChecked = enableSearchOverlay,
+                            onCheckedChange = { enableSearchOverlay = it },
+                            showDivider = false
+                        )
                     }
-                    SettingsRowToggle(
-                        title = "Enable Search Overlay Page",
-                        subtitle = "When Off, the Search Bar Widget Opens the Google App's Search Instead.",
-                        icon = Symbols.Outlined.Layers,
-                        isChecked = enableSearchOverlay,
-                        onCheckedChange = { enableSearchOverlay = it },
-                        showDivider = true
-                    )
-
-                    var overlayShowMic by rememberSetting(SettingsManager.OVERLAY_SHOW_MIC)
-                    SettingsRowToggle(
-                        title = "Show Microphone in Search Bar",
-                        subtitle = "Search by Voice from the Search Overlay Page's Search Bar.",
-                        icon = Symbols.Outlined.Mic,
-                        isChecked = overlayShowMic,
-                        onCheckedChange = { overlayShowMic = it },
-                        showDivider = true
-                    )
-
-                    var matrixAnimationEnabled by rememberSetting(SettingsManager.MATRIX_ANIMATION_ENABLED) {}
-                    SettingsRowToggle(
-                        title = "Drifting Stars on Search Overlay Page",
-                        subtitle = "Small Stars Drift Behind the Search Overlay Page.",
-                        icon = Symbols.Outlined.AutoAwesome,
-                        isChecked = matrixAnimationEnabled,
-                        onCheckedChange = { matrixAnimationEnabled = it },
-                        showDivider = true
-                    )
-
-                    var morphAnimationEnabled by rememberSetting(SettingsManager.MORPH_ANIMATION_ENABLED) {}
-                    SettingsRowToggle(
-                        title = "Enable Material Morph Animation",
-                        subtitle = "Shapes Bounce Below the Cards on Search Sources, AI Answers and Launch Portal.",
-                        icon = Symbols.Outlined.Animation,
-                        isChecked = morphAnimationEnabled,
-                        onCheckedChange = { morphAnimationEnabled = it },
-                        showDivider = true
-                    )
-
-                    var settingsBackToSearchOverlay by rememberSetting(SettingsManager.BACK_TO_SEARCH_OVERLAY) {}
-                    SettingsRowToggle(
-                        title = "Back Swipe to Enter Search Overlay Page",
-                        subtitle = "Swipe Back from Settings to Return to Search.",
-                        icon = Symbols.AutoMirrored.Outlined.ArrowBack,
-                        isChecked = settingsBackToSearchOverlay,
-                        onCheckedChange = { settingsBackToSearchOverlay = it },
-                        showDivider = true
-                    )
-
-                    SettingsRowToggle(
-                        title = "Show Wallpaper",
-                        subtitle = "Show Your Wallpaper Behind the Search Overlay Page.",
-                        icon = Symbols.Outlined.Wallpaper,
-                        isChecked = showWall,
-                        onCheckedChange = { showWall = it },
-                        showDivider = false
-                    )
+                    item {
+                        var overlayShowMic by rememberSetting(SettingsManager.OVERLAY_SHOW_MIC)
+                        SettingsRowToggle(
+                            title = "Show Microphone in Search Bar",
+                            subtitle = "Search by Voice from the Search Overlay Page's Search Bar.",
+                            icon = Symbols.Outlined.Mic,
+                            isChecked = overlayShowMic,
+                            onCheckedChange = { overlayShowMic = it },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        var matrixAnimationEnabled by rememberSetting(SettingsManager.MATRIX_ANIMATION_ENABLED) {}
+                        SettingsRowToggle(
+                            title = "Drifting Stars on Search Overlay Page",
+                            subtitle = "Small Stars Drift Behind the Search Overlay Page.",
+                            icon = Symbols.Outlined.AutoAwesome,
+                            isChecked = matrixAnimationEnabled,
+                            onCheckedChange = { matrixAnimationEnabled = it },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        var morphAnimationEnabled by rememberSetting(SettingsManager.MORPH_ANIMATION_ENABLED) {}
+                        SettingsRowToggle(
+                            title = "Enable Material Morph Animation",
+                            subtitle = "Shapes Bounce Below the Cards on Search Sources, AI Answers and Launch Portal.",
+                            icon = Symbols.Outlined.Animation,
+                            isChecked = morphAnimationEnabled,
+                            onCheckedChange = { morphAnimationEnabled = it },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        var settingsBackToSearchOverlay by rememberSetting(SettingsManager.BACK_TO_SEARCH_OVERLAY) {}
+                        SettingsRowToggle(
+                            title = "Back Swipe to Enter Search Overlay Page",
+                            subtitle = "Swipe Back from Settings to Return to Search.",
+                            icon = Symbols.AutoMirrored.Outlined.ArrowBack,
+                            isChecked = settingsBackToSearchOverlay,
+                            onCheckedChange = { settingsBackToSearchOverlay = it },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        SettingsRowToggle(
+                            title = "Show Wallpaper",
+                            subtitle = "Show Your Wallpaper Behind the Search Overlay Page.",
+                            icon = Symbols.Outlined.Wallpaper,
+                            isChecked = showWall,
+                            onCheckedChange = { showWall = it },
+                            showDivider = false
+                        )
+                    }
                 }
 
                 SettingsSectionHeader("Discover Overlay")
-                SettingsCard {
-                    TodaySettingsRows()
+                val todayButton by rememberSetting(SettingsManager.TODAY_BUTTON)
+                SegmentedSettingsCard {
+                    todaySettingsSegments(button = todayButton)
                 }
 
                 SettingsSectionHeader("Background")
-                SettingsCard {
-
-                    // Wallpaper, blur, transparency and pill opacity only style the search overlay, never the
-                    // home-screen widgets, so changing them doesn't redraw the widgets.
-                    var blur by rememberSetting(SettingsManager.BACKGROUND_BLUR)
-                    var transparency by rememberSetting(SettingsManager.BACKGROUND_TRANSPARENCY)
-                    var pillOpacity by rememberSetting(SettingsManager.PILL_OPACITY)
-
+                // Wallpaper, blur, transparency and pill opacity only style the search overlay, never the
+                // home-screen widgets, so changing them doesn't redraw the widgets.
+                var blur by rememberSetting(SettingsManager.BACKGROUND_BLUR)
+                var transparency by rememberSetting(SettingsManager.BACKGROUND_TRANSPARENCY)
+                var pillOpacity by rememberSetting(SettingsManager.PILL_OPACITY)
+                SegmentedSettingsCard {
                     // Blur and transparency act on the wallpaper behind the overlay, so they show only with it.
-                    AttachedRows(visible = showWall) {
-                        Column {
+                    attached(visible = showWall) {
+                        item {
                             SettingsSliderRow(
                                 title = "Background Blur",
                                 value = blur.toFloat(),
                                 onValueChange = { blur = it.toInt() },
                                 valueRange = 0f..100f,
                                 icon = Symbols.Outlined.BlurOn,
-                                showDivider = true,
+                                showDivider = false,
                                 steps = 9,
                                 onReset = { blur = 50 },
                                 valueText = ::percent
                             )
-
+                        }
+                        item {
                             SettingsSliderRow(
                                 title = "Background Transparency",
                                 value = transparency.toFloat(),
                                 onValueChange = { transparency = it.toInt() },
                                 valueRange = 0f..100f,
                                 icon = Symbols.Outlined.Opacity,
-                                showDivider = true,
+                                showDivider = false,
                                 steps = 9,
                                 onReset = { transparency = 50 },
                                 valueText = ::percent
                             )
                         }
                     }
-                    
-                    SettingsSliderRow(
-                        title = "Search Pill Opacity",
-                        value = pillOpacity.toFloat(),
-                        onValueChange = { pillOpacity = it.toInt() },
-                        valueRange = 0f..100f,
-                        icon = Symbols.Outlined.BrightnessMedium,
-                        showDivider = false,
-                        steps = 9,
-                        onReset = { pillOpacity = SettingsManager.PILL_OPACITY.default },
-                        valueText = ::percent
-                    )
+                    item {
+                        SettingsSliderRow(
+                            title = "Search Pill Opacity",
+                            value = pillOpacity.toFloat(),
+                            onValueChange = { pillOpacity = it.toInt() },
+                            valueRange = 0f..100f,
+                            icon = Symbols.Outlined.BrightnessMedium,
+                            showDivider = false,
+                            steps = 9,
+                            onReset = { pillOpacity = SettingsManager.PILL_OPACITY.default },
+                            valueText = ::percent
+                        )
+                    }
                 }
             }
         }

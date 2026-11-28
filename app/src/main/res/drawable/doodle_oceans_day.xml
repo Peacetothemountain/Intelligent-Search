@@ -71,7 +71,7 @@
 
     <target android:name="wave_back">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="4000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateX" android:valueFrom="0" android:valueTo="-12" android:valueType="floatType" />
             </objectAnimator>
         </aapt:attr>
@@ -338,33 +338,32 @@
         </aapt:attr>
     </target>
 
-    <!-- The gull hangs in the breeze, pushed back and gliding forward again, bobbing as it goes. -->
+    <!-- The gull hangs in the breeze on the 6s master loop, lifting and banking slightly on each pair of wingbeats. -->
     <target android:name="gull">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="9000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="22" />
                     <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="28" />
                     <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="22" />
                 </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="6" />
-                    <keyframe android:fraction="0.0625" android:value="6.85" />
-                    <keyframe android:fraction="0.125" android:value="7.2" />
-                    <keyframe android:fraction="0.1875" android:value="6.85" />
-                    <keyframe android:fraction="0.25" android:value="6" />
-                    <keyframe android:fraction="0.3125" android:value="5.15" />
-                    <keyframe android:fraction="0.375" android:value="4.8" />
-                    <keyframe android:fraction="0.4375" android:value="5.15" />
-                    <keyframe android:fraction="0.5" android:value="6" />
-                    <keyframe android:fraction="0.5625" android:value="6.85" />
-                    <keyframe android:fraction="0.625" android:value="7.2" />
-                    <keyframe android:fraction="0.6875" android:value="6.85" />
-                    <keyframe android:fraction="0.75" android:value="6" />
-                    <keyframe android:fraction="0.8125" android:value="5.15" />
-                    <keyframe android:fraction="0.875" android:value="4.8" />
-                    <keyframe android:fraction="0.9375" android:value="5.15" />
-                    <keyframe android:fraction="1" android:value="6" />
+                    <keyframe android:fraction="0" android:value="6.2" />
+                    <keyframe android:fraction="0.13" android:interpolator="@android:interpolator/decelerate_quad" android:value="5" />
+                    <keyframe android:fraction="0.38" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="6.8" />
+                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="6.4" />
+                    <keyframe android:fraction="0.63" android:interpolator="@android:interpolator/decelerate_quad" android:value="4.9" />
+                    <keyframe android:fraction="0.88" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="6.7" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="6.2" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.08" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-5" />
+                    <keyframe android:fraction="0.22" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="2" />
+                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
+                    <keyframe android:fraction="0.58" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="5" />
+                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-2" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>

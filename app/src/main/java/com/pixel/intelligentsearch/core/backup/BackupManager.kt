@@ -176,13 +176,61 @@ class BackupManager @Inject constructor(
             key in PRIVACY_OPT_IN_KEYS || SettingsManager.keyFor(key)?.name in PRIVACY_OPT_IN_KEYS
 
         /**
-         * Whether restoring [value] into [target] would move a phone searching through Tor off it: another engine, or
-         * a custom search address. A restore never does; only the user leaves Tor.
+         * Whether restoring [value] into [target] would move a phone searching through Tor off it: another engine, a
+         * custom search address, or overriding customizable shortcuts away from Tor. Only the user leaves Tor.
          */
-        private fun leavesTor(torHere: Boolean, target: String, value: String): Boolean = torHere && when (target) {
-            SettingsManager.SEARCH_ENGINE.name -> !com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(value)
-            SettingsManager.CUSTOM_SEARCH_ENGINE_URL.name -> true
+        private fun leavesTor(torHere: Boolean, target: String, value: String): Boolean = torHere && when {
+            target == SettingsManager.SEARCH_ENGINE.name -> !com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(value)
+            target == SettingsManager.CUSTOM_SEARCH_ENGINE_URL.name -> true
+            target.endsWith("_custom_type") && target.removeSuffix("_custom_type") in BackupPreferenceSchema.CUSTOMIZABLE_SHORTCUTS ->
+                value != "default"
+            target.endsWith("_custom_value") && target.removeSuffix("_custom_value") in BackupPreferenceSchema.CUSTOMIZABLE_SHORTCUTS ->
+                value.isNotBlank()
             else -> false
+        }
+
+        private fun validCustomValueForType(type: String, value: String): Boolean = when (type) {
+            "url" -> com.pixel.intelligentsearch.core.security.CustomSearchUrl.isValidShortcutUrl(value.trim())
+            "app" -> com.pixel.intelligentsearch.core.security.CustomSearchUrl.PACKAGE_NAME_REGEX.matches(value.trim())
+            "default" -> value.isBlank()
+            else -> false
+        }
+
+        private fun stringEntryOrLocal(key: String, spObj: JSONObject, localValues: Map<String, *>): String? {
+            val obj = spObj.optJSONObject(key)
+            if (obj != null && obj.optString("type") == "STRING" && obj.has("value") && !obj.isNull("value")) {
+                return obj.optString("value")
+            }
+            return localValues[key] as? String
+        }
+
+        private fun isValidRestoredCustomShortcut(
+            target: String,
+            value: String,
+            spObj: JSONObject,
+            localValues: Map<String, *>
+        ): Boolean {
+            if (target.endsWith("_custom_type")) {
+                val shortcut = target.removeSuffix("_custom_type")
+                if (shortcut !in BackupPreferenceSchema.CUSTOMIZABLE_SHORTCUTS) return false
+                if (value !in BackupPreferenceSchema.CUSTOM_SHORTCUT_TYPES) return false
+                if (value == "default") return true
+                val effectiveValue = stringEntryOrLocal("${shortcut}_custom_value", spObj, localValues).orEmpty()
+                return effectiveValue.isBlank() || validCustomValueForType(value, effectiveValue)
+            }
+            if (target.endsWith("_custom_value")) {
+                val shortcut = target.removeSuffix("_custom_value")
+                if (shortcut !in BackupPreferenceSchema.CUSTOMIZABLE_SHORTCUTS) return false
+                if (value.isBlank()) return true
+                val effectiveType = stringEntryOrLocal("${shortcut}_custom_type", spObj, localValues)
+                return if (effectiveType != null && effectiveType in BackupPreferenceSchema.CUSTOM_SHORTCUT_TYPES) {
+                    validCustomValueForType(effectiveType, value)
+                } else {
+                    com.pixel.intelligentsearch.core.security.CustomSearchUrl.isValidShortcutUrl(value.trim()) ||
+                        com.pixel.intelligentsearch.core.security.CustomSearchUrl.PACKAGE_NAME_REGEX.matches(value.trim())
+                }
+            }
+            return true
         }
 
         /** Blank (no custom engine) or an address that passes the same checks as one typed in settings. */
@@ -736,6 +784,7 @@ class BackupManager @Inject constructor(
                                 if (target == SettingsManager.CUSTOM_SEARCH_ENGINE_URL.name && !isValidCustomSearchUrl(strVal)) {
                                     return@runCatching
                                 }
+                                if (!isValidRestoredCustomShortcut(target, strVal, spObj, localValues)) return@runCatching
                                 if (leavesTor(torHere, target, strVal)) return@runCatching
                                 // Gallery's looks from a newer version's format would read as nothing here and be
                                 // written over: this phone's own looks stay instead.

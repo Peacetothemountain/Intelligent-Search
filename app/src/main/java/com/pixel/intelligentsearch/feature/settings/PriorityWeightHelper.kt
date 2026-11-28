@@ -88,6 +88,7 @@ fun PrioritySetting(key: SettingKey<Int>, label: String) {
                         performClickHaptic(context)
                         weight = PriorityWeightHelper.DEFAULT_WEIGHT
                     },
+                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(

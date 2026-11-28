@@ -65,7 +65,7 @@ internal fun PrivateCover(shape: Shape, modifier: Modifier) {
             content = {
                 Icon(Icons.Filled.Lock, contentDescription = null, tint = colors.on, modifier = Modifier.size(22.dp))
                 Text("Private", style = typography.bodyMedium.copy(fontSize = 13.sp), color = colors.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Tap to show", style = typography.bodySmall.copy(fontSize = 10.5.sp), color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Tap to show", style = typography.labelSmall, color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         ) { measurables, constraints ->
             val loose = Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight)

@@ -22,6 +22,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.*
 import androidx.compose.material.icons.Icons
@@ -49,6 +51,125 @@ import androidx.compose.ui.semantics.*
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens
 import com.pixel.intelligentsearch.core.theme.pageContainer
 import com.pixel.intelligentsearch.core.ui.expressive.expressivePress
+import com.pixel.intelligentsearch.core.ui.MenuStyle
+
+/** Whether the current settings row sits inside a [SegmentedSettingsCard], which draws its own 2dp-gapped matte tiles. */
+internal val LocalInSegmentedCard = compositionLocalOf { false }
+
+/** The resting shape of the enclosing [SegmentedSettingsCard] tile, for ripple clipping and press morphing. */
+internal val LocalSettingsSegmentShape = compositionLocalOf<androidx.compose.ui.graphics.Shape?> { null }
+
+/** Outer and inner corner radii of Material 3 1.5 segmented settings tiles. */
+private val SEGMENT_OUTER_RADIUS = 24.dp
+private val SEGMENT_INNER_RADIUS = 4.dp
+
+/** A single segment inside [SegmentedSettingsCard], optionally revealed under a parent switch. */
+internal class SettingsSegmentEntry(
+    val visible: Boolean = true,
+    val animated: Boolean = false,
+    val content: @Composable () -> Unit
+)
+
+/** Collector DSL for [SegmentedSettingsCard] so rows and attached sub-rows automatically receive M3 1.5 segmented shapes. */
+class SettingsSegmentScope internal constructor() {
+    internal val entries = mutableListOf<SettingsSegmentEntry>()
+
+    /** Adds one always-visible settings row as its own segmented matte tile. */
+    fun item(content: @Composable () -> Unit) {
+        entries += SettingsSegmentEntry(visible = true, animated = false, content = content)
+    }
+
+    /** Adds one or more sub-rows attached under a switch that smoothly reveal/collapse and morph neighbor corners. */
+    fun attached(visible: Boolean, block: SettingsSegmentScope.() -> Unit) {
+        val nested = SettingsSegmentScope().apply(block)
+        nested.entries.forEach { child ->
+            entries += SettingsSegmentEntry(
+                visible = visible && child.visible,
+                animated = true,
+                content = child.content
+            )
+        }
+    }
+}
+
+/**
+ * Material 3 1.5 Expressive segmented settings card group: each row lives in its own matte tile separated by
+ * [ListItemDefaults.SegmentedGap] (2.dp) with 24.dp outer corners on the first and last visible tiles and crisp 4.dp
+ * ([ShapeDefaults.ExtraSmall]) inner corners between adjacent tiles — zero legacy hairline dividers.
+ */
+@Composable
+fun SegmentedSettingsCard(
+    modifier: Modifier = Modifier,
+    content: SettingsSegmentScope.() -> Unit
+) {
+    val entries = SettingsSegmentScope().apply(content).entries
+    val animationsOn by com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
+    val cornerSpec = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.Dp>()
+
+    val firstVisible = entries.indexOfFirst { it.visible }
+    val lastVisible = entries.indexOfLast { it.visible }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .semantics { isTraversalGroup = true }
+    ) {
+        entries.forEachIndexed { index, entry ->
+            val isFirst = index == firstVisible || (firstVisible == -1 && index == 0)
+            val isLast = index == lastVisible || (lastVisible == -1 && index == entries.lastIndex)
+            val hasVisibleAbove = firstVisible != -1 && index > firstVisible
+            val gapAtTop = if (entry.visible) hasVisibleAbove else (firstVisible != -1 && index > firstVisible)
+            val gapAtBottom = !entry.visible && firstVisible != -1 && index < firstVisible
+            val targetTop = if (isFirst) SEGMENT_OUTER_RADIUS else SEGMENT_INNER_RADIUS
+            val targetBottom = if (isLast) SEGMENT_OUTER_RADIUS else SEGMENT_INNER_RADIUS
+            val topRadius by if (animationsOn) {
+                animateDpAsState(targetValue = targetTop, animationSpec = cornerSpec, label = "seg_top_$index")
+            } else {
+                rememberUpdatedState(targetTop)
+            }
+            val bottomRadius by if (animationsOn) {
+                animateDpAsState(targetValue = targetBottom, animationSpec = cornerSpec, label = "seg_bot_$index")
+            } else {
+                rememberUpdatedState(targetBottom)
+            }
+            val tileShape = RoundedCornerShape(
+                topStart = topRadius.coerceAtLeast(0.dp),
+                topEnd = topRadius.coerceAtLeast(0.dp),
+                bottomEnd = bottomRadius.coerceAtLeast(0.dp),
+                bottomStart = bottomRadius.coerceAtLeast(0.dp)
+            )
+
+            @Composable
+            fun Tile() {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (gapAtTop) Spacer(modifier = Modifier.height(ListItemDefaults.SegmentedGap))
+                    com.pixel.intelligentsearch.core.ui.expressive.MatteShell(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = tileShape,
+                        containerColor = MaterialTheme.colorScheme.pageContainer,
+                        border = com.pixel.intelligentsearch.core.ui.expressive.MatteShellDefaults.border(),
+                        lit = false
+                    ) {
+                        CompositionLocalProvider(
+                            LocalInSegmentedCard provides true,
+                            LocalSettingsSegmentShape provides tileShape
+                        ) {
+                            entry.content()
+                        }
+                    }
+                    if (gapAtBottom) Spacer(modifier = Modifier.height(ListItemDefaults.SegmentedGap))
+                }
+            }
+
+            if (entry.animated) {
+                AttachedRows(visible = entry.visible) { Tile() }
+            } else if (entry.visible) {
+                Tile()
+            }
+        }
+    }
+}
 
 // REUSABLE COMPONENTS
 // -----------------------------------------------------------------------------------------
@@ -122,7 +243,6 @@ fun androidx.compose.foundation.layout.ColumnScope.AttachedRows(
  * A settings page's top bar colors: none of its own, so the page and its glow run unbroken from the top of the screen
  * down, and the bar never shows as a band cut off from the page it heads.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun settingsTopBarColors(): TopAppBarColors =
     TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent)
@@ -132,7 +252,6 @@ private fun settingsTopBarColors(): TopAppBarColors =
  * under the bar instead, which then makes it the heading and pane title itself. [onTitleFitsInBar] is
  * [SettingsPageTitle]'s `onFitsInBar`, for a bar crowded with buttons.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsTopBar(
     title: String?,
@@ -254,6 +373,8 @@ fun SettingsRow(
             runCatching { icon.toBitmap().asImageBitmap() }.getOrNull()
         } else null
     }
+    val inSegmented = LocalInSegmentedCard.current
+    val segmentShape = LocalSettingsSegmentShape.current
     Column(modifier = modifier) {
         Row(
             modifier = Modifier
@@ -262,6 +383,7 @@ fun SettingsRow(
                     role = Role.Button
                 }
                 .bouncyClickable(
+                    shape = segmentShape,
                     onLongClick = onLongClick,
                     onClick = onClick
                 )
@@ -320,11 +442,8 @@ fun SettingsRow(
                 modifier = Modifier.size(20.dp)
             )
         }
-        if (showDivider) {
-            HorizontalDivider(
-                modifier = Modifier.padding(start = if (icon != null) 56.dp else 16.dp, end = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            )
+        if (showDivider && !inSegmented) {
+            SettingsRowDivider(start = if (icon != null) 56.dp else 16.dp)
         }
     }
 }
@@ -345,12 +464,17 @@ fun SettingsDropdownRow(
     onOptionSelected: (String) -> Unit,
     showDivider: Boolean,
     optionLeadingIcon: (@Composable (String) -> Unit)? = null,
-    optionTrailingIcon: (@Composable (String) -> Unit)? = null
+    optionTrailingIcon: (@Composable (String) -> Unit)? = null,
+    subtitleCandidates: List<String>? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     // The order the menu opened with, kept until it has closed.
     var menuOptions by remember { mutableStateOf(options) }
 
+    val inSegmented = LocalInSegmentedCard.current
+    val segmentShape = LocalSettingsSegmentShape.current
+    val dropdownContext = LocalContext.current
+    val dropdownView = androidx.compose.ui.platform.LocalView.current
     Column {
         Row(
             modifier = Modifier
@@ -359,11 +483,11 @@ fun SettingsDropdownRow(
                     role = Role.DropdownList
                 }
                 // bouncyClickable already gives the click haptic.
-                .bouncyClickable {
+                .bouncyClickable(shape = segmentShape) {
                     menuOptions = options
                     expanded = true
                 }
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
@@ -399,10 +523,12 @@ fun SettingsDropdownRow(
                             )
                         }
                     } else {
-                        Text(
+                        StableSubtitleText(
                             text = subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                            candidates = subtitleCandidates,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -414,29 +540,41 @@ fun SettingsDropdownRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
             
-            MaterialTheme(
-                shapes = MaterialTheme.shapes.copy(extraSmall = RoundedCornerShape(24.dp))
+            DropdownMenuPopup(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                properties = com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties()
             ) {
-                DropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false },
-                    modifier = Modifier
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(24.dp))
-                        .clip(RoundedCornerShape(24.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f), RoundedCornerShape(24.dp))
+                DropdownMenuGroup(
+                    shapes = MenuDefaults.groupShape(0, 1),
+                    containerColor = MenuStyle.containerColor(),
+                    border = MenuStyle.border()
                 ) {
-                    menuOptions.forEach { option ->
+                    menuOptions.forEachIndexed { index, option ->
                         val isSelected = option == selectedOption
-                        DropdownMenuItem(
+                        val leadingSlot: (@Composable () -> Unit)? = optionLeadingIcon?.let { leading ->
+                            { Box(modifier = Modifier.size(24.dp)) { leading(option) } }
+                        }
+                        SelectableDropdownMenuItem(
+                            selected = isSelected,
+                            onClick = {
+                                com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.playButtonTap(dropdownContext, dropdownView)
+                                onOptionSelected(option)
+                                expanded = false
+                            },
                             text = {
                                 Text(
                                     option,
                                     fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             },
-                            trailingIcon = if (isSelected || optionTrailingIcon != null) {
+                            shapes = MenuDefaults.itemShape(index, menuOptions.size),
+                            colors = MenuDefaults.selectableItemColors(),
+                            leadingIcon = leadingSlot,
+                            selectedLeadingIcon = leadingSlot,
+                            trailingContent = if (isSelected || optionTrailingIcon != null) {
                                 {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         optionTrailingIcon?.invoke(option)
@@ -444,7 +582,6 @@ fun SettingsDropdownRow(
                                             Icon(
                                                 imageVector = Symbols.Filled.Check,
                                                 contentDescription = "Selected",
-                                                tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         } else if (optionTrailingIcon != null) {
@@ -453,24 +590,14 @@ fun SettingsDropdownRow(
                                         }
                                     }
                                 }
-                            } else null,
-                            leadingIcon = optionLeadingIcon?.let { leading ->
-                                { Box(modifier = Modifier.size(24.dp)) { leading(option) } }
-                            },
-                            onClick = {
-                                onOptionSelected(option)
-                                expanded = false
-                            }
+                            } else null
                         )
                     }
                 }
             }
         }
-        if (showDivider) {
-            HorizontalDivider(
-                modifier = Modifier.padding(start = if (icon != null) 56.dp else 16.dp, end = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            )
+        if (showDivider && !inSegmented) {
+            SettingsRowDivider(start = if (icon != null) 56.dp else 16.dp)
         }
     }
 }
@@ -486,7 +613,9 @@ fun SettingsRowToggle(
     icon: Any? = null,
     customIcon: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
-    showDivider: Boolean = true
+    enabled: Boolean = true,
+    showDivider: Boolean = true,
+    subtitleCandidates: List<String>? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
@@ -500,6 +629,7 @@ fun SettingsRowToggle(
     val currentIsChecked by rememberUpdatedState(isChecked)
     val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
     val currentOnClick by rememberUpdatedState(onClick)
+    val currentEnabled by rememberUpdatedState(enabled)
 
     // Rows with a sub-page (onClick != null) navigate when the row body is tapped, while the switch
     // itself must always toggle the setting. Both paths share one debounce key so a single tap that
@@ -507,7 +637,7 @@ fun SettingsRowToggle(
     val debounceKey = remember { Any() }
     val applyToggle: (Boolean) -> Unit = remember(view, sensoryEngine, debounceKey) {
         { next ->
-            if (ClickDebouncer.canClick(120L, debounceKey)) {
+            if (currentEnabled && ClickDebouncer.canClick(120L, debounceKey)) {
                 sensoryEngine.toggle(view)
                 currentOnCheckedChange(next)
             }
@@ -515,11 +645,14 @@ fun SettingsRowToggle(
     }
     val toggleAction = remember(view, sensoryEngine, applyToggle) {
         {
-            val navigate = currentOnClick
-            if (navigate != null) {
-                navigate()
-            } else {
-                applyToggle(!currentIsChecked)
+            if (currentEnabled) {
+                val navigate = currentOnClick
+                if (navigate != null) {
+                    sensoryEngine.click(view)
+                    navigate()
+                } else {
+                    applyToggle(!currentIsChecked)
+                }
             }
         }
     }
@@ -530,6 +663,9 @@ fun SettingsRowToggle(
     val rowRole = if (isPlainToggle) Role.Switch else Role.Button
 
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val inSegmented = LocalInSegmentedCard.current
+    val segmentShape = LocalSettingsSegmentShape.current
+    val contentAlpha = if (enabled) 1f else 0.38f
 
     Column(
         modifier = modifier
@@ -538,12 +674,13 @@ fun SettingsRowToggle(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                // Android 17's press: the row's shape morphs on the fast spatial spring instead of shrinking.
-                .expressivePress(interactionSource, null)
+                // Material 3 1.5 expressive press: the tile's shape morphs on the fast spatial spring instead of shrinking.
+                .expressivePress(interactionSource, segmentShape, enabled = enabled)
                 .then(
                     Modifier.clickable(
                         interactionSource = interactionSource,
                         indication = androidx.compose.material3.ripple(bounded = true),
+                        enabled = enabled,
                         role = rowRole,
                         onClick = toggleAction
                     )
@@ -555,7 +692,7 @@ fun SettingsRowToggle(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (customIcon != null) {
-                customIcon()
+                Box(modifier = Modifier.alpha(contentAlpha)) { customIcon() }
                 Spacer(modifier = Modifier.width(16.dp))
             } else if (icon != null) {
                 when (icon) {
@@ -563,7 +700,7 @@ fun SettingsRowToggle(
                         Icon(
                             imageVector = icon,
                             contentDescription = null, // decorative: the title is right beside it
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -572,7 +709,7 @@ fun SettingsRowToggle(
                             Image(
                                 bitmap = iconBitmap,
                                 contentDescription = null, // decorative: the title is right beside it
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(24.dp).alpha(contentAlpha)
                             )
                         }
                     }
@@ -580,7 +717,7 @@ fun SettingsRowToggle(
                         Image(
                             bitmap = icon,
                             contentDescription = null, // decorative: the title is right beside it
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(24.dp).alpha(contentAlpha)
                         )
                     }
                 }
@@ -592,15 +729,17 @@ fun SettingsRowToggle(
                     style = MaterialTheme.typography.titleMedium,
                     fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                     fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
                 )
                 if (subtitle.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(
+                    StableSubtitleText(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        candidates = subtitleCandidates,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.72f)
                     )
                 }
             }
@@ -618,16 +757,13 @@ fun SettingsRowToggle(
                 com.pixel.intelligentsearch.core.ui.expressive.GoogleMessagesSwitch(
                     checked = isChecked,
                     onCheckedChange = { next -> applyToggle(next) },
-                    label = title
+                    label = title,
+                    enabled = enabled
                 )
             }
         }
-        if (showDivider) {
-            HorizontalDivider(
-                modifier = Modifier.padding(start = if (icon != null || customIcon != null) 56.dp else 16.dp, end = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                thickness = 0.8.dp
-            )
+        if (showDivider && !inSegmented) {
+            SettingsRowDivider(start = if (icon != null || customIcon != null) 56.dp else 16.dp)
         }
     }
 }
@@ -656,6 +792,8 @@ fun SettingsAppRow(
     showDivider: Boolean = true
 ) {
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val appRowContext = LocalContext.current
+    val appRowView = androidx.compose.ui.platform.LocalView.current
     Column(modifier = modifier.fillMaxWidth()) {
         // The highlight and ripple are a pill inset from the rounded container's edges, never a full-bleed rectangle.
         Row(
@@ -668,8 +806,17 @@ fun SettingsAppRow(
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(bounded = true),
                     role = Role.Button,
-                    onLongClick = onLongClick,
-                    onClick = onClick
+                    hapticFeedbackEnabled = false,
+                    onLongClick = onLongClick?.let { longAction ->
+                        {
+                            com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.playButtonTap(appRowContext, appRowView)
+                            longAction()
+                        }
+                    },
+                    onClick = {
+                        com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.playButtonTap(appRowContext, appRowView)
+                        onClick()
+                    }
                 )
                 .semantics { this.selected = selected }
                 .padding(horizontal = 16.dp - APP_ROW_HIGHLIGHT_INSET, vertical = 14.dp),
@@ -724,11 +871,7 @@ fun SettingsAppRow(
         }
         // The highlight is its own pill: a divider under a selected row would cut across it.
         if (showDivider && !selected) {
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 56.dp, end = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                thickness = 0.8.dp
-            )
+            SettingsRowDivider(start = 56.dp)
         }
     }
 }
@@ -748,6 +891,7 @@ fun SettingsSliderRow(
     valueText: ((Float) -> String)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val inSegmented = LocalInSegmentedCard.current
     Column {
         Row(
             modifier = Modifier
@@ -789,6 +933,7 @@ fun SettingsSliderRow(
                                 performClickHaptic(context)
                                 onReset()
                             },
+                            shapes = IconButtonDefaults.shapes(),
                             modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
@@ -812,13 +957,19 @@ fun SettingsSliderRow(
                 )
             }
         }
-        if (showDivider) {
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 56.dp, end = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            )
+        if (showDivider && !inSegmented) {
+            SettingsRowDivider(start = 56.dp)
         }
     }
+}
+
+/** One hairline shared by every row inside a [SettingsCard], so mixed cards never show two divider weights. */
+@Composable
+internal fun SettingsRowDivider(start: androidx.compose.ui.unit.Dp = 56.dp) {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = start, end = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    )
 }
 
 /**
@@ -851,6 +1002,7 @@ fun ResultsCountSetting(key: com.pixel.intelligentsearch.core.data.settings.Sett
                         performClickHaptic(context)
                         count = defaultCount
                     },
+                    shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
@@ -921,7 +1073,7 @@ fun Android17Slider(
 
     val view = androidx.compose.ui.platform.LocalView.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    val hapticEngine = remember(context) { com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.get(context) }
+    val hapticEngine = remember(context) { runCatching { com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.get(context) }.getOrNull() }
 
     val stepSize = if (steps > 0) {
         (valueRange.endInclusive - valueRange.start) / (steps + 1)
@@ -947,9 +1099,19 @@ fun Android17Slider(
         }
     }
 
+    var lastSliderHapticMs by remember { mutableLongStateOf(0L) }
     fun processChange(rawFraction: Float) {
         val snapped = snapValue(rawFraction)
         if (snapped != currentValue) {
+            if (steps > 0) {
+                hapticEngine?.performPredictiveBackHaptic(view)
+            } else if (valueRange.endInclusive - valueRange.start >= 10f) {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastSliderHapticMs >= com.pixel.intelligentsearch.core.haptics.TactileSonicEngine.SCROLL_DETENT_SPACING_MS) {
+                    lastSliderHapticMs = now
+                    hapticEngine?.performPredictiveBackHaptic(view)
+                }
+            }
             currentOnValueChange(snapped)
         }
     }
@@ -963,6 +1125,17 @@ fun Android17Slider(
 
     val cachedPath = remember { androidx.compose.ui.graphics.Path() }
     val keyboardFocused = remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
+    val thumbWidthDp = animateDpAsState(
+        targetValue = if (isDragging && animationsEnabled) 4.dp else 5.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "slider_thumb_w"
+    )
+    val thumbHeightDp = animateDpAsState(
+        targetValue = if (isDragging && animationsEnabled) 40.dp else 36.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "slider_thumb_h"
+    )
 
     Box(
         modifier = modifier
@@ -1016,14 +1189,23 @@ fun Android17Slider(
             }
             .pointerInput(steps, valueRange) {
                 detectHorizontalDragGestures(
-                    onDragStart = { processChange(fractionAt(it.x)) },
+                    onDragStart = {
+                        isDragging = true
+                        processChange(fractionAt(it.x))
+                    },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         if (animationsEnabled) dragPhaseOffset.floatValue += dragAmount * 0.04f
                         processChange(fractionAt(change.position.x))
                     },
-                    onDragEnd = { currentOnValueChangeFinished?.invoke() },
-                    onDragCancel = { currentOnValueChangeFinished?.invoke() }
+                    onDragEnd = {
+                        isDragging = false
+                        currentOnValueChangeFinished?.invoke()
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        currentOnValueChangeFinished?.invoke()
+                    }
                 )
             },
         contentAlignment = Alignment.CenterStart
@@ -1033,74 +1215,88 @@ fun Android17Slider(
             val baseAmplitude = 3.5.dp.toPx()
             val waveLength = 32.dp.toPx()
             val transitionLen = 16.dp.toPx()
-            val thumbWidth = 6.dp.toPx()
-            val thumbHeight = 36.dp.toPx()
+            val thumbWidth = thumbWidthDp.value.toPx()
+            val thumbHeight = thumbHeightDp.value.toPx()
+            // Material 3 1.5 Expressive slider gap: keeps active and inactive tracks clear of the vertical thumb bar.
+            val thumbTrackGap = 6.dp.toPx()
+            val halfThumbAndGap = thumbWidth / 2f + thumbTrackGap
 
             val thumbX = (fraction * (size.width - thumbWidth) + thumbWidth / 2f).clampSafely(thumbWidth / 2f, size.width - thumbWidth / 2f)
             val centerY = size.height / 2f
             val yDots = centerY + 16.dp.toPx()
             val effectivePhase = phase.value + dragPhaseOffset.floatValue
+            val activeEnd = (thumbX - halfThumbAndGap).coerceAtLeast(0f)
+            val inactiveStart = (thumbX + halfThumbAndGap).coerceAtMost(size.width)
 
             // Draw active track
             if (showTrack) {
                 if (isSquiggly) {
-                    cachedPath.rewind()
-                    cachedPath.moveTo(0f, centerY)
-                    var x = 0f
-                    val step = 1.5f
-                    while (x <= thumbX) {
-                        // Smooth envelope tapering at track start (0) and thumb end (thumbX)
-                        val envLeft = if (x < transitionLen) {
-                            val t = (x / transitionLen).coerceIn(0f, 1f)
-                            t * t * (3f - 2f * t)
-                        } else 1f
+                    if (activeEnd > 2f) {
+                        cachedPath.rewind()
+                        cachedPath.moveTo(0f, centerY)
+                        var x = 0f
+                        val step = 1.5f
+                        while (x <= activeEnd) {
+                            // Smooth envelope tapering at track start (0) and activeEnd
+                            val envLeft = if (x < transitionLen) {
+                                val t = (x / transitionLen).coerceIn(0f, 1f)
+                                t * t * (3f - 2f * t)
+                            } else 1f
 
-                        val distToThumb = thumbX - x
-                        val envRight = if (distToThumb < transitionLen) {
-                            val t = (distToThumb / transitionLen).coerceIn(0f, 1f)
-                            t * t * (3f - 2f * t)
-                        } else 1f
+                            val distToEnd = activeEnd - x
+                            val envRight = if (distToEnd < transitionLen) {
+                                val t = (distToEnd / transitionLen).coerceIn(0f, 1f)
+                                t * t * (3f - 2f * t)
+                            } else 1f
 
-                        val envelope = envLeft * envRight
+                            val envelope = envLeft * envRight
 
-                        // Silky unidirectional sine wave without breathing distortion
-                        val wave = Math.sin(x * (2.0 * Math.PI / waveLength) - effectivePhase).toFloat()
-                        val y = centerY + wave * baseAmplitude * envelope
+                            // Silky unidirectional sine wave without breathing distortion
+                            val wave = Math.sin(x * (2.0 * Math.PI / waveLength) - effectivePhase).toFloat()
+                            val y = centerY + wave * baseAmplitude * envelope
 
-                        cachedPath.lineTo(x, y)
-                        x += step
-                    }
-                    cachedPath.lineTo(thumbX, centerY)
-                    
-                    drawPath(
-                        path = cachedPath,
-                        color = activeColor,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            width = trackHeight,
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                            cachedPath.lineTo(x, y)
+                            x += step
+                        }
+                        cachedPath.lineTo(activeEnd, centerY)
+
+                        drawPath(
+                            path = cachedPath,
+                            color = activeColor,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = trackHeight,
+                                cap = androidx.compose.ui.graphics.StrokeCap.Round
+                            )
                         )
-                    )
+                    }
                 } else {
-                    if (thumbX > 0f) {
+                    if (activeEnd > 1f) {
                         drawLine(
                             color = activeColor,
                             start = androidx.compose.ui.geometry.Offset(0f, centerY),
-                            end = androidx.compose.ui.geometry.Offset(thumbX, centerY),
+                            end = androidx.compose.ui.geometry.Offset(activeEnd, centerY),
                             strokeWidth = trackHeight,
                             cap = androidx.compose.ui.graphics.StrokeCap.Round
                         )
                     }
                 }
-    
-                // Draw inactive track (Straight line)
-                if (thumbX < size.width) {
+
+                // Draw inactive track (Straight line with M3 1.5 stop indicator dot at end)
+                if (inactiveStart < size.width - 1f) {
                     drawLine(
                         color = inactiveColor,
-                        start = androidx.compose.ui.geometry.Offset(thumbX, centerY),
+                        start = androidx.compose.ui.geometry.Offset(inactiveStart, centerY),
                         end = androidx.compose.ui.geometry.Offset(size.width, centerY),
                         strokeWidth = trackHeight,
                         cap = androidx.compose.ui.graphics.StrokeCap.Round
                     )
+                    if (size.width - inactiveStart > 10.dp.toPx()) {
+                        drawCircle(
+                            color = activeColor,
+                            radius = 2.dp.toPx(),
+                            center = androidx.compose.ui.geometry.Offset(size.width - 2.dp.toPx(), centerY)
+                        )
+                    }
                 }
             }
 

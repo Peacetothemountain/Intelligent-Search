@@ -128,8 +128,8 @@ internal fun MatteCard(
     }
 }
 
-/** A segment of a connected list: 16 outer corners, 4 inner ones. */
-internal fun segmentShape(index: Int, count: Int, outer: Dp = 16.dp, inner: Dp = 4.dp): Shape {
+/** A segment of a Material 3 1.5 connected list: 20dp (largeIncreased) outer corners, 4dp (extraSmall) inner ones. */
+internal fun segmentShape(index: Int, count: Int, outer: Dp = 20.dp, inner: Dp = 4.dp): Shape {
     val top = if (index == 0) outer else inner
     val bottom = if (index == count - 1) outer else inner
     return RoundedCornerShape(top, top, bottom, bottom)

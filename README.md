@@ -122,7 +122,7 @@
       <h3>🎙️ Assistant and voice</h3>
       <ul>
         <li>Set it as your digital assistant, so the assistant gesture opens search.</li>
-        <li>Voice search with a live listening animation, and the Voice Nebula widget shortcut.</li>
+        <li>Voice search with a live listening animation, the Voice Nebula widget shortcut, and a floating Gemini overlay.</li>
         <li>Google Lens one tap away.</li>
       </ul>
     </td>
@@ -131,7 +131,7 @@
       <ul>
         <li>Resizable System and Material search bar widgets.</li>
         <li>Color Studio, custom shortcuts and G icon styles, with a live preview and saved profiles.</li>
-        <li>Animated mini doodles around the G on 71 holidays and special days.</li>
+        <li>Animated mini doodles around the G on 79 holidays and special days.</li>
         <li>A Quick Settings tile, app shortcuts, a notification shortcut and a floating button.</li>
       </ul>
     </td>

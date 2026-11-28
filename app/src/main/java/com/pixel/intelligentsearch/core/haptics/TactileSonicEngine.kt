@@ -22,8 +22,8 @@ class TactileSonicEngine @Inject constructor(val hapticEngine: PixelHapticEngine
         /** The app-wide instance, for composables and other places without injection. */
         fun get(context: Context): TactileSonicEngine = context.appEntryPoint.tactileSonicEngine()
 
-        /** Scroll detents closer together than this are dropped, so a fast fling doesn't buzz. */
-        private const val SCROLL_DETENT_SPACING_MS = 38L
+        /** Scroll and slider detents closer together than this are dropped, so a fast fling doesn't buzz. */
+        internal const val SCROLL_DETENT_SPACING_MS = 38L
     }
 
     private var lastScrollDetentTimestamp: Long = 0L

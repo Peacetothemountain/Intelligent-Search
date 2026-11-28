@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -33,38 +32,42 @@ fun ContactSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            SettingsCard {
-                var directCall by rememberSetting(SettingsManager.CONTACT_DIRECT_CALL)
-                // Placing the call needs the user's say-so; turned on without it, a tap opens the dialer instead.
-                val phoneCalls = rememberPhoneCallsRequest()
-                SettingsRowToggle(
-                    title = "Direct Call",
-                    subtitle = "Tap a Contact to Call Right Away Instead of Opening the Dialer.",
-                    icon = Symbols.Outlined.Call,
-                    isChecked = directCall,
-                    onCheckedChange = {
-                        directCall = it
-                        if (it) phoneCalls.request()
-                    },
-                    showDivider = true
-                )
-                // Android doesn't tell the app which assistant is asking, so it can't check that assistant's
-                // own contacts permission; sharing therefore needs this separate, off-by-default consent.
-                var shareWithAssistants by rememberSetting(SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS)
-                SettingsRowToggle(
-                    title = "Share with Assistants",
-                    subtitle = "Let On-Device Assistants Search Your Contacts Through Intelligent Search.",
-                    icon = Symbols.Outlined.Assistant,
-                    isChecked = shareWithAssistants,
-                    onCheckedChange = { shareWithAssistants = it },
-                    showDivider = true
-                )
-
-                ResultsCountSetting(SettingsManager.CONTACT_RESULTS_COUNT, "Contact", defaultCount = 5)
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-                PrioritySetting(SettingsManager.SEARCH_WEIGHT_CONTACTS, "Contact")
+            SegmentedSettingsCard {
+                item {
+                    var directCall by rememberSetting(SettingsManager.CONTACT_DIRECT_CALL)
+                    // Placing the call needs the user's say-so; turned on without it, a tap opens the dialer instead.
+                    val phoneCalls = rememberPhoneCallsRequest()
+                    SettingsRowToggle(
+                        title = "Direct Call",
+                        subtitle = "Tap a Contact to Call Right Away Instead of Opening the Dialer.",
+                        icon = Symbols.Outlined.Call,
+                        isChecked = directCall,
+                        onCheckedChange = {
+                            directCall = it
+                            if (it) phoneCalls.request()
+                        },
+                        showDivider = false
+                    )
+                }
+                item {
+                    // Android doesn't tell the app which assistant is asking, so it can't check that assistant's
+                    // own contacts permission; sharing therefore needs this separate, off-by-default consent.
+                    var shareWithAssistants by rememberSetting(SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS)
+                    SettingsRowToggle(
+                        title = "Share with Assistants",
+                        subtitle = "Let On-Device Assistants Search Your Contacts Through Intelligent Search.",
+                        icon = Symbols.Outlined.Assistant,
+                        isChecked = shareWithAssistants,
+                        onCheckedChange = { shareWithAssistants = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    ResultsCountSetting(SettingsManager.CONTACT_RESULTS_COUNT, "Contact", defaultCount = 5)
+                }
+                item {
+                    PrioritySetting(SettingsManager.SEARCH_WEIGHT_CONTACTS, "Contact")
+                }
             }
         }
     }

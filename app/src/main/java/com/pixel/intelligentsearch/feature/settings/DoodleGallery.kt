@@ -4,8 +4,11 @@ import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import android.widget.Toast
 import com.pixel.intelligentsearch.core.theme.isDark
 import com.pixel.intelligentsearch.core.theme.pageContainer
+import com.pixel.intelligentsearch.core.ui.expressive.expressivePress
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +30,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.CalendarMonth
 import com.pixel.intelligentsearch.core.ui.icons.outlined.ChevronRight
@@ -35,7 +41,8 @@ import com.pixel.intelligentsearch.core.ui.icons.outlined.Search
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Widgets
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -126,7 +133,8 @@ internal fun DoodleGallery(
 
     var selectedName by rememberSaveable { mutableStateOf((previewing ?: todays ?: Occasion.entries.first()).name) }
     val selected = Occasion.valueOf(selectedName)
-    var query by rememberSaveable { mutableStateOf("") }
+    val queryState = rememberTextFieldState()
+    val query = queryState.text.toString()
     var filter by rememberSaveable { mutableStateOf(FILTER_ALL) }
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     var lightPill by rememberSaveable { mutableStateOf(!darkTheme) }
@@ -218,14 +226,13 @@ internal fun DoodleGallery(
             )
 
             OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
+                state = queryState,
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 placeholder = { Text("Search Doodles, Groups or Countries") },
                 leadingIcon = { Icon(Symbols.Outlined.Search, contentDescription = null) },
                 trailingIcon = if (query.isNotEmpty()) {
-                    { IconButton(onClick = { query = "" }) { Icon(Symbols.Outlined.Close, contentDescription = "Clear Search") } }
+                    { IconButton(onClick = { queryState.clearText() }) { Icon(Symbols.Outlined.Close, contentDescription = "Clear Search") } }
                 } else null,
                 shape = CircleShape
             )
@@ -237,12 +244,24 @@ internal fun DoodleGallery(
                         kind.name to "${kind.label} ${Occasion.entries.count { DoodleCatalog.kind(it) == kind }}"
                     }
             }
+            val filterContext = LocalContext.current
+            val filterView = androidx.compose.ui.platform.LocalView.current
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(filters, key = { it.first }) { (key, label) ->
-                    FilterChip(selected = filter == key, onClick = { filter = key }, label = { Text(label) })
+                    val checked = filter == key
+                    FilledTonalToggleButton(
+                        checked = checked,
+                        onCheckedChange = {
+                            com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.playButtonTap(filterContext, filterView)
+                            filter = key
+                        },
+                        shapes = ToggleButtonDefaults.shapesFor(ToggleButtonDefaults.MinHeight)
+                    ) {
+                        Text(label)
+                    }
                 }
             }
 
@@ -289,6 +308,7 @@ internal fun DoodleGallery(
         )
         DatePickerDialog(
             onDismissRequest = { pickingDate = false },
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(usePlatformDefaultWidth = false),
             confirmButton = {
                 TextButton(onClick = {
                     pickingDate = false
@@ -297,7 +317,7 @@ internal fun DoodleGallery(
                     val doodle = OccasionCalendar.on(date, zone, region)
                     if (doodle != null) {
                         filter = FILTER_ALL
-                        query = ""
+                        queryState.clearText()
                         pick(doodle)
                     } else {
                         scope.launch { snackbar.showSnackbar("No Doodle on ${date.format(LONG_DATE)} Here.") }
@@ -398,16 +418,29 @@ private fun DoodleCard(
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        // A step below the page's cards in the dark theme; on the light theme's tinted page, its near-white cards.
-        color = if (selected) colors.secondaryContainer else if (colors.isDark) colors.surfaceContainerLow else colors.pageContainer,
-        border = if (selected) BorderStroke(2.dp, colors.primary) else null,
-        modifier = Modifier.semantics {
-            this.selected = selected
-            contentDescription = listOfNotNull(title, whenText, "On Your Widgets".takeIf { onWidgets }).joinToString(", ")
-        }
+    val cardContext = LocalContext.current
+    val cardView = androidx.compose.ui.platform.LocalView.current
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val cardShape = RoundedCornerShape(20.dp)
+    val containerColor = if (selected) colors.secondaryContainer else if (colors.isDark) colors.surfaceContainerLow else colors.pageContainer
+    Box(
+        modifier = Modifier
+            .expressivePress(interactionSource, cardShape)
+            .background(containerColor)
+            .then(if (selected) Modifier.border(2.dp, colors.primary, cardShape) else Modifier)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClick = {
+                    com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.playButtonTap(cardContext, cardView)
+                    onClick()
+                }
+            )
+            .semantics {
+                this.selected = selected
+                contentDescription = listOfNotNull(title, whenText, "On Your Widgets".takeIf { onWidgets }).joinToString(", ")
+            }
     ) {
         Box {
             Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {

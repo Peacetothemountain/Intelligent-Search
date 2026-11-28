@@ -200,7 +200,10 @@ private fun EditTopBar(state: DiscoverEditState, modifier: Modifier) {
             .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 26.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalIconButton(onClick = { state.open(EditSheet.ADD) }, modifier = Modifier.size(48.dp)) {
+            FilledTonalIconButton(
+                onClick = { state.open(EditSheet.ADD) },
+                modifier = Modifier.size(48.dp)
+            ) {
                 Icon(EditIcons.Add, contentDescription = "Add a card")
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -215,7 +218,10 @@ private fun EditTopBar(state: DiscoverEditState, modifier: Modifier) {
                     )
                 }
             }
-            FilledIconButton(onClick = { state.exit() }, modifier = Modifier.size(48.dp)) {
+            FilledIconButton(
+                onClick = { state.exit() },
+                modifier = Modifier.size(48.dp)
+            ) {
                 Icon(EditIcons.Check, contentDescription = "Done")
             }
         }

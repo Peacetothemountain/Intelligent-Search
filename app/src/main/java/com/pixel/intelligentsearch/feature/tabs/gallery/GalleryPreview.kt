@@ -92,6 +92,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -958,7 +959,7 @@ private fun Segment(label: String, selected: Boolean, first: Boolean, lg: Boolea
     val shape = if (first) RoundedCornerShape(24.dp, inner, inner, 24.dp) else RoundedCornerShape(inner, 24.dp, 24.dp, inner)
     Row(
         modifier
-            .heightIn(min = if (lg) 48.dp else 44.dp)
+            .heightIn(min = 48.dp)
             .background(bg, shape)
             .clip(shape)
             .bouncyClickable(shape, role = Role.Tab, onClick = onClick)
@@ -1003,7 +1004,15 @@ private fun Toolbar(
                         .then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(label, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, textAlign = TextAlign.Center, maxLines = if (lg) 2 else 1)
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = if (lg) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = if (lg) null else oneLineAutoSize(MaterialTheme.typography.titleMedium)
+                    )
                     if (n > 1) Text("${pv.index + d + 1} of $n", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                 }
             }
@@ -1072,7 +1081,7 @@ private fun ApplyButton(applied: Boolean, on: Boolean, asBefore: Boolean, modifi
             .widthIn(min = 88.dp)
             .bouncyClickable(shape) { onClick() }
             .background(if (tonal) scheme.secondaryContainer else scheme.primary)
-            .padding(start = if (group) 18.dp else 14.dp, end = if (group) 22.dp else 14.dp)            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(start = if (group) 18.dp else 14.dp, end = if (group) 22.dp else 14.dp, top = 6.dp, bottom = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

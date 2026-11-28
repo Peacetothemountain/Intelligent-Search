@@ -280,7 +280,7 @@ internal fun TodayBarButton(onClick: () -> Unit, modifier: Modifier = Modifier) 
     val animate by rememberAnimationsEnabled()
     Box(
         modifier = modifier
-            .size(40.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .semantics { contentDescription = "Discover" }
             .bouncyClickable(shape = CircleShape, onClick = onClick),

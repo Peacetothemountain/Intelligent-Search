@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -36,7 +35,6 @@ import androidx.compose.foundation.rememberScrollState
  * [onDontShowAgain] is the caller's to define (it should also remember the choice); [onDismissRequest] is a tap
  * outside or back, which leaves things as they were.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WarningCard(
     title: String,
@@ -45,7 +43,9 @@ internal fun WarningCard(
     onAccept: () -> Unit,
     onDiscard: () -> Unit,
     onDontShowAgain: () -> Unit,
-    onDismissRequest: () -> Unit
+    onDismissRequest: () -> Unit,
+    dismissLabel: String = "Discard",
+    dismissIsDestructive: Boolean = true
 ) {
     BasicAlertDialog(onDismissRequest = onDismissRequest) {
         Surface(
@@ -89,9 +89,9 @@ internal fun WarningCard(
                     discard = {
                         TextButton(onClick = onDiscard, contentPadding = PaddingValues(horizontal = 8.dp)) {
                             Text(
-                                text = "Discard",
+                                text = dismissLabel,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.error
+                                color = if (dismissIsDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     },

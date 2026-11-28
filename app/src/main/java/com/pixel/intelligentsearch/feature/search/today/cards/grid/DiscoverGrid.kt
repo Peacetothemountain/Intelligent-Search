@@ -929,7 +929,7 @@ private fun Modifier.selectionFrame(spec: CardSpec): Modifier {
 private fun Modifier.landingOutline(spec: CardSpec?): Modifier {
     val scheme = MaterialTheme.colorScheme
     val fill = scheme.onSurface.copy(alpha = 0.06f)
-    val line = scheme.onSurface.copy(alpha = 0.28f)
+    val line = scheme.outline
     val shaped = spec?.mode == CardMode.SHAPED
     val name = spec?.shape ?: "circle"
     return drawBehind {

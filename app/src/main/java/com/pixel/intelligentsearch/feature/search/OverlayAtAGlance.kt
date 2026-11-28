@@ -362,15 +362,22 @@ private fun RateAskRow(onOpened: () -> Unit, rate: () -> Unit, modifier: Modifie
         )
         // The card is narrow: the main button takes a line of its own, the two quieter ones share the next.
         Column(modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 8.dp, bottom = 6.dp)) {
-            androidx.compose.material3.Button(onClick = rate, modifier = Modifier.fillMaxWidth()) {
+            com.pixel.intelligentsearch.feature.settings.Button(
+                onClick = rate,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text("Rate on Google Play", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.OutlinedButton(onClick = {
-                    onOpened()
-                    RatingAsk.feedback(context)
-                }) { Text("Send Feedback") }
-                androidx.compose.material3.TextButton(onClick = { RatingAsk.finish(context) }) { Text("Not Now") }
+                com.pixel.intelligentsearch.feature.settings.OutlinedButton(
+                    onClick = {
+                        onOpened()
+                        RatingAsk.feedback(context)
+                    }
+                ) { Text("Send Feedback") }
+                com.pixel.intelligentsearch.feature.settings.TextButton(
+                    onClick = { RatingAsk.finish(context) }
+                ) { Text("Not Now") }
             }
         }
     }

@@ -7,8 +7,11 @@
     <aapt:attr name="android:drawable">
         <vector android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
 
-            <!-- Slice of pumpkin pie with a dollop of cream, bottom left -->
+            <!-- Slice of pumpkin pie with a dollop of cream and warm rising steam, bottom left -->
             <group android:translateX="17.2" android:translateY="40.8">
+                <path android:name="pie_steam" android:strokeColor="#FF9AA0A6" android:strokeWidth="0.55" android:strokeLineCap="round" android:strokeAlpha="0.75"
+                    android:trimPathStart="0.1" android:trimPathEnd="0.65"
+                    android:pathData="M-1.2,-2.2C-2,-3.2 -0.4,-4.2 -1.2,-5.4" />
                 <path android:fillColor="#FFD9731C"
                     android:pathData="M-4.4,0.1L3.9,0.7L3.9,2.4L-4.4,1.5Z" />
                 <path android:fillColor="#FFC98A50"
@@ -17,8 +20,10 @@
                     android:pathData="M-4.4,0.1L2.2,-2.2L3.9,0.7Z" />
                 <path android:fillColor="#FFC98A50" android:strokeColor="#FFA86B35" android:strokeWidth="0.4" android:strokeLineJoin="round"
                     android:pathData="M1.9,-2.5C3.4,-2.6 4.6,-1 4.2,0.8L3.5,0.6C3.7,-0.6 3.1,-1.5 2.3,-1.7Z" />
-                <path android:fillColor="#FFFFFFFF" android:strokeColor="#FFD5DAE6" android:strokeWidth="0.35"
-                    android:pathData="M-1.4,-0.5C-1.6,-1.2 -0.9,-1.5 -0.5,-1.4C-0.3,-2.1 0.6,-2.2 0.8,-1.5C1.4,-1.5 1.6,-0.8 1.1,-0.4C0.4,-0.1 -0.8,-0.1 -1.4,-0.5Z" />
+                <group android:name="pie_cream" android:pivotX="0" android:pivotY="-0.3">
+                    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FFD5DAE6" android:strokeWidth="0.35"
+                        android:pathData="M-1.4,-0.5C-1.6,-1.2 -0.9,-1.5 -0.5,-1.4C-0.3,-2.1 0.6,-2.2 0.8,-1.5C1.4,-1.5 1.6,-0.8 1.1,-0.4C0.4,-0.1 -0.8,-0.1 -1.4,-0.5Z" />
+                </group>
             </group>
 
             <!-- Falling maple leaves -->
@@ -330,6 +335,51 @@
                     <keyframe android:fraction="0.357" android:value="0" />
                     <keyframe android:fraction="0.47" android:value="1" />
                     <keyframe android:fraction="1" android:value="1" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <!-- The pie's cream dollop gives a happy jiggle when the turkey fans its tail, while warm steam rises. -->
+    <target android:name="pie_cream">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="1" />
+                    <keyframe android:fraction="0.48" android:value="1" />
+                    <keyframe android:fraction="0.53" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.12" />
+                    <keyframe android:fraction="0.59" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.94" />
+                    <keyframe android:fraction="0.65" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.03" />
+                    <keyframe android:fraction="0.71" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1" />
+                    <keyframe android:fraction="1" android:value="1" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="1" />
+                    <keyframe android:fraction="0.48" android:value="1" />
+                    <keyframe android:fraction="0.53" android:interpolator="@android:interpolator/decelerate_quad" android:value="0.88" />
+                    <keyframe android:fraction="0.59" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.08" />
+                    <keyframe android:fraction="0.65" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.97" />
+                    <keyframe android:fraction="0.71" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1" />
+                    <keyframe android:fraction="1" android:value="1" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="pie_steam">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1800" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="trimPathEnd" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0.65" />
+                    <keyframe android:fraction="0.25" android:value="1" />
+                    <keyframe android:fraction="0.52" android:value="1" />
+                    <keyframe android:fraction="0.62" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0.65" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="trimPathStart" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0.1" />
+                    <keyframe android:fraction="0.52" android:value="1" />
+                    <keyframe android:fraction="0.62" android:value="0" />
+                    <keyframe android:fraction="0.92" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0.1" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>

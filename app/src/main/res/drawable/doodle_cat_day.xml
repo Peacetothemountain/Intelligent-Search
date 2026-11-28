@@ -51,7 +51,7 @@
                 <path android:fillColor="#FFFFE0B2" android:pathData="M15.45,10.2a1.05,0.85 0,1 0,2.1 0a1.05,0.85 0,1 0,-2.1 0Z M17.25,10.2a1.05,0.85 0,1 0,2.1 0a1.05,0.85 0,1 0,-2.1 0Z" />
                 <path android:fillColor="#FFF28B82" android:pathData="M16.85,9.2L17.95,9.2L17.4,9.85Z" />
                 <path android:pathData="M15.2,10L12.6,9.5 M15.2,10.5L12.7,10.9 M19.6,10L22.2,9.5 M19.6,10.5L22.1,10.9" android:strokeAlpha="0.75" android:strokeColor="#FFC26401" android:strokeLineCap="round" android:strokeWidth="0.22" />
-                <group android:name="eyes" android:pivotY="8">
+                <group android:name="eyes" android:pivotY="8" android:translateX="0.2">
                     <path android:fillColor="#FF3C4043" android:pathData="M15.05,8a0.6,0.85 0,1 0,1.2 0a0.6,0.85 0,1 0,-1.2 0Z M18.55,8a0.6,0.85 0,1 0,1.2 0a0.6,0.85 0,1 0,-1.2 0Z" />
                     <path android:fillColor="#FFFFFFFF" android:pathData="M15.5,7.65a0.22,0.22 0,1 0,0.44 0a0.22,0.22 0,1 0,-0.44 0Z M19,7.65a0.22,0.22 0,1 0,0.44 0a0.22,0.22 0,1 0,-0.44 0Z" />
                 </group>
@@ -59,10 +59,10 @@
         </vector>
     </aapt:attr>
 
-    <!-- Tail, 2.8s: the base swishes and the tip follows a beat behind. -->
+    <!-- Tail, 2.0s (2 swishes per 4s loop): the base swishes and the tip follows a beat behind. -->
     <target android:name="tail">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="2800" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="2000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="-8" />
                     <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
@@ -73,7 +73,7 @@
     </target>
     <target android:name="tail_tip">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="2800" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="2000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="0" />
                     <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-10" />
@@ -85,7 +85,7 @@
         </aapt:attr>
     </target>
 
-    <!-- Face, 4s: an ear twitch, then a head tilt and a slow blink, then rest. -->
+    <!-- Face, 4s: eyes track the rolling yarn, an ear twitches, then a head tilt and a slow blink. -->
     <target android:name="ear_right">
         <aapt:attr name="android:animation">
             <objectAnimator android:duration="4000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
@@ -126,19 +126,26 @@
                     <keyframe android:fraction="0.82" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
                     <keyframe android:fraction="1" android:value="1" />
                 </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0.2" />
+                    <keyframe android:fraction="0.5" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-0.25" />
+                    <keyframe android:fraction="0.62" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
+                    <keyframe android:fraction="0.82" android:value="0" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.2" />
+                </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>
 
-    <!-- The yarn rolls a little way and back. -->
+    <!-- The yarn rolls a little way and back over the 4s loop. -->
     <target android:name="yarn_roll">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1800" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="translateX" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="41" android:valueTo="39.4" android:valueType="floatType" />
+            <objectAnimator android:duration="2000" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="translateX" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="41" android:valueTo="39.4" android:valueType="floatType" />
         </aapt:attr>
     </target>
     <target android:name="yarn_spin">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1800" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="rotation" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="0" android:valueTo="-31" android:valueType="floatType" />
+            <objectAnimator android:duration="2000" android:interpolator="@android:interpolator/accelerate_decelerate" android:propertyName="rotation" android:repeatCount="infinite" android:repeatMode="reverse" android:valueFrom="0" android:valueTo="-31" android:valueType="floatType" />
         </aapt:attr>
     </target>
 </animated-vector>

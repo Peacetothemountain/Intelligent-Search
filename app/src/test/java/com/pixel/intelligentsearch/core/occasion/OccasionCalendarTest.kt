@@ -365,7 +365,7 @@ class OccasionCalendarTest {
     fun childrensDayAndTanabataAreKeptInJapan() {
         assertEquals(Occasion.CHILDRENS_DAY, on("2026-05-05", region = "JP"))
         assertEquals(Occasion.CHILDRENS_DAY, on("2027-05-05", region = "JP"))
-        assertNull(on("2026-05-05", region = "US"))
+        assertNull(on("2026-05-05", region = "GB"))
         assertEquals(Occasion.TANABATA, on("2026-07-07", region = "JP"))
         assertEquals(Occasion.TANABATA, on("2027-07-07", region = "JP"))
         // Tanabata shares July 7 with World Chocolate Day, which everyone else gets.
@@ -474,12 +474,13 @@ class OccasionCalendarTest {
         // the table is India's alone.
         assertNull(on("2027-10-29", region = "SG"))
         assertNull(on("2027-10-29", region = "MY"))
-        // The doodle changes for it at midnight in India, earlier than for Veterans Day or World Kindness Day elsewhere.
+        // The doodle changes for it at midnight in India, earlier than for World Kindness Day elsewhere (in the US,
+        // 2026-11-03 is Election Day, so its doodle changes at midnight into 2026-11-04).
         val from = LocalDate.parse("2026-11-03").atTime(9, 0).atZone(kolkata)
         fun next(region: String) = OccasionCalendar.nextChange(from, region).toLocalDate().toString()
         assertEquals("2026-11-05", next("GB"))
         assertEquals("2026-11-08", next("IN"))
-        assertEquals("2026-11-11", next("US"))
+        assertEquals("2026-11-04", next("US"))
         assertEquals("2026-11-13", next("FR"))
     }
 
@@ -562,5 +563,62 @@ class OccasionCalendarTest {
         assertEquals(Occasion.MLK_DAY, on("2030-01-21", region = "US"))
         assertEquals(Occasion.MLK_DAY, on("2036-01-21", region = "US"))
         assertEquals(Occasion.HUGGING_DAY, on("2030-01-21", region = "GB"))
+    }
+
+    @Test
+    fun newUsHolidaysAndHanukkahFollowTheirRules() {
+        // Mardi Gras: Shrove Tuesday in the US; yields primary slot to Pizza Day / Leap Day / LNY / Valentine's, solo in 2030.
+        assertEquals(Occasion.MARDI_GRAS, on("2030-03-05", region = "US"))
+        assertNull(on("2030-03-05", region = "FR"))
+        assertEquals(
+            listOf(Occasion.PIZZA_DAY, Occasion.MARDI_GRAS),
+            OccasionCalendar.allOn(LocalDate.parse("2027-02-09"), newYork, "US")
+        )
+        assertEquals(
+            listOf(Occasion.LEAP_DAY, Occasion.MARDI_GRAS),
+            OccasionCalendar.allOn(LocalDate.parse("2028-02-29"), newYork, "US")
+        )
+        // Cinco de Mayo: May 5 in the US and Mexico; Japan keeps Children's Day.
+        assertEquals(Occasion.CINCO_DE_MAYO, on("2026-05-05", region = "US"))
+        assertEquals(Occasion.CINCO_DE_MAYO, on("2026-05-05", region = "MX"))
+        assertEquals(Occasion.CHILDRENS_DAY, on("2026-05-05", region = "JP"))
+        assertNull(on("2026-05-05", region = "CA"))
+        // National Donut Day: first Friday of June in the US.
+        assertEquals(listOf("2026-06-05"), daysOf(Occasion.DONUT_DAY, "US", "2026-01-01", "2026-12-31"))
+        assertEquals(Occasion.DONUT_DAY, on("2027-06-04", region = "US"))
+        assertEquals(Occasion.DONUT_DAY, on("2028-06-02", region = "US"))
+        assertNull(on("2026-06-05", region = "GB"))
+        // Flag Day: June 14 in the US.
+        assertEquals(Occasion.FLAG_DAY, on("2026-06-14", region = "US"))
+        assertNull(on("2026-06-14", region = "CA"))
+        // Constitution Day: September 17 in the US.
+        assertEquals(Occasion.CONSTITUTION_DAY, on("2026-09-17", region = "US"))
+        assertNull(on("2026-09-17", region = "GB"))
+        // Election Day: Tuesday after the first Monday of November in even years only, US.
+        assertEquals(listOf("2026-11-03"), daysOf(Occasion.ELECTION_DAY, "US", "2026-01-01", "2026-12-31"))
+        assertEquals(emptyList<String>(), daysOf(Occasion.ELECTION_DAY, "US", "2027-01-01", "2027-12-31"))
+        assertEquals(listOf("2028-11-07"), daysOf(Occasion.ELECTION_DAY, "US", "2028-01-01", "2028-12-31"))
+        assertNull(on("2026-11-03", region = "CA"))
+        // Kwanzaa: December 26 (Umoja) in the US.
+        assertEquals(Occasion.KWANZAA, on("2026-12-26", region = "US"))
+        assertNull(on("2026-12-26", region = "GB"))
+        // Hanukkah: 25 Kislev everywhere; yields primary slot to Christmas (2027) and Kwanzaa (2035), beats winter solstice (2030).
+        assertEquals(Occasion.HANUKKAH, on("2026-12-05", region = "US"))
+        assertEquals(Occasion.HANUKKAH, on("2026-12-05", region = "GB"))
+        assertEquals(Occasion.HANUKKAH, on("2030-12-21", newYork, "US"))
+        assertEquals(
+            listOf(Occasion.HANUKKAH, Occasion.FIRST_DAY_OF_WINTER),
+            OccasionCalendar.allOn(LocalDate.parse("2030-12-21"), newYork, "US")
+        )
+        assertEquals(Occasion.HOLIDAYS, on("2027-12-25", region = "US"))
+        assertEquals(
+            listOf(Occasion.HOLIDAYS, Occasion.HANUKKAH),
+            OccasionCalendar.allOn(LocalDate.parse("2027-12-25"), newYork, "US")
+        )
+        assertEquals(Occasion.KWANZAA, on("2035-12-26", region = "US"))
+        assertEquals(
+            listOf(Occasion.KWANZAA, Occasion.HANUKKAH),
+            OccasionCalendar.allOn(LocalDate.parse("2035-12-26"), newYork, "US")
+        )
     }
 }

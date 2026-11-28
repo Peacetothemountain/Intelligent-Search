@@ -1,25 +1,28 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.AutoAwesome
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Delete
-import com.pixel.intelligentsearch.core.ui.icons.outlined.PrivacyTip
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,44 +38,56 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.ai.AiProvider
+import com.pixel.intelligentsearch.core.ai.AiReasoning
 import com.pixel.intelligentsearch.core.ai.chosenModel
 import com.pixel.intelligentsearch.core.ai.fastFrom
 import com.pixel.intelligentsearch.core.ai.favoritesFirst
 import com.pixel.intelligentsearch.core.ai.reasoningFrom
 import com.pixel.intelligentsearch.core.ai.toggled
 import com.pixel.intelligentsearch.core.ai.withValue
-import com.pixel.intelligentsearch.core.ui.AiProviderLogo
-import com.pixel.intelligentsearch.core.ui.aiProviderPillColor
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.security.AiKeyVault
 import com.pixel.intelligentsearch.core.security.NetworkPolicy
+import com.pixel.intelligentsearch.core.ui.AiProviderLogo
+import com.pixel.intelligentsearch.core.ui.aiProviderPillColor
+import com.pixel.intelligentsearch.core.ui.icons.outlined.AutoAwesome
+import com.pixel.intelligentsearch.core.ui.icons.outlined.PrivacyTip
+import com.pixel.intelligentsearch.core.ui.secretForAccessibility
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.di.appEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.foundation.text.input.InputTransformation
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.text.input.clearText
-import androidx.compose.material3.OutlinedSecureTextField
-import com.pixel.intelligentsearch.core.ui.secretForAccessibility
+
+internal const val AI_ANSWERS_PROVIDER_CARD_TAG = "ai_answers_provider_card"
+internal const val AI_ANSWERS_SPEED_ROW_TAG = "ai_answers_speed_row"
 
 /**
  * AI Answers, reached from Web Search: the opt-in switch, the provider and model, and the user's own API key, saved
- * encrypted on the phone (never in backups) and shown masked, with Remove Key. Off while Tor is the search engine or Web is off.
+ * encrypted on the phone (never in backups) and shown masked, with Remove. Off while Tor is the search engine or Web
+ * is off.
+ *
+ * Every tile inside `Provider and Key` keeps an invariant height across all providers, models, reasoning levels,
+ * speed availability (including Claude models without Fast mode), and saved-vs-unsaved key states so
+ * [CardsAboveMorphAnimation]'s [MaterialMorphAnimation] underneath never shifts or resets.
  */
 @Composable
 fun AiAnswersScreen(onBack: () -> Unit) {
+    ProtectedWindowEffect()
     val context = LocalContext.current
     val vault = remember(context) { context.appEntryPoint.aiKeyVault() }
     val morphAnimationEnabled by rememberSetting(SettingsManager.MORPH_ANIMATION_ENABLED)
@@ -90,10 +105,37 @@ fun AiAnswersScreen(onBack: () -> Unit) {
     val spec = provider.spec(provider.chosenModel(picks, legacyModel))
     val reasoning = spec.reasoningFrom(reasoningChoices)
     val block = NetworkPolicy.aiBlock(web, engine)
-    // Bumped by Save and Remove Key, so whether this provider has a key is read again.
+    // Bumped by Save and Remove, so whether this provider has a key is read again.
     var keyVersion by remember { mutableIntStateOf(0) }
     // A preferences lookup, no decrypting: cheap enough to decide the rows in the same frame, so none jump.
     val hasKey = remember(provider, keyVersion) { vault.has(provider) }
+
+    val toggleSubtitles = remember(block) {
+        buildList {
+            block?.let { add(NetworkPolicy.blockSubtitle(it)) }
+            add(DEFAULT_AI_ANSWERS_SUBTITLE)
+            AiProvider.entries.forEach { add(missingKeySubtitle(it)) }
+        }
+    }
+    val providerSubtitles = remember { AiProvider.entries.map { "Answers Come from ${it.label}." } }
+    val modelSubtitles = remember { AiProvider.entries.flatMap { it.models } }
+    val reasoningSubtitles = remember { AiReasoning.entries.map { "${it.label}: ${it.hint}" } }
+    val speedSubtitles = remember {
+        buildList {
+            AiProvider.entries.forEach { p ->
+                add(speedSubtitle(p, fast = false))
+                add(speedSubtitle(p, fast = true))
+                if (p.specs.any { !it.fast }) add(unsupportedSpeedSubtitle(p))
+            }
+        }
+    }
+    val keySupportingSubtitles = remember {
+        buildList {
+            add(SAVED_KEY_SUPPORTING_TEXT)
+            AiProvider.entries.forEach { add(keyEntrySupportingText(it)) }
+        }
+    }
+    val privacySubtitles = remember { AiProvider.entries.map { privacySubtitle(it) } }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -110,11 +152,13 @@ fun AiAnswersScreen(onBack: () -> Unit) {
                             title = "AI Answers",
                             subtitle = block?.let(NetworkPolicy::blockSubtitle)
                                 // On but with nothing to ask with: say so, rather than leave the Ask row missing unexplained.
-                                ?: if (enabled && !hasKey) "Add Your ${provider.displayName} API Key Below to Ask."
-                                else "Questions Ending in ? or Starting with Ask Show an Ask Row. Only the Question You Tap Ask on Is Sent.",
+                                ?: if (enabled && !hasKey) missingKeySubtitle(provider)
+                                else DEFAULT_AI_ANSWERS_SUBTITLE,
+                            subtitleCandidates = toggleSubtitles,
                             icon = Symbols.Outlined.AutoAwesome,
                             isChecked = enabled && block == null,
                             onCheckedChange = { if (block == null) enabled = it },
+                            enabled = block == null,
                             showDivider = false
                         )
                     }
@@ -123,79 +167,103 @@ fun AiAnswersScreen(onBack: () -> Unit) {
                     val providerPillBase = MaterialTheme.colorScheme.primaryContainer
                     // Taps on each provider, so every tap, the chosen one's included, replays that logo's reveal.
                     val providerTaps = remember { mutableStateMapOf<AiProvider, Int>() }
-                    SettingsCard {
-                        SettingsSelectorRow(
-                            title = "Provider",
-                            subtitle = "Answers Come from ${provider.label}.",
-                            icon = Symbols.Outlined.Hub,
-                            options = AiProvider.entries.toList(),
-                            selected = provider,
-                            onSelect = { chosen ->
-                                if (chosen != provider) providerId = chosen.id
-                                providerTaps[chosen] = (providerTaps[chosen] ?: 0) + 1
-                            },
-                            label = { it.displayName },
-                            showDivider = true,
-                            leading = { option, isSelected ->
-                                AiProviderLogo(option, size = 20.dp, selected = isSelected, taps = providerTaps[option] ?: 0)
-                            },
-                            // The chosen provider's pill takes a wash of its brand colour.
-                            indicatorColor = { option -> aiProviderPillColor(option, providerPillBase) }
-                        )
-                        SettingsDropdownRow(
-                            title = "Model",
-                            subtitle = spec.id,
-                            icon = Symbols.Outlined.Memory,
-                            options = provider.favoritesFirst(favorites),
-                            selectedOption = spec.id,
-                            onOptionSelected = { picks = picks.withValue(provider.id, it) },
-                            showDivider = true,
-                            optionTrailingIcon = { option ->
-                                FavoriteStar(option, option in favorites) { favorites = favorites.toggled(option) }
-                            }
-                        )
-                        SettingsDropdownRow(
-                            title = "Reasoning",
-                            subtitle = "${reasoning.label}: ${reasoning.hint}",
-                            icon = Symbols.Outlined.Psychology,
-                            options = spec.reasoning.map { it.label },
-                            selectedOption = reasoning.label,
-                            onOptionSelected = { label ->
-                                spec.reasoning.firstOrNull { it.label == label }?.let {
-                                    reasoningChoices = reasoningChoices.withValue(spec.id, it.id)
+                    SegmentedSettingsCard(modifier = Modifier.testTag(AI_ANSWERS_PROVIDER_CARD_TAG)) {
+                        item {
+                            SettingsSelectorRow(
+                                title = "Provider",
+                                subtitle = "Answers Come from ${provider.label}.",
+                                subtitleCandidates = providerSubtitles,
+                                icon = Symbols.Outlined.Hub,
+                                options = AiProvider.entries.toList(),
+                                selected = provider,
+                                onSelect = { chosen ->
+                                    if (chosen != provider) providerId = chosen.id
+                                    providerTaps[chosen] = (providerTaps[chosen] ?: 0) + 1
+                                },
+                                label = { it.displayName },
+                                showDivider = false,
+                                leading = { option, isSelected ->
+                                    AiProviderLogo(option, size = 20.dp, selected = isSelected, taps = providerTaps[option] ?: 0)
+                                },
+                                // The chosen provider's pill takes a wash of its brand colour.
+                                indicatorColor = { option -> aiProviderPillColor(option, providerPillBase) }
+                            )
+                        }
+                        item {
+                            SettingsDropdownRow(
+                                title = "Model",
+                                subtitle = spec.id,
+                                subtitleCandidates = modelSubtitles,
+                                icon = Symbols.Outlined.Memory,
+                                options = provider.favoritesFirst(favorites),
+                                selectedOption = spec.id,
+                                onOptionSelected = { picks = picks.withValue(provider.id, it) },
+                                showDivider = false,
+                                optionTrailingIcon = { option ->
+                                    FavoriteStar(option, option in favorites) { favorites = favorites.toggled(option) }
                                 }
-                            },
-                            showDivider = true
-                        )
-                        if (spec.fast) {
-                            val fast = spec.fastFrom(fastModels)
+                            )
+                        }
+                        item {
+                            SettingsDropdownRow(
+                                title = "Reasoning",
+                                subtitle = "${reasoning.label}: ${reasoning.hint}",
+                                subtitleCandidates = reasoningSubtitles,
+                                icon = Symbols.Outlined.Psychology,
+                                options = spec.reasoning.map { it.label },
+                                selectedOption = reasoning.label,
+                                onOptionSelected = { label ->
+                                    spec.reasoning.firstOrNull { it.label == label }?.let {
+                                        reasoningChoices = reasoningChoices.withValue(spec.id, it.id)
+                                    }
+                                },
+                                showDivider = false
+                            )
+                        }
+                        item {
+                            // Always render the segmented selector (muted/disabled when the model has no Fast mode)
+                            // so switching between Claude and other providers keeps identical container height.
+                            val fast = if (spec.fast) spec.fastFrom(fastModels) else false
                             SettingsSelectorRow(
                                 title = "Speed",
-                                subtitle = speedSubtitle(provider, fast),
+                                subtitle = if (spec.fast) speedSubtitle(provider, fast) else unsupportedSpeedSubtitle(provider),
+                                subtitleCandidates = speedSubtitles,
                                 icon = Symbols.Outlined.Speed,
                                 options = listOf(false, true),
                                 selected = fast,
-                                onSelect = { fastModels = if (it) fastModels + spec.id else fastModels - spec.id },
+                                enabled = spec.fast,
+                                onSelect = {
+                                    if (spec.fast) {
+                                        fastModels = if (it) fastModels + spec.id else fastModels - spec.id
+                                    }
+                                },
                                 label = { if (it) "Fast" else "Standard" },
-                                showDivider = true
-                            )
-                        } else {
-                            SettingsInfoRow(
-                                title = "Speed",
-                                subtitle = "Standard. Fast Mode Is Only on " +
-                                    provider.specs.filter { it.fast }.joinToString(" and ") { it.id } + ".",
-                                icon = Symbols.Outlined.Speed,
-                                showDivider = true
+                                showDivider = false,
+                                modifier = Modifier.testTag(AI_ANSWERS_SPEED_ROW_TAG)
                             )
                         }
-                        ApiKeyRows(vault, provider, hasKey, keyVersion) { keyVersion++ }
-                        // What is sent, and where: information only, so a row without a chevron.
-                        SettingsInfoRow(
-                            title = "Privacy",
-                            subtitle = "Only the Question You Tap Ask on Is Sent, to ${provider.host} over HTTPS. Your Key Goes Only to ${provider.host}.",
-                            icon = Symbols.Outlined.PrivacyTip,
-                            showDivider = false
-                        )
+                        item {
+                            // Always a single tile for saved and unsaved key states, using the same field geometry
+                            // so toggling a key or switching across providers never shifts the morph animation below.
+                            ApiKeySlotRow(
+                                vault = vault,
+                                provider = provider,
+                                hasKey = hasKey,
+                                keyVersion = keyVersion,
+                                supportingCandidates = keySupportingSubtitles,
+                                onChanged = { keyVersion++ }
+                            )
+                        }
+                        item {
+                            // What is sent, and where: information only, so a row without a chevron.
+                            SettingsInfoRow(
+                                title = "Privacy",
+                                subtitle = privacySubtitle(provider),
+                                subtitleCandidates = privacySubtitles,
+                                icon = Symbols.Outlined.PrivacyTip,
+                                showDivider = false
+                            )
+                        }
                     }
                 }
             }
@@ -225,60 +293,148 @@ private fun FavoriteStar(model: String, isFavorite: Boolean, onToggle: () -> Uni
     }
 }
 
+private const val DEFAULT_AI_ANSWERS_SUBTITLE =
+    "Questions Ending in ? or Starting with Ask Show an Ask Row. Only the Question You Tap Ask on Is Sent."
+
+private const val SAVED_KEY_SUPPORTING_TEXT = "Encrypted on This Phone and Never Backed Up."
+
+private const val MASKED_KEY_PLACEHOLDER = "••••••••••••"
+
+private fun missingKeySubtitle(provider: AiProvider): String =
+    "Add Your ${provider.displayName} API Key Below to Ask."
+
+private fun keyEntrySupportingText(provider: AiProvider): String =
+    "Create One at ${provider.keyPage}."
+
+private fun privacySubtitle(provider: AiProvider): String =
+    "Only the Question You Tap Ask on Is Sent to ${provider.host} over HTTPS. Your Key Goes Only There."
+
+private fun unsupportedSpeedSubtitle(provider: AiProvider): String {
+    val fastSpecs = provider.specs.filter { it.fast }
+    return if (fastSpecs.isEmpty()) {
+        "Standard. Fast Mode Isn't Available on This Model."
+    } else {
+        "Standard. Fast Mode Is Only on ${fastSpecs.joinToString(" and ") { it.id }}."
+    }
+}
+
 /** What Standard or Fast gets the user with [provider]: speed against price, and what Fast needs. */
 private fun speedSubtitle(provider: AiProvider, fast: Boolean): String = when {
     !fast -> "Answers at the Usual Speed and Price."
-    provider == AiProvider.ANTHROPIC -> "Answers Up to 2.5× Faster, at Twice the Price."
-    provider == AiProvider.OPENAI -> "Answers Faster, at Twice the Price."
-    else -> "Answers Faster, at Up to Twice the Price, with a Key on Gemini's Tier 2 or Above."
-} + if (fast) " When Fast Isn't Available, It Answers at Standard Speed." else ""
+    provider == AiProvider.ANTHROPIC -> "Up to 2.5× Faster at 2× Price. Falls Back to Standard if Unavailable."
+    provider == AiProvider.OPENAI -> "Faster at 2× Price. Falls Back to Standard if Unavailable."
+    else -> "Faster at Up to 2× Price (Tier 2+ Key). Falls Back to Standard."
+}
 
 /**
- * The key: a masked entry field and Save while none is saved ([hasKey]); the masked key and Remove Key once one is.
- * Only the masked text, which needs the key decrypted, is read off the main thread; [onChanged] after Save or Remove Key.
+ * Single constant-height API key tile covering both unsaved entry (`Save`) and saved masked key (`Remove`)
+ * states with identical Material 3 outlined field geometry and matched action button width.
  */
 @Composable
-private fun ApiKeyRows(vault: AiKeyVault, provider: AiProvider, hasKey: Boolean, version: Int, onChanged: () -> Unit) {
+private fun ApiKeySlotRow(
+    vault: AiKeyVault,
+    provider: AiProvider,
+    hasKey: Boolean,
+    keyVersion: Int,
+    supportingCandidates: List<String>,
+    onChanged: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val typed = remember(provider) { TextFieldState() }
     var saved by remember(provider) { mutableStateOf<String?>(null) }
-    LaunchedEffect(provider, version) {
-        saved = withContext(Dispatchers.IO) { vault.masked(provider) }
+    LaunchedEffect(provider, hasKey, keyVersion) {
+        saved = if (hasKey) withContext(Dispatchers.IO) { vault.masked(provider) } else null
     }
 
-    if (hasKey) {
-        SettingsInfoRow(
-            title = "API Key",
-            subtitle = "${saved ?: "••••••••"}. Encrypted on This Phone and Never Backed Up.",
-            icon = Symbols.Outlined.Key,
-            showDivider = true
-        )
-        SettingsRow(
-            title = "Remove Key",
-            subtitle = "Delete Your ${provider.displayName} Key from This Phone.",
-            icon = Symbols.Outlined.Delete,
-            onClick = {
-                scope.launch {
-                    withContext(Dispatchers.IO) { vault.remove(provider) }
-                    onChanged()
+    val measurer = rememberTextMeasurer()
+    val buttonTextStyle = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    val actionMinWidth = remember(buttonTextStyle, density) {
+        val saveW = measurer.measure("Save", buttonTextStyle).size.width
+        val removeW = measurer.measure("Remove", buttonTextStyle).size.width
+        with(density) { maxOf(saveW, removeW).toDp() + 24.dp }
+    }
+    val supportingStyle = MaterialTheme.typography.bodySmall
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Symbols.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        Spacer(modifier = Modifier.size(16.dp))
+        if (hasKey) {
+            val maskedText = saved ?: MASKED_KEY_PLACEHOLDER
+            val maskedState = remember(provider, maskedText) { TextFieldState(maskedText) }
+            OutlinedTextField(
+                state = maskedState,
+                readOnly = true,
+                enabled = false,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                label = {
+                    Text(
+                        text = "${provider.displayName} API Key",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                supportingText = {
+                    StableSubtitleText(
+                        text = SAVED_KEY_SUPPORTING_TEXT,
+                        candidates = supportingCandidates,
+                        style = supportingStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                    disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    disabledSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .secretForAccessibility(MASKED_KEY_PLACEHOLDER.length)
+            )
+            TextButton(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = actionMinWidth)
+                    .semantics { contentDescription = "Remove ${provider.displayName} API Key" },
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { vault.remove(provider) }
+                        onChanged()
+                    }
                 }
-            },
-            showDivider = true
-        )
-    } else {
-        val typed = remember(provider) { TextFieldState() }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Symbols.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
-            Spacer(modifier = Modifier.size(16.dp))
+            ) {
+                Text(
+                    text = "Remove",
+                    style = buttonTextStyle,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        } else {
             OutlinedSecureTextField(
                 state = typed,
                 // A key has no spaces or control characters, so a line break pasted inside one is dropped too.
                 inputTransformation = KeyCharacters,
-                label = { Text("${provider.displayName} API Key") },
-                supportingText = { Text("Create One at ${provider.keyPage}.") },
+                label = {
+                    Text(
+                        text = "${provider.displayName} API Key",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                supportingText = {
+                    StableSubtitleText(
+                        text = keyEntrySupportingText(provider),
+                        candidates = supportingCandidates,
+                        style = supportingStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
                 textObfuscationMode = TextObfuscationMode.Hidden,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                 shape = RoundedCornerShape(24.dp),
@@ -286,6 +442,7 @@ private fun ApiKeyRows(vault: AiKeyVault, provider: AiProvider, hasKey: Boolean,
                 modifier = Modifier.weight(1f).secretForAccessibility(typed.text.length)
             )
             TextButton(
+                modifier = Modifier.defaultMinSize(minWidth = actionMinWidth),
                 enabled = typed.text.isNotBlank(),
                 onClick = {
                     val key = typed.text.toString()
@@ -299,7 +456,14 @@ private fun ApiKeyRows(vault: AiKeyVault, provider: AiProvider, hasKey: Boolean,
                         }
                     }
                 }
-            ) { Text("Save", style = MaterialTheme.typography.labelLarge) }
+            ) {
+                Text(
+                    text = "Save",
+                    style = buttonTextStyle,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }

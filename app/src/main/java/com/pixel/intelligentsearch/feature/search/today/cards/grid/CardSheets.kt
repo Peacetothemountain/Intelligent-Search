@@ -54,17 +54,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.feature.settings.Button
-import androidx.compose.material3.CircularProgressIndicator
+import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -193,7 +196,8 @@ private fun AddSheet(
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var query by rememberSaveable { mutableStateOf("") }
+    val queryState = rememberTextFieldState()
+    val query = queryState.text.toString()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     // How each of the app's own parts stands: on the page, taken off it, or switched off (and why).
@@ -257,10 +261,10 @@ private fun AddSheet(
         modifier = Modifier.padding(top = 2.dp, bottom = 16.dp).semantics { heading() }
     )
     SearchField(
-        query,
-        onChange = { query = it; error = null },
+        state = queryState,
+        onChanged = { error = null },
         onClear = {
-            query = ""
+            queryState.clearText()
             error = null
         },
         onGo = { if (site != null) addSite() }
@@ -324,7 +328,7 @@ private fun AddSheet(
     val list = choices
     if (list == null) {
         Row(Modifier.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(20.dp).testTag(LOADING_INDICATOR_TAG), strokeWidth = 2.dp)
+            ExpressiveLoadingIndicator(Modifier.size(22.dp).testTag(LOADING_INDICATOR_TAG), strokeWidth = 2.dp, wavelength = 10.dp)
             Spacer(Modifier.width(12.dp))
             Text("Finding widgets…", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         }
@@ -505,17 +509,17 @@ private val OWN_TILE_SHAPES = listOf("cookie9", "clover4", "sunny", "cookie6", "
 
 /** The search field at the top of Add to Discover, for apps or a website. */
 @Composable
-private fun SearchField(value: String, onChange: (String) -> Unit, onClear: () -> Unit, onGo: () -> Unit) {
+private fun SearchField(state: TextFieldState, onChanged: () -> Unit, onClear: () -> Unit, onGo: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     TextField(
-        value = value,
-        onValueChange = onChange,
+        state = state,
+        inputTransformation = InputTransformation { onChanged() },
         placeholder = { Text("Search apps or type a website address") },
         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-        trailingIcon = if (value.isNotEmpty()) {
+        trailingIcon = if (state.text.isNotEmpty()) {
             { IconButton(onClick = onClear) { Icon(Icons.Outlined.Close, contentDescription = "Clear") } }
         } else null,
-        singleLine = true,
+        lineLimits = TextFieldLineLimits.SingleLine,
         shape = CircleShape,
         colors = TextFieldDefaults.colors(
             focusedContainerColor = scheme.surfaceContainerHighest,
@@ -524,7 +528,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, onClear: () -
             unfocusedIndicatorColor = Color.Transparent
         ),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { onGo() }),
+        onKeyboardAction = { onGo() },
         modifier = Modifier.fillMaxWidth()
     )
 }
@@ -577,7 +581,7 @@ private fun AddRow(
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = detailColor, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
         if (busy) {
-            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            ExpressiveLoadingIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, wavelength = 10.dp)
         } else {
             Icon(EditIcons.Add, contentDescription = null, tint = scheme.primary)
         }

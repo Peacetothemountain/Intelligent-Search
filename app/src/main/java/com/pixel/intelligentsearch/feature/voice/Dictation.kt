@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -15,6 +16,7 @@ import android.util.Log
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
+import kotlin.math.pow
 
 /**
  * Dictation that listens until the user says they're done, like Gboard's Rambler: pauses don't end it. Android's
@@ -33,6 +35,21 @@ class Dictation(private val context: Context) {
     val phase = mutableStateOf(Phase.Idle)
     /** Voice level, 0 to 1, smoothed; drives the listening animation. */
     val amplitude = mutableFloatStateOf(0f)
+    /** True while calibrated speech activity is detected (stays false while waiting in silence). */
+    val isSpeechActive = mutableStateOf(false)
+    /** Calibrated speech-gated level (strictly 0f while waiting in silence, 0..1f during real speech). */
+    val speechLevel = mutableFloatStateOf(0f)
+    /** Live words heard so far (confirmed segments plus the active partial phrase) for real-time display. */
+    val liveTranscript = mutableStateOf("")
+
+    @Volatile private var engineSpeechActive = false
+    @Volatile private var lastPartialWordAtMs = 0L
+    private var rmsWarmupUntilMs = 0L
+    private var rmsFloorDb = Float.POSITIVE_INFINITY
+    private var rmsCalibrated = false
+    private var rmsActive = false
+    private var rmsOnsetStreak = 0
+    private var rmsHangoverUntilMs = 0L
 
     private val main = Handler(Looper.getMainLooper())
     /**
@@ -47,7 +64,6 @@ class Dictation(private val context: Context) {
     private var pending = ""
     private var onFinished: ((String) -> Unit)? = null
     private var onProblem: ((String) -> Unit)? = null
-    private var startedAt = 0L
     private var failures = 0
     /**
      * Set once the on-device engine has dropped the connection twice, or doesn't know the user's languages; the
@@ -96,13 +112,13 @@ class Dictation(private val context: Context) {
         this.onProblem = onProblem
         heard.clear()
         pending = ""
+        liveTranscript.value = ""
         failures = 0
         preferDefaultEngine = false
         language = null
         languageChecked = false
         onDeviceFallback = null
         stayOnDevice = false
-        startedAt = System.currentTimeMillis()
         phase.value = Phase.Starting
         main.postDelayed(maxLength, MAX_LENGTH_MS)
         listen()
@@ -112,6 +128,9 @@ class Dictation(private val context: Context) {
     fun finish() {
         if (phase.value == Phase.Idle || phase.value == Phase.Finishing) return
         phase.value = Phase.Finishing
+        amplitude.floatValue = 0f
+        speechLevel.floatValue = 0f
+        isSpeechActive.value = false
         // Between sessions (or before the engine is ready) there are no last words to wait for.
         if (!live) { deliver(); return }
         if (feed == null) tones.hold()
@@ -119,6 +138,12 @@ class Dictation(private val context: Context) {
         // The audio ends too, so an engine reading it hears the microphone close.
         feed?.stop()
         main.postDelayed(finishTimeout, FINISH_WAIT_MS)
+    }
+
+    /** Immediately delivers whatever words have already been heard without waiting for [FINISH_WAIT_MS]. */
+    fun deliverImmediately() {
+        if (phase.value == Phase.Idle) return
+        deliver()
     }
 
     /** Throws away everything heard (Rambler's cancel button). */
@@ -131,29 +156,83 @@ class Dictation(private val context: Context) {
         onProblem = null
         release()
         live = false
+        resetSpeechGateState()
         phase.value = Phase.Idle
         amplitude.floatValue = 0f
+        liveTranscript.value = ""
     }
+
+    private fun resetSpeechGateState() {
+        engineSpeechActive = false
+        lastPartialWordAtMs = 0L
+        rmsWarmupUntilMs = 0L
+        rmsFloorDb = Float.POSITIVE_INFINITY
+        rmsCalibrated = false
+        rmsActive = false
+        rmsOnsetStreak = 0
+        rmsHangoverUntilMs = 0L
+        isSpeechActive.value = false
+        speechLevel.floatValue = 0f
+    }
+
+    @android.annotation.SuppressLint("MissingPermission") // start() checked the microphone.
+    private fun startMicFeed(): MicFeed? = MicFeed.start(
+        main = main,
+        onSpeechFrame = { active, level ->
+            isSpeechActive.value = active
+            speechLevel.floatValue = level
+        },
+        speechHint = {
+            engineSpeechActive || (SystemClock.uptimeMillis() - lastPartialWordAtMs) < ENGINE_HINT_WINDOW_MS
+        },
+        onLevel = { amplitude.floatValue = computeAmplitudeStep(amplitude.floatValue, normalizeRmsDb(it)) }
+    )
+
+    private fun torOnlyOnDevice(): Boolean =
+        com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
+            com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+        )
 
     private fun listen() {
         release()
         live = false
+        resetSpeechGateState()
+        // Guard early onRmsChanged bursts that some recognizers emit before onReadyForSpeech.
+        rmsWarmupUntilMs = SystemClock.uptimeMillis() + 150L
         main.removeCallbacks(languageTimeout)
         generation++
         listeningStarted = false
         onDevice = false
+        val tor = torOnlyOnDevice()
+        if (tor) stayOnDevice = true
         val r = try {
-            if (!preferDefaultEngine && Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            if (tor) {
+                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { onDevice = true }
+                } else {
+                    fail("Voice search needs on-device speech while Tor is your search engine.")
+                    return
+                }
+            } else if (!preferDefaultEngine && Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { onDevice = true }
             } else {
                 onlineRecognizer()
             }
         } catch (e: Throwable) {
+            if (tor) {
+                fail("Voice search needs on-device speech while Tor is your search engine.")
+                return
+            }
             Log.w(TAG, "On-device recognizer unavailable, using the default", e)
             onlineRecognizer()
         }
         recognizer = r
         r.setRecognitionListener(listener)
+        // Start MicFeed immediately (before async checkLanguages) so the live equalizer reacts within ~20ms
+        // and the opening syllable buffers into the kernel pipe while language support resolves.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            feed = startMicFeed()
+        }
         if (Build.VERSION.SDK_INT >= 33 && !languageChecked) checkLanguages(r) else startListening(r)
     }
 
@@ -206,9 +285,9 @@ class Dictation(private val context: Context) {
                     val tag = SpeechLanguage.pick(wanted, known)
                     when {
                         first != null -> answered(first, goOnline = false)
-                        // The on-device engine lacks the first language: the online engine is asked next, and the
-                        // on-device engine's best (if any) is kept to come back to.
-                        onDevice && known.isNotEmpty() -> answered(tag, goOnline = true)
+                        // The on-device engine lacks the first language: the online engine is asked next unless Tor
+                        // requires staying strictly on-device.
+                        onDevice && !stayOnDevice && known.isNotEmpty() -> answered(tag, goOnline = true)
                         // The online engine lacks it too: back to the on-device engine in its best language.
                         !onDevice && onDeviceFallback != null -> answered(onDeviceFallback, goOnline = false, backOnDevice = true)
                         else -> answered(tag, goOnline = false)
@@ -245,12 +324,13 @@ class Dictation(private val context: Context) {
         onDeviceFallback = null
     }
 
-    @android.annotation.SuppressLint("MissingPermission") // start() checked the microphone.
     private fun startListening(r: SpeechRecognizer) {
         main.removeCallbacks(languageTimeout)
         if (recognizer !== r || listeningStarted) return
         listeningStarted = true
-        feed = MicFeed.start(main) { amplitude.floatValue = computeAmplitudeStep(amplitude.floatValue, normalizeRmsDb(it)) }
+        if (feed?.isRunning != true) {
+            feed = startMicFeed()
+        }
         if (feed == null) tones.hold()
         try {
             r.startListening(recognizeIntent().also { intent -> feed?.into(intent) })
@@ -283,35 +363,59 @@ class Dictation(private val context: Context) {
             // asked to listen.
             if (feed == null) tones.hold()
             live = true
+            engineSpeechActive = false
+            rmsWarmupUntilMs = SystemClock.uptimeMillis() + 150L
+            rmsFloorDb = Float.POSITIVE_INFINITY
+            rmsCalibrated = false
             if (phase.value == Phase.Starting) phase.value = Phase.Listening
         }
-        override fun onBeginningOfSpeech() { if (phase.value == Phase.Starting) phase.value = Phase.Listening }
+        override fun onBeginningOfSpeech() {
+            engineSpeechActive = true
+            if (phase.value == Phase.Starting) phase.value = Phase.Listening
+        }
         override fun onRmsChanged(rmsdB: Float) {
-            // Fed audio is measured by the app itself.
-            if (feed == null) amplitude.floatValue = computeAmplitudeStep(amplitude.floatValue, normalizeRmsDb(rmsdB))
+            // Fall back to the engine's calibrated RMS gate ONLY when MicFeed isn't delivering live 50 Hz PCM
+            // (never let uncalibrated engine ambient baseline overwrite MicFeed's calibrated speech gate!).
+            if (feed?.isDeliveringSignal == true) return
+            amplitude.floatValue = computeAmplitudeStep(amplitude.floatValue, normalizeRmsDb(rmsdB))
+            updateRmsFallbackSpeechGate(rmsdB)
         }
         override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {}
+        override fun onEndOfSpeech() {
+            engineSpeechActive = false
+        }
         override fun onPartialResults(partialResults: Bundle?) {
-            best(partialResults)?.let { pending = it }
+            best(partialResults)?.let { words ->
+                if (words != pending) {
+                    lastPartialWordAtMs = SystemClock.uptimeMillis()
+                }
+                pending = words
+                updateLiveTranscript()
+            }
         }
         override fun onSegmentResults(segmentResults: Bundle) {
+            engineSpeechActive = false
             best(segmentResults)?.let { heard += it }
             pending = ""
             failures = 0
+            updateLiveTranscript()
         }
         override fun onEndOfSegmentedSession() {
+            engineSpeechActive = false
             live = false
             sessionEnded()
         }
         override fun onResults(results: Bundle?) {
+            engineSpeechActive = false
             live = false
             best(results)?.let { heard += it }
             pending = ""
             failures = 0
+            updateLiveTranscript()
             sessionEnded()
         }
         override fun onError(error: Int) {
+            engineSpeechActive = false
             live = false
             Log.i(TAG, "Recognizer error $error in phase ${phase.value}, failures=$failures")
             // The user has already tapped the check button: whatever the error, the words so far are theirs.
@@ -349,13 +453,17 @@ class Dictation(private val context: Context) {
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    /** Errors that mean the online engine couldn't reach its server. */
     /**
      * No network for the online engine. Not a server error or a dropped connection: those pass, and one would move the
      * whole session to the user's second language.
      */
     private fun isNoConnection(error: Int) = error == SpeechRecognizer.ERROR_NETWORK ||
         error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+
+    private fun updateLiveTranscript() {
+        val parts = if (pending.isNotBlank()) heard + pending else heard
+        liveTranscript.value = parts.joinToString(" ").trim()
+    }
 
     private fun best(bundle: Bundle?): String? =
         bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
@@ -374,17 +482,73 @@ class Dictation(private val context: Context) {
         }
     }
 
+    private fun updateRmsFallbackSpeechGate(rmsdB: Float) {
+        val now = SystemClock.uptimeMillis()
+        if (now < rmsWarmupUntilMs) {
+            if (rmsdB < rmsFloorDb) rmsFloorDb = rmsdB
+            isSpeechActive.value = false
+            speechLevel.floatValue = 0f
+            return
+        }
+        if (!rmsCalibrated) {
+            rmsFloorDb = (if (rmsFloorDb.isFinite()) rmsFloorDb else rmsdB).coerceIn(-2f, 4.5f)
+            rmsCalibrated = true
+        }
+        if (rmsdB < rmsFloorDb) {
+            rmsFloorDb = (rmsFloorDb + (rmsdB - rmsFloorDb) * 0.25f).coerceIn(-2f, 5.5f)
+        } else if (!rmsActive && rmsdB < rmsFloorDb + 2.5f) {
+            rmsFloorDb = (rmsFloorDb + (rmsdB - rmsFloorDb) * 0.04f).coerceIn(-2f, 5.5f)
+        }
+        val snr = rmsdB - rmsFloorDb
+        val hint = engineSpeechActive || (now - lastPartialWordAtMs) < ENGINE_HINT_WINDOW_MS
+        val onsetSnr = if (hint) 2.0f else 3.2f
+        val onsetMin = if (hint) 0.5f else 1.5f
+        val reqStreak = if (hint) 1 else 2
+
+        if (!rmsActive) {
+            if (snr >= onsetSnr && rmsdB >= onsetMin) {
+                rmsOnsetStreak++
+                if (rmsOnsetStreak >= reqStreak) {
+                    rmsActive = true
+                    rmsHangoverUntilMs = now + 160L
+                    rmsOnsetStreak = 0
+                }
+            } else {
+                rmsOnsetStreak = 0
+            }
+        } else {
+            if (snr >= 1.8f) {
+                rmsHangoverUntilMs = now + 160L
+            } else if (now >= rmsHangoverUntilMs) {
+                rmsActive = false
+            }
+        }
+
+        isSpeechActive.value = rmsActive
+        speechLevel.floatValue = if (!rmsActive) {
+            0f
+        } else {
+            val norm = ((snr - 1.5f) / 6.5f).coerceIn(0f, 1f)
+            if (norm <= 0f) 0f else norm.pow(0.85f)
+        }
+    }
+
     private fun deliver() {
         main.removeCallbacks(finishTimeout)
         main.removeCallbacks(maxLength)
+        main.removeCallbacks(restart)
+        main.removeCallbacks(languageTimeout)
         val done = onFinished ?: return
         if (pending.isNotBlank()) heard += pending
         val text = SpeechCleanup.clean(heard)
         onFinished = null
         onProblem = null
         release()
+        live = false
+        resetSpeechGateState()
         phase.value = Phase.Idle
         amplitude.floatValue = 0f
+        liveTranscript.value = ""
         // Nothing said is not a problem (people open the mic just to watch the animation): it ends quietly with "".
         done(text)
     }
@@ -426,5 +590,6 @@ class Dictation(private val context: Context) {
         const val LANGUAGE_CHECK_MS = 1_500L
         /** A safety stop for a mic left open: three minutes, then finish with what was heard. */
         const val MAX_LENGTH_MS = 180_000L
+        private const val ENGINE_HINT_WINDOW_MS = 280L
     }
 }

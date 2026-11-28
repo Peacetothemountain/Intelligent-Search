@@ -251,7 +251,7 @@ internal fun WidgetShortcutsTab(
                                         else -> null
                                     },
                                     modifier = Modifier.size(36.dp),
-                                    tint = if (isEmpty) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary
+                                    tint = if (isEmpty) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(modifier = Modifier.width(16.dp))
                                 Column {

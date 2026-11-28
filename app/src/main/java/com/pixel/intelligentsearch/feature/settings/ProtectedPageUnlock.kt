@@ -43,6 +43,67 @@ private const val RELOCK_AFTER_MS = 30_000L
  *
  * @return whether the page may show its content.
  */
+private class ProtectedWindowState(
+    var count: Int,
+    val hadSecure: Boolean,
+    val markedSensitiveHere: Boolean
+)
+
+/** Main-thread reference count per Window so overlapping transitions between protected pages never strip hardening early. */
+private val protectedWindows = java.util.WeakHashMap<android.view.Window, ProtectedWindowState>()
+
+/**
+ * Hardens the current activity window while a sensitive page (biometric-gated pages, API keys) is on screen:
+ * blocks screenshots, screen recording, Recents thumbnails, third-party overlay windows, and non-assistive
+ * accessibility scraping (Android 14+). Reference-counted per window so nested or overlapping transitions
+ * only restore flags once the last protected page leaves composition.
+ */
+@Composable
+internal fun ProtectedWindowEffect() {
+    val context = LocalContext.current
+    val activity = context.findActivity()
+    DisposableEffect(activity) {
+        val window = activity?.window
+        if (window != null) {
+            val existing = protectedWindows[window]
+            if (existing != null) {
+                existing.count++
+            } else {
+                val hadSecure = (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+                if (!hadSecure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                // Other apps' floating windows can't sit over (or spoof) the page. HIDE_OVERLAY_WINDOWS is a normal,
+                // auto-granted permission; if it were ever missing the page must still open.
+                runCatching { window.setHideOverlayWindows(true) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(false)
+                // Only accessibility services that are tools for people with disabilities (screen readers, Switch Access)
+                // may read or act on the page; others, which can read any screen, see nothing of it. Android 14 and up; a
+                // window already marked so (by a page underneath) is left as it is.
+                val root = window.decorView
+                val markedHere = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !root.isAccessibilityDataSensitive
+                if (markedHere) root.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+                protectedWindows[window] = ProtectedWindowState(count = 1, hadSecure = hadSecure, markedSensitiveHere = markedHere)
+            }
+        }
+        onDispose {
+            if (window != null) {
+                val state = protectedWindows[window]
+                if (state != null) {
+                    state.count--
+                    if (state.count <= 0) {
+                        protectedWindows.remove(window)
+                        if (!state.hadSecure) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        runCatching { window.setHideOverlayWindows(false) }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(true)
+                        if (state.markedSensitiveHere && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            window.decorView.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_AUTO)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun rememberProtectedPageUnlock(
     title: String,
@@ -60,25 +121,7 @@ fun rememberProtectedPageUnlock(
     val enteredAtMs = remember { SystemClock.uptimeMillis() }
     val currentOnBack by rememberUpdatedState(onBack)
 
-    DisposableEffect(activity) {
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        // Other apps' floating windows can't sit over (or spoof) the page. HIDE_OVERLAY_WINDOWS is a normal,
-        // auto-granted permission; if it were ever missing the page must still open.
-        runCatching { activity?.window?.setHideOverlayWindows(true) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity?.setRecentsScreenshotEnabled(false)
-        // Only accessibility services that are tools for people with disabilities (screen readers, Switch Access)
-        // may read or act on the page; others, which can read any screen, see nothing of it. Android 14 and up; a
-        // window already marked so (by a page underneath) is left as it is.
-        val root = activity?.window?.decorView
-        val markedHere = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && root != null && !root.isAccessibilityDataSensitive
-        if (markedHere) root.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
-        onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            runCatching { activity?.window?.setHideOverlayWindows(false) }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity?.setRecentsScreenshotEnabled(true)
-            if (markedHere) root.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_AUTO)
-        }
-    }
+    ProtectedWindowEffect()
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         stoppedAtMs = SystemClock.elapsedRealtime()

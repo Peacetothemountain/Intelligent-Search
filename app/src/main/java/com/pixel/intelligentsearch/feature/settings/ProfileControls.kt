@@ -13,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.AccountCircle
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -34,11 +33,12 @@ internal fun ProfileSelector(count: Int, selected: Int, onSelect: (Int) -> Unit,
         onSelect = onSelect,
         modifier = modifier,
         itemHeight = 60.dp,
-        // The profile chips' own colours: no track, the active one on the primary container, the rest outlined.
-        gap = 8.dp,
+        // Material 3 1.5 Connected Button Group: outer rounded ends, 8dp inner corners, 2dp gap, chosen profile as pill.
+        gap = androidx.compose.material3.ButtonGroupDefaults.ConnectedSpaceBetween,
         contentPadding = 0.dp,
-        indicatorShape = RoundedCornerShape(16.dp),
-        unselectedBorder = FilterChipDefaults.filterChipBorder(enabled = true, selected = false)
+        indicatorShape = RoundedCornerShape(percent = 50),
+        unselectedBorder = FilterChipDefaults.filterChipBorder(enabled = true, selected = false),
+        connected = true
     ) { id, isSelected ->
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

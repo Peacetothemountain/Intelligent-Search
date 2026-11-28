@@ -8,20 +8,18 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLengthTrim
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -47,10 +45,12 @@ internal fun WidgetSetupCodeDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var pasted by rememberSaveable { mutableStateOf("") }
+    val pastedState = rememberTextFieldState()
+    val pasted = pastedState.text.toString()
     val incoming = remember(pasted) { if (pasted.isBlank()) null else read(pasted) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
         title = { Text("Widget Setup Code", fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -70,18 +70,18 @@ internal fun WidgetSetupCodeDialog(
                     Text("Share This Setup")
                 }
                 OutlinedTextField(
-                    value = pasted,
+                    state = pastedState,
                     // A paste far longer than any code is not kept.
-                    onValueChange = { pasted = it.take(WidgetSetupCode.MAX_TEXT_LENGTH) },
+                    inputTransformation = InputTransformation.maxLengthTrim(WidgetSetupCode.MAX_TEXT_LENGTH),
                     label = { Text("Paste a Setup Code") },
                     textStyle = MaterialTheme.typography.bodySmall,
-                    maxLines = 4,
+                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                     isError = pasted.isNotBlank() && incoming == null,
                     trailingIcon = {
                         IconButton(onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
-                            if (!text.isNullOrBlank()) pasted = text.take(WidgetSetupCode.MAX_TEXT_LENGTH)
+                            if (!text.isNullOrBlank()) pastedState.setTextAndPlaceCursorAtEnd(text.take(WidgetSetupCode.MAX_TEXT_LENGTH))
                         }) {
                             Icon(Symbols.Outlined.ContentPaste, contentDescription = "Paste")
                         }

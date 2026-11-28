@@ -14,13 +14,17 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -100,6 +104,8 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
             .semantics { contentDescription = Fmt.say("Your Week in Review, ${m.recapName()}") }
     ) {
         val w = constraints.maxWidth.toFloat()
+        // The floating tab pill is hidden while the recap covers the page, so the toolbar sits above the navigation bar.
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         // The slides are a window wide: when the width changes (a fold opening, a window resized) the strip is laid
         // out again at the new width, still on the same slide.
         val x = remember(w) { Animatable(-view.recapSlide * w) }
@@ -160,7 +166,7 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                     CompositionLocalProvider(LocalContentColor provides fg) {
                         Column(
                             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                                .padding(start = 24.dp, end = 24.dp, top = pad.calculateTopPadding() + 88.dp, bottom = 112.dp),
+                                .padding(start = 24.dp, end = 24.dp, top = pad.calculateTopPadding() + 88.dp, bottom = navBottom + 104.dp),
                             verticalArrangement = Arrangement.Center
                         ) { s.body() }
                     }
@@ -185,7 +191,7 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
             }
         }
         // Floating toolbar: back, where you are, next (Done on the last).
-        GlassBar(content, blur, { x.value }, RoundedCornerShape(32.dp), Modifier.align(Alignment.BottomCenter).padding(bottom = pad.calculateBottomPadding().coerceAtLeast(0.dp) + 16.dp, start = 16.dp, end = 16.dp)) {
+        GlassBar(content, blur, { x.value }, RoundedCornerShape(32.dp), Modifier.align(Alignment.BottomCenter).padding(bottom = navBottom + 16.dp, start = 16.dp, end = 16.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PreviewIconButton(Symbols.ArrowBack, "Previous slide", enabled = view.recapSlide > 0, tint = c.onSurface, onClick = { to(view.recapSlide - 1) })
                 Text("${view.recapSlide + 1} of $n", style = WbType.label14, color = c.onSurface, textAlign = TextAlign.Center,
@@ -236,7 +242,7 @@ private fun recapSlides(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                 r.daysSec.forEachIndexed { i, sec ->
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         val lo = m.recapWeek[i] == r.lightest
-                        Box(Modifier.width(32.dp).height((168f * sec / top).dp.coerceAtLeast(4.dp)).clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 4.dp)).background(if (lo) LocalContentColor.current else c.primary))
+                        Box(Modifier.padding(horizontal = 3.dp).fillMaxWidth().widthIn(max = 32.dp).height((168f * sec / top).dp.coerceAtLeast(4.dp)).clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 4.dp)).background(if (lo) LocalContentColor.current else c.primary))
                         Gap(6.dp)
                         Text(Fmt.weekdayLetter(m.recapWeek[i].dayOfWeek), style = WbType.label12)
                     }
@@ -246,9 +252,9 @@ private fun recapSlides(m: WellbeingModel, view: ViewState, actions: WellbeingAc
         },
         Slide("Lightest Day", Tone.T) {
             Eye("Lightest Day")
-            // The day's time inside its shape, at a scale that fills the slide.
+            // The day's time inside its shape, at a scale that fills the slide and shrinks to stay inside at large text.
             InShape(Range.Week, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary) {
-                Text(bigNumber(ld.totalSec, 0.45f), style = WbType.display36, maxLines = 1)
+                Text(bigNumber(ld.totalSec, 0.45f), style = WbType.display36, maxLines = 1, autoSize = oneLineAutoSize(WbType.display36), modifier = Modifier.padding(horizontal = 16.dp))
             }
             Gap(20.dp)
             Text(Fmt.weekday(r.lightest), style = WbType.display36)
@@ -291,7 +297,7 @@ private fun recapSlides(m: WellbeingModel, view: ViewState, actions: WellbeingAc
         Slide("Interruptions", Tone.S) {
             Eye("Interruptions")
             InShape(Range.Month, MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.onSecondary, 168.dp) {
-                Text(Fmt.num(r.received), style = WbType.display45, maxLines = 1)
+                Text(Fmt.num(r.received), style = WbType.display45, maxLines = 1, autoSize = oneLineAutoSize(WbType.display45), modifier = Modifier.padding(horizontal = 16.dp))
             }
             Gap(12.dp)
             Unit("notifications")

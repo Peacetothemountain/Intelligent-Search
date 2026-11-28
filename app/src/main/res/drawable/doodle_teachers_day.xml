@@ -1,22 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- World Teachers' Day: a shiny apple sits on top of the G with a little worm who ducks inside and pops back out;
-     a pencil writes a red tick beside a stack of books and a gold star sticker pops for the good work.
-     See doodle_halloween.xml for the layout. -->
+<!-- World Teachers' Day: a cheeky green worm pops tall out of the apple on top of the G, looks around and dives back
+     in rocking the apple wide; meanwhile the yellow pencil zips across the bottom right to grade a bold crimson "A+",
+     bursting three golden reward stars above and making the three books on the left do a celebratory accordion hop.
+     Plain (non-mirrored) style so "A+" always reads left-to-right and fits both pill ends. -->
 <animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt">
     <aapt:attr name="android:drawable">
         <vector android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
 
-            <!-- Gold star sticker, top right -->
-            <group android:name="star" android:translateX="36.6" android:translateY="9.4">
+            <!-- Main gold reward star + two bursting mini-stars, top right (safe inside right pill curve) -->
+            <group android:name="star_burst_1" android:translateX="36.4" android:translateY="9.6" android:scaleX="0" android:scaleY="0">
+                <path android:fillColor="#FFFBBC04" android:strokeColor="#FFF29900" android:strokeWidth="0.35" android:strokeLineJoin="round"
+                    android:pathData="M0,-1.8L0.46,-0.62L1.7,-0.55L0.74,0.24L1.05,1.45L0,0.78L-1.05,1.45L-0.74,0.24L-1.7,-0.55L-0.46,-0.62Z" />
+            </group>
+            <group android:name="star_burst_2" android:translateX="36.4" android:translateY="9.6" android:scaleX="0" android:scaleY="0">
+                <path android:fillColor="#FFFBBC04" android:strokeColor="#FFF29900" android:strokeWidth="0.35" android:strokeLineJoin="round"
+                    android:pathData="M0,-1.6L0.42,-0.56L1.52,-0.5L0.66,0.22L0.94,1.3L0,0.7L-0.94,1.3L-0.66,0.22L-1.52,-0.5L-0.42,-0.56Z" />
+            </group>
+            <group android:name="star" android:translateX="36.4" android:translateY="9.6" android:scaleX="1" android:scaleY="1">
                 <path android:fillColor="#FFFBBC04" android:strokeColor="#FFF29900" android:strokeWidth="0.45" android:strokeLineJoin="round"
-                    android:pathData="M0,-2.6L0.67,-0.91L2.47,-0.8L1.08,0.34L1.53,2.1L0,1.12L-1.53,2.1L-1.08,0.34L-2.47,-0.8L-0.67,-0.91Z" />
+                    android:pathData="M0,-2.8L0.72,-0.98L2.66,-0.86L1.16,0.36L1.65,2.26L0,1.2L-1.65,2.26L-1.16,0.36L-2.66,-0.86L-0.72,-0.98Z" />
                 <path android:fillColor="#FFFDE293"
-                    android:pathData="M-0.2,-1.5L0.25,-0.6L-0.6,-0.55Z" />
+                    android:pathData="M-0.2,-1.6L0.28,-0.64L-0.64,-0.58Z" />
             </group>
 
-            <!-- Stack of books, bottom left -->
-            <group android:translateX="14" android:translateY="41">
+            <!-- Celebratory jumping stack of three books, bottom left -->
+            <group android:name="book_blue" android:translateX="14" android:translateY="41" android:rotation="0" android:scaleX="1" android:scaleY="1">
                 <path android:fillColor="#FF4285F4"
                     android:pathData="M-4.2,-1Q-4.2,-1.3 -3.9,-1.3L4.2,-1.3L4.2,1.3L-3.9,1.3Q-4.2,1.3 -4.2,1Z" />
                 <path android:fillColor="#FF1967D2"
@@ -26,7 +35,7 @@
                 <path android:strokeColor="#FFAECBFA" android:strokeWidth="0.35"
                     android:pathData="M-3.1,-0.9L-3.1,0.35 M-2.5,-0.9L-2.5,0.35" />
             </group>
-            <group android:translateX="14.2" android:translateY="38.4" android:rotation="-4">
+            <group android:name="book_green" android:translateX="14.2" android:translateY="38.4" android:rotation="-4">
                 <path android:fillColor="#FF34A853"
                     android:pathData="M-3.7,-0.9Q-3.7,-1.2 -3.4,-1.2L3.7,-1.2L3.7,1.2L-3.4,1.2Q-3.7,1.2 -3.7,0.9Z" />
                 <path android:fillColor="#FF188038"
@@ -34,7 +43,7 @@
                 <path android:fillColor="#FFFFF6E0" android:strokeColor="#FFE6D3AE" android:strokeWidth="0.25"
                     android:pathData="M-4,-0.8L-2.5,-0.8L-2.5,0.8L-4,0.8Z" />
             </group>
-            <group android:translateX="13.8" android:translateY="36.1" android:rotation="5">
+            <group android:name="book_yellow" android:translateX="13.8" android:translateY="36.1" android:rotation="5">
                 <path android:fillColor="#FFFBBC04"
                     android:pathData="M-3.2,-0.85Q-3.2,-1.1 -2.95,-1.1L3.2,-1.1L3.2,1.1L-2.95,1.1Q-3.2,1.1 -3.2,0.85Z" />
                 <path android:fillColor="#FFE8A000"
@@ -45,30 +54,34 @@
                     android:pathData="M-1.4,1L-0.6,1L-0.6,2.6L-1,2.2L-1.4,2.6Z" />
             </group>
 
-            <!-- The tick the pencil writes -->
-            <path android:name="tick" android:strokeColor="#FFEA4335" android:strokeWidth="0.95" android:strokeLineCap="round" android:strokeLineJoin="round"
-                android:pathData="M31.5,39.6L34,42.2L39.6,36" />
+            <!-- Bold crimson "A+" grade written by the pencil on the bottom right -->
+            <path android:name="grade_a" android:strokeColor="#FFEA4335" android:strokeWidth="1.05" android:strokeLineCap="round" android:strokeLineJoin="round"
+                android:trimPathEnd="1" android:strokeAlpha="1"
+                android:pathData="M31.4,41.6L33.7,35.8L36,41.6 M32.2,39.5L35.2,39.5" />
+            <path android:name="grade_plus" android:strokeColor="#FFEA4335" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round"
+                android:trimPathEnd="1" android:strokeAlpha="1"
+                android:pathData="M37.2,38.4L40.4,38.4 M38.8,36.8L38.8,40" />
 
-            <!-- Pencil; its origin is the tip and it points down and left -->
-            <group android:name="pencil" android:translateX="39.9" android:translateY="35.6">
-                <group android:rotation="-52">
+            <!-- Pencil whose tip actively traces the "A+" strokes then flourishes -->
+            <group android:name="pencil" android:translateX="39.4" android:translateY="36.2" android:rotation="0">
+                <group android:rotation="-54">
                     <path android:fillColor="#FFF6D7A7"
                         android:pathData="M0.2,-0.15L1.9,-0.85L1.9,0.85L0.2,0.15Q0,0 0.2,-0.15Z" />
                     <path android:fillColor="#FF5F6368"
                         android:pathData="M0.2,-0.15L0.75,-0.38L0.75,0.38L0.2,0.15Q0,0 0.2,-0.15Z" />
                     <path android:fillColor="#FFFBBC04"
-                        android:pathData="M1.9,-0.85L7.6,-0.85L7.6,0.85L1.9,0.85Z" />
+                        android:pathData="M1.9,-0.85L7.4,-0.85L7.4,0.85L1.9,0.85Z" />
                     <path android:fillColor="#FFE8A000"
-                        android:pathData="M1.9,0.25L7.6,0.25L7.6,0.85L1.9,0.85Z" />
+                        android:pathData="M1.9,0.25L7.4,0.25L7.4,0.85L1.9,0.85Z" />
                     <path android:fillColor="#FFBDC1C6" android:strokeColor="#FF9AA0A6" android:strokeWidth="0.2"
-                        android:pathData="M7.6,-0.9L8.5,-0.9L8.5,0.9L7.6,0.9Z" />
+                        android:pathData="M7.4,-0.9L8.3,-0.9L8.3,0.9L7.4,0.9Z" />
                     <path android:fillColor="#FFF28B82"
-                        android:pathData="M8.5,-0.85L9.2,-0.85Q9.6,-0.85 9.6,-0.45L9.6,0.45Q9.6,0.85 9.2,0.85L8.5,0.85Z" />
+                        android:pathData="M8.3,-0.85L9,-0.85Q9.4,-0.85 9.4,-0.45L9.4,0.45Q9.4,0.85 9,0.85L8.3,0.85Z" />
                 </group>
             </group>
 
-            <!-- Apple on top of the G; its pivot is the middle of its base -->
-            <group android:name="apple" android:translateX="24" android:translateY="12.9">
+            <!-- Apple on top of the G with bold rocking and a tall pop-up cheeky green worm -->
+            <group android:name="apple" android:translateX="24" android:translateY="12.9" android:rotation="0" android:scaleX="1" android:scaleY="1">
                 <path android:strokeColor="#FF6D4C41" android:strokeWidth="0.6" android:strokeLineCap="round"
                     android:pathData="M0,-5.3C0,-6.2 0.3,-6.9 0.8,-7.3" />
                 <path android:fillColor="#FF34A853"
@@ -82,146 +95,326 @@
                 <path android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.75" android:strokeWidth="0.6" android:strokeLineCap="round"
                     android:pathData="M-2.5,-4.6C-2.85,-4.1 -3,-3.5 -2.9,-2.9" />
                 <path android:fillColor="#FF8C1D18"
-                    android:pathData="M1.05,-3.1a0.6,0.55 0,1 0,1.2 0a0.6,0.55 0,1 0,-1.2 0Z" />
-                <!-- The worm pops out of its hole; its pivot is the hole -->
-                <group android:name="worm" android:translateX="1.65" android:translateY="-3.1" android:rotation="10">
-                    <path android:fillColor="#FF81C995" android:strokeColor="#FF34A853" android:strokeWidth="0.3"
-                        android:pathData="M-0.45,0.2C-0.5,-0.6 -0.2,-1.3 0.4,-1.7L1,-1.2C0.5,-0.9 0.4,-0.4 0.45,0.2Z" />
-                    <path android:fillColor="#FF81C995" android:strokeColor="#FF34A853" android:strokeWidth="0.3"
-                        android:pathData="M-0.15,-2.05a0.95,0.9 0,1 0,1.9 0a0.95,0.9 0,1 0,-1.9 0Z" />
-                    <path android:fillColor="#FF3C4043"
-                        android:pathData="M0.55,-2.25a0.2,0.24 0,1 0,0.4 0a0.2,0.24 0,1 0,-0.4 0Z M1.1,-2.25a0.2,0.24 0,1 0,0.4 0a0.2,0.24 0,1 0,-0.4 0Z" />
+                    android:pathData="M1.0,-3.1a0.75,0.65 0,1 0,1.5 0a0.75,0.65 0,1 0,-1.5 0Z" />
+                <!-- Cheeky green worm stretching way up out of its hole and waving left-right -->
+                <group android:name="worm" android:translateX="1.75" android:translateY="-3.1" android:rotation="12" android:scaleX="1.25" android:scaleY="1.25">
+                    <path android:fillColor="#FF81C995" android:strokeColor="#FF188038" android:strokeWidth="0.32"
+                        android:pathData="M-0.55,0.2C-0.65,-1.1 -0.2,-2.3 0.7,-3.1L1.4,-2.4C0.7,-1.7 0.5,-0.8 0.55,0.2Z" />
+                    <path android:fillColor="#FF81C995" android:strokeColor="#FF188038" android:strokeWidth="0.32"
+                        android:pathData="M-0.05,-3.6a1.15,1.05 0,1 0,2.3 0a1.15,1.05 0,1 0,-2.3 0Z" />
+                    <path android:fillColor="#FFFFFFFF"
+                        android:pathData="M0.5,-3.85a0.35,0.38 0,1 0,0.7 0a0.35,0.38 0,1 0,-0.7 0Z M1.2,-3.85a0.35,0.38 0,1 0,0.7 0a0.35,0.38 0,1 0,-0.7 0Z" />
+                    <path android:fillColor="#FF202124"
+                        android:pathData="M0.72,-3.85a0.18,0.22 0,1 0,0.36 0a0.18,0.22 0,1 0,-0.36 0Z M1.42,-3.85a0.18,0.22 0,1 0,0.36 0a0.18,0.22 0,1 0,-0.36 0Z" />
                 </group>
             </group>
         </vector>
     </aapt:attr>
 
-    <!-- 3.6s: rest; the tick fades as the pencil lifts back to the start; it writes the tick; a flourish; rest. -->
+    <!-- 3.6s master loop: pencil zips through "A+" (0.14..0.52) -> stars burst & books hop -> worm dives & pops! -->
     <target android:name="pencil">
         <aapt:attr name="android:animation">
             <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="39.9" />
-                    <keyframe android:fraction="0.12" android:value="39.9" />
-                    <keyframe android:fraction="0.24" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="32.3" />
-                    <keyframe android:fraction="0.3" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="31.5" />
-                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="34" />
-                    <keyframe android:fraction="0.56" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="39.6" />
-                    <keyframe android:fraction="0.62" android:interpolator="@android:interpolator/decelerate_quad" android:value="40.6" />
-                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="39.9" />
-                    <keyframe android:fraction="1" android:value="39.9" />
+                    <keyframe android:fraction="0" android:value="39.4" />
+                    <keyframe android:fraction="0.08" android:value="39.4" />
+                    <keyframe android:fraction="0.16" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="31.4" />
+                    <keyframe android:fraction="0.24" android:interpolator="@android:interpolator/linear" android:value="33.7" />
+                    <keyframe android:fraction="0.31" android:interpolator="@android:interpolator/linear" android:value="36" />
+                    <keyframe android:fraction="0.35" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="32.2" />
+                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/linear" android:value="35.2" />
+                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="37.2" />
+                    <keyframe android:fraction="0.49" android:interpolator="@android:interpolator/linear" android:value="40.4" />
+                    <keyframe android:fraction="0.54" android:interpolator="@android:interpolator/linear" android:value="38.8" />
+                    <keyframe android:fraction="0.62" android:interpolator="@android:interpolator/decelerate_quad" android:value="40.2" />
+                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="39.4" />
+                    <keyframe android:fraction="1" android:value="39.4" />
                 </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="35.6" />
-                    <keyframe android:fraction="0.12" android:value="35.6" />
-                    <keyframe android:fraction="0.24" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="38.4" />
-                    <keyframe android:fraction="0.3" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="39.6" />
-                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="42.2" />
-                    <keyframe android:fraction="0.56" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="36" />
-                    <keyframe android:fraction="0.62" android:interpolator="@android:interpolator/decelerate_quad" android:value="34.4" />
-                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="35.6" />
-                    <keyframe android:fraction="1" android:value="35.6" />
+                    <keyframe android:fraction="0" android:value="36.2" />
+                    <keyframe android:fraction="0.08" android:value="36.2" />
+                    <keyframe android:fraction="0.16" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="41.6" />
+                    <keyframe android:fraction="0.24" android:interpolator="@android:interpolator/linear" android:value="35.8" />
+                    <keyframe android:fraction="0.31" android:interpolator="@android:interpolator/linear" android:value="41.6" />
+                    <keyframe android:fraction="0.35" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="39.5" />
+                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/linear" android:value="39.5" />
+                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="38.4" />
+                    <keyframe android:fraction="0.49" android:interpolator="@android:interpolator/linear" android:value="38.4" />
+                    <keyframe android:fraction="0.54" android:interpolator="@android:interpolator/linear" android:value="40" />
+                    <keyframe android:fraction="0.62" android:interpolator="@android:interpolator/decelerate_quad" android:value="33.8" />
+                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="36.2" />
+                    <keyframe android:fraction="1" android:value="36.2" />
                 </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="0" />
-                    <keyframe android:fraction="0.3" android:value="0" />
-                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-6" />
-                    <keyframe android:fraction="0.56" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="5" />
-                    <keyframe android:fraction="0.62" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-4" />
-                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
+                    <keyframe android:fraction="0.16" android:value="-14" />
+                    <keyframe android:fraction="0.31" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="12" />
+                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-10" />
+                    <keyframe android:fraction="0.54" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="14" />
+                    <keyframe android:fraction="0.62" android:interpolator="@android:interpolator/decelerate_quad" android:value="-16" />
+                    <keyframe android:fraction="0.74" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0" />
                     <keyframe android:fraction="1" android:value="0" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>
-    <target android:name="tick">
+    <target android:name="grade_a">
         <aapt:attr name="android:animation">
             <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="strokeAlpha" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.12" android:value="1" />
-                    <keyframe android:fraction="0.2" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
-                    <keyframe android:fraction="0.29" android:value="0" />
-                    <keyframe android:fraction="0.3" android:value="1" />
+                    <keyframe android:fraction="0.08" android:value="1" />
+                    <keyframe android:fraction="0.14" android:value="0" />
+                    <keyframe android:fraction="0.155" android:value="0" />
+                    <keyframe android:fraction="0.16" android:value="1" />
                     <keyframe android:fraction="1" android:value="1" />
                 </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="trimPathEnd" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.2" android:value="1" />
-                    <keyframe android:fraction="0.21" android:value="0" />
-                    <keyframe android:fraction="0.3" android:value="0" />
-                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.3" />
-                    <keyframe android:fraction="0.56" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
+                    <keyframe android:fraction="0.14" android:value="1" />
+                    <keyframe android:fraction="0.15" android:value="0" />
+                    <keyframe android:fraction="0.16" android:value="0" />
+                    <keyframe android:fraction="0.4" android:interpolator="@android:interpolator/linear" android:value="1" />
+                    <keyframe android:fraction="1" android:value="1" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="grade_plus">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="strokeAlpha" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="1" />
+                    <keyframe android:fraction="0.08" android:value="1" />
+                    <keyframe android:fraction="0.14" android:value="0" />
+                    <keyframe android:fraction="0.43" android:value="0" />
+                    <keyframe android:fraction="0.44" android:value="1" />
+                    <keyframe android:fraction="1" android:value="1" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="trimPathEnd" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="1" />
+                    <keyframe android:fraction="0.14" android:value="1" />
+                    <keyframe android:fraction="0.15" android:value="0" />
+                    <keyframe android:fraction="0.44" android:value="0" />
+                    <keyframe android:fraction="0.54" android:interpolator="@android:interpolator/linear" android:value="1" />
                     <keyframe android:fraction="1" android:value="1" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>
 
-    <!-- The gold star pops as the tick is finished. -->
+    <!-- Big gold star pops huge and bursts two companion reward stars on completion of A+ -->
     <target android:name="star">
         <aapt:attr name="android:animation">
             <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.56" android:value="1" />
-                    <keyframe android:fraction="0.6" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.8" />
-                    <keyframe android:fraction="0.66" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.3" />
-                    <keyframe android:fraction="0.76" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.95" />
-                    <keyframe android:fraction="0.82" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
+                    <keyframe android:fraction="0.5" android:value="1" />
+                    <keyframe android:fraction="0.55" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0.65" />
+                    <keyframe android:fraction="0.63" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.52" />
+                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.92" />
+                    <keyframe android:fraction="0.8" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1" />
                     <keyframe android:fraction="1" android:value="1" />
                 </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.56" android:value="1" />
-                    <keyframe android:fraction="0.6" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.8" />
-                    <keyframe android:fraction="0.66" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.3" />
-                    <keyframe android:fraction="0.76" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.95" />
-                    <keyframe android:fraction="0.82" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
+                    <keyframe android:fraction="0.5" android:value="1" />
+                    <keyframe android:fraction="0.55" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0.65" />
+                    <keyframe android:fraction="0.63" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.52" />
+                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0.92" />
+                    <keyframe android:fraction="0.8" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1" />
                     <keyframe android:fraction="1" android:value="1" />
                 </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="0" />
-                    <keyframe android:fraction="0.6" android:value="0" />
-                    <keyframe android:fraction="0.8" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="72" />
-                    <keyframe android:fraction="1" android:value="72" />
+                    <keyframe android:fraction="0.54" android:value="0" />
+                    <keyframe android:fraction="0.78" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="144" />
+                    <keyframe android:fraction="1" android:value="144" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="star_burst_1">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="36.4" />
+                    <keyframe android:fraction="0.54" android:value="36.4" />
+                    <keyframe android:fraction="0.78" android:interpolator="@android:interpolator/decelerate_quad" android:value="41.4" />
+                    <keyframe android:fraction="1" android:value="36.4" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="9.6" />
+                    <keyframe android:fraction="0.54" android:value="9.6" />
+                    <keyframe android:fraction="0.78" android:interpolator="@android:interpolator/decelerate_quad" android:value="16" />
+                    <keyframe android:fraction="1" android:value="9.6" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.54" android:value="0" />
+                    <keyframe android:fraction="0.62" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.25" />
+                    <keyframe android:fraction="0.8" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.54" android:value="0" />
+                    <keyframe android:fraction="0.62" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.25" />
+                    <keyframe android:fraction="0.8" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.54" android:value="0" />
+                    <keyframe android:fraction="0.8" android:value="144" />
+                    <keyframe android:fraction="1" android:value="144" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="star_burst_2">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="36.4" />
+                    <keyframe android:fraction="0.56" android:value="36.4" />
+                    <keyframe android:fraction="0.8" android:interpolator="@android:interpolator/decelerate_quad" android:value="31.2" />
+                    <keyframe android:fraction="1" android:value="36.4" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="9.6" />
+                    <keyframe android:fraction="0.56" android:value="9.6" />
+                    <keyframe android:fraction="0.8" android:interpolator="@android:interpolator/decelerate_quad" android:value="5.2" />
+                    <keyframe android:fraction="1" android:value="9.6" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.56" android:value="0" />
+                    <keyframe android:fraction="0.64" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.2" />
+                    <keyframe android:fraction="0.82" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.56" android:value="0" />
+                    <keyframe android:fraction="0.64" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.2" />
+                    <keyframe android:fraction="0.82" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.56" android:value="0" />
+                    <keyframe android:fraction="0.82" android:value="-144" />
+                    <keyframe android:fraction="1" android:value="-144" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>
 
-    <!-- 3.6s: the worm looks about, ducks into the apple (which rocks), and pops back out with a bounce. -->
-    <target android:name="worm">
+    <!-- Book stack celebrates the A+ with a joyful staggered accordion hop! -->
+    <target android:name="book_blue">
         <aapt:attr name="android:animation">
             <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="41" />
+                    <keyframe android:fraction="0.54" android:value="41" />
+                    <keyframe android:fraction="0.6" android:interpolator="@android:interpolator/decelerate_quad" android:value="39.2" />
+                    <keyframe android:fraction="0.68" android:interpolator="@android:interpolator/accelerate_quad" android:value="41" />
+                    <keyframe android:fraction="1" android:value="41" />
+                </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.16" android:value="1" />
-                    <keyframe android:fraction="0.22" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
-                    <keyframe android:fraction="0.66" android:value="0" />
-                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.15" />
-                    <keyframe android:fraction="0.78" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
+                    <keyframe android:fraction="0.5" android:value="1" />
+                    <keyframe android:fraction="0.54" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1.12" />
+                    <keyframe android:fraction="0.6" android:value="0.94" />
+                    <keyframe android:fraction="0.68" android:value="1.08" />
+                    <keyframe android:fraction="0.76" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1" />
                     <keyframe android:fraction="1" android:value="1" />
                 </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="1" />
-                    <keyframe android:fraction="0.16" android:value="1" />
-                    <keyframe android:fraction="0.22" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
-                    <keyframe android:fraction="0.66" android:value="0" />
-                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.15" />
-                    <keyframe android:fraction="0.78" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1" />
+                    <keyframe android:fraction="0.5" android:value="1" />
+                    <keyframe android:fraction="0.54" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0.84" />
+                    <keyframe android:fraction="0.6" android:value="1.08" />
+                    <keyframe android:fraction="0.68" android:value="0.9" />
+                    <keyframe android:fraction="0.76" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1" />
                     <keyframe android:fraction="1" android:value="1" />
                 </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="book_green">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="38.4" />
+                    <keyframe android:fraction="0.55" android:value="38.4" />
+                    <keyframe android:fraction="0.64" android:interpolator="@android:interpolator/decelerate_quad" android:value="35" />
+                    <keyframe android:fraction="0.73" android:interpolator="@android:interpolator/accelerate_quad" android:value="38.4" />
+                    <keyframe android:fraction="1" android:value="38.4" />
+                </propertyValuesHolder>
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
-                    <keyframe android:fraction="0" android:value="10" />
-                    <keyframe android:fraction="0.05" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-12" />
-                    <keyframe android:fraction="0.12" android:value="-12" />
-                    <keyframe android:fraction="0.16" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="10" />
-                    <keyframe android:fraction="0.82" android:value="10" />
-                    <keyframe android:fraction="0.87" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="30" />
-                    <keyframe android:fraction="0.93" android:value="30" />
-                    <keyframe android:fraction="0.98" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="10" />
-                    <keyframe android:fraction="1" android:value="10" />
+                    <keyframe android:fraction="0" android:value="-4" />
+                    <keyframe android:fraction="0.55" android:value="-4" />
+                    <keyframe android:fraction="0.64" android:interpolator="@android:interpolator/decelerate_quad" android:value="-16" />
+                    <keyframe android:fraction="0.74" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="-4" />
+                    <keyframe android:fraction="1" android:value="-4" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="book_yellow">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="36.1" />
+                    <keyframe android:fraction="0.56" android:value="36.1" />
+                    <keyframe android:fraction="0.67" android:interpolator="@android:interpolator/decelerate_quad" android:value="31.2" />
+                    <keyframe android:fraction="0.78" android:interpolator="@android:interpolator/accelerate_quad" android:value="36.1" />
+                    <keyframe android:fraction="1" android:value="36.1" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="5" />
+                    <keyframe android:fraction="0.56" android:value="5" />
+                    <keyframe android:fraction="0.67" android:interpolator="@android:interpolator/decelerate_quad" android:value="22" />
+                    <keyframe android:fraction="0.79" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="5" />
+                    <keyframe android:fraction="1" android:value="5" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+
+    <!-- Cheeky worm stretches tall, looks around, dives into the apple (rocking it wildly), and pops back out! -->
+    <target android:name="worm">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="1.25" />
+                    <keyframe android:fraction="0.2" android:value="1.25" />
+                    <keyframe android:fraction="0.27" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
+                    <keyframe android:fraction="0.62" android:value="0" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.45" />
+                    <keyframe android:fraction="0.77" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1.25" />
+                    <keyframe android:fraction="1" android:value="1.25" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="1.25" />
+                    <keyframe android:fraction="0.2" android:value="1.25" />
+                    <keyframe android:fraction="0.27" android:interpolator="@android:interpolator/accelerate_quad" android:value="0" />
+                    <keyframe android:fraction="0.62" android:value="0" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.5" />
+                    <keyframe android:fraction="0.77" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1.25" />
+                    <keyframe android:fraction="1" android:value="1.25" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="12" />
+                    <keyframe android:fraction="0.08" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-22" />
+                    <keyframe android:fraction="0.16" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="28" />
+                    <keyframe android:fraction="0.24" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="12" />
+                    <keyframe android:fraction="0.74" android:value="12" />
+                    <keyframe android:fraction="0.82" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="36" />
+                    <keyframe android:fraction="0.91" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-14" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="12" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
@@ -231,16 +424,27 @@
             <objectAnimator android:duration="3600" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="0" />
-                    <keyframe android:fraction="0.2" android:value="0" />
-                    <keyframe android:fraction="0.25" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="6" />
-                    <keyframe android:fraction="0.31" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-4" />
-                    <keyframe android:fraction="0.37" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="2" />
-                    <keyframe android:fraction="0.43" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
-                    <keyframe android:fraction="0.68" android:value="0" />
-                    <keyframe android:fraction="0.72" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-3" />
-                    <keyframe android:fraction="0.78" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="1.5" />
-                    <keyframe android:fraction="0.84" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="0" />
+                    <keyframe android:fraction="0.24" android:value="0" />
+                    <keyframe android:fraction="0.3" android:interpolator="@android:interpolator/decelerate_quad" android:value="16" />
+                    <keyframe android:fraction="0.37" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-13" />
+                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="8" />
+                    <keyframe android:fraction="0.51" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0" />
+                    <keyframe android:fraction="0.64" android:value="0" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/decelerate_quad" android:value="-12" />
+                    <keyframe android:fraction="0.77" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="7" />
+                    <keyframe android:fraction="0.84" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0" />
                     <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+                <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="1" />
+                    <keyframe android:fraction="0.24" android:value="1" />
+                    <keyframe android:fraction="0.29" android:interpolator="@android:interpolator/decelerate_quad" android:value="0.86" />
+                    <keyframe android:fraction="0.36" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1.08" />
+                    <keyframe android:fraction="0.44" android:value="1" />
+                    <keyframe android:fraction="0.64" android:value="1" />
+                    <keyframe android:fraction="0.7" android:interpolator="@android:interpolator/decelerate_quad" android:value="1.12" />
+                    <keyframe android:fraction="0.78" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="1" />
+                    <keyframe android:fraction="1" android:value="1" />
                 </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>

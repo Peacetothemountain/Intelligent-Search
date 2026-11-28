@@ -62,11 +62,26 @@ object AiAssistants {
 
     /**
      * How to ask [assistant] [query]: in its app when the app is installed and handles it (its App Link, or for
-     * Gemini the shared query), otherwise its address in a browser.
+     * Gemini the shared query), otherwise its address in a browser. While Tor is the search engine, routes only
+     * through Tor Browser (or its Play Store page if not installed).
      */
     fun launchIntent(context: Context, assistant: Assistant, query: String): Intent {
-        val pm = context.packageManager
         val web = webUri(assistant, query)
+        val prefs = com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)) {
+            val engine = prefs.getString(
+                com.pixel.intelligentsearch.core.data.SettingsManager.SEARCH_ENGINE.name,
+                com.pixel.intelligentsearch.core.data.SettingsManager.SEARCH_ENGINE.default
+            ).orEmpty()
+            return when (val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, web.toString(), engine)) {
+                is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open -> launch.intent
+                else -> Intent(
+                    Intent.ACTION_VIEW,
+                    "market://details?id=${com.pixel.intelligentsearch.core.security.SafeWebLaunch.TOR_BROWSER_PACKAGES.first()}".toUri()
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        val pm = context.packageManager
         if (assistant.sharesQueryToApp && query.isNotBlank()) {
             val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, query.trim()).setPackage(assistant.packageName)
             if (resolvesExported(pm, share)) return share.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

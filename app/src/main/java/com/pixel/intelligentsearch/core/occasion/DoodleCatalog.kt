@@ -38,12 +38,14 @@ object DoodleCatalog {
     const val HORIZON_YEARS = 8L
 
     fun kind(occasion: Occasion): Kind = when (occasion) {
-        Occasion.MLK_DAY, Occasion.PRESIDENTS_DAY, Occasion.MEMORIAL_DAY, Occasion.JUNETEENTH,
-        Occasion.INDEPENDENCE_DAY, Occasion.LABOR_DAY, Occasion.VETERANS_DAY, Occasion.THANKSGIVING -> Kind.US_HOLIDAY
+        Occasion.MLK_DAY, Occasion.PRESIDENTS_DAY, Occasion.MARDI_GRAS, Occasion.CINCO_DE_MAYO,
+        Occasion.MEMORIAL_DAY, Occasion.FLAG_DAY, Occasion.JUNETEENTH, Occasion.INDEPENDENCE_DAY,
+        Occasion.LABOR_DAY, Occasion.CONSTITUTION_DAY, Occasion.ELECTION_DAY, Occasion.VETERANS_DAY,
+        Occasion.THANKSGIVING, Occasion.KWANZAA -> Kind.US_HOLIDAY
 
         Occasion.NEW_YEARS_DAY, Occasion.LUNAR_NEW_YEAR, Occasion.VALENTINES_DAY, Occasion.ST_PATRICKS_DAY,
         Occasion.APRIL_FOOLS_DAY, Occasion.EASTER, Occasion.MOTHERS_DAY, Occasion.FATHERS_DAY, Occasion.HALLOWEEN,
-        Occasion.HOLIDAYS, Occasion.NEW_YEARS_EVE -> Kind.HOLIDAY
+        Occasion.HANUKKAH, Occasion.HOLIDAYS, Occasion.NEW_YEARS_EVE -> Kind.HOLIDAY
 
         Occasion.PANCAKE_DAY, Occasion.CARNIVAL, Occasion.SONGKRAN, Occasion.KINGS_DAY, Occasion.CHILDRENS_DAY,
         Occasion.MIDSUMMER, Occasion.CANADA_DAY, Occasion.TANABATA, Occasion.BASTILLE_DAY,
@@ -88,7 +90,7 @@ object DoodleCatalog {
         val first = HashMap<Occasion, LocalDate>()
         var date = from
         while (date < until && first.size < Occasion.entries.size) {
-            OccasionCalendar.on(date, zone, region)?.let { first.putIfAbsent(it, date) }
+            for (occasion in OccasionCalendar.allOn(date, zone, region)) first.putIfAbsent(occasion, date)
             date = date.plusDays(1)
         }
         return first

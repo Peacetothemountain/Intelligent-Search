@@ -28,7 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -168,48 +168,24 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         }
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize()) {
-            if (pendingIconPack != null) {
-                AlertDialog(
-                    onDismissRequest = { pendingIconPack = null },
-                    title = { Text("Change Icon Pack?", fontWeight = FontWeight.Bold) },
-                    text = { Text("App icons in search use this pack from now on.", Modifier.verticalScroll(rememberScrollState())) },
-                    confirmButton = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    neverShowWarning = true
-                                    if (pendingIconPack != null) {
-                                        applyPack(pendingIconPack!!)
-                                        pendingIconPack = null
-                                    }
-                                }
-                            ) {
-                                Text("Don't Show This Again", fontSize = 13.sp, color = MaterialTheme.colorScheme.outline)
-                            }
-                            
-                            Row {
-                                TextButton(onClick = { pendingIconPack = null }) {
-                                    Text("Cancel")
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(
-                                    onClick = {
-                                        if (pendingIconPack != null) {
-                                            applyPack(pendingIconPack!!)
-                                            pendingIconPack = null
-                                        }
-                                    }
-                                ) {
-                                    Text("Change")
-                                }
-                            }
-                        }
+            pendingIconPack?.let { pack ->
+                WarningCard(
+                    title = "Change Icon Pack?",
+                    message = "App icons in search use this pack from now on.",
+                    acceptLabel = "Change",
+                    dismissLabel = "Cancel",
+                    dismissIsDestructive = false,
+                    onAccept = {
+                        applyPack(pack)
+                        pendingIconPack = null
                     },
-                    dismissButton = null
+                    onDiscard = { pendingIconPack = null },
+                    onDontShowAgain = {
+                        neverShowWarning = true
+                        applyPack(pack)
+                        pendingIconPack = null
+                    },
+                    onDismissRequest = { pendingIconPack = null }
                 )
             }
 
@@ -220,7 +196,7 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         .padding(padding),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.testTag(com.pixel.intelligentsearch.core.ui.LOADING_INDICATOR_TAG))
+                    ExpressiveLoadingIndicator(modifier = Modifier.testTag(com.pixel.intelligentsearch.core.ui.LOADING_INDICATOR_TAG))
                 }
             } else {
                 androidx.compose.foundation.lazy.LazyColumn(

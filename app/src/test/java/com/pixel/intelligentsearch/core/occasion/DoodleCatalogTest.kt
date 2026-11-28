@@ -34,10 +34,16 @@ class DoodleCatalogTest {
     fun theNextDayHereIsTheCalendarsOwn() {
         for (entry in us.values) {
             val next = entry.nextHere ?: continue
-            assertEquals(entry.occasion, OccasionCalendar.on(next, newYork, "US"))
+            assertTrue(
+                "${entry.occasion} not scheduled on $next",
+                entry.occasion in OccasionCalendar.allOn(next, newYork, "US")
+            )
             var day = today
             while (day < next) {
-                assertTrue("${entry.occasion} shows earlier, on $day", OccasionCalendar.on(day, newYork, "US") != entry.occasion)
+                assertTrue(
+                    "${entry.occasion} shows earlier, on $day",
+                    entry.occasion !in OccasionCalendar.allOn(day, newYork, "US")
+                )
                 day = day.plusDays(1)
             }
         }
@@ -83,14 +89,20 @@ class DoodleCatalogTest {
 
     @Test
     fun groups() {
-        for (holiday in listOf(Occasion.MLK_DAY, Occasion.PRESIDENTS_DAY, Occasion.MEMORIAL_DAY, Occasion.JUNETEENTH,
-            Occasion.INDEPENDENCE_DAY, Occasion.LABOR_DAY, Occasion.VETERANS_DAY, Occasion.THANKSGIVING)) {
+        for (holiday in listOf(
+            Occasion.MLK_DAY, Occasion.PRESIDENTS_DAY, Occasion.MARDI_GRAS, Occasion.CINCO_DE_MAYO,
+            Occasion.MEMORIAL_DAY, Occasion.FLAG_DAY, Occasion.JUNETEENTH, Occasion.INDEPENDENCE_DAY,
+            Occasion.LABOR_DAY, Occasion.CONSTITUTION_DAY, Occasion.ELECTION_DAY, Occasion.VETERANS_DAY,
+            Occasion.THANKSGIVING, Occasion.KWANZAA
+        )) {
             assertEquals(holiday.name, Kind.US_HOLIDAY, DoodleCatalog.kind(holiday))
         }
         assertEquals(Kind.SEASON, DoodleCatalog.kind(Occasion.FIRST_DAY_OF_WINTER))
         assertEquals(Kind.WORLD, DoodleCatalog.kind(Occasion.DIWALI))
         assertEquals(Kind.HOLIDAY, DoodleCatalog.kind(Occasion.HALLOWEEN))
+        assertEquals(Kind.HOLIDAY, DoodleCatalog.kind(Occasion.HANUKKAH))
         assertEquals(Kind.FUN_DAY, DoodleCatalog.kind(Occasion.PI_DAY))
+        assertEquals(Kind.FUN_DAY, DoodleCatalog.kind(Occasion.DONUT_DAY))
         // Every day kept in only a few regions abroad is grouped as one of the world's, not a fun day.
         for (entry in us.values.filter { it.nextHere == null }) {
             assertEquals(entry.occasion.name, Kind.WORLD, entry.kind)

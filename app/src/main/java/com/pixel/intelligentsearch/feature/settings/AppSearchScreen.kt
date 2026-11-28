@@ -57,122 +57,129 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             SettingsSectionHeader("App Settings")
-            SettingsCard {
-                SettingsRow(
-                    title = "Choose Quick Panel Apps",
-                    subtitle = "Choose the Apps in the Quick App Panel.",
-                    icon = Symbols.Outlined.ViewCarousel,
-                    onClick = { onNavigate(Route.SearchPills) },
-                    showDivider = true
-                )
-                SettingsRow(
-                    title = "Manage Hidden Apps",
-                    subtitle = "Choose Apps That Never Show in Search.",
-                    icon = Symbols.Outlined.VisibilityOff,
-                    onClick = { onNavigate(Route.ManageHiddenApps) },
-                    showDivider = true
-                )
-                var fuzzySearch by rememberSetting(SettingsManager.APP_FUZZY_SEARCH)
-                SettingsRowToggle(
-                    title = "Fuzzy Search",
-                    subtitle = "Allow Typos When Searching for Apps.",
-                    icon = Symbols.Outlined.Spellcheck,
-                    isChecked = fuzzySearch,
-                    onCheckedChange = { fuzzySearch = it },
-                    showDivider = false
-                )
+            SegmentedSettingsCard {
+                item {
+                    SettingsRow(
+                        title = "Choose Quick Panel Apps",
+                        subtitle = "Choose the Apps in the Quick App Panel.",
+                        icon = Symbols.Outlined.ViewCarousel,
+                        onClick = { onNavigate(Route.SearchPills) },
+                        showDivider = false
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Manage Hidden Apps",
+                        subtitle = "Choose Apps That Never Show in Search.",
+                        icon = Symbols.Outlined.VisibilityOff,
+                        onClick = { onNavigate(Route.ManageHiddenApps) },
+                        showDivider = false
+                    )
+                }
+                item {
+                    var fuzzySearch by rememberSetting(SettingsManager.APP_FUZZY_SEARCH)
+                    SettingsRowToggle(
+                        title = "Fuzzy Search",
+                        subtitle = "Allow Typos When Searching for Apps.",
+                        icon = Symbols.Outlined.Spellcheck,
+                        isChecked = fuzzySearch,
+                        onCheckedChange = { fuzzySearch = it },
+                        showDivider = false
+                    )
+                }
             }
 
             // The overlay's quick-app panel: the same switch as Search Behavior's Quick App Panel, and how many of the
             // apps chosen under Application Search (or recent apps, when context aware) it shows.
             SettingsSectionHeader("Quick Panel Apps")
-            SettingsCard {
-                var quickAppPanel by rememberSetting(SettingsManager.QUICK_SEARCH_HORIZONTAL)
-                SettingsRowToggle(
-                    title = "Quick App Panel",
-                    subtitle = QUICK_APP_PANEL_SUBTITLE,
-                    icon = Symbols.Outlined.ViewCompact,
-                    isChecked = quickAppPanel,
-                    onCheckedChange = { quickAppPanel = it },
-                    showDivider = true
-                )
-
-                val maxQuickPanelApps by rememberSetting(SettingsManager.SHORTCUT_RESULTS_COUNT)
-                val pillProfiles = remember(prefs) { SearchPillProfiles(prefs) }
-                // The slider moves freely; the max is set when the user lets go. A max below the apps chosen under
-                // Application Search removes the extra apps from the bottom up, so it asks first unless told not to.
-                var sliderMax by remember(maxQuickPanelApps) { mutableIntStateOf(maxQuickPanelApps) }
-                var pendingMax by remember { mutableStateOf<Int?>(null) }
-                fun requestMax(newMax: Int) {
-                    sliderMax = newMax
-                    if (newMax == maxQuickPanelApps) return
-                    if (pillProfiles.appsRemovedByMax(newMax).isEmpty() || prefs[SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED]) {
-                        pillProfiles.setMaxQuickPanelApps(newMax)
-                    } else {
-                        pendingMax = newMax
-                    }
+            val maxQuickPanelApps by rememberSetting(SettingsManager.SHORTCUT_RESULTS_COUNT)
+            val pillProfiles = remember(prefs) { SearchPillProfiles(prefs) }
+            // The slider moves freely; the max is set when the user lets go. A max below the apps chosen under
+            // Application Search removes the extra apps from the bottom up, so it asks first unless told not to.
+            var sliderMax by remember(maxQuickPanelApps) { mutableIntStateOf(maxQuickPanelApps) }
+            var pendingMax by remember { mutableStateOf<Int?>(null) }
+            fun requestMax(newMax: Int) {
+                sliderMax = newMax
+                if (newMax == maxQuickPanelApps) return
+                if (pillProfiles.appsRemovedByMax(newMax).isEmpty() || prefs[SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED]) {
+                    pillProfiles.setMaxQuickPanelApps(newMax)
+                } else {
+                    pendingMax = newMax
                 }
-                pendingMax?.let { newMax ->
-                    val removed = remember(newMax) { pillProfiles.appsRemovedByMax(newMax).map { appLabel(context, it) } }
-                    WarningCard(
-                        title = "Remove Apps from the Quick App Panel?",
-                        message = quickPanelTrimMessage(newMax, removed),
-                        acceptLabel = "Remove",
-                        onAccept = {
-                            pendingMax = null
-                            pillProfiles.setMaxQuickPanelApps(newMax)
-                        },
-                        onDiscard = {
-                            pendingMax = null
-                            sliderMax = maxQuickPanelApps
-                        },
-                        onDontShowAgain = {
-                            prefs.edit { put(SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED, true) }
-                            pendingMax = null
-                            pillProfiles.setMaxQuickPanelApps(newMax)
-                        },
-                        onDismissRequest = {
-                            pendingMax = null
-                            sliderMax = maxQuickPanelApps
-                        }
+            }
+            pendingMax?.let { newMax ->
+                val removed = remember(newMax) { pillProfiles.appsRemovedByMax(newMax).map { appLabel(context, it) } }
+                WarningCard(
+                    title = "Remove Apps from the Quick App Panel?",
+                    message = quickPanelTrimMessage(newMax, removed),
+                    acceptLabel = "Remove",
+                    onAccept = {
+                        pendingMax = null
+                        pillProfiles.setMaxQuickPanelApps(newMax)
+                    },
+                    onDiscard = {
+                        pendingMax = null
+                        sliderMax = maxQuickPanelApps
+                    },
+                    onDontShowAgain = {
+                        prefs.edit { put(SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED, true) }
+                        pendingMax = null
+                        pillProfiles.setMaxQuickPanelApps(newMax)
+                    },
+                    onDismissRequest = {
+                        pendingMax = null
+                        sliderMax = maxQuickPanelApps
+                    }
+                )
+            }
+            SegmentedSettingsCard {
+                item {
+                    var quickAppPanel by rememberSetting(SettingsManager.QUICK_SEARCH_HORIZONTAL)
+                    SettingsRowToggle(
+                        title = "Quick App Panel",
+                        subtitle = QUICK_APP_PANEL_SUBTITLE,
+                        icon = Symbols.Outlined.ViewCompact,
+                        isChecked = quickAppPanel,
+                        onCheckedChange = { quickAppPanel = it },
+                        showDivider = false
                     )
                 }
-
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Max Quick Panel Apps",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
-                        // Material's own IconButton: the click haptic below is this button's one haptic.
-                        androidx.compose.material3.IconButton(
-                            onClick = {
-                                performClickHaptic(context)
-                                requestMax(SettingsManager.SHORTCUT_RESULTS_COUNT.default)
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Symbols.Outlined.RestartAlt,
-                                contentDescription = "Reset Max Quick Panel Apps",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        TitleWithTrailing {
+                            Text(
+                                "Max Quick Panel Apps",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "$sliderMax",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                                // Material's own IconButton: the click haptic below is this button's one haptic.
+                                androidx.compose.material3.IconButton(
+                                    onClick = {
+                                        performClickHaptic(context)
+                                        requestMax(SettingsManager.SHORTCUT_RESULTS_COUNT.default)
+                                    },
+                                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Symbols.Outlined.RestartAlt,
+                                        contentDescription = "Reset Max Quick Panel Apps",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         }
-                    }
-                    // The reset button's touch area is 48dp, 8dp past the row it sits in: kept clear of the slider's.
-                    Spacer(Modifier.height(8.dp))
-                    // 1 to 20, the most apps Application Search lets you choose: past six the pills shrink to fit, and
-                    // the panel scrolls for the rest.
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("$sliderMax", modifier = Modifier.padding(end = 16.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // 1 to 20, the most apps Application Search lets you choose: past six the pills shrink to fit, and
+                        // the panel scrolls for the rest. 16dp top keeps the reset button's 48dp touch area clear of the slider.
                         Android17Slider(
                             label = "Max Quick Panel Apps",
                             valueDescription = if (sliderMax == 1) "1 app" else "$sliderMax apps",
@@ -184,7 +191,7 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                             valueRange = 1f..SearchPillProfiles.MAX_PILLS.toFloat(),
                             steps = SearchPillProfiles.MAX_PILLS - 2,
                             isSquiggly = false,
-                            modifier = Modifier.weight(1f).padding(vertical = 16.dp)
+                            modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
                         )
                     }
                 }

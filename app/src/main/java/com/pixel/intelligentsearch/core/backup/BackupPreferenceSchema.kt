@@ -115,6 +115,12 @@ internal object BackupPreferenceSchema {
         is StringSetSetting -> "STRING_SET"
     }
 
+    /** Widget shortcuts that expose a custom URL/app action (`<name>_custom_type` / `<name>_custom_value`). */
+    val CUSTOMIZABLE_SHORTCUTS = setOf("Weather", "Sports", "Dictionary")
+
+    /** The valid stored values for a widget shortcut's `<name>_custom_type` key. */
+    val CUSTOM_SHORTCUT_TYPES = setOf("default", "url", "app")
+
     /**
      * The type the app reads [key] with: a declared setting's own type first, then the literal names above and keys
      * it names at runtime; null for keys nothing reads by type. A restore leaves a key with no type here out, unless

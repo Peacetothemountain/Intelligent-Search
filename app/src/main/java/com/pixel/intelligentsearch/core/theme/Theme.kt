@@ -4,7 +4,10 @@ import com.pixel.intelligentsearch.core.util.findActivity
 import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalRippleThemeConfiguration
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -47,6 +50,8 @@ fun IntelligentSearchTheme(
 
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.ui.platform.LocalHapticFeedback provides expressiveHapticFeedback,
+        // Material 3 1.5 inset focus rings for keyboard and D-pad navigation on every standard M3 component.
+        LocalRippleThemeConfiguration provides RippleDefaults.InsetFocusRingThemeConfiguration,
         // The app's words are English, so its screens read left to right on every phone. Mirrored for a phone set
         // to Arabic or Hebrew, Compose lays each English line out right to left ("4 =" for "= 4") and the screens'
         // own drawings, drags and offsets stay where they were. The home-screen widgets still follow the launcher.
@@ -57,10 +62,11 @@ fun IntelligentSearchTheme(
         val typography = androidx.compose.runtime.remember(fontScale) {
             if (fontScale >= LARGE_TEXT_SCALE) Typography.withHyphenation() else Typography
         }
-        MaterialTheme(
+        MaterialExpressiveTheme(
             colorScheme = colorScheme,
-            typography = typography,
+            motionScheme = MotionScheme.expressive(),
             shapes = Shapes,
+            typography = typography,
             content = content
         )
     }

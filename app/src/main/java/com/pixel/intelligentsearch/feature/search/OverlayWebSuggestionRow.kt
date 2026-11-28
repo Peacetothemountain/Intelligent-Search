@@ -138,7 +138,7 @@ internal fun OverlayWebSuggestionRow(
                     imageVector = Icons.Default.Close,
                     // Named for its row: TalkBack reaches the button on its own, where "Remove" alone says nothing.
                     contentDescription = "Remove ${suggestion.query} from history",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
             }

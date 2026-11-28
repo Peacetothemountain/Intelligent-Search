@@ -86,7 +86,7 @@
 
     <target android:name="flake_1">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="8000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="15.9" />
                     <keyframe android:fraction="0.65" android:value="51" />
@@ -99,7 +99,7 @@
 
     <target android:name="flake_2">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="8000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="40.2" />
                     <keyframe android:fraction="0.2" android:value="51" />
@@ -112,7 +112,7 @@
 
     <target android:name="flake_3">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="8000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="5.1" />
                     <keyframe android:fraction="0.85" android:value="51" />
@@ -125,7 +125,7 @@
 
     <target android:name="flake_4">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="8000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="26.7" />
                     <keyframe android:fraction="0.45" android:value="51" />
@@ -138,7 +138,7 @@
 
     <target android:name="flake_5">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="8000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="3.48" />
                     <keyframe android:fraction="0.1652" android:value="12.4" />
@@ -169,7 +169,7 @@
 
     <target android:name="flake_6">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="8000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+            <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                 <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType">
                     <keyframe android:fraction="0" android:value="-3" />
                     <keyframe android:fraction="0.45" android:value="-3" />
@@ -204,7 +204,7 @@
                 <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
                     <propertyValuesHolder android:propertyName="translateX" android:valueFrom="-1.3" android:valueTo="1.3" android:valueType="floatType" />
                 </objectAnimator>
-                <objectAnimator android:duration="4000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <objectAnimator android:duration="3000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                     <propertyValuesHolder android:propertyName="rotation" android:valueFrom="0" android:valueTo="60" android:valueType="floatType" />
                 </objectAnimator>
             </set>
@@ -214,10 +214,10 @@
     <target android:name="flake_2_drift">
         <aapt:attr name="android:animation">
             <set>
-                <objectAnimator android:duration="1730" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
-                    <propertyValuesHolder android:propertyName="translateX" android:valueFrom="1.3" android:valueTo="-1.3" android:valueType="floatType" />
+                <objectAnimator android:duration="1000" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
+                    <propertyValuesHolder android:propertyName="translateX" android:valueFrom="1.1" android:valueTo="-1.1" android:valueType="floatType" />
                 </objectAnimator>
-                <objectAnimator android:duration="4500" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                     <propertyValuesHolder android:propertyName="rotation" android:valueFrom="0" android:valueTo="-60" android:valueType="floatType" />
                 </objectAnimator>
             </set>
@@ -227,10 +227,10 @@
     <target android:name="flake_3_drift">
         <aapt:attr name="android:animation">
             <set>
-                <objectAnimator android:duration="1960" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
-                    <propertyValuesHolder android:propertyName="translateX" android:valueFrom="-1.3" android:valueTo="1.3" android:valueType="floatType" />
+                <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
+                    <propertyValuesHolder android:propertyName="translateX" android:valueFrom="-1.5" android:valueTo="1.2" android:valueType="floatType" />
                 </objectAnimator>
-                <objectAnimator android:duration="5000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <objectAnimator android:duration="3000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                     <propertyValuesHolder android:propertyName="rotation" android:valueFrom="0" android:valueTo="60" android:valueType="floatType" />
                 </objectAnimator>
             </set>
@@ -240,10 +240,10 @@
     <target android:name="flake_4_drift">
         <aapt:attr name="android:animation">
             <set>
-                <objectAnimator android:duration="2190" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
-                    <propertyValuesHolder android:propertyName="translateX" android:valueFrom="1.3" android:valueTo="-1.3" android:valueType="floatType" />
+                <objectAnimator android:duration="1000" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
+                    <propertyValuesHolder android:propertyName="translateX" android:valueFrom="1.4" android:valueTo="-1.0" android:valueType="floatType" />
                 </objectAnimator>
-                <objectAnimator android:duration="5500" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                     <propertyValuesHolder android:propertyName="rotation" android:valueFrom="0" android:valueTo="-60" android:valueType="floatType" />
                 </objectAnimator>
             </set>
@@ -253,8 +253,8 @@
     <target android:name="flake_5_drift">
         <aapt:attr name="android:animation">
             <set>
-                <objectAnimator android:duration="2420" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
-                    <propertyValuesHolder android:propertyName="translateX" android:valueFrom="-1.3" android:valueTo="1.3" android:valueType="floatType" />
+                <objectAnimator android:duration="3000" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
+                    <propertyValuesHolder android:propertyName="translateX" android:valueFrom="-1.2" android:valueTo="1.4" android:valueType="floatType" />
                 </objectAnimator>
                 <objectAnimator android:duration="6000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                     <propertyValuesHolder android:propertyName="rotation" android:valueFrom="0" android:valueTo="60" android:valueType="floatType" />
@@ -266,10 +266,10 @@
     <target android:name="flake_6_drift">
         <aapt:attr name="android:animation">
             <set>
-                <objectAnimator android:duration="2650" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
+                <objectAnimator android:duration="1500" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
                     <propertyValuesHolder android:propertyName="translateX" android:valueFrom="1.3" android:valueTo="-1.3" android:valueType="floatType" />
                 </objectAnimator>
-                <objectAnimator android:duration="6500" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <objectAnimator android:duration="3000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
                     <propertyValuesHolder android:propertyName="rotation" android:valueFrom="0" android:valueTo="-60" android:valueType="floatType" />
                 </objectAnimator>
             </set>
@@ -328,11 +328,18 @@
         </aapt:attr>
     </target>
 
-    <!-- The scarf end flaps in the breeze. -->
+    <!-- The scarf end flutters on two gusty beats per 6s loop. -->
     <target android:name="scarf_tail">
         <aapt:attr name="android:animation">
-            <objectAnimator android:duration="1100" android:interpolator="@android:interpolator/accelerate_decelerate" android:repeatCount="infinite" android:repeatMode="reverse">
-                <propertyValuesHolder android:propertyName="rotation" android:valueFrom="-4" android:valueTo="12" android:valueType="floatType" />
+            <objectAnimator android:duration="3000" android:interpolator="@android:interpolator/linear" android:repeatCount="infinite">
+                <propertyValuesHolder android:propertyName="rotation" android:valueType="floatType">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.22" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="13" />
+                    <keyframe android:fraction="0.44" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="2" />
+                    <keyframe android:fraction="0.66" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="10" />
+                    <keyframe android:fraction="0.86" android:interpolator="@android:interpolator/accelerate_decelerate" android:value="-4" />
+                    <keyframe android:fraction="1" android:interpolator="@android:interpolator/fast_out_slow_in" android:value="0" />
+                </propertyValuesHolder>
             </objectAnimator>
         </aapt:attr>
     </target>

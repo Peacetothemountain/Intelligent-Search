@@ -17,7 +17,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.platform.testTag
-import androidx.compose.material3.CircularProgressIndicator
+import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -38,7 +38,6 @@ import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Close
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -489,7 +488,7 @@ internal fun NoAppsMatch(query: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun AppsLoading(modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(
+        ExpressiveLoadingIndicator(
             modifier = Modifier.testTag(com.pixel.intelligentsearch.core.ui.LOADING_INDICATOR_TAG).semantics {
                 contentDescription = "Loading Apps"
             }

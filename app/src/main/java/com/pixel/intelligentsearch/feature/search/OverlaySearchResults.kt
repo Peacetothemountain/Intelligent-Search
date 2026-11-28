@@ -503,7 +503,7 @@ private fun ResultRows(s: OverlayScope) {
                                 1.dp,
                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                             ),
-                            modifier = Modifier.height(26.dp)
+                            modifier = Modifier.heightIn(min = 26.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -712,8 +712,8 @@ private fun ResultRows(s: OverlayScope) {
                                         ContactActions.forContact(contact, s.contactActionTargets)
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(contact.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontFamily = GoogleSansFlex)
-                                        Text(contact.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontFamily = GoogleSansFlex)
+                                        Text(contact.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(contact.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         if (contactActions.isNotEmpty()) {
                                             // The buttons' 48dp touch areas keep the circles 4dp under the number.
                                             // Pulled back by the touch target's margin so the first circle lines up with the name.

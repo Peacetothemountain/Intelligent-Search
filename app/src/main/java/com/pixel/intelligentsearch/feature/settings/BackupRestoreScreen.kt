@@ -316,6 +316,7 @@ fun BackupRestoreScreen(
                 showRestorePassphraseDialog = false
                 dialogErrorMessage = null
             },
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
             title = {
                 Text(
                     "Enter Backup Passphrase",
@@ -324,7 +325,7 @@ fun BackupRestoreScreen(
                 )
             },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         "This backup is protected with encryption. Enter the passphrase to restore your settings and customizations.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -443,6 +444,7 @@ fun BackupRestoreScreen(
     if (showNoPassphraseWarningDialog) {
         AlertDialog(
             onDismissRequest = { showNoPassphraseWarningDialog = false },
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
             icon = {
                 Icon(
                     imageVector = Symbols.Outlined.Warning,
@@ -462,7 +464,8 @@ fun BackupRestoreScreen(
                 Text(
                     "Without a passphrase, this backup is locked to this phone's $keyHolder. It can't be restored on another phone, or on this one after Intelligent Search is reinstalled or its data is cleared. Do you want to set a passphrase first?",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
                 )
             },
             confirmButton = {

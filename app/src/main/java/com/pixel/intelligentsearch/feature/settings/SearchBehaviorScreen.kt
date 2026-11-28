@@ -49,83 +49,94 @@ fun SearchBehaviorScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            SettingsSectionHeader("Layout and Suggestions")
-            SettingsCard {
-                var bottomSearch by rememberSetting(SettingsManager.BOTTOM_SEARCH)
-                SettingsRowToggle(
-                    title = "Bottom Search Bar",
-                    subtitle = "Place the Search Bar at the Bottom of the Search Overlay Page.",
-                    icon = Symbols.Outlined.VerticalAlignBottom,
-                    isChecked = bottomSearch,
-                    onCheckedChange = { bottomSearch = it },
-                    showDivider = true
-                )
-                var bottomResult by rememberSetting(SettingsManager.BOTTOM_SEARCH_RESULT)
-                SettingsRowToggle(
-                    title = "Bottom Search Results",
-                    subtitle = "With the Bottom Search Bar, List Results from the Bottom Up.",
-                    icon = Symbols.Outlined.AlignVerticalBottom,
-                    isChecked = bottomResult,
-                    onCheckedChange = { bottomResult = it },
-                    showDivider = true
-                )
-                var compactList by rememberSetting(SettingsManager.QUICK_SEARCH_HORIZONTAL)
-                SettingsRowToggle(
-                    title = "Quick App Panel",
-                    subtitle = QUICK_APP_PANEL_SUBTITLE,
-                    icon = Symbols.Outlined.ViewCompact,
-                    isChecked = compactList,
-                    onCheckedChange = { compactList = it },
-                    showDivider = true
-                )
-                var contextAwareApps by rememberSetting(SettingsManager.CONTEXT_AWARE_QUICK_APPS)
-                SettingsRowToggle(
-                    title = "Context-Aware Quick Apps",
-                    subtitle = "Fills the Quick App Panel with the Apps You Used Most Recently Instead of the Ones You Chose.",
-                    icon = Symbols.Outlined.Insights,
-                    isChecked = contextAwareApps,
-                    onCheckedChange = { contextAwareApps = it },
-                    showDivider = true
-                )
-                var smartClipboard by rememberSetting(SettingsManager.SMART_CLIPBOARD_SUGGESTIONS)
-                var showClipboardWarning by remember { mutableStateOf(false) }
+            var smartClipboard by rememberSetting(SettingsManager.SMART_CLIPBOARD_SUGGESTIONS)
+            var showClipboardWarning by remember { mutableStateOf(false) }
 
-                if (showClipboardWarning) {
-                    AlertDialog(
-                        onDismissRequest = { showClipboardWarning = false },
-                        title = { Text("Turn On Smart Clipboard?", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
-                        // Scrolls, so its last lines are still read at the largest text in a short window.
-                        text = { Text(SMART_CLIPBOARD_DIALOG_TEXT, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.verticalScroll(rememberScrollState())) },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                smartClipboard = true
-                                showClipboardWarning = false
-                            }) {
-                                Text("Turn On", style = MaterialTheme.typography.labelLarge)
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { showClipboardWarning = false }) {
-                                Text("Cancel", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    )
-                }
-
-                SettingsRowToggle(
-                    title = "Smart Clipboard Suggestions",
-                    subtitle = "Suggests Actions for What You Copy: Open a Link, Call a Number, Search Text or Search an Image with Lens.",
-                    icon = Symbols.Outlined.ContentPaste,
-                    isChecked = smartClipboard,
-                    onCheckedChange = {
-                        if (it) {
-                            showClipboardWarning = true
-                        } else {
-                            smartClipboard = false
+            if (showClipboardWarning) {
+                AlertDialog(
+                    onDismissRequest = { showClipboardWarning = false },
+                    properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
+                    title = { Text("Turn On Smart Clipboard?", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
+                    // Scrolls, so its last lines are still read at the largest text in a short window.
+                    text = { Text(SMART_CLIPBOARD_DIALOG_TEXT, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.verticalScroll(rememberScrollState())) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            smartClipboard = true
+                            showClipboardWarning = false
+                        }) {
+                            Text("Turn On", style = MaterialTheme.typography.labelLarge)
                         }
                     },
-                    showDivider = false
+                    dismissButton = {
+                        TextButton(onClick = { showClipboardWarning = false }) {
+                            Text("Cancel", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 )
+            }
+
+            SettingsSectionHeader("Layout and Suggestions")
+            SegmentedSettingsCard {
+                item {
+                    var bottomSearch by rememberSetting(SettingsManager.BOTTOM_SEARCH)
+                    SettingsRowToggle(
+                        title = "Bottom Search Bar",
+                        subtitle = "Place the Search Bar at the Bottom of the Search Overlay Page.",
+                        icon = Symbols.Outlined.VerticalAlignBottom,
+                        isChecked = bottomSearch,
+                        onCheckedChange = { bottomSearch = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    var bottomResult by rememberSetting(SettingsManager.BOTTOM_SEARCH_RESULT)
+                    SettingsRowToggle(
+                        title = "Bottom Search Results",
+                        subtitle = "With the Bottom Search Bar, List Results from the Bottom Up.",
+                        icon = Symbols.Outlined.AlignVerticalBottom,
+                        isChecked = bottomResult,
+                        onCheckedChange = { bottomResult = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    var compactList by rememberSetting(SettingsManager.QUICK_SEARCH_HORIZONTAL)
+                    SettingsRowToggle(
+                        title = "Quick App Panel",
+                        subtitle = QUICK_APP_PANEL_SUBTITLE,
+                        icon = Symbols.Outlined.ViewCompact,
+                        isChecked = compactList,
+                        onCheckedChange = { compactList = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    var contextAwareApps by rememberSetting(SettingsManager.CONTEXT_AWARE_QUICK_APPS)
+                    SettingsRowToggle(
+                        title = "Context-Aware Quick Apps",
+                        subtitle = "Fills the Quick App Panel with the Apps You Used Most Recently Instead of the Ones You Chose.",
+                        icon = Symbols.Outlined.Insights,
+                        isChecked = contextAwareApps,
+                        onCheckedChange = { contextAwareApps = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    SettingsRowToggle(
+                        title = "Smart Clipboard Suggestions",
+                        subtitle = "Suggests Actions for What You Copy: Open a Link, Call a Number, Search Text or Search an Image with Lens.",
+                        icon = Symbols.Outlined.ContentPaste,
+                        isChecked = smartClipboard,
+                        onCheckedChange = {
+                            if (it) {
+                                showClipboardWarning = true
+                            } else {
+                                smartClipboard = false
+                            }
+                        },
+                        showDivider = false
+                    )
+                }
             }
             KeyboardSettingsCard()
             AtAGlanceSettingsCard()

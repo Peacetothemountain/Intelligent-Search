@@ -107,48 +107,51 @@ fun LaunchPortalScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     SettingsSectionHeader("Add to Your Phone")
-                    SettingsCard {
-                        SettingsRow(
-                            title = "Search Tile",
-                            subtitle = "Add a Search Tile to Quick Settings.",
-                            icon = Symbols.Outlined.ViewAgenda,
-                            onClick = {
-                                if (Build.VERSION.SDK_INT >= 33) {
-                                    try {
-                                        val statusBarManager = context.getSystemService(StatusBarManager::class.java)
-                                        val componentName = ComponentName(context, SearchTileService::class.java)
-                                        val icon = Icon.createWithResource(context, R.drawable.ic_search_lens_expressive)
-                                        statusBarManager?.requestAddTileService(
-                                            componentName,
-                                            "Intelligent Search",
-                                            icon,
-                                            context.mainExecutor
-                                        ) { result ->
-                                            tileRequestMessage(result)?.let {
-                                                Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                    SegmentedSettingsCard {
+                        item {
+                            SettingsRow(
+                                title = "Search Tile",
+                                subtitle = "Add a Search Tile to Quick Settings.",
+                                icon = Symbols.Outlined.ViewAgenda,
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= 33) {
+                                        try {
+                                            val statusBarManager = context.getSystemService(StatusBarManager::class.java)
+                                            val componentName = ComponentName(context, SearchTileService::class.java)
+                                            val icon = Icon.createWithResource(context, R.drawable.ic_search_lens_expressive)
+                                            statusBarManager?.requestAddTileService(
+                                                componentName,
+                                                "Intelligent Search",
+                                                icon,
+                                                context.mainExecutor
+                                            ) { result ->
+                                                tileRequestMessage(result)?.let {
+                                                    Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                                                }
                                             }
+                                        } catch (e: Exception) {
+                                            Log.w("IntelligentSearch", "Unexpected error", e)
                                         }
-                                    } catch (e: Exception) {
-                                        Log.w("IntelligentSearch", "Unexpected error", e)
+                                    } else {
+                                        Toast.makeText(context, ADD_TILE_YOURSELF, Toast.LENGTH_LONG).show()
                                     }
-                                } else {
-                                    Toast.makeText(context, ADD_TILE_YOURSELF, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            showDivider = true
-                        )
-                        
-                        SettingsRow(
-                            title = "Home Screen Shortcut",
-                            subtitle = "Add a Search Shortcut to Your Home Screen.",
-                            icon = Symbols.Outlined.AddHome,
-                            onClick = {
-                                if (!requestSearchShortcut(context)) {
-                                    Toast.makeText(context, "Your home screen can't add shortcuts from apps.", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            showDivider = false
-                        )
+                                },
+                                showDivider = false
+                            )
+                        }
+                        item {
+                            SettingsRow(
+                                title = "Home Screen Shortcut",
+                                subtitle = "Add a Search Shortcut to Your Home Screen.",
+                                icon = Symbols.Outlined.AddHome,
+                                onClick = {
+                                    if (!requestSearchShortcut(context)) {
+                                        Toast.makeText(context, "Your home screen can't add shortcuts from apps.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                showDivider = false
+                            )
+                        }
                     }
 
                     // A header and its card, spaced like Web Search's sections.

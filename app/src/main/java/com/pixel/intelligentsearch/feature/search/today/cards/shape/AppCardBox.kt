@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
@@ -135,7 +136,7 @@ private fun Head(data: AppCardData, icon: ImageBitmap?, accent: Color, note: Str
         }
         if (note != null) {
             Icon(Icons.Filled.History, contentDescription = null, tint = colors.amber, modifier = Modifier.padding(start = 6.dp).size(13.dp))
-            Text(note, style = smallStyle(), color = colors.warn, maxLines = 1, modifier = Modifier.padding(start = 3.dp))
+            Text(note, style = smallStyle(), color = colors.warn, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 3.dp))
         }
     }
 }
@@ -164,9 +165,9 @@ private fun AppBody(data: AppCardData, model: SnapModel, accent: Color, start: B
             for (row in model.rows.take(3)) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(row.name.ifBlank { row.value }, style = rowStyle, color = colors.on, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (row.name.isNotBlank()) Text(row.value, style = rowStyle, color = colors.on, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                    if (row.name.isNotBlank()) Text(row.value, style = rowStyle, color = colors.on, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp).widthIn(max = 120.dp))
                     row.change?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, style = rowStyle, color = if (isFall(it)) colors.neg else colors.pos, maxLines = 1, modifier = Modifier.padding(start = 4.dp))
+                        Text(it, style = rowStyle, color = if (isFall(it)) colors.neg else colors.pos, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp).widthIn(max = 72.dp))
                     }
                 }
             }

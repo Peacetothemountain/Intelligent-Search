@@ -15,6 +15,10 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLengthTrim
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.*
@@ -56,120 +60,152 @@ fun WebSearchScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            SettingsCard {
-                // Tor stops the daily currency rates download (the request would leave Tor); another engine may allow it.
-                var searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE) {
-                    context.appEntryPoint.currencyRateRepository().syncSchedule()
-                }
-                var customEngineName by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_NAME)
-                val effectiveSearchEngineName = if (searchEngine == "Custom") customEngineName else searchEngine
-                var showTorDialog by remember { mutableStateOf(false) }
+            // Tor stops the daily currency rates download (the request would leave Tor); another engine may allow it.
+            var searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE) {
+                context.appEntryPoint.currencyRateRepository().syncSchedule()
+            }
+            var customEngineName by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_NAME)
+            val effectiveSearchEngineName = if (searchEngine == "Custom") customEngineName else searchEngine
+            var showTorDialog by remember { mutableStateOf(false) }
 
-                SettingsDropdownRow(
-                    title = "Search Engine",
-                    subtitle = effectiveSearchEngineName,
-                    icon = Symbols.Outlined.Search,
-                    options = listOf("Google", "DuckDuckGo", "Bing", "Tor Project", "Custom"),
-                    selectedOption = searchEngine,
-                    onOptionSelected = { selected ->
-                        if (selected == "Tor Project") {
-                            val pm = context.packageManager
-                            val isTorInstalled = pm.getLaunchIntentForPackage("org.torproject.torbrowser") != null ||
-                                pm.getLaunchIntentForPackage("org.torproject.torbrowser_alpha") != null
-                            if (!isTorInstalled) {
-                                showTorDialog = true
-                                return@SettingsDropdownRow
-                            }
-                        }
-                        // Custom starts with an empty address for the user to fill in; until there is a valid one,
-                        // searches go to Google rather than to an engine nobody chose.
-                        searchEngine = selected
-                    },
-                    showDivider = searchEngine != "Custom",
-                    optionLeadingIcon = { engine -> SearchAppColorfulIcon(appName = engine, modifier = Modifier.fillMaxSize()) }
+            if (showTorDialog) {
+                TorBrowserInstallDialog(
+                    onDismiss = { showTorDialog = false }
                 )
+            }
 
-                if (showTorDialog) {
-                    TorBrowserInstallDialog(
-                        onDismiss = { showTorDialog = false }
-                    )
-                }
-                if (searchEngine == "Custom") {
-                    var customUrl by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_URL)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SearchAppColorfulIcon(appName = customEngineName, modifier = Modifier.size(28.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        androidx.compose.material3.OutlinedTextField(
-                            value = customEngineName,
-                            onValueChange = { customEngineName = com.pixel.intelligentsearch.core.security.CustomSearchUrl.sanitizeEngineName(it) },
-                            singleLine = true,
-                            label = { Text("Search App Name") },
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier.weight(1f)
+            SegmentedSettingsCard {
+                item {
+                    Column {
+                        SettingsDropdownRow(
+                            title = "Search Engine",
+                            subtitle = effectiveSearchEngineName,
+                            icon = Symbols.Outlined.Search,
+                            options = listOf("Google", "DuckDuckGo", "Bing", "Tor Project", "Custom"),
+                            selectedOption = searchEngine,
+                            onOptionSelected = { selected ->
+                                if (selected == "Tor Project") {
+                                    val pm = context.packageManager
+                                    val isTorInstalled = pm.getLaunchIntentForPackage("org.torproject.torbrowser") != null ||
+                                        pm.getLaunchIntentForPackage("org.torproject.torbrowser_alpha") != null
+                                    if (!isTorInstalled) {
+                                        showTorDialog = true
+                                        return@SettingsDropdownRow
+                                    }
+                                }
+                                // Custom starts with an empty address for the user to fill in; until there is a valid one,
+                                // searches go to Google rather than to an engine nobody chose.
+                                searchEngine = selected
+                            },
+                            showDivider = false,
+                            optionLeadingIcon = { engine -> SearchAppColorfulIcon(appName = engine, modifier = Modifier.fillMaxSize()) }
                         )
+                        if (searchEngine == "Custom") {
+                            var customUrl by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_URL)
+                            val engineNameState = rememberTextFieldState(initialText = customEngineName)
+                            LaunchedEffect(engineNameState) {
+                                snapshotFlow { engineNameState.text.toString() }.collect { typed ->
+                                    val sanitized = com.pixel.intelligentsearch.core.security.CustomSearchUrl.sanitizeEngineName(typed)
+                                    if (sanitized != customEngineName) customEngineName = sanitized
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SearchAppColorfulIcon(appName = customEngineName, modifier = Modifier.size(28.dp))
+                                Spacer(modifier = Modifier.width(12.dp))
+                                androidx.compose.material3.OutlinedTextField(
+                                    state = engineNameState,
+                                    inputTransformation = InputTransformation {
+                                        val current = asCharSequence().toString()
+                                        val sanitized = com.pixel.intelligentsearch.core.security.CustomSearchUrl.sanitizeEngineName(current)
+                                        if (sanitized != current) replace(0, length, sanitized)
+                                    },
+                                    lineLimits = TextFieldLineLimits.SingleLine,
+                                    label = { Text("Search App Name") },
+                                    shape = RoundedCornerShape(24.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            // The field keeps whatever is typed, but only an address that passes validation is saved
+                            // (in its canonical https form). Searches re-check it anyway, so nothing unvalidated is opened.
+                            val urlState = rememberTextFieldState(initialText = customUrl)
+                            val urlText = urlState.text.toString()
+                            val urlCheck = remember(urlText) { com.pixel.intelligentsearch.core.security.CustomSearchUrl.validate(urlText) }
+                            LaunchedEffect(urlState) {
+                                snapshotFlow { urlState.text.toString() }.collect { typed ->
+                                    val check = com.pixel.intelligentsearch.core.security.CustomSearchUrl.validate(typed)
+                                    if (check is com.pixel.intelligentsearch.core.security.CustomSearchUrl.Validation.Valid) {
+                                        if (customUrl != check.template) customUrl = check.template
+                                    } else if (typed.isBlank() && customUrl.isNotEmpty()) {
+                                        // Cleared, it is cleared: searches go back to Google, as the field now says.
+                                        customUrl = ""
+                                    }
+                                }
+                            }
+                            androidx.compose.material3.OutlinedTextField(
+                                state = urlState,
+                                inputTransformation = InputTransformation.maxLengthTrim(com.pixel.intelligentsearch.core.security.CustomSearchUrl.MAX_LENGTH),
+                                label = { Text("Custom Search URL (use %s for query)") },
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                isError = urlText.isNotBlank() && urlCheck is com.pixel.intelligentsearch.core.security.CustomSearchUrl.Validation.Invalid,
+                                supportingText = (urlCheck as? com.pixel.intelligentsearch.core.security.CustomSearchUrl.Validation.Invalid)
+                                    ?.takeIf { urlText.isNotBlank() }
+                                    ?.let { invalid -> { Text(invalid.reason) } },
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+                                    autoCorrectEnabled = false
+                                ),
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)
+                            )
+                        }
                     }
-                    // The field keeps whatever is typed, but only an address that passes validation is saved
-                    // (in its canonical https form). Searches re-check it anyway, so nothing unvalidated is opened.
-                    var urlText by remember { mutableStateOf(customUrl) }
-                    val urlCheck = remember(urlText) { com.pixel.intelligentsearch.core.security.CustomSearchUrl.validate(urlText) }
-                    androidx.compose.material3.OutlinedTextField(
-                        value = urlText,
-                        onValueChange = { typed ->
-                            urlText = typed.take(com.pixel.intelligentsearch.core.security.CustomSearchUrl.MAX_LENGTH)
-                            val check = com.pixel.intelligentsearch.core.security.CustomSearchUrl.validate(urlText)
-                            if (check is com.pixel.intelligentsearch.core.security.CustomSearchUrl.Validation.Valid) customUrl = check.template
-                            // Cleared, it is cleared: searches go back to Google, as the field now says.
-                            else if (urlText.isBlank()) customUrl = ""
-                        },
-                        label = { Text("Custom Search URL (use %s for query)") },
-                        singleLine = true,
-                        isError = urlText.isNotBlank() && urlCheck is com.pixel.intelligentsearch.core.security.CustomSearchUrl.Validation.Invalid,
-                        supportingText = (urlCheck as? com.pixel.intelligentsearch.core.security.CustomSearchUrl.Validation.Invalid)
-                            ?.takeIf { urlText.isNotBlank() }
-                            ?.let { invalid -> { Text(invalid.reason) } },
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
-                            autoCorrectEnabled = false
-                        ),
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }
-                var webSuggestions by rememberSetting(SettingsManager.SEARCH_WEB_SUGGESTIONS)
-                SettingsRowToggle(
-                    title = "Web Suggestions",
-                    subtitle = WEB_SUGGESTIONS_SUBTITLE,
-                    icon = Symbols.Outlined.ChatBubbleOutline,
-                    isChecked = webSuggestions,
-                    onCheckedChange = { webSuggestions = it },
-                    showDivider = true
-                )
-
-                var searchPreviousSearches by rememberSetting(SettingsManager.SEARCH_PREVIOUS_SEARCHES)
-                SettingsRowToggle(
-                    title = "Search History",
-                    subtitle = "Keep Your Searches on This Phone and Show Recent Ones Before You Type.",
-                    icon = Symbols.Outlined.History,
-                    isChecked = searchPreviousSearches,
-                    onCheckedChange = { searchPreviousSearches = it },
-                    showDivider = true
-                )
-
-                AiAnswersRow(onOpen = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.AiAnswers) })
-
-                ResultsCountSetting(SettingsManager.WEB_RESULTS_COUNT, "Web", defaultCount = 5)
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-                PrioritySetting(SettingsManager.SEARCH_WEIGHT_WEB, "Web")
+                item {
+                    var webSuggestions by rememberSetting(SettingsManager.SEARCH_WEB_SUGGESTIONS)
+                    val torBlocked = com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(searchEngine)
+                    SettingsRowToggle(
+                        title = "Web Suggestions",
+                        subtitle = if (torBlocked) {
+                            com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(
+                                com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.TOR
+                            )
+                        } else {
+                            WEB_SUGGESTIONS_SUBTITLE
+                        },
+                        icon = Symbols.Outlined.ChatBubbleOutline,
+                        isChecked = webSuggestions && !torBlocked,
+                        onCheckedChange = { if (!torBlocked) webSuggestions = it },
+                        enabled = !torBlocked,
+                        showDivider = false
+                    )
+                }
+                item {
+                    var searchPreviousSearches by rememberSetting(SettingsManager.SEARCH_PREVIOUS_SEARCHES)
+                    SettingsRowToggle(
+                        title = "Search History",
+                        subtitle = "Keep Your Searches on This Phone and Show Recent Ones Before You Type.",
+                        icon = Symbols.Outlined.History,
+                        isChecked = searchPreviousSearches,
+                        onCheckedChange = { searchPreviousSearches = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    AiAnswersRow(onOpen = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.AiAnswers) })
+                }
+                item {
+                    ResultsCountSetting(SettingsManager.WEB_RESULTS_COUNT, "Web", defaultCount = 5)
+                }
+                item {
+                    PrioritySetting(SettingsManager.SEARCH_WEIGHT_WEB, "Web")
+                }
             }
 
             SettingsSectionHeader("Quick Web Shortcuts")

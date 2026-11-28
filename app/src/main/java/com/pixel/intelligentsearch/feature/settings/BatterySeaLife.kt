@@ -132,8 +132,8 @@ internal class SeaTones(val water: Color, val fish: Color, val puffer: Color, va
  * warning colors, so its tone stands apart from all three.
  */
 internal fun seaTones(scheme: ColorScheme, isDark: Boolean): Array<SeaTones> {
-    // Tone ~65 of the user's palette: balanced between light and dark, never yellowish-white.
-    val water = lerp(scheme.primary, scheme.primaryContainer, if (isDark) 0.35f else 0.50f)
+    // Balanced dynamic water tone: deep enough in dark theme for the white level text to clear 3:1 large-text contrast.
+    val water = lerp(scheme.primary, scheme.primaryContainer, if (isDark) 0.55f else 0.50f)
     val ink = if (isDark) Color.White else scheme.onPrimaryContainer
     fun tones(liquid: Color) = SeaTones(
         water = liquid,

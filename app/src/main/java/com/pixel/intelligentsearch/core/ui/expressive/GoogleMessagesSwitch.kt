@@ -32,9 +32,11 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -64,7 +66,8 @@ fun GoogleMessagesSwitch(
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     /** What the switch turns on and off, for TalkBack ("Contacts, on, switch"). */
-    label: String? = null
+    label: String? = null,
+    enabled: Boolean = true
 ) {
     val effectiveInteractionSource = remember { MutableInteractionSource() }
     val isPressed by effectiveInteractionSource.collectIsPressedAsState()
@@ -152,7 +155,7 @@ fun GoogleMessagesSwitch(
 
     val stateDesc = if (checked) "On" else "Off"
 
-    val isInteractive = onCheckedChange != null
+    val isInteractive = enabled && onCheckedChange != null
 
     val semanticsModifier = if (onCheckedChange != null) {
         Modifier.semantics {
@@ -161,6 +164,7 @@ fun GoogleMessagesSwitch(
             stateDescription = stateDesc
             // Lets accessibility services read the checked state, not just the "On"/"Off" label.
             toggleableState = ToggleableState(checked)
+            if (!enabled) disabled()
         }
     } else Modifier
 
@@ -196,6 +200,7 @@ fun GoogleMessagesSwitch(
     Box(
         modifier = modifier
             .size(width = trackWidth, height = trackHeight)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
             .then(semanticsModifier)
             .clip(CircleShape)
             .drawBehind {

@@ -177,4 +177,33 @@ class PixelHapticEngineTest {
         assertEquals(emptyList<Int>(), view.played)
         assertEquals(emptyList<VibrationEffect>(), vibrations)
     }
+
+    @Test
+    fun geminiSqueezeUsesRiseAndClickPrimitivesWhenSupported() {
+        vibrator.setSupportedPrimitives(
+            listOf(
+                VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                VibrationEffect.Composition.PRIMITIVE_CLICK
+            )
+        )
+        engine.performGeminiSqueeze()
+        val expected = VibrationEffect.startComposition()
+            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, PixelHapticEngine.GEMINI_SQUEEZE_RISE_SCALE)
+            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, PixelHapticEngine.GEMINI_SQUEEZE_CLICK_SCALE, 12)
+            .compose()
+        assertEquals(listOf(expected), vibrations)
+        assertEquals(listOf(VibrationAttributes.USAGE_TOUCH), RecordingVibrator.usages)
+    }
+
+    @Test
+    fun geminiSqueezeFallsBackToHeavyClickAndRespectsVibrationSetting() {
+        vibrator.setSupportedPrimitives(emptyList())
+        engine.performGeminiSqueeze()
+        assertEquals(listOf(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)), vibrations)
+
+        RecordingVibrator.vibrations.clear()
+        turnVibrationOff()
+        engine.performGeminiSqueeze()
+        assertEquals(emptyList<VibrationEffect>(), vibrations)
+    }
 }

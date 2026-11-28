@@ -115,138 +115,160 @@ fun MainSettingsScreen(
                     )
                 }
             }
-            SettingsCard {
-                SettingsRow(
-                    title = "Appearance",
-                    subtitle = "Theme, Icons, Search Overlay, Discover Overlay and Wallpaper.",
-                    icon = Symbols.Outlined.Palette,
-                    onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.Appearance) },
-                    showDivider = true,
-                )
-                SettingsRow(
-                    title = "Search Sources",
-                    subtitle = "Apps, Web, Contacts, Files and Calculator.",
-                    icon = Symbols.Outlined.SavedSearch,
-                    onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.SearchSources) },
-                    showDivider = true,
-                )
-                SettingsRow(
-                    title = "Search Behavior",
-                    subtitle = "Layout, Suggestions, Keyboard, Voice and At a Glance.",
-                    icon = Symbols.Outlined.Tune,
-                    onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.SearchBehavior) },
-                    showDivider = true,
-                )
-                SettingsRow(
-                    title = "Widget Customization",
-                    subtitle = "Colors, Icons, Shortcuts and Profiles for the Search Bar Widget.",
-                    icon = Symbols.Outlined.Widgets,
-                    onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.WidgetCustomization) },
-                    showDivider = true,
-                )
-                SettingsRow(
-                    title = "Launch Portal",
-                    subtitle = "Search Tile, Home Screen Shortcut, Notification Shortcut and Floating Search Button.",
-                    icon = Symbols.Outlined.RocketLaunch,
-                    onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.LaunchPortal) },
-                    showDivider = false,
+            SegmentedSettingsCard {
+                item {
+                    SettingsRow(
+                        title = "Appearance",
+                        subtitle = "Theme, Icons, Search Overlay, Discover Overlay and Wallpaper.",
+                        icon = Symbols.Outlined.Palette,
+                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.Appearance) },
+                        showDivider = false,
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Search Sources",
+                        subtitle = "Apps, Web, Contacts, Files and Calculator.",
+                        icon = Symbols.Outlined.SavedSearch,
+                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.SearchSources) },
+                        showDivider = false,
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Search Behavior",
+                        subtitle = "Layout, Suggestions, Keyboard, Voice and At a Glance.",
+                        icon = Symbols.Outlined.Tune,
+                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.SearchBehavior) },
+                        showDivider = false,
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Widget Customization",
+                        subtitle = "Colors, Icons, Shortcuts and Profiles for the Search Bar Widget.",
+                        icon = Symbols.Outlined.Widgets,
+                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.WidgetCustomization) },
+                        showDivider = false,
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Launch Portal",
+                        subtitle = "Search Tile, Home Screen Shortcut, Notification Shortcut and Floating Search Button.",
+                        icon = Symbols.Outlined.RocketLaunch,
+                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.LaunchPortal) },
+                        showDivider = false,
+                    )
+                }
+            }
+
+            val rawDebugUnlocked by rememberSetting(SettingsManager.DEBUG_UNLOCKED)
+            val isDebugUnlocked = rawDebugUnlocked
+            val searchEngine = prefs[SettingsManager.SEARCH_ENGINE]
+            var showTorBrowserSettingsDialog by remember { mutableStateOf(false) }
+            val customEngineUrl = prefs[SettingsManager.CUSTOM_SEARCH_ENGINE_URL]
+            // Resolved off the main thread (it asks PackageManager which browsers are installed and default).
+            val historyDestination by produceState<com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination?>(
+                initialValue = com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.lastFound(searchEngine, customEngineUrl),
+                searchEngine, customEngineUrl
+            ) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.forContext(context, searchEngine, customEngineUrl)
+                }
+            }
+
+            if (showTorBrowserSettingsDialog) {
+                TorBrowserInstallDialog(
+                    onDismiss = { showTorBrowserSettingsDialog = false }
                 )
             }
 
-            SettingsCard {
-                SettingsRow(
-                    title = "Encrypted Backup",
-                    subtitle = "Export Your Settings, Restore Them and Back Up Weekly.",
-                    icon = Symbols.Outlined.Security,
-                    onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.BackupRestore) },
-                    showDivider = true
-                )
-                SettingsRow(
-                    title = "Google Activity",
-                    subtitle = "View and Manage Your Google Activity.",
-                    icon = Symbols.Outlined.History,
-                    onClick = {
-                        try {
-                            val intent = Intent(Intent.ACTION_VIEW, "https://myactivity.google.com/myactivity".toUri())
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(intent)
-                        } catch (_: Throwable) {}
-                    },
-                    showDivider = true,
-                )
-                val rawDebugUnlocked by rememberSetting(SettingsManager.DEBUG_UNLOCKED)
-                val isDebugUnlocked = rawDebugUnlocked
-                val searchEngine = prefs[SettingsManager.SEARCH_ENGINE]
-                var showTorBrowserSettingsDialog by remember { mutableStateOf(false) }
-                val customEngineUrl = prefs[SettingsManager.CUSTOM_SEARCH_ENGINE_URL]
-                // Resolved off the main thread (it asks PackageManager which browsers are installed and default).
-                val historyDestination by produceState<com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination?>(
-                    initialValue = com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.lastFound(searchEngine, customEngineUrl),
-                    searchEngine, customEngineUrl
-                ) {
-                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.forContext(context, searchEngine, customEngineUrl)
-                    }
-                }
-                SettingsRow(
-                    title = "Browser History",
-                    subtitle = historyDestination?.subtitle ?: "View Your Search History.",
-                    icon = Symbols.Outlined.TravelExplore,
-                    onClick = {
-                        val resolver = com.pixel.intelligentsearch.core.search.BrowserHistoryResolver
-                        val destination = historyDestination ?: resolver.forContext(context, searchEngine, customEngineUrl)
-                        when (destination) {
-                            com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.InstallTor -> showTorBrowserSettingsDialog = true
-                            is com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.Unavailable ->
-                                android.widget.Toast.makeText(context, destination.message, android.widget.Toast.LENGTH_LONG).show()
-                            else -> {
-                                (destination as? com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.App)?.note?.let {
-                                    android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
-                                }
-                                try {
-                                    resolver.intentFor(context, destination)?.let(context::startActivity)
-                                } catch (e: Exception) {
-                                    android.util.Log.w("IntelligentSearch", "Could not open browser history", e)
-                                }
-                            }
-                        }
-                    },
-                    showDivider = isDebugUnlocked,
-                )
-
-                if (showTorBrowserSettingsDialog) {
-                    TorBrowserInstallDialog(
-                        onDismiss = { showTorBrowserSettingsDialog = false }
-                    )
-                }
-                
-                if (isDebugUnlocked) {
+            SegmentedSettingsCard {
+                item {
                     SettingsRow(
-                        title = "Debug",
-                        subtitle = "Developer Tools and Experiments.",
-                        icon = Symbols.Outlined.BugReport,
-                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.Debug) },
+                        title = "Encrypted Backup",
+                        subtitle = "Export Your Settings, Restore Them and Back Up Weekly.",
+                        icon = Symbols.Outlined.Security,
+                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.BackupRestore) },
                         showDivider = false
                     )
+                }
+                item {
+                    SettingsRow(
+                        title = "Google Activity",
+                        subtitle = "View and Manage Your Google Activity.",
+                        icon = Symbols.Outlined.History,
+                        onClick = {
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, "https://myactivity.google.com/myactivity".toUri())
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                            } catch (_: Throwable) {}
+                        },
+                        showDivider = false,
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Browser History",
+                        subtitle = historyDestination?.subtitle ?: "View Your Search History.",
+                        icon = Symbols.Outlined.TravelExplore,
+                        onClick = {
+                            val resolver = com.pixel.intelligentsearch.core.search.BrowserHistoryResolver
+                            val destination = historyDestination ?: resolver.forContext(context, searchEngine, customEngineUrl)
+                            when (destination) {
+                                com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.InstallTor -> showTorBrowserSettingsDialog = true
+                                is com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.Unavailable ->
+                                    android.widget.Toast.makeText(context, destination.message, android.widget.Toast.LENGTH_LONG).show()
+                                else -> {
+                                    (destination as? com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination.App)?.note?.let {
+                                        android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+                                    }
+                                    try {
+                                        resolver.intentFor(context, destination)?.let(context::startActivity)
+                                    } catch (e: Exception) {
+                                        android.util.Log.w("IntelligentSearch", "Could not open browser history", e)
+                                    }
+                                }
+                            }
+                        },
+                        showDivider = false,
+                    )
+                }
+                if (isDebugUnlocked) {
+                    item {
+                        SettingsRow(
+                            title = "Debug",
+                            subtitle = "Developer Tools and Experiments.",
+                            icon = Symbols.Outlined.BugReport,
+                            onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.Debug) },
+                            showDivider = false
+                        )
+                    }
                 }
             }
 
             // Always there, whatever the one-time rating line in At a Glance was answered with.
-            SettingsCard {
-                SettingsRow(
-                    title = "Rate Intelligent Search",
-                    subtitle = "Rate on Google Play.",
-                    icon = Symbols.Outlined.Star,
-                    onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.rate(context) },
-                    showDivider = true
-                )
-                SettingsRow(
-                    title = "Send Feedback",
-                    subtitle = "Email the Developer.",
-                    icon = Icons.Filled.Email,
-                    onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.feedback(context) },
-                    showDivider = false
-                )
+            SegmentedSettingsCard {
+                item {
+                    SettingsRow(
+                        title = "Rate Intelligent Search",
+                        subtitle = "Rate on Google Play.",
+                        icon = Symbols.Outlined.Star,
+                        onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.rate(context) },
+                        showDivider = false
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Send Feedback",
+                        subtitle = "Email the Developer.",
+                        icon = Icons.Filled.Email,
+                        onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.feedback(context) },
+                        showDivider = false
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(32.dp))

@@ -84,14 +84,31 @@ class VoiceNebulaActivity : ComponentActivity() {
     private var phase by mutableStateOf(Phase.Listening)
     private var barTop = -1
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) listen() else openGoogleVoice()
+        if (granted) listen()
+        else if (torActive()) finishQuietly()
+        else openGoogleVoice()
     }
+
+    private fun torActive(): Boolean =
+        com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
+            com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(this)
+        )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         barTop = intent.sourceBounds?.top ?: -1
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+        if (torActive()) {
+            if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                android.widget.Toast.makeText(
+                    applicationContext,
+                    "Voice search needs on-device speech while Tor is your search engine.",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                finishQuietly()
+                return
+            }
+        } else if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             openGoogleVoice()
             return
         }
@@ -117,8 +134,12 @@ class VoiceNebulaActivity : ComponentActivity() {
 
     @android.annotation.SuppressLint("MissingPermission") // Only called with the microphone allowed.
     private fun listen(feedAudio: Boolean = true) {
-        val r = runCatching { SpeechRecognizer.createSpeechRecognizer(this) }.getOrNull() ?: run {
-            openGoogleVoice()
+        val tor = torActive()
+        val r = runCatching {
+            if (tor) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            else SpeechRecognizer.createSpeechRecognizer(this)
+        }.getOrNull() ?: run {
+            if (tor) finishQuietly() else openGoogleVoice()
             return
         }
         recognizer = r
@@ -131,6 +152,7 @@ class VoiceNebulaActivity : ComponentActivity() {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            .apply { if (tor) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true) }
         feed?.let {
             // One session for as long as the audio runs; the first phrase heard is the search (see [listener]).
             it.into(intent, wholeSession = true)
@@ -141,7 +163,7 @@ class VoiceNebulaActivity : ComponentActivity() {
             r.startListening(intent)
         } catch (e: Exception) {
             stopListening()
-            openGoogleVoice()
+            if (tor) finishQuietly() else openGoogleVoice()
         }
     }
 
@@ -223,7 +245,7 @@ class VoiceNebulaActivity : ComponentActivity() {
                 }
                 else -> {
                     stopListening()
-                    openGoogleVoice()
+                    if (torActive()) close() else openGoogleVoice()
                 }
             }
         }
@@ -232,19 +254,19 @@ class VoiceNebulaActivity : ComponentActivity() {
     private fun first(bundle: Bundle?): String? =
         bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
-    /** The words are in: the nebula settles into the bar, then Google's search starts with them. */
+    /** The words are in: the nebula settles into the bar, then search starts with them (Tor Browser only when Tor is selected). */
     private fun search(words: String) {
         heard = words
         phase = Phase.Searching
         haptics.performPredictiveBackHaptic(window.decorView)
         stopListening()
         main.postDelayed({
-            val google = Intent(Intent.ACTION_WEB_SEARCH)
+            val target = torTopicSearch(this, words) ?: Intent(Intent.ACTION_WEB_SEARCH)
                 .putExtra(SearchManager.QUERY, words)
                 .setPackage(GoogleApps.GOOGLE_APP)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (packageManager.resolveActivityCompat(google) == null) google.setPackage(null)
-            runCatching { startActivity(google) }
+                .also { if (packageManager.resolveActivityCompat(it) == null) it.setPackage(null) }
+            runCatching { startActivity(target) }
             finishQuietly()
         }, SETTLE_MS)
     }

@@ -57,7 +57,7 @@ internal fun smallStyle(): TextStyle = MaterialTheme.typography.bodySmall.copy(f
 /** The box designs' small capital label ("GOOGLE FINANCE"). */
 @Composable
 internal fun labelStyle(): TextStyle =
-    MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
+    MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
 
 /**
  * A box design drawing in: from transparent, 14 dp low and a little small, with a slight overshoot, over 0.7 seconds,

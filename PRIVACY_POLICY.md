@@ -1,7 +1,7 @@
 # Privacy Policy & Privacy Governance
 
 **Effective Date:** November 11, 2026  
-**Last Updated:** November 19, 2026  
+**Last Updated:** November 28, 2026  
 **Application:** Intelligent Search (`com.pixel.intelligentsearch`)  
 **Developer / Publisher:** NG Designs  
 **Contact:** [support.ngdesigns@gmail.com](mailto:support.ngdesigns@gmail.com)  
@@ -61,7 +61,7 @@ Intelligent Search requires certain Android platform permissions solely to enabl
 
 ### H. Microphone (`android.permission.RECORD_AUDIO`)
 * **Purpose**: Voice search, used only when you start it (for example from the microphone button or when Intelligent Search is your default assistant).
-* **Processing & Security**: Intelligent Search records from the microphone only while you are doing a voice search, keeps the audio in memory, and hands it straight to your phone's speech recognizer, which turns it into text. The app saves no audio and sends none anywhere itself. The search bar's microphone uses the on-device recognizer when it has your language; otherwise, and always for the **Voice Nebula** widget shortcut, your phone's speech recognition service (for example Google's) handles the audio under its own privacy policy.
+* **Processing & Security**: Intelligent Search records from the microphone only while you are doing a voice search, keeps the audio in memory, and hands it straight to your phone's speech recognizer, which turns it into text. The app saves no audio and sends none anywhere itself. The search bar's microphone uses the on-device recognizer when it has your language; otherwise, and for the **Voice Nebula** widget shortcut when Tor is not selected, your phone's speech recognition service (for example Google's) handles the audio under its own privacy policy. While Tor is your search engine, voice search uses the on-device speech recognizer only and never falls back to a cloud speech service.
 * **User Control**: The microphone permission is requested at runtime and can be revoked in Android System Settings.
 
 ### I. Secure Settings (`WRITE_SECURE_SETTINGS`)
@@ -134,6 +134,8 @@ When you execute a web search or request live autocomplete suggestions:
 **Discover website cards** (only websites you add yourself): adding one reads that page over HTTPS (its title, description and picture, which may come from another address the page names), and Discover reads it again at most once a day while it is open, so the card stays current. Nothing you typed or anything about you is sent; like any web request, the site can see your IP address. What a card shows is kept on your phone until you remove the card. Nothing is read, and no card can be added, while Tor is your search engine or **Settings -> Search Sources -> Web** is off; tapping a card opens the site in your browser, or only in Tor Browser while Tor is your search engine.
 
 **AI assistant shortcuts** (`!gpt`, `!pplx`, `!gemini`, `!claude`, `!copilot`, and AI apps added to Quick Launch) open ChatGPT, Perplexity, Gemini, Claude or Copilot with your query, in their app or your browser, like any other web shortcut: the query goes to that service only when you use the shortcut.
+
+**Gemini overlay** (optional widget action): lets you ask a question using your own configured AI Answers key (under the AI Answers rules above), hand off a typed prompt or picked attachment to the Google Gemini app, open Google Lens / Drive / Maps, or invoke Android's assistant hand-off (`SearchManager.launchAssist`) for Google's floating Gemini Live overlay. Nothing is sent until you submit a prompt or choose a hand-off, and no accessibility service is used. While Tor is your search engine, Gemini text and Drive/Maps hand-offs open only in Tor Browser, attachment and Gemini Live hand-offs are blocked, and camera opens only your phone's local camera app.
 
 ---
 

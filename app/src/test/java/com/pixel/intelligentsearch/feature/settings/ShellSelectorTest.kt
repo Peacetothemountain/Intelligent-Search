@@ -102,4 +102,28 @@ class ShellSelectorTest {
         show(Role.Tab)
         compose.onNodeWithText("Plan").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
     }
+
+    @Test
+    fun disabledSelectorIgnoresTapsAndAnnouncesDisabled() {
+        var clicks = 0
+        compose.setContent {
+            MaterialTheme(colorScheme = dynamicDarkColorScheme(LocalContext.current)) {
+                ShellSelector(
+                    options = listOf("Standard", "Fast"),
+                    selected = "Standard",
+                    onSelect = { clicks++ },
+                    enabled = false
+                ) { option, _ ->
+                    Text(option)
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Standard").assertIsSelected()
+        compose.onNodeWithText("Fast").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled))
+        compose.onNodeWithText("Fast").performClick()
+        compose.waitForIdle()
+        assertEquals(0, clicks)
+        compose.onNodeWithText("Standard").assertIsSelected()
+    }
 }

@@ -1,0 +1,709 @@
+package com.pixel.intelligentsearch.feature.gemini
+
+import android.Manifest
+import android.animation.ValueAnimator
+import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toDrawable
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
+import com.pixel.intelligentsearch.core.ai.AiAnswerState
+import com.pixel.intelligentsearch.core.ai.AiAnswers
+import com.pixel.intelligentsearch.core.ai.AiProvider
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.get
+import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
+import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
+import com.pixel.intelligentsearch.core.theme.ThemeMode
+import com.pixel.intelligentsearch.core.ui.WindowFramePacing
+import com.pixel.intelligentsearch.feature.voice.Dictation
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+import javax.inject.Inject
+
+/**
+ * Translucent bottom-of-screen Material You Gemini overlay opened by the "Search" widget action icon.
+ *
+ * - Opens in the compact 5-control pill with a synchronized `1.25s` conformal bezel aurora wave and
+ *   bubble sparkle field (which fade cleanly to zero once opening finishes), staying in
+ *   [GeminiOverlayMode.Pill] until the user interacts (tap orb / swipe up -> `AskBar`, tap mic ->
+ *   `VoiceBar`, tap `+` -> `AttachSheet`).
+ * - Mouth icon (`AskBar` & `VoiceBar`), Pill `[↑]`, `"Share screen with Live"` chip, and `+ → Screen`
+ *   tile ALL launch Google's floating Gemini Live hand-off (`SearchManager.launchAssist` via
+ *   `GeminiOverlayHandoff.openGeminiLive`) and NEVER open the full-screen Gemini app.
+ */
+@AndroidEntryPoint
+class GeminiOverlayActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var aiAnswers: AiAnswers
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val finishDismissRunnable = Runnable { finishQuietly() }
+    private val haptics by lazy { PixelHapticEngine.get(this) }
+    private lateinit var dictation: Dictation
+
+    private var themeSetting by mutableStateOf<String?>(null)
+    private var mode by mutableStateOf(GeminiOverlayMode.Pill)
+    private var previousMode by mutableStateOf(GeminiOverlayMode.Pill)
+    private var promptText by mutableStateOf("")
+    private var attachment by mutableStateOf<GeminiAttachment?>(null)
+    private var answerState by mutableStateOf<AiAnswerState?>(null)
+    private var statusMessage by mutableStateOf<String?>(null)
+    private var closing by mutableStateOf(false)
+    private var handedOff by mutableStateOf(false)
+    private var isAskBarExpanded by mutableStateOf(false)
+    private var autoFocusAskBar by mutableStateOf(false)
+    private var rippleTrigger by mutableIntStateOf(1)
+    private var awaitingPickerOrPermission = false
+    private var leftWhileWaiting = false
+    private var reopening = false
+    private var answerJob: Job? = null
+
+    private val requestMicPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        awaitingPickerOrPermission = false
+        leftWhileWaiting = false
+        if (granted) startListening()
+        else {
+            autoFocusAskBar = false
+            hideKeyboard()
+            statusMessage = "Allow microphone access to speak to Gemini."
+            mode = GeminiOverlayMode.VoiceBar
+        }
+    }
+
+    private val pickVisualMedia = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        awaitingPickerOrPermission = false
+        leftWhileWaiting = false
+        if (uri != null) stageAttachment(uri)
+    }
+
+    private val pickDocument = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        awaitingPickerOrPermission = false
+        leftWhileWaiting = false
+        if (uri != null) stageAttachment(uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        splashScreen.setOnExitAnimationListener { it.remove() }
+        window.setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
+        window.setDimAmount(0f)
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setWindowAnimations(0)
+        window.decorView.elevation = 0f
+
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        )
+        window.isNavigationBarContrastEnforced = false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            @Suppress("DEPRECATION")
+            window.isStatusBarContrastEnforced = false
+        }
+        super.onCreate(savedInstanceState)
+        WindowFramePacing.setHighRefreshRateCategory(this)
+        applyZeroTransitions()
+        themeSetting = SettingsManager.storedPrefs(this)[SettingsManager.THEME]
+
+        dictation = Dictation(this)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (closing || handedOff || isFinishing) return
+                when (mode) {
+                    GeminiOverlayMode.AttachSheet -> {
+                        haptics.performPredictiveBackHaptic(window.decorView)
+                        closeAttachSheet()
+                    }
+                    GeminiOverlayMode.VoiceBar -> {
+                        if (dictation.phase.value != Dictation.Phase.Idle) {
+                            haptics.performPredictiveBackHaptic(window.decorView)
+                            dictation.cancel()
+                            statusMessage = null
+                            isAskBarExpanded = false
+                            autoFocusAskBar = false
+                            mode = GeminiOverlayMode.AskBar
+                        } else {
+                            dismissSmoothly(playHaptic = true)
+                        }
+                    }
+                    GeminiOverlayMode.AskBar -> {
+                        if (isAskBarExpanded && promptText.isEmpty() && answerState == null && attachment == null) {
+                            haptics.performPredictiveBackHaptic(window.decorView)
+                            isAskBarExpanded = false
+                            autoFocusAskBar = false
+                        } else {
+                            dismissSmoothly(playHaptic = true)
+                        }
+                    }
+                    GeminiOverlayMode.Pill -> dismissSmoothly(playHaptic = true)
+                }
+            }
+        })
+
+        setContent {
+            val darkTheme = ThemeMode.from(themeSetting).isDark(isSystemInDarkTheme())
+            val dictationPhase = dictation.phase.value
+            val liveTranscript = dictation.liveTranscript.value
+            val speechActive = dictation.isSpeechActive.value
+            val isListening = dictationPhase != Dictation.Phase.Idle
+
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = !darkTheme
+            }
+
+            // Watchdog for stalled Starting phase + speech-active-aware auto-submit & polite no-speech timeout.
+            LaunchedEffect(mode, dictationPhase, liveTranscript, speechActive) {
+                if (mode != GeminiOverlayMode.VoiceBar) return@LaunchedEffect
+                when (dictationPhase) {
+                    Dictation.Phase.Starting -> {
+                        delay(VOICE_START_TIMEOUT_MS)
+                        if (mode == GeminiOverlayMode.VoiceBar && dictation.phase.value == Dictation.Phase.Starting) {
+                            dictation.cancel()
+                            statusMessage = "Voice couldn't connect. Tap to try again."
+                        }
+                    }
+                    Dictation.Phase.Listening -> {
+                        if (liveTranscript.isNotBlank()) {
+                            delay(if (speechActive) VOICE_AUTO_SUBMIT_MS else VOICE_END_OF_SPEECH_SUBMIT_MS)
+                            haptics.performPredictiveBackHaptic(window.decorView)
+                            dictation.finish()
+                        } else if (speechActive) {
+                            delay(VOICE_SPEECH_GRACE_MS)
+                            if (dictation.liveTranscript.value.isBlank()) {
+                                dictation.cancel()
+                                statusMessage = "Didn't catch that. Tap to try again."
+                            }
+                        } else {
+                            delay(VOICE_NO_SPEECH_MS)
+                            if (dictation.liveTranscript.value.isBlank() && !dictation.isSpeechActive.value) {
+                                dictation.cancel()
+                                statusMessage = "Didn't catch that. Tap to try again."
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+
+            IntelligentSearchTheme(darkTheme = darkTheme) {
+                GeminiOverlayScreen(
+                    mode = mode,
+                    baseMode = if (mode == GeminiOverlayMode.AttachSheet) previousMode else mode,
+                    isListening = isListening,
+                    isSpeechActive = speechActive,
+                    voiceLevel = { dictation.speechLevel.floatValue },
+                    liveTranscript = liveTranscript,
+                    promptText = promptText,
+                    attachment = attachment,
+                    answerState = answerState,
+                    statusMessage = statusMessage,
+                    closing = closing,
+                    rippleTrigger = rippleTrigger,
+                    isAskBarExpanded = isAskBarExpanded,
+                    autoFocusAskBar = autoFocusAskBar,
+                    onExpandAskBar = {
+                        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return@GeminiOverlayScreen
+                        isAskBarExpanded = true
+                        autoFocusAskBar = true
+                        mode = GeminiOverlayMode.AskBar
+                    },
+                    onImeDismissedEmpty = {
+                        if (mode == GeminiOverlayMode.AskBar && isAskBarExpanded) {
+                            isAskBarExpanded = false
+                            autoFocusAskBar = false
+                        }
+                    },
+                    onPromptChange = {
+                        promptText = it.take(AiAnswers.MAX_QUESTION_LENGTH)
+                        statusMessage = null
+                    },
+                    onSubmitPrompt = ::submitPrompt,
+                    onOpenAskBar = {
+                        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return@GeminiOverlayScreen
+                        dictation.cancel()
+                        statusMessage = null
+                        isAskBarExpanded = true
+                        autoFocusAskBar = true
+                        mode = GeminiOverlayMode.AskBar
+                    },
+                    onOpenAttachSheet = ::openAttachSheet,
+                    onCloseAttachSheet = ::closeAttachSheet,
+                    onToggleMic = ::toggleMic,
+                    onPickPhoto = ::launchPhotoPicker,
+                    onOpenCamera = {
+                        handOffAndClose("Couldn't open camera.") {
+                            GeminiOverlayHandoff.openCameraOrLens(this)
+                        }
+                    },
+                    onPickFile = ::launchFilePicker,
+                    onOpenDrive = {
+                        handOffAndClose("Couldn't open Google Drive.") {
+                            GeminiOverlayHandoff.openDrive(this)
+                        }
+                    },
+                    onOpenMap = {
+                        handOffAndClose("Couldn't open Google Maps.") {
+                            GeminiOverlayHandoff.openMaps(this)
+                        }
+                    },
+                    onSelectTool = { prefix ->
+                        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return@GeminiOverlayScreen
+                        answerJob?.cancel()
+                        answerState = null
+                        promptText = GeminiOverlayHandoff.applyToolPrefix(promptText, prefix)
+                            .take(AiAnswers.MAX_QUESTION_LENGTH)
+                        statusMessage = null
+                        isAskBarExpanded = true
+                        autoFocusAskBar = true
+                        mode = GeminiOverlayMode.AskBar
+                    },
+                    onClearAttachment = { attachment = null },
+                    // Official Google Gemini Live (with the blue-and-black Live bubble — never reopens corner swipe!).
+                    onShareScreen = ::handOffGeminiLive,
+                    onOpenGeminiLive = ::handOffGeminiLive,
+                    onCopyAnswer = ::copyToClipboard,
+                    onContinueInGemini = { question ->
+                        handOffAndClose("Couldn't open Gemini.") {
+                            GeminiOverlayHandoff.openText(this, question)
+                        }
+                    },
+                    onDismiss = { dismissSmoothly(playHaptic = false) },
+                    onOpeningSqueeze = { haptics.performGeminiSqueeze() }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (isFinishing) {
+            reopenFresh(intent)
+            return
+        }
+        setIntent(intent)
+        applyZeroTransitions()
+        WindowFramePacing.setHighRefreshRateCategory(this)
+        mainHandler.removeCallbacks(finishDismissRunnable)
+        answerJob?.cancel()
+        if (::dictation.isInitialized) dictation.cancel()
+        themeSetting = SettingsManager.storedPrefs(this)[SettingsManager.THEME]
+        closing = false
+        handedOff = false
+        isAskBarExpanded = false
+        autoFocusAskBar = false
+        awaitingPickerOrPermission = false
+        leftWhileWaiting = false
+        promptText = ""
+        attachment = null
+        answerState = null
+        statusMessage = null
+        previousMode = GeminiOverlayMode.Pill
+        mode = GeminiOverlayMode.Pill
+        window.decorView.alpha = 1f
+        rippleTrigger++
+    }
+
+    override fun onResume() {
+        super.onResume()
+        WindowFramePacing.setHighRefreshRateCategory(this)
+        if (handedOff) {
+            finishQuietly()
+            return
+        }
+        if (!closing) {
+            window.decorView.alpha = 1f
+        }
+        if (leftWhileWaiting) {
+            leftWhileWaiting = false
+            awaitingPickerOrPermission = false
+            if (mode == GeminiOverlayMode.AttachSheet && attachment == null && promptText.isEmpty() && answerState == null) {
+                closeAttachSheet()
+            }
+        } else {
+            awaitingPickerOrPermission = false
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (!isChangingConfigurations && !awaitingPickerOrPermission && ::dictation.isInitialized) {
+            dictation.cancel()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        WindowFramePacing.restoreDefaultRefreshRate(this)
+        if (!handedOff && !closing) {
+            window.decorView.alpha = 1f
+        }
+        if (awaitingPickerOrPermission) {
+            leftWhileWaiting = true
+            return
+        }
+        val screenLocked = isScreenLockedOrOff()
+        if (!isChangingConfigurations && !isFinishing && (handedOff || closing || !screenLocked)) {
+            if (::dictation.isInitialized) dictation.cancel()
+            answerJob?.cancel()
+            finishQuietly()
+        }
+    }
+
+    override fun onDestroy() {
+        WindowFramePacing.restoreDefaultRefreshRate(this)
+        answerJob?.cancel()
+        if (::dictation.isInitialized) dictation.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun openAttachSheet() {
+        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
+        autoFocusAskBar = false
+        if (mode != GeminiOverlayMode.AttachSheet) {
+            if (mode == GeminiOverlayMode.VoiceBar) {
+                dictation.cancel()
+                isAskBarExpanded = false
+                previousMode = GeminiOverlayMode.AskBar
+            } else {
+                previousMode = mode
+            }
+            mode = GeminiOverlayMode.AttachSheet
+        }
+    }
+
+    private fun closeAttachSheet() {
+        if (closing || handedOff || isFinishing) return
+        if (mode == GeminiOverlayMode.AttachSheet) {
+            autoFocusAskBar = false
+            val targetMode = if (previousMode == GeminiOverlayMode.VoiceBar) GeminiOverlayMode.AskBar else previousMode
+            if (targetMode == GeminiOverlayMode.AskBar &&
+                promptText.isEmpty() &&
+                attachment == null &&
+                answerState == null &&
+                statusMessage.isNullOrBlank()
+            ) {
+                isAskBarExpanded = false
+            }
+            mode = targetMode
+        }
+    }
+
+    private fun toggleMic() {
+        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
+        statusMessage = null
+        val currentPhase = dictation.phase.value
+        if (currentPhase != Dictation.Phase.Idle) {
+            when {
+                currentPhase == Dictation.Phase.Finishing && dictation.liveTranscript.value.isNotBlank() -> {
+                    dictation.deliverImmediately()
+                }
+                dictation.liveTranscript.value.isBlank() ||
+                    currentPhase == Dictation.Phase.Starting ||
+                    currentPhase == Dictation.Phase.Finishing -> {
+                    dictation.cancel()
+                    isAskBarExpanded = false
+                    autoFocusAskBar = false
+                    mode = GeminiOverlayMode.AskBar
+                }
+                else -> dictation.finish()
+            }
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            hideKeyboard()
+            startListening()
+        } else {
+            hideKeyboard()
+            awaitingPickerOrPermission = true
+            runCatching { requestMicPermission.launch(Manifest.permission.RECORD_AUDIO) }
+                .onFailure {
+                    awaitingPickerOrPermission = false
+                    autoFocusAskBar = false
+                    hideKeyboard()
+                    statusMessage = "Allow microphone access in Settings to speak to Gemini."
+                    mode = GeminiOverlayMode.VoiceBar
+                }
+        }
+    }
+
+    private fun startListening() {
+        if (closing || handedOff || isFinishing) return
+        autoFocusAskBar = false
+        hideKeyboard()
+        statusMessage = null
+        mode = GeminiOverlayMode.VoiceBar
+        dictation.start(
+            onFinished = { words ->
+                if (words.isNotBlank()) {
+                    promptText = GeminiOverlayHandoff.mergeVoiceTranscript(promptText, words)
+                        .take(AiAnswers.MAX_QUESTION_LENGTH)
+                    submitPrompt()
+                } else {
+                    isAskBarExpanded = false
+                    autoFocusAskBar = false
+                    mode = GeminiOverlayMode.AskBar
+                }
+            },
+            onProblem = { problem ->
+                statusMessage = problem
+            }
+        )
+    }
+
+    private fun launchPhotoPicker() {
+        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
+        if (showTorBlockedStatus()) return
+        awaitingPickerOrPermission = true
+        val launched = runCatching {
+            pickVisualMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        }.isSuccess || runCatching {
+            pickDocument.launch(arrayOf("image/*", "video/*"))
+        }.isSuccess
+        if (!launched) {
+            awaitingPickerOrPermission = false
+            statusMessage = "No photo picker available on this device."
+            isAskBarExpanded = true
+            mode = GeminiOverlayMode.AskBar
+        }
+    }
+
+    private fun launchFilePicker() {
+        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
+        if (showTorBlockedStatus()) return
+        awaitingPickerOrPermission = true
+        runCatching { pickDocument.launch(arrayOf("*/*")) }
+            .onFailure {
+                awaitingPickerOrPermission = false
+                statusMessage = "No file picker available on this device."
+                isAskBarExpanded = true
+                mode = GeminiOverlayMode.AskBar
+            }
+    }
+
+    private fun stageAttachment(uri: Uri) {
+        answerJob?.cancel()
+        answerState = null
+        val displayName = resolveDisplayName(uri)
+        val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
+            ?: displayName?.substringAfterLast('.', "")
+                ?.takeIf { it.isNotBlank() }
+                ?.lowercase(Locale.ROOT)
+                ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        val fallbackLabel = when {
+            mime?.startsWith("image/") == true -> "Photo"
+            mime?.startsWith("video/") == true -> "Video"
+            else -> "File"
+        }
+        attachment = GeminiAttachment(uri = uri, label = displayName ?: fallbackLabel, mimeType = mime)
+        isAskBarExpanded = true
+        autoFocusAskBar = true
+        mode = GeminiOverlayMode.AskBar
+        statusMessage = null
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+        }
+    }.getOrNull()
+
+    private fun submitPrompt() {
+        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
+        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
+            isAskBarExpanded = true
+            autoFocusAskBar = false
+            mode = GeminiOverlayMode.AskBar
+            hideKeyboard()
+            statusMessage = com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(
+                com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.TOR
+            )
+            return
+        }
+        val text = promptText.trim()
+        val staged = attachment
+        if (staged != null) {
+            handOffAndClose("Couldn't share attachment with Gemini.") {
+                GeminiOverlayHandoff.openAttachment(this, staged.uri, staged.mimeType, text)
+            }
+            return
+        }
+        if (text.isEmpty()) {
+            handOffGeminiLive()
+            return
+        }
+
+        val candidate = if (AiAnswers.questionIn(text) != null) text else "ask $text"
+        val canAnswerInline = !GeminiOverlayHandoff.requiresGeminiApp(text) &&
+            aiAnswers.provider == AiProvider.GEMINI &&
+            aiAnswers.unavailableReason() == null &&
+            AiAnswers.questionIn(candidate) != null
+
+        if (canAnswerInline) {
+            isAskBarExpanded = true
+            autoFocusAskBar = false
+            mode = GeminiOverlayMode.AskBar
+            hideKeyboard()
+            answerJob?.cancel()
+            answerJob = lifecycleScope.launch {
+                aiAnswers.ask(candidate).collect { state -> answerState = state }
+            }
+        } else {
+            handOffAndClose("Couldn't open Gemini.") {
+                GeminiOverlayHandoff.openText(this, text)
+            }
+        }
+    }
+
+    private fun showTorBlockedStatus(): Boolean {
+        if (!com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
+            return false
+        }
+        isAskBarExpanded = true
+        autoFocusAskBar = false
+        mode = GeminiOverlayMode.AskBar
+        hideKeyboard()
+        statusMessage = com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(
+            com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.TOR
+        )
+        return true
+    }
+
+    /**
+     * Launches Google's floating Gemini Live hand-off via `SearchManager.launchAssist`
+     * (`invocation_type = 6`), never opening the full-screen Gemini app.
+     */
+    private fun handOffGeminiLive() {
+        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
+        if (showTorBlockedStatus()) return
+        handedOff = true
+        mainHandler.removeCallbacks(finishDismissRunnable)
+        hideKeyboard()
+        dictation.cancel()
+        answerJob?.cancel()
+        window.decorView.alpha = 0f
+        if (!GeminiOverlayHandoff.openGeminiLive(this)) {
+            Toast.makeText(applicationContext, "Couldn't open Gemini Live.", Toast.LENGTH_SHORT).show()
+        }
+        finishQuietly()
+    }
+
+    private fun handOffAndClose(failureToast: String, action: () -> Boolean) {
+        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
+        handedOff = true
+        mainHandler.removeCallbacks(finishDismissRunnable)
+        hideKeyboard()
+        dictation.cancel()
+        answerJob?.cancel()
+        window.decorView.alpha = 0f
+        if (!action()) {
+            Toast.makeText(applicationContext, failureToast, Toast.LENGTH_SHORT).show()
+        }
+        finishQuietly()
+    }
+
+    private fun copyToClipboard(text: String) {
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Gemini answer", text))
+        Toast.makeText(applicationContext, "Copied to clipboard.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun dismissSmoothly(playHaptic: Boolean = false) {
+        if (closing || handedOff) return
+        closing = true
+        hideKeyboard()
+        if (playHaptic) haptics.performPredictiveBackCancelHaptic(window.decorView)
+        dictation.cancel()
+        answerJob?.cancel()
+        mainHandler.removeCallbacks(finishDismissRunnable)
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            finishQuietly()
+        } else {
+            mainHandler.postDelayed(finishDismissRunnable, DISMISS_MS)
+        }
+    }
+
+    private fun hideKeyboard() {
+        runCatching {
+            WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+    }
+
+    private fun reopenFresh(intent: Intent) {
+        if (reopening) return
+        reopening = true
+        val fresh = Intent(intent)
+            .setClass(this, this::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        runCatching { startActivity(fresh) }
+    }
+
+    private fun isScreenLockedOrOff(): Boolean = runCatching {
+        val power = getSystemService(PowerManager::class.java)
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        power?.isInteractive == false || keyguard?.isKeyguardLocked == true
+    }.getOrDefault(false)
+
+    private fun finishQuietly() {
+        if (isFinishing) return
+        finishAndRemoveTask()
+        applyZeroTransitions()
+    }
+
+    private fun applyZeroTransitions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    internal companion object {
+        const val DISMISS_MS = 210L
+        const val VOICE_START_TIMEOUT_MS = 5_000L
+        const val VOICE_AUTO_SUBMIT_MS = 1_400L
+        const val VOICE_END_OF_SPEECH_SUBMIT_MS = 700L
+        const val VOICE_SPEECH_GRACE_MS = 4_000L
+        const val VOICE_NO_SPEECH_MS = 7_000L
+    }
+}

@@ -205,6 +205,7 @@ fun Modifier.expressiveRowClickable(
             role = androidx.compose.ui.semantics.Role.Button,
             interactionSource = effectiveInteractionSource,
             indication = androidx.compose.material3.ripple(),
+            hapticFeedbackEnabled = false,
             onLongClick = longClickAction,
             onClick = clickAction
         )

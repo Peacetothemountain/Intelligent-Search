@@ -17,11 +17,13 @@ import com.pixel.intelligentsearch.core.util.findActivity
 import com.pixel.intelligentsearch.feature.settings.tutorialTarget
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
@@ -225,8 +227,8 @@ internal fun OverlaySearchBar(s: OverlayScope) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (voice.active) {
-                // Rambler's cancel: stop listening and drop what was heard.
-                androidx.compose.material3.FilledTonalIconButton(
+                // Rambler's cancel: stop listening and drop what was heard; 48dp touch area around the 36dp circle.
+                IconButton(
                     onClick = {
                         voice.stop()
                         viewModel.onQueryChanged("")
@@ -234,15 +236,25 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                         // Voice is over, so the keyboard may come back.
                         isKeyboardDismissedByUser = false
                     },
-                    colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    modifier = Modifier.size(36.dp)
-                ) { Icon(Icons.Default.Close, contentDescription = "Cancel voice search", modifier = Modifier.size(20.dp)) }
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Cancel voice search",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             } else {
                 if (todayButton && !typingOnNarrowBar) {
-                    // Today, to the left of the lens: the bar's own icon size and weight.
+                    // Today, to the left of the lens: 48dp touch area + 2dp gap keeps the 50dp budget in fieldRoomDp.
                     com.pixel.intelligentsearch.feature.search.today.TodayBarButton(
                         onClick = {
                             isKeyboardDismissedByUser = true
@@ -253,7 +265,7 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                         },
                         modifier = Modifier.onGloballyPositioned { s.ui.todayOrigin = it.boundsInRoot().center }
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
                 }
                 SearchOverlayLensIcon(
                     modifier = Modifier.size(28.dp)
@@ -408,7 +420,7 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                 ) {
                     Text(
                         text = searchProviderName,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Normal,
                         fontFamily = GoogleSansFlex,
@@ -428,9 +440,7 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                         viewModel.onQueryChanged("")
                         textFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
                     },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .padding(12.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
@@ -446,14 +456,24 @@ internal fun OverlaySearchBar(s: OverlayScope) {
             // With Show Microphone in Search Bar off there is no mic, but listening started another way (the
             // assistant gesture) still gets its check button.
             if (voice.active) {
-                androidx.compose.material3.FilledIconButton(
+                IconButton(
                     onClick = { voice.finish() },
-                    colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
-                    ),
-                    modifier = Modifier.size(40.dp)
-                ) { Icon(Icons.Default.Check, contentDescription = "Done speaking", modifier = Modifier.size(22.dp)) }
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(MaterialTheme.colorScheme.secondary, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = "Done speaking",
+                            tint = MaterialTheme.colorScheme.onSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             } else if (showMic && !typingOnNarrowBar) {
                 // Gboard Rambler's sparkle mic, drawn in the same colours as the lens icon; no container.
                 IconButton(
@@ -487,12 +507,12 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                     .size(48.dp)
                     .zIndex(if (showTutorial) 10000f else 0f)
                     .tutorialTarget(com.pixel.intelligentsearch.feature.settings.TutorialManager.SETTINGS_BUTTON_STEP, prefs)
-                    .padding(12.dp)
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_three_bars),
                     contentDescription = "Settings",
-                    tint = MaterialTheme.colorScheme.onSurface
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }

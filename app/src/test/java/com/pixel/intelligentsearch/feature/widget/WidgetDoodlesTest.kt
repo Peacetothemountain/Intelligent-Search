@@ -39,9 +39,13 @@ class WidgetDoodlesTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val prefs by lazy { context.getSharedPreferences("doodles_test", Context.MODE_PRIVATE) }
     private val defaultNow = OccasionCalendar.now
+    private val defaultRegion = OccasionCalendar.region
+    private val defaultSalt = WidgetDoodles.rotationSalt
 
     @After fun restoreClock() {
         OccasionCalendar.now = defaultNow
+        OccasionCalendar.region = defaultRegion
+        WidgetDoodles.rotationSalt = defaultSalt
     }
 
     private fun today(date: String) {
@@ -88,6 +92,38 @@ class WidgetDoodlesTest {
         val job = context.getSystemService(JobScheduler::class.java).getPendingJob(AppJob.DOODLE_CHANGE.id)
         assertNotNull(job)
         // Halloween starts in an hour; the redraw waits half a minute past midnight.
+        assertEquals(TimeUnit.HOURS.toMillis(1) + TimeUnit.SECONDS.toMillis(30), job!!.minLatencyMillis)
+    }
+
+    @Test
+    fun overlappingOccasionsRotateRandomlyAcrossTwoHourSlotsThroughoutTheDay() {
+        val zone = ZoneId.of("America/New_York")
+        OccasionCalendar.region = { "US" }
+        WidgetDoodles.rotationSalt = 42L
+        // 2027-02-09 in the US is both Pizza Day and Mardi Gras.
+        val seen = (0 until 24 step 2).map { hour ->
+            OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, hour, 15, 0, 0, zone) }
+            WidgetDoodles.current(prefs)
+        }
+        assertEquals(setOf<Occasion?>(Occasion.PIZZA_DAY, Occasion.MARDI_GRAS), seen.toSet())
+        // Within a single two-hour window, every redraw stays on the same doodle.
+        OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, 10, 5, 0, 0, zone) }
+        val startOfSlot = WidgetDoodles.current(prefs)
+        OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, 11, 55, 0, 0, zone) }
+        assertEquals(startOfSlot, WidgetDoodles.current(prefs))
+    }
+
+    @Test
+    fun overlappingDaySchedulesNextRedrawAtNextTwoHourBoundary() {
+        val zone = ZoneId.of("America/New_York")
+        OccasionCalendar.region = { "US" }
+        // 2027-02-09 09:00 US has two doodles (Pizza Day & Mardi Gras) -> next swap at 10:00 + 30s.
+        OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, 9, 0, 0, 0, zone) }
+
+        WidgetDoodles.scheduleNextChange(context)
+
+        val job = context.getSystemService(JobScheduler::class.java).getPendingJob(AppJob.DOODLE_CHANGE.id)
+        assertNotNull(job)
         assertEquals(TimeUnit.HOURS.toMillis(1) + TimeUnit.SECONDS.toMillis(30), job!!.minLatencyMillis)
     }
 

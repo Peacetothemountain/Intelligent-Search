@@ -677,7 +677,7 @@ private fun LoopBar(time: () -> Float, modifier: Modifier) {
                 if (typed.isNotEmpty()) {
                     Text(
                         provider,
-                        color = scheme.onSurfaceVariant.copy(alpha = 0.70f),
+                        color = scheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         fontFamily = GoogleSansFlex,
                         maxLines = 1,

@@ -45,7 +45,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
 import androidx.core.net.toUri
 
@@ -58,7 +57,7 @@ fun TorBrowserInstallDialog(
     val view = androidx.compose.ui.platform.LocalView.current
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
+        properties = rememberBlurredDialogProperties(
             dismissOnBackPress = true,
             dismissOnClickOutside = true,
             usePlatformDefaultWidth = false
@@ -154,6 +153,7 @@ fun TorBrowserInstallDialog(
                             com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.playButtonTap(context, view)
                             onDismiss()
                         },
+                        shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(percent = 50)),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -162,7 +162,6 @@ fun TorBrowserInstallDialog(
                                 traversalIndex = 3.1f
                                 contentDescription = "Close"
                             },
-                        shape = RoundedCornerShape(percent = 50),
                         border = BorderStroke(
                             1.dp,
                             MaterialTheme.colorScheme.outlineVariant
@@ -181,6 +180,7 @@ fun TorBrowserInstallDialog(
                             onDismiss()
                             launchTorPlayStore(context)
                         },
+                        shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(percent = 50)),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -189,7 +189,6 @@ fun TorBrowserInstallDialog(
                                 traversalIndex = 3.2f
                                 contentDescription = "Install Tor Browser"
                             },
-                        shape = RoundedCornerShape(percent = 50),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary

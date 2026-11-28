@@ -17,35 +17,41 @@ import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 @Composable
 internal fun KeyboardSettingsCard() {
     SettingsSectionHeader("Voice and Keyboard")
-    SettingsCard {
-        // Voice or keyboard is the first choice search opens with, so it leads the card.
-        var assistantVoice by rememberSetting(SettingsManager.ASSISTANT_STARTS_WITH_VOICE)
-        SettingsRowToggle(
-            title = "Start Assistant with Voice",
-            subtitle = "The Assistant Gesture Opens Search with the Microphone On. Works When Intelligent Search Is Your Default Assistant.",
-            icon = Symbols.Outlined.Mic,
-            isChecked = assistantVoice,
-            onCheckedChange = { assistantVoice = it },
-            showDivider = true
-        )
-        var showKeyboard by rememberSetting(SettingsManager.SHOW_KEYBOARD_ON_OPEN)
-        SettingsRowToggle(
-            title = "Show Keyboard When Search Opens",
-            subtitle = "Open Search with the Keyboard Up. When Off, Tap the Search Bar to Show It.",
-            icon = Symbols.Outlined.Keyboard,
-            isChecked = showKeyboard,
-            onCheckedChange = { showKeyboard = it },
-            showDivider = true
-        )
-        // Quick Launch: with no Best Match, Enter opens the first app listed rather than searching the web.
-        var quickLaunch by rememberSetting(SettingsManager.APP_QUICK_LAUNCH)
-        SettingsRowToggle(
-            title = "Enter Opens the First App",
-            subtitle = "When Nothing Is the Best Match, Enter Opens the First App in the Results Instead of Searching the Web.",
-            icon = Symbols.AutoMirrored.Outlined.KeyboardReturn,
-            isChecked = quickLaunch,
-            onCheckedChange = { quickLaunch = it },
-            showDivider = false
-        )
+    SegmentedSettingsCard {
+        item {
+            // Voice or keyboard is the first choice search opens with, so it leads the card.
+            var assistantVoice by rememberSetting(SettingsManager.ASSISTANT_STARTS_WITH_VOICE)
+            SettingsRowToggle(
+                title = "Start Assistant with Voice",
+                subtitle = "The Assistant Gesture Opens Search with the Microphone On. Works When Intelligent Search Is Your Default Assistant.",
+                icon = Symbols.Outlined.Mic,
+                isChecked = assistantVoice,
+                onCheckedChange = { assistantVoice = it },
+                showDivider = false
+            )
+        }
+        item {
+            var showKeyboard by rememberSetting(SettingsManager.SHOW_KEYBOARD_ON_OPEN)
+            SettingsRowToggle(
+                title = "Show Keyboard When Search Opens",
+                subtitle = "Open Search with the Keyboard Up. When Off, Tap the Search Bar to Show It.",
+                icon = Symbols.Outlined.Keyboard,
+                isChecked = showKeyboard,
+                onCheckedChange = { showKeyboard = it },
+                showDivider = false
+            )
+        }
+        item {
+            // Quick Launch: with no Best Match, Enter opens the first app listed rather than searching the web.
+            var quickLaunch by rememberSetting(SettingsManager.APP_QUICK_LAUNCH)
+            SettingsRowToggle(
+                title = "Enter Opens the First App",
+                subtitle = "When Nothing Is the Best Match, Enter Opens the First App in the Results Instead of Searching the Web.",
+                icon = Symbols.AutoMirrored.Outlined.KeyboardReturn,
+                isChecked = quickLaunch,
+                onCheckedChange = { quickLaunch = it },
+                showDivider = false
+            )
+        }
     }
 }

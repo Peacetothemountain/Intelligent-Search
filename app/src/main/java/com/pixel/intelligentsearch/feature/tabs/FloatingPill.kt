@@ -27,7 +27,24 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import com.pixel.intelligentsearch.feature.tabs.ui.Springs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.sign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -108,6 +125,11 @@ internal val PILL_MAX_WIDTH_LARGE_TEXT = 480.dp
  * With [largeText] (text at 1.3x or more) the labels can't fit three across: the tabs not selected show their icon
  * only, and the selected one shows its icon and label side by side, the label sliding out from behind the icon, on an
  * indicator as wide as both. [frosted], [backdrop] and [positionInBackdrop] are kept for the shell; the pill is solid.
+ *
+ * The tabs can also be dragged across: a finger sliding along the pill lifts it a touch and takes the indicator with
+ * it, the indicator swelling as it lifts and stretching toward the finger while it trails behind on a quick spring;
+ * the tab under the finger lights up and ticks as it is reached, past the end tabs the indicator only gives a little,
+ * and letting go opens the tab under the finger, the indicator springing into place on it while the pages slide.
  */
 @Suppress("UNUSED_PARAMETER")
 @Composable
@@ -145,8 +167,89 @@ internal fun FloatingPill(
     val tabLeft = remember { FloatArray(tabs.size) }
     val tabWidth = remember { FloatArray(tabs.size) }
 
+    // Dragging along the pill. While [dragging], the indicator is [dragged], which chases [finger] (the finger's place
+    // as a fractional tab index) on a quick spring; after the finger lifts it settles on the tab and then hands back
+    // to [indicator] once the pages' slide has caught up with it, so it never jumps.
+    val scope = rememberCoroutineScope()
+    val tick = rememberTick()
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentIndicator by rememberUpdatedState(indicator)
+    val currentSelected by rememberUpdatedState(selected)
+    val dragged = remember { Animatable(0f) }
+    val lift = remember { Animatable(0f) }
+    var finger by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var nearest by remember { mutableIntStateOf(-1) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    val shown: () -> Float = { if (dragging) dragged.value else indicator() }
+
     Box(
         modifier
+            // Lifted a touch while a finger drags along it.
+            .graphicsLayer {
+                val s = 1f + 0.025f * lift.value
+                scaleX = s
+                scaleY = s
+            }
+            .pointerInput(tabs.size) {
+                val n = tabs.size
+                val pad = 6.dp.toPx()
+                // The finger's place as a fractional tab index; past the end tabs' middles it gives only a little.
+                fun at(x: Float): Float {
+                    val p = (x - pad) / (size.width - 2 * pad).coerceAtLeast(1f) * n - 0.5f
+                    fun give(d: Float) = 0.4f * (1f - 1f / (1f + 2f * d))
+                    return when {
+                        p < 0f -> -give(-p)
+                        p > n - 1f -> n - 1f + give(p - (n - 1f))
+                        else -> p
+                    }
+                }
+                fun chase() {
+                    scope.launch { dragged.animateTo(finger, spring(0.7f, 600f)) }
+                }
+                fun release(open: Boolean) {
+                    val target = if (open) finger.roundToInt().coerceIn(0, n - 1) else currentSelected
+                    finger = target.toFloat()
+                    nearest = target
+                    scope.launch { lift.animateTo(0f, Springs.spatial()) }
+                    if (open && target != currentSelected) {
+                        tick()
+                        currentOnSelect(target)
+                    }
+                    settling = scope.launch {
+                        dragged.animateTo(target.toFloat(), Springs.bouncy())
+                        withTimeoutOrNull(1500) { snapshotFlow { currentIndicator() }.first { abs(it - target) < 0.01f } }
+                        dragging = false
+                    }
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = { o ->
+                        settling?.cancel()
+                        finger = at(o.x)
+                        nearest = finger.roundToInt().coerceIn(0, n - 1)
+                        val wasDragging = dragging
+                        scope.launch {
+                            // From wherever the indicator is: mid-slide, or still settling from the last drag.
+                            if (!wasDragging) dragged.snapTo(currentIndicator())
+                            dragging = true
+                            dragged.animateTo(finger, spring(0.7f, 600f))
+                        }
+                        scope.launch { lift.animateTo(1f, Springs.fast()) }
+                    },
+                    onDragEnd = { release(open = true) },
+                    onDragCancel = { release(open = false) },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        finger = at(change.position.x)
+                        val near = finger.roundToInt().coerceIn(0, n - 1)
+                        if (near != nearest) {
+                            nearest = near
+                            tick()
+                        }
+                        chase()
+                    }
+                )
+            }
             // The halo is blurred once into a picture of its own and then only moved with the pill.
             .drawWithCache {
                 val dp = density.density
@@ -178,23 +281,30 @@ internal fun FloatingPill(
             .drawBehind {
                 val pad = 6.dp.toPx()
                 val n = tabs.size
-                val pos = indicator()
+                val pos = shown()
                 val i0 = floor(pos.coerceIn(0f, n - 1f)).toInt().coerceIn(0, n - 2)
                 val frac = pos - i0
                 fun lerpF(a: Float, b: Float) = a + (b - a) * frac
+                // While dragged: a little bigger as the pill lifts, and stretched toward the finger by how far it
+                // trails it (up to 28dp), as if pulled along, thinning a touch as it stretches.
+                val grow = 1f + 0.1f * lift.value
+                val pull = if (dragging) finger - dragged.value else 0f
+                val maxStretch = 28.dp.toPx()
+                val stretch = (abs(pull) * (size.width - 2 * pad) / n * 0.6f).coerceAtMost(maxStretch)
+                val toward = sign(pull)
                 if (!largeText) {
                     // 56 x 32 behind the icon only: the icon's middle, with the label under it, centered in the tab.
-                    val cx = pad + lerpF(tabLeft[i0] + tabWidth[i0] / 2f, tabLeft[i0 + 1] + tabWidth[i0 + 1] / 2f)
+                    val cx = pad + lerpF(tabLeft[i0] + tabWidth[i0] / 2f, tabLeft[i0 + 1] + tabWidth[i0 + 1] / 2f) + toward * stretch / 2f
                     val content = 24.dp.toPx() + 4.dp.toPx() + labelLine
                     val cy = pad + (size.height - 2 * pad - content) / 2f + 12.dp.toPx()
-                    val iw = 56.dp.toPx()
-                    val ih = 32.dp.toPx()
+                    val iw = 56.dp.toPx() * grow + stretch
+                    val ih = 32.dp.toPx() * grow * (1f - 0.12f * stretch / maxStretch)
                     drawRoundRect(indicatorColor, topLeft = Offset(cx - iw / 2f, cy - ih / 2f), size = Size(iw, ih), cornerRadius = CornerRadius(ih / 2f))
                 } else {
                     val inset = 2.dp.toPx()
-                    val edge = 8.dp.toPx()
-                    val l = (pad + lerpF(tabLeft[i0], tabLeft[i0 + 1]) + inset).coerceAtLeast(edge)
-                    val rr = (pad + lerpF(tabLeft[i0] + tabWidth[i0], tabLeft[i0 + 1] + tabWidth[i0 + 1]) - inset).coerceAtMost(size.width - edge)
+                    val edge = 8.dp.toPx() - 3.dp.toPx() * lift.value
+                    val l = (pad + lerpF(tabLeft[i0], tabLeft[i0 + 1]) + inset - if (toward < 0f) stretch else 0f).coerceAtLeast(edge)
+                    val rr = (pad + lerpF(tabLeft[i0] + tabWidth[i0], tabLeft[i0 + 1] + tabWidth[i0 + 1]) - inset + if (toward > 0f) stretch else 0f).coerceAtMost(size.width - edge)
                     if (rr > l) drawRoundRect(indicatorColor, topLeft = Offset(l, edge), size = Size(rr - l, size.height - 2 * edge), cornerRadius = CornerRadius(24.dp.toPx()))
                 }
             }
@@ -204,11 +314,24 @@ internal fun FloatingPill(
         val labelWidths = remember(measurer, labelStyle, density) {
             tabs.map { measurer.measure(it.label, labelStyle.copy(fontWeight = FontWeight.SemiBold), maxLines = 1).size.width.toFloat() }
         }
-        val share = { i: Int -> (1f - abs(indicator().coerceIn(0f, tabs.size - 1f) - i)).coerceIn(0f, 1f) }
+        val share = { i: Int -> (1f - abs(shown().coerceIn(0f, tabs.size - 1f) - i)).coerceIn(0f, 1f) }
         Layout(
             content = {
                 tabs.forEachIndexed { i, tab ->
-                    PillTabItem(tab, selected = i == selected, share = { share(i) }, largeText = largeText, onClick = { onSelect(i) })
+                    PillTabItem(
+                        tab,
+                        selected = i == selected,
+                        // While dragged, the tab under the finger shows as the selected one does.
+                        lit = if (dragging) i == nearest else i == selected,
+                        share = { share(i) },
+                        largeText = largeText,
+                        onClick = {
+                            // A tap while a drag is settling takes over from it.
+                            settling?.cancel()
+                            dragging = false
+                            onSelect(i)
+                        }
+                    )
                 }
             },
             modifier = Modifier.fillMaxSize().padding(6.dp).selectableGroup()
@@ -253,7 +376,7 @@ internal fun FloatingPill(
  * button in the app does.
  */
 @Composable
-private fun PillTabItem(tab: PillTab, selected: Boolean, share: () -> Float, largeText: Boolean, onClick: () -> Unit) {
+private fun PillTabItem(tab: PillTab, selected: Boolean, lit: Boolean, share: () -> Float, largeText: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val idle = scheme.onSurfaceVariant
     val iconOn = scheme.onPrimaryContainer
@@ -265,7 +388,7 @@ private fun PillTabItem(tab: PillTab, selected: Boolean, share: () -> Float, lar
     val hovered by interactions.collectIsHoveredAsState()
     LaunchedEffect(pressed) { if (pressed) tick() }
     val hoverTint = scheme.onSurface.copy(alpha = 0.08f)
-    val weight = if (selected) FontWeight.Bold else FontWeight.Medium
+    val weight = if (lit) FontWeight.Bold else FontWeight.Medium
     // Tinted while drawing, so the colors follow the indicator without recomposing.
     fun Modifier.tint(on: Color) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
@@ -293,7 +416,7 @@ private fun PillTabItem(tab: PillTab, selected: Boolean, share: () -> Float, lar
                 .drawBehind { if (hovered) drawRoundRect(hoverTint, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f)) }
                 .focusRing(CircleShape) { focused }
         )
-        val icon = if (selected) tab.selectedIcon else tab.icon
+        val icon = if (lit) tab.selectedIcon else tab.icon
         if (!largeText) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(24.dp).tint(iconOn))

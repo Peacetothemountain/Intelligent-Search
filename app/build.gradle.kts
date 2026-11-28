@@ -184,6 +184,9 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.activity.compose)
+  // Fix Android 17 predictive-back crash in transitive navigationevent 1.1.0 (late BackProgressAnimator frame after detach).
+  implementation(libs.androidx.navigationevent)
+  implementation(libs.androidx.navigationevent.compose)
   implementation(libs.androidx.profileinstaller)
   // The overlay start-up profile, generated on a phone by :baselineprofile.
   baselineProfile(project(":baselineprofile"))

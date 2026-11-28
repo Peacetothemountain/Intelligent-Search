@@ -95,6 +95,7 @@ Crashes already traced to their fixes:
 | `SearchTileService.onClick`, "pendingIntentBackgroundActivityStartMode must not be set when creating a PendingIntent" | 9.1.5 (115) | `BackgroundLaunchOptions.forCreator`, with a fallback launch |
 | `LayoutNodeSubcompositionsState.subcompose` in the overlay's list (a key used twice) | 9.06 (105) | 9.3 (123) (`UniqueLazyItemsTest`) |
 | `Activity.finishAffinity`, "Can not be called to deliver a result" (Back to Home from Settings opened to set up a widget) | 9.6 (134) | 9.6.1 (135): a widget's setup, or Settings opened for an answer, only closes itself |
+| `NavigationEventInput.dispatchOnBackProgressed`, "This input is not added to any dispatcher." (late `BackProgressAnimator` frame after detach on Android 17) | 9.9.2 (144) | 9.9.2 (145): pinned `androidx.navigationevent` + `navigationevent-compose` to `1.2.0` |
 
 ## Commits
 

@@ -34,8 +34,17 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.scene.Scene
+import androidx.navigation3.scene.SceneInfo
+import androidx.navigation3.scene.SceneState
+import androidx.navigation3.scene.SinglePaneSceneStrategy
+import androidx.navigation3.scene.rememberNavigationEventState
+import androidx.navigation3.scene.rememberSceneState
 import androidx.navigation3.ui.NavDisplay
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.NavigationEventState
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.semantics.*
 import com.pixel.intelligentsearch.core.ui.pageGlow
@@ -83,6 +92,136 @@ internal val SETTINGS_TUTORIAL_STEPS = mapOf(
         showArrow = false
     )
 )
+
+@Immutable
+private data class RouteStack(val routes: List<Route>)
+
+@Composable
+private fun SettingsNavDisplay(
+    backStack: NavBackStack<Route>,
+    animationsOn: State<Boolean>,
+    instantPop: State<Boolean>,
+    onPopTop: () -> Unit,
+    entryProvider: (Route) -> NavEntry<Route>
+) {
+    // Snapshot the route keys into an @Immutable wrapper so SettingsNavDisplayContent is structurally skipped
+    // whenever SettingsScreensHub recomposes without an actual back-stack change (e.g., nativeBack state, tab
+    // switches, settings changes, or tutorial state). Nav3's decorateEntry creates a fresh NavEntry lambda on every
+    // composition, so skipping when the route list is unchanged keeps in-flight transitions uninterrupted.
+    val stack = RouteStack(backStack.toList())
+    SettingsNavDisplayContent(
+        stack = stack,
+        animationsOn = animationsOn,
+        instantPop = instantPop,
+        onPopTop = onPopTop,
+        entryProvider = entryProvider
+    )
+}
+
+@Composable
+private fun SettingsNavDisplayContent(
+    stack: RouteStack,
+    animationsOn: State<Boolean>,
+    instantPop: State<Boolean>,
+    onPopTop: () -> Unit,
+    entryProvider: (Route) -> NavEntry<Route>
+) {
+    val saveableDecorator = rememberSaveableStateHolderNavEntryDecorator<Route>()
+    val entryDecorators = remember(saveableDecorator) { listOf(saveableDecorator) }
+    val sceneStrategies = remember { listOf(SinglePaneSceneStrategy<Route>()) }
+    val entries = rememberDecoratedNavEntries(
+        backStack = stack.routes,
+        entryDecorators = entryDecorators,
+        entryProvider = entryProvider
+    )
+    val sceneState = rememberSceneState(
+        entries = entries,
+        sceneStrategies = sceneStrategies,
+        onBack = onPopTop
+    )
+    val navigationEventState = rememberNavigationEventState(sceneState)
+    SettingsNavFallbackBackHandler(
+        sceneState = sceneState,
+        navigationEventState = navigationEventState,
+        animationsOn = animationsOn,
+        onPopTop = onPopTop
+    )
+    val forwardTransition = remember {
+        val spec: AnimatedContentTransitionScope<Scene<Route>>.() -> ContentTransform = {
+            (slideInHorizontally(
+                initialOffsetX = { (it * 0.25f).toInt() },
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            ) + fadeIn(
+                animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
+            )) togetherWith (slideOutHorizontally(
+                targetOffsetX = { -(it * 0.10f).toInt() },
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            ) + fadeOut(
+                animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
+            ))
+        }
+        spec
+    }
+    val popTransition = remember(instantPop) {
+        val spec: AnimatedContentTransitionScope<Scene<Route>>.() -> ContentTransform = {
+            if (instantPop.value) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                (slideInHorizontally(
+                    initialOffsetX = { -(it * 0.10f).toInt() },
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                ) + fadeIn(
+                    animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
+                )) togetherWith (slideOutHorizontally(
+                    targetOffsetX = { (it * 0.25f).toInt() },
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                ) + fadeOut(
+                    animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
+                ))
+            }
+        }
+        spec
+    }
+    val predictivePopTransition = remember {
+        val spec: AnimatedContentTransitionScope<Scene<Route>>.(Int) -> ContentTransform = {
+            (slideInHorizontally(
+                initialOffsetX = { -(it * 0.10f).toInt() },
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            ) + fadeIn(
+                animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
+            )) togetherWith (slideOutHorizontally(
+                targetOffsetX = { (it * 0.25f).toInt() },
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            ) + fadeOut(
+                animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
+            ))
+        }
+        spec
+    }
+    NavDisplay(
+        sceneState = sceneState,
+        navigationEventState = navigationEventState,
+        transitionSpec = forwardTransition,
+        popTransitionSpec = popTransition,
+        predictivePopTransitionSpec = predictivePopTransition
+    )
+}
+
+@Composable
+private fun SettingsNavFallbackBackHandler(
+    sceneState: SceneState<Route>,
+    navigationEventState: NavigationEventState<SceneInfo<Route>>,
+    animationsOn: State<Boolean>,
+    onPopTop: () -> Unit
+) {
+    // Only handle back inside NavDisplay when system animations are off; with animations enabled, the hub's
+    // PredictiveBackHandler owns the Android 17 native back animation with no competing handler on the dispatcher.
+    NavigationBackHandler(
+        state = navigationEventState,
+        isBackEnabled = sceneState.currentScene.previousEntries.isNotEmpty() && !animationsOn.value,
+        onBackCompleted = onPopTop
+    )
+}
 
 private val routeBackStackSaver = listSaver<NavBackStack<Route>, String>(
     save = { stack -> stack.map { it.key } },
@@ -174,7 +313,11 @@ fun SettingsScreensHub(
         val pageBounds = remember { android.graphics.Rect() }
         val navScope = rememberCoroutineScope()
         // Set while a page leaves at the end of the back animation, which has already moved it: no transition then.
-        var instantPop by remember { mutableStateOf(false) }
+        // Held as a State object read inside popTransitionSpec so toggling it never recomposes the NavDisplay host.
+        val instantPopState = remember { mutableStateOf(false) }
+        // Routes currently composed inside NavDisplay's AnimatedContent, updated by each NavEntry's DisposableEffect
+        // so awaitLeft knows the exact frame a leaving page is disposed.
+        val visibleRoutes = remember { mutableStateListOf<Route>() }
         // The page a let-go back swipe is sending away while its animation plays, until it has left.
         val leavingPage = remember { mutableStateOf<LeavingPage?>(null) }
 
@@ -212,8 +355,10 @@ fun SettingsScreensHub(
             enteringGlowTime = null
         }
 
-        fun popTop() {
-            if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+        val onPopTop = remember(backStack) {
+            {
+                if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+            }
         }
 
         val onNavigate: (Route) -> Unit = { route ->
@@ -286,7 +431,7 @@ fun SettingsScreensHub(
         val pageGlowStrength = remember { Animatable(if (onWidgetPage) 0f else 1f) }
         LaunchedEffect(onWidgetPage) {
             val target = if (onWidgetPage) 0f else 1f
-            if (instantPop) pageGlowStrength.snapTo(target)
+            if (instantPopState.value) pageGlowStrength.snapTo(target)
             else pageGlowStrength.animateTo(target, tween(durationMillis = 280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
         }
 
@@ -297,7 +442,7 @@ fun SettingsScreensHub(
             // A quick double tap would pop the sub-page, then see the root and exit Settings entirely.
             if (!ClickDebouncer.canClick(cooldownMs = 400L, key = "settings_top_bar_back")) return@onBack
             if (backStack.size > 1) {
-                popTop()
+                onPopTop()
             } else {
                 handleExitBack()
             }
@@ -313,7 +458,7 @@ fun SettingsScreensHub(
             // page, as its own handler would, instead of closing Settings, which looked like the app crashing.
             if (backStack.size > 1) {
                 progressFlow.collect { }
-                popTop()
+                onPopTop()
                 return@PredictiveBackHandler
             }
             val act = context.findActivity()
@@ -346,20 +491,25 @@ fun SettingsScreensHub(
         val view = androidx.compose.ui.platform.LocalView.current
         val density = androidx.compose.ui.platform.LocalDensity.current
         val darkPage = MaterialTheme.colorScheme.background.luminance() < 0.5f
-        val animationsOn by com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
+        val animationsOnState = com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
+        val animationsOn = animationsOnState.value
         var screenCorner by remember { mutableFloatStateOf(0f) }
 
         /**
          * Hands over from the back animation to the real page underneath once [closing] has left: the picture stays
-         * until that page is on top and the page that left is gone. The page that left is still drawn, whole, until
-         * its (empty) exit transition is done: handing over before that flashed it over the page underneath for a
-         * frame.
+         * until that page is on top and the page that left is gone from AnimatedContent. The page that left is still
+         * drawn, whole, until its (empty) exit transition disposes it: handing over before that flashed it over the
+         * page underneath for a frame.
          */
         suspend fun awaitLeft(closing: Route?) {
             snapshotFlow { backStack.lastOrNull() }.first { it != closing }
+            if (closing != null) {
+                kotlinx.coroutines.withTimeoutOrNull(1_000L) {
+                    snapshotFlow { closing !in visibleRoutes }.first { it }
+                }
+            }
             withFrameNanos { }
-            withFrameNanos { }
-            instantPop = false
+            instantPopState.value = false
         }
 
         suspend fun handOver(closing: Route?) {
@@ -447,7 +597,8 @@ fun SettingsScreensHub(
                     }
                 }
         ) {
-            var showTutorial by remember { mutableStateOf(TutorialManager.isTutorialActive(prefs)) }
+            val showTutorialState = remember { mutableStateOf(TutorialManager.isTutorialActive(prefs)) }
+            var showTutorial by showTutorialState
             val tutorialCompleted by rememberSetting(SettingsManager.TUTORIAL_COMPLETED) {}
             val tutorialStep by rememberSetting(SettingsManager.TUTORIAL_STEP)
             // The tour shows each step on its own tab, and Got It (or Skip) slides back to Settings.
@@ -457,6 +608,71 @@ fun SettingsScreensHub(
                 showTutorial && tutorialStep == TutorialManager.WELLBEING_STEP -> com.pixel.intelligentsearch.feature.tabs.SettingsTab.Wellbeing
                 tourOver -> com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings
                 else -> null
+            }
+            val tourTabState = rememberUpdatedState(tourTab)
+            val latestOnNavigate = rememberUpdatedState(onNavigate)
+            val latestOnBack = rememberUpdatedState(onBack)
+            val stableOnNavigate = remember { { route: Route -> latestOnNavigate.value(route) } }
+            val stableOnBack = remember { { latestOnBack.value() } }
+            val entryProvider = remember(backStack, prefs, context, bugdroidPlayer, mainTab, glowClock, visibleRoutes) {
+                { route: Route ->
+                    NavEntry(key = route, contentKey = route.key) {
+                        DisposableEffect(route) {
+                            visibleRoutes.add(route)
+                            onDispose { visibleRoutes.remove(route) }
+                        }
+                        when (route) {
+                            Route.Main -> {
+                                com.pixel.intelligentsearch.feature.tabs.SettingsTabs(
+                                    tab = mainTab,
+                                    hidePill = false,
+                                    glowClock = glowClock,
+                                    requestedTab = tourTabState.value,
+                                    openWidgetSettings = { stableOnNavigate(Route.WidgetCustomization) }
+                                ) {
+                                    MainSettingsScreen(
+                                        prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showTutorialState.value,
+                                        pillRoom = com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT + com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP
+                                    )
+                                }
+                            }
+                            Route.Appearance -> AppearanceScreen(prefs, stableOnNavigate, stableOnBack)
+                            Route.CustomIcons -> CustomIconsScreen(prefs, stableOnBack)
+                            Route.SearchSources -> SearchSourcesScreen(stableOnNavigate, stableOnBack)
+                            Route.SearchBehavior -> SearchBehaviorScreen(prefs, stableOnBack)
+                            Route.LaunchPortal -> LaunchPortalScreen(prefs, stableOnBack)
+                            Route.AppSearch -> AppSearchScreen(prefs, stableOnNavigate, stableOnBack)
+                            Route.SearchPills -> SearchPillsScreen(prefs, stableOnBack)
+                            Route.WebSearch -> WebSearchScreen(prefs, stableOnBack, stableOnNavigate)
+                            Route.AiAnswers -> AiAnswersScreen(stableOnBack)
+                            Route.ContactSearch -> ContactSearchScreen(prefs, stableOnBack)
+                            Route.FileSearch -> FileSearchScreen(prefs, stableOnBack)
+                            Route.WidgetCustomization -> WidgetSettingsScreen(prefs, stableOnBack)
+                            Route.ManageHiddenApps -> ManageHiddenAppsScreen(prefs, stableOnBack)
+                            Route.BackupRestore -> BackupRestoreScreen(prefs, stableOnBack)
+                            Route.Setup -> SetupChecklistScreen(prefs, stableOnNavigate, stableOnBack)
+                            Route.Debug -> {
+                                if (prefs[SettingsManager.DEBUG_UNLOCKED]) {
+                                    DebugScreen(
+                                        prefs = prefs,
+                                        onBack = stableOnBack,
+                                        onDisableDebug = {
+                                            disableDebugMode(context, prefs)
+                                            if (backStack.size > 1) {
+                                                backStack.removeAt(backStack.lastIndex)
+                                            } else {
+                                                backStack.clear()
+                                                backStack.add(Route.Main)
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    MainSettingsScreen(prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showTutorialState.value)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             
             // Reactively sync tutorial visibility with the completed pref so it stays dismissed
@@ -475,106 +691,12 @@ fun SettingsScreensHub(
                     // Hidden from TalkBack while the tutorial covers it, so it can't be reached or activated.
                     .then(if (showTutorial) Modifier.clearAndSetSemantics {} else Modifier)
             ) {
-                NavDisplay(
+                SettingsNavDisplay(
                     backStack = backStack,
-                    onBack = { popTop() },
-                    entryDecorators = listOf(
-                        rememberSaveableStateHolderNavEntryDecorator()
-                    ),
-                    transitionSpec = {
-                        (slideInHorizontally(
-                            initialOffsetX = { (it * 0.25f).toInt() },
-                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                        ) + fadeIn(
-                            animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
-                        )) togetherWith (slideOutHorizontally(
-                            targetOffsetX = { -(it * 0.10f).toInt() },
-                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                        ) + fadeOut(
-                            animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
-                        ))
-                    },
-                    popTransitionSpec = {
-                        if (instantPop) {
-                            EnterTransition.None togetherWith ExitTransition.None
-                        } else {
-                            (slideInHorizontally(
-                                initialOffsetX = { -(it * 0.10f).toInt() },
-                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                            ) + fadeIn(
-                                animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
-                            )) togetherWith (slideOutHorizontally(
-                                targetOffsetX = { (it * 0.25f).toInt() },
-                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                            ) + fadeOut(
-                                animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
-                            ))
-                        }
-                    },
-                    predictivePopTransitionSpec = {
-                        (slideInHorizontally(
-                            initialOffsetX = { -(it * 0.10f).toInt() },
-                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                        ) + fadeIn(
-                            animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
-                        )) togetherWith (slideOutHorizontally(
-                            targetOffsetX = { (it * 0.25f).toInt() },
-                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                        ) + fadeOut(
-                            animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
-                        ))
-                    },
-                    entryProvider = { route ->
-                        NavEntry(key = route, contentKey = route.key) {
-                            when (route) {
-                                Route.Main -> {
-                                    com.pixel.intelligentsearch.feature.tabs.SettingsTabs(
-                                        tab = mainTab, hidePill = false, glowClock = glowClock, requestedTab = tourTab,
-                                        openWidgetSettings = { onNavigate(Route.WidgetCustomization) }
-                                    ) {
-                                        MainSettingsScreen(
-                                            prefs, onNavigate, onBack, context, bugdroidPlayer, showTutorial,
-                                            pillRoom = com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT + com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP
-                                        )
-                                    }
-                                }
-                                Route.Appearance -> AppearanceScreen(prefs, onNavigate, onBack)
-                                Route.CustomIcons -> CustomIconsScreen(prefs, onBack)
-                                Route.SearchSources -> SearchSourcesScreen(onNavigate, onBack)
-                                Route.SearchBehavior -> SearchBehaviorScreen(prefs, onBack)
-                                Route.LaunchPortal -> LaunchPortalScreen(prefs, onBack)
-                                Route.AppSearch -> AppSearchScreen(prefs, onNavigate, onBack)
-                                Route.SearchPills -> SearchPillsScreen(prefs, onBack)
-                                Route.WebSearch -> WebSearchScreen(prefs, onBack, onNavigate)
-                                Route.AiAnswers -> AiAnswersScreen(onBack)
-                                Route.ContactSearch -> ContactSearchScreen(prefs, onBack)
-                                Route.FileSearch -> FileSearchScreen(prefs, onBack)
-                                Route.WidgetCustomization -> WidgetSettingsScreen(prefs, onBack)
-                                Route.ManageHiddenApps -> ManageHiddenAppsScreen(prefs, onBack)
-                                Route.BackupRestore -> BackupRestoreScreen(prefs, onBack)
-                                Route.Setup -> SetupChecklistScreen(prefs, onNavigate, onBack)
-                                Route.Debug -> {
-                                    if (prefs[SettingsManager.DEBUG_UNLOCKED]) {
-                                        DebugScreen(
-                                            prefs = prefs,
-                                            onBack = onBack,
-                                            onDisableDebug = {
-                                                disableDebugMode(context, prefs)
-                                                if (backStack.size > 1) {
-                                                    backStack.removeAt(backStack.lastIndex)
-                                                } else {
-                                                    backStack.clear()
-                                                    backStack.add(Route.Main)
-                                                }
-                                            }
-                                        )
-                                    } else {
-                                        MainSettingsScreen(prefs, onNavigate, onBack, context, bugdroidPlayer, showTutorial)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    animationsOn = animationsOnState,
+                    instantPop = instantPopState,
+                    onPopTop = onPopTop,
+                    entryProvider = entryProvider
                 )
             }
             
@@ -635,7 +757,7 @@ fun SettingsScreensHub(
                 try {
                     events.collect { }
                 } finally {
-                    instantPop = false
+                    instantPopState.value = false
                     // The page that left handed this swipe the high refresh rate; cancelled, nothing else gives it back.
                     com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(context.findActivity())
                 }
@@ -665,14 +787,14 @@ fun SettingsScreensHub(
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     if (nativeBack.active) nativeBack.cancel()
                     enteringGlowTime = null
-                    instantPop = false
+                    instantPopState.value = false
                     com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(act)
                 }
                 throw e
             }
             if (!started) {
-                instantPop = false
-                popTop()
+                instantPopState.value = false
+                onPopTop()
                 com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(act)
                 return@PredictiveBackHandler
             }
@@ -682,7 +804,7 @@ fun SettingsScreensHub(
             val leaving = LeavingPage(closing) {
                 // Unless the page has already gone another way meanwhile (the top bar's back arrow).
                 if (backStack.lastOrNull() == closing && backStack.size > 1) {
-                    instantPop = true
+                    instantPopState.value = true
                     backStack.removeAt(backStack.lastIndex)
                 }
             }

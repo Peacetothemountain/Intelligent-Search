@@ -408,16 +408,16 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             .firstOrNull { it.taskInfo?.taskId == taskId }?.taskInfo?.topActivity == componentName
     }.getOrDefault(true)
 
-    // Settings snapshot taken on resume, so onPause only re-renders widgets when something actually changed.
-    private var settingsFingerprintAtResume = 0
+    // Settings revision taken on resume, so onPause only re-renders widgets when something actually changed.
+    private var settingsRevisionAtResume = 0L
 
-    private fun settingsFingerprint(): Int = runCatching {
-        SettingsManager.storedPrefs(this).all.hashCode()
-    }.getOrDefault(0)
+    private fun settingsRevision(): Long = runCatching {
+        settingsManager.revision
+    }.getOrDefault(0L)
 
     override fun onResume() {
         super.onResume()
-        settingsFingerprintAtResume = settingsFingerprint()
+        settingsRevisionAtResume = settingsRevision()
         // Back from App info, say: a permission allowed there is no longer declined.
         com.pixel.intelligentsearch.feature.settings.forgetDeclinesNowAllowed(this)
         checkAndForwardIfSearchOverlayDisabled()
@@ -939,7 +939,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         // Re-render widgets only if a setting changed while the overlay was open. Doing it on every dismissal
         // rebuilt every widget and spent the rate-limited widget-preview quota for nothing.
         try {
-            if (settingsFingerprint() != settingsFingerprintAtResume) {
+            if (settingsRevision() != settingsRevisionAtResume) {
                 com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.updateAllWidgets(this)
             }
         } catch (e: Throwable) {

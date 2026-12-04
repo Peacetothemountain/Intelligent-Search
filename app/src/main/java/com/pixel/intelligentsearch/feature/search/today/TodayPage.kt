@@ -386,8 +386,6 @@ internal fun TodayPage(
     val cardStore = remember(context) { cardLayoutStore(context.applicationContext) }
     val cardLayout by cardStore.layout.collectAsState()
     val editState = rememberDiscoverEditState()
-    // The light every empty card plays, one clock for all of them, moving only while the page is open.
-    val idleTime = rememberIdleTime(moving = active)
     // Where each of the page's own parts stands when it has nothing to show: switched off on Appearance's Discover
     // Overlay card (Add to Discover's tile turns it on), waiting for what it reads (its empty card's button, or a tap on
     // its tile, asks the app's usual way, and switches it on once allowed), or waiting for something to show.
@@ -548,7 +546,7 @@ internal fun TodayPage(
             .pointerInput(Unit) { detectTapGestures { } }
             .testTag(TODAY_PAGE_TAG)
     ) {
-      LivingLight(warm)
+      LivingLight(warm, moving = active)
       ConfettiHost { ProvideAmbientBudget {
         Column(
             Modifier
@@ -599,6 +597,9 @@ internal fun TodayPage(
                 CardKind.TOMORROW -> alarmTomorrow != null || tomorrowWeather != null || tomorrowEvent != null
                 CardKind.APP, CardKind.SITE -> true
             }
+            // The light every empty card plays, one clock for all of them, active only while at least one empty card shows.
+            val hasEmptyCards = cardLayout.cards.any { spec -> shown(spec) && spec.kind.builtIn && !hasContent(spec) }
+            val idleTime = rememberIdleTime(moving = active && hasEmptyCards)
             // Each shown card's turn to be built and spring in, after the greeting's.
             val turns = remember(cardLayout, upNextOn, weatherOn, catchUpOn, controlsOn, phoneOn, leftOffOn, extrasOn, apps, sites) {
                 cardLayout.cards.filter(::shown).withIndex().associate { (i, spec) -> spec.id to index + i }

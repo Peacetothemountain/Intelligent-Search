@@ -66,6 +66,7 @@ class CorpusIndexManager @Inject constructor(
     private var contactsObserver: ContentObserver? = null
     private var launcherCallback: android.content.pm.LauncherApps.Callback? = null
     /** Coalesces a burst of package events (an update fires several) into one re-scan. */
+    @Volatile
     private var pendingAppReindex: kotlinx.coroutines.Job? = null
     /**
      * Events since the last full app scan finished that need every app read again (many apps arriving or leaving at

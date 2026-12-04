@@ -53,6 +53,12 @@ abstract class AppModule {
         @Provides
         @Singleton
         @ApplicationScope
-        fun provideApplicationScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        fun provideApplicationScope(): CoroutineScope = CoroutineScope(
+            SupervisorJob() +
+                Dispatchers.Default +
+                kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+                    android.util.Log.e("ApplicationScope", "Unhandled background coroutine error", throwable)
+                }
+        )
     }
 }

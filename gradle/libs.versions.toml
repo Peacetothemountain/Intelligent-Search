@@ -1,22 +1,22 @@
 [versions]
 androidGradlePlugin = "9.4.1"
 androidxCore = "1.19.1"
-androidxLifecycle = "2.11.0"
+androidxLifecycle = "2.11.1"
 androidxActivity = "1.13.0"
 navigationEvent = "1.2.0"
-androidxComposeBom = "2026.11.01"
+androidxComposeBom = "2026.12.00"
 androidxTest = "1.7.0"
 androidxTestExt = "1.3.0"
 coroutines = "1.11.0"
 junit = "4.13.2"
 kotlin = "2.4.21"
-ksp = "2.3.12"
-hilt = "2.60.1"
-hiltNavigationCompose = "1.4.0"
-navigationCompose = "2.9.8"
-serializationJson = "1.11.0"
+ksp = "2.3.15"
+hilt = "2.61"
+hiltLifecycleViewModelCompose = "1.4.0"
+navigation3 = "1.2.2"
+serializationJson = "1.13.0"
 room = "2.8.5"
-datastore = "1.2.1"
+datastore = "1.3.0"
 material = "1.14.0"
 profileinstaller = "1.4.1"
 graphicsShapes = "1.1.0"
@@ -27,7 +27,7 @@ credentials = "1.6.0"
 benchmark = "1.5.0"
 # The measuring library only (never shipped): 1.6 reads Android 17 traces; the plugin stays on stable.
 benchmarkMacro = "1.6.0-alpha01"
-uiautomator = "2.4.0"
+uiautomator = "2.4.1"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
@@ -61,8 +61,9 @@ androidx-datastore-preferences = { module = "androidx.datastore:datastore-prefer
 hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
 hilt-android-compiler = { module = "com.google.dagger:hilt-android-compiler", version.ref = "hilt" }
 hilt-android-testing = { module = "com.google.dagger:hilt-android-testing", version.ref = "hilt" }
-hilt-navigation-compose = { module = "androidx.hilt:hilt-navigation-compose", version.ref = "hiltNavigationCompose" }
-androidx-navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigationCompose" }
+hilt-lifecycle-viewmodel-compose = { module = "androidx.hilt:hilt-lifecycle-viewmodel-compose", version.ref = "hiltLifecycleViewModelCompose" }
+androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
+androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationJson" }
 google-material = { module = "com.google.android.material:material", version.ref = "material" }
 androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }

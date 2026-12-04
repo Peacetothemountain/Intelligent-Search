@@ -27,13 +27,16 @@ class SettingsActivity : ComponentActivity() {
     @javax.inject.Inject
     lateinit var widgetUpdater: com.pixel.intelligentsearch.core.system.WidgetUpdater
 
-    // The settings the widgets were last drawn with, so leaving Settings redraws them only after a change. Null
-    // when opened to configure a widget, so it is drawn on the way out whatever happened.
-    private var lastPushedFingerprint: Int? = null
+    @javax.inject.Inject
+    lateinit var settingsManager: SettingsManager
 
-    private fun settingsFingerprint(): Int = runCatching {
-        SettingsManager.storedPrefs(this).all.hashCode()
-    }.getOrDefault(0)
+    // The settings revision the widgets were last drawn with, so leaving Settings redraws them only after a change.
+    // Null when opened to configure a widget, so it is drawn on the way out whatever happened.
+    private var lastPushedRevision: Long? = null
+
+    private fun settingsRevision(): Long = runCatching {
+        settingsManager.revision
+    }.getOrDefault(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -73,7 +76,7 @@ class SettingsActivity : ComponentActivity() {
             val resultValue = android.content.Intent().putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             setResult(RESULT_OK, resultValue)
         }
-        if (!isWidgetConfigure) lastPushedFingerprint = settingsFingerprint()
+        if (!isWidgetConfigure) lastPushedRevision = settingsRevision()
 
         // This activity is exported (launcher, widget setup), so page and overlay extras are honoured only when
         // they carry this app's own launch token. Other apps always land on the main settings page.
@@ -156,10 +159,10 @@ class SettingsActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         try {
-            val fingerprint = settingsFingerprint()
-            if (fingerprint != lastPushedFingerprint) {
+            val revision = settingsRevision()
+            if (revision != lastPushedRevision) {
                 widgetUpdater.updateAll()
-                lastPushedFingerprint = fingerprint
+                lastPushedRevision = revision
             }
         } catch (e: Throwable) {
             android.util.Log.e("SettingsActivity", "Failed to update widgets on pause", e)

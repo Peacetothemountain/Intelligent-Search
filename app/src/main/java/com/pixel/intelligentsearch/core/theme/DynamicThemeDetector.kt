@@ -82,9 +82,14 @@ object DynamicThemeDetector {
             android.R.color.system_accent1_500, android.R.color.system_accent2_500, android.R.color.system_accent3_500,
             android.R.color.system_neutral1_500, android.R.color.system_neutral2_500
         )
-        // Android 14's color roles also follow the contrast setting.
+        // Android 14's color roles also follow the contrast setting and Android 17's Custom Hues intensity styles.
         if (Build.VERSION.SDK_INT >= 34) {
-            tones += listOf(android.R.color.system_primary_container_light, android.R.color.system_primary_container_dark)
+            tones += listOf(
+                android.R.color.system_primary_container_light,
+                android.R.color.system_primary_container_dark,
+                android.R.color.system_surface_container_light,
+                android.R.color.system_surface_container_dark
+            )
         }
         return tones.joinToString(",") { id -> runCatching { Integer.toHexString(context.getColor(id)) }.getOrDefault("") }
     }

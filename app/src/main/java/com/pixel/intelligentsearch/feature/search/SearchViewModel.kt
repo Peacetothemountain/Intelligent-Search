@@ -382,8 +382,11 @@ class SearchViewModel @Inject constructor(
             }
         }
 
-        // The key vault's small preferences file is read once here, off the main thread, so typing never waits on it.
-        viewModelScope.launch(ioDispatcher) { aiAnswers.unavailableReason() }
+        // Preload small preference stores once off the main thread so the first keystroke never blocks on disk I/O.
+        viewModelScope.launch(ioDispatcher) {
+            aiAnswers.unavailableReason()
+            selectionMemory.preload()
+        }
 
 
         // Tier 2: remote web suggestions, paced like Chrome's omnibox: a request goes out at once unless the last one
@@ -867,12 +870,8 @@ class SearchViewModel @Inject constructor(
             return
         }
 
-        // TIER 0: Sub-2ms Synchronous Direct Prefix / Calculation / System Toggle Execution
-        val tier0 = unifiedSearchCoordinator.executeTier0Search(newQuery)
-        val tier0Toggle = when (val action = tier0.systemAction) {
-            is com.pixel.intelligentsearch.core.search.SystemActionRouter.ActionResult.Toggle -> action.toggleUiState
-            else -> null
-        }
+        // TIER 0: Sub-2ms Synchronous Direct Prefix & Calculation Execution (system toggles/sliders run off Main in Tier 1)
+        val tier0 = unifiedSearchCoordinator.executeTier0Search(newQuery, includeSystemActions = false)
         val tier0Math = tier0.mathResult?.takeIf { settingsState.value.searchCalculator }?.let(::formatMathResult)
         noteComputation(tier0.mathResult.takeIf { tier0Math != null })
 
@@ -908,9 +907,7 @@ class SearchViewModel @Inject constructor(
                 } else current.filteredApps,
                 mathResult = tier0Math,
                 mathAns = mathAnsFor(newQuery, tier0Math),
-                earlierResults = earlierFor(tier0Math),
-                systemToggle = tier0Toggle,
-                volumeSlider = tier0.systemAction as? com.pixel.intelligentsearch.core.search.SystemActionRouter.ActionResult.VolumeSlider
+                earlierResults = earlierFor(tier0Math)
             )
         }
 
@@ -1599,8 +1596,19 @@ class SearchViewModel @Inject constructor(
         if (_uiState.value.askAi == null) return
         aiJob?.cancel()
         aiJob = viewModelScope.launch {
-            aiAnswers.ask(query).collect { state ->
-                _uiState.update { if (it.query == query) it.copy(aiAnswer = state) else it }
+            try {
+                aiAnswers.ask(query).collect { state ->
+                    _uiState.update { if (it.query == query) it.copy(aiAnswer = state) else it }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                val failed = com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed(
+                    provider = aiAnswers.provider,
+                    question = query,
+                    problem = com.pixel.intelligentsearch.core.ai.AiProblem.PROVIDER
+                )
+                _uiState.update { if (it.query == query) it.copy(aiAnswer = failed) else it }
             }
         }
     }
@@ -1636,7 +1644,7 @@ class SearchViewModel @Inject constructor(
      */
     fun recordOpened(result: Any) {
         // Only counted, never what was opened: once the app has been well used it asks for a rating, one time.
-        RatingAsk.countOpen(context)
+        viewModelScope.launch(ioDispatcher) { RatingAsk.countOpen(context) }
         val key = when (result) {
             is AppItem -> if (result.inPrivateSpace) null else com.pixel.intelligentsearch.core.search.ResultKeys.app(result)
             is ContactItem -> com.pixel.intelligentsearch.core.search.ResultKeys.contact(result)

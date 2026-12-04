@@ -8,15 +8,6 @@ import android.net.Uri
 import androidx.core.net.toUri
 import android.os.Build
 import android.content.Context
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.layout.*
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.rounded.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
 import com.pixel.intelligentsearch.core.data.*
 
 @Suppress("DEPRECATION")

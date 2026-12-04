@@ -86,43 +86,6 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
         }
     }
 
-    /**
-     * Which of [providers] (flattened component names) are only a picture: their preview and initial layouts hold
-     * pictures but no text, list or clock at all. A layout that can't be applied counts as text, so a widget is only
-     * left off on evidence. Runs on the reader's background thread and calls [done] there.
-     */
-    fun pictureOnly(providers: List<String>, done: (ArrayList<String>) -> Unit) {
-        bg.post {
-            val out = ArrayList<String>()
-            val wanted = providers.toHashSet()
-            val manager = AppWidgetManager.getInstance(app)
-            val infos = runCatching { manager.getInstalledProvidersForProfile(Process.myUserHandle()) }.getOrDefault(emptyList())
-            for (info in infos) {
-                val name = info.provider.flattenToString()
-                if (name !in wanted) continue
-                val layouts = listOf(info.previewLayout, info.initialLayout).filter { it != 0 }
-                if (layouts.isEmpty()) continue
-                var text = false
-                var pictures = 0
-                for (res in layouts) {
-                    try {
-                        val v = RemoteViews(info.provider.packageName, res).apply(app, FrameLayout(app))
-                        layout(v, sizePx, sizePx)
-                        val look = LayoutLook()
-                        look.scan(v)
-                        text = text || look.text
-                        pictures += look.pictures
-                    } catch (_: Throwable) {
-                        text = true
-                    }
-                    if (text) break
-                }
-                if (!text && pictures > 0) out += name
-            }
-            done(out)
-        }
-    }
-
     /** Stops listening and ends the background thread. */
     fun stop() {
         if (listening) runCatching { host.stopListening() }
@@ -239,19 +202,6 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
     private fun emit(card: Card, c: SnapCandidate) {
         card.last = c
         sink(card.id, c)
-    }
-
-    /** What a layout holds, for [pictureOnly]: any text, list or clock, and how many pictures. */
-    private class LayoutLook {
-        var text = false
-        var pictures = 0
-
-        @Suppress("DEPRECATION") // AnalogClock is still what widgets draw their dials with.
-        fun scan(v: View) {
-            if (v is TextView || v is AdapterView<*> || v is android.widget.AnalogClock) text = true
-            if (v is android.widget.ImageView) pictures++
-            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) scan(v.getChildAt(i))
-        }
     }
 
     private companion object {

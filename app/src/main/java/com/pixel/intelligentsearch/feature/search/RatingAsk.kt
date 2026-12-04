@@ -49,11 +49,20 @@ internal object RatingAsk {
     private const val COUNT_FILE = "rating_count"
     private const val COUNT_KEY = "opens"
 
+    @Volatile
+    private var cachedFirstInstallMs: Long = -1L
+
     /** When this app was first installed, or 0 when the phone won't say. */
-    fun firstInstallMs(context: Context): Long = try {
-        context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
-    } catch (_: Exception) {
-        0L
+    fun firstInstallMs(context: Context): Long {
+        val cached = cachedFirstInstallMs
+        if (cached > 0L) return cached
+        val resolved = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
+        } catch (_: Exception) {
+            0L
+        }
+        if (resolved > 0L) cachedFirstInstallMs = resolved
+        return resolved
     }
 
     /** Puts the ask away for good. */

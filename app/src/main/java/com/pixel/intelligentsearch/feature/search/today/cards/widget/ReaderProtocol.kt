@@ -17,19 +17,11 @@ internal const val READ_SIZE_DP = 180
 /** App to reader: read the widgets in [KEY_IDS]. */
 internal const val MSG_READ = 1
 
-/** App to reader: which of the providers in [KEY_PROVIDERS] are only a picture; answered with [MSG_CHOICES_DONE]. */
-internal const val MSG_CHOICES = 2
-
 /** Reader to app: one read of widget [KEY_ID]. */
 internal const val MSG_CARD = 3
-
-/** Reader to app: the picture-only providers ([KEY_PROVIDERS]) for request [KEY_REQUEST]. */
-internal const val MSG_CHOICES_DONE = 4
 
 internal const val KEY_IDS = "ids"
 internal const val KEY_ID = "id"
 internal const val KEY_VERDICT = "verdict"
 internal const val KEY_MODEL = "model"
 internal const val KEY_FP = "fp"
-internal const val KEY_PROVIDERS = "providers"
-internal const val KEY_REQUEST = "request"

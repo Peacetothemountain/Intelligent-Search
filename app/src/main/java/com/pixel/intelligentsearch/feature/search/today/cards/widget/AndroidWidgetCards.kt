@@ -46,9 +46,6 @@ private const val READ_CAP_MS = 8_000L
 /** How long the reader stays after every card has a trusted read, for a widget's quick second update. */
 private const val GRACE_MS = 600L
 
-/** The longest the Add card list waits for the reader to say which widgets are only a picture. */
-private const val CHOICES_WAIT_MS = 3_000L
-
 /** Why a provider is left off the Add card list after reading one of its widgets. */
 private const val STATIC = "static"
 private const val PICTURE = "picture"
@@ -76,7 +73,6 @@ internal fun androidWidgetCards(context: Context): AndroidWidgetCards =
 internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
     private val thread = HandlerThread("discover-widgets", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
     private val worker = Handler(thread.looper)
-    private val workerDispatcher = worker.asCoroutineDispatcher()
     private val workerExecutor = Executor { worker.post(it) }
     private val cacheFile by lazy { File(app.noBackupFilesDir, "discover_app_cards.json") }
 
@@ -141,8 +137,6 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
     private var connection: ServiceConnection? = null
     private var reader: Messenger? = null
     private val awaiting = LinkedHashSet<Int>()
-    private val choiceRequests = HashMap<Int, Pair<List<String>, CompletableDeferred<Set<String>>>>()
-    private var nextRequest = 1
     private val replies = Messenger(Handler(thread.looper) { msg -> onReply(msg); true })
     private val cap = Runnable { unbind() }
     private val grace = Runnable { unbind() }
@@ -331,10 +325,6 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
                 // A trusted answer (or a final one) ends the wait for this card; anything else waits for a better read.
                 if (verdict == ReadVerdict.GOOD || verdict == ReadVerdict.SETUP || verdict == ReadVerdict.REMOVED) awaiting.remove(id)
             }
-            MSG_CHOICES_DONE -> {
-                val request = choiceRequests.remove(data.getInt(KEY_REQUEST)) ?: return
-                request.second.complete(data.getStringArrayList(KEY_PROVIDERS).orEmpty().toSet())
-            }
         }
         maybeDone()
     }
@@ -352,40 +342,8 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
         if (verdicts[provider] != before) scheduleSave()
     }
 
-    /** Which of [providers] are only a picture, asked of the reader; none when it doesn't answer in time. */
-    private suspend fun pictureOnly(providers: List<String>): Set<String> {
-        if (providers.isEmpty()) return emptySet()
-        val answer = CompletableDeferred<Set<String>>()
-        val request = withContext(workerDispatcher) {
-            val request = nextRequest++
-            choiceRequests[request] = providers to answer
-            worker.removeCallbacks(grace)
-            restartCap()
-            val r = reader
-            if (r != null) sendChoices(r, request, providers) else bind()
-            request
-        }
-        val result = withTimeoutOrNull(CHOICES_WAIT_MS) { answer.await() }
-        if (result == null) {
-            withContext(workerDispatcher) {
-                choiceRequests.remove(request)
-                maybeDone()
-            }
-        }
-        return result.orEmpty()
-    }
-
     private fun sendRead(to: Messenger, ids: Collection<Int>) {
         send(to, Message.obtain(null, MSG_READ).apply { data = Bundle().apply { putIntArray(KEY_IDS, ids.toIntArray()) } })
-    }
-
-    private fun sendChoices(to: Messenger, request: Int, providers: List<String>) {
-        send(to, Message.obtain(null, MSG_CHOICES).apply {
-            data = Bundle().apply {
-                putInt(KEY_REQUEST, request)
-                putStringArrayList(KEY_PROVIDERS, ArrayList(providers))
-            }
-        })
     }
 
     private fun send(to: Messenger, message: Message) {
@@ -406,7 +364,6 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
                 reader = r
                 // Everything asked for so far, including after the reader process restarted.
                 if (awaiting.isNotEmpty()) sendRead(r, awaiting)
-                choiceRequests.forEach { (request, value) -> sendChoices(r, request, value.first) }
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
@@ -434,7 +391,7 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
     }
 
     private fun maybeDone() {
-        if (connection != null && awaiting.isEmpty() && choiceRequests.isEmpty()) {
+        if (connection != null && awaiting.isEmpty()) {
             worker.removeCallbacks(grace)
             worker.postDelayed(grace, GRACE_MS)
         }
@@ -448,8 +405,6 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
         connection = null
         reader = null
         awaiting.clear()
-        choiceRequests.values.forEach { it.second.complete(emptySet()) }
-        choiceRequests.clear()
         runCatching { app.unbindService(conn) }
     }
 

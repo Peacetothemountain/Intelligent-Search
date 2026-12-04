@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -479,11 +480,24 @@ fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
     val seed = LocalMorphRandomSeed.current
     val shapeNames = remember { MaterialMorphShapes.sequence(seed) }
     val shapes = remember(shapeNames) { shapeNames.map { MaterialMorphShapes.byName.getValue(it) } }
+    // Tests (seed != null) build outlines and fits synchronously for deterministic frame-exact stepping; production
+    // warms outlines off the main thread on first cold visit so opening Settings never stalls a frame.
+    var outlines by remember(shapeNames, seed) {
+        mutableStateOf(if (seed != null) MorphOutlines.forSequence(shapeNames) else MorphOutlines.peekSequence(shapeNames))
+    }
+    LaunchedEffect(shapeNames, seed) {
+        if (outlines == null) {
+            outlines = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                MorphOutlines.forSequence(shapeNames)
+            }
+        }
+    }
+    val readyOutlines = outlines ?: return
     val fits = remember(shapes) { shapes.map { MorphShapeFit.of(it) } }
-    val physics = remember {
+    val physics = remember(readyOutlines) {
         MorphBouncePhysics(
             random = if (seed != null) Random(seed) else Random.Default,
-            outlines = MorphOutlines.forSequence(shapeNames),
+            outlines = readyOutlines,
             planBudgetNanos = if (seed != null) 0L else MorphBouncePhysics.PLAN_BUDGET_NANOS
         )
     }
@@ -590,8 +604,23 @@ fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
         val pxPerMetre = scene.pxPerMetre
         sceneInfo.pxPerMetre = pxPerMetre
         sceneInfo.sceneHeightPx = heightPx
-        // Applied before this frame is drawn, so shapes never show at one size's scale in another size's area.
-        SideEffect { physics.resize(scene.widthMetres, scene.heightMetres, scene.radiiMetres) }
+        // In production (seed == null), warm any uncached calibration key off the main thread before resize() runs
+        // so the 72-drop calibration bisection never blocks a UI frame.
+        var calibrationReady by remember(scene, seed) {
+            mutableStateOf(seed != null || MorphBouncePhysics.isCalibrated(scene.widthMetres, scene.heightMetres, scene.radiiMetres))
+        }
+        LaunchedEffect(scene, seed) {
+            if (!calibrationReady) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    MorphBouncePhysics.precalibrate(scene.widthMetres, scene.heightMetres, scene.radiiMetres, readyOutlines)
+                }
+                calibrationReady = true
+            }
+        }
+        if (calibrationReady) {
+            // Applied before this frame is drawn, so shapes never show at one size's scale in another size's area.
+            SideEffect { physics.resize(scene.widthMetres, scene.heightMetres, scene.radiiMetres) }
+        }
         LaunchedEffect(Unit) {
             var lastHaptic = 0L
             val onBounce = MorphBouncePhysics.BounceListener { _, _ ->

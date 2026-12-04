@@ -74,7 +74,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pixel.intelligentsearch.feature.tabs.ui.MatteGrain
+import com.pixel.intelligentsearch.core.ui.expressive.MatteGrain
 import com.pixel.intelligentsearch.feature.tabs.ui.rememberTick
 import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.detectTapGestures

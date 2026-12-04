@@ -14,16 +14,6 @@ import com.pixel.intelligentsearch.core.ui.icons.icon
 internal object EditIcons {
     val Add: ImageVector by lazy { icon("Filled.Add", "M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z") }
 
-    val AddCircle: ImageVector by lazy {
-        icon("Outlined.AddCircleOutline", "M13,7h-2v4H7v2h4v4h2v-4h4v-2h-4V7zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8z")
-    }
-
-    val MoreHoriz: ImageVector by lazy {
-        icon("Filled.MoreHoriz", "M6,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM18,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM12,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z")
-    }
-
-    val OpenInFull: ImageVector by lazy { icon("Filled.OpenInFull", "M21,11V3h-8l3.29,3.29l-10,10L3,13v8h8l-3.29,-3.29l10,-10L21,11z") }
-
     val ArrowUpward: ImageVector by lazy { icon("Filled.ArrowUpward", "M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z") }
 
     val ArrowDownward: ImageVector by lazy { icon("Filled.ArrowDownward", "M20,12l-1.41,-1.41L13,16.17V4h-2v12.17l-5.58,-5.59L4,12l8,8 8,-8z") }
@@ -38,10 +28,6 @@ internal object EditIcons {
 
     val CropSquare: ImageVector by lazy {
         icon("Filled.CropSquare", "M18,4H6c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2zM18,18H6V6h12v12z")
-    }
-
-    val Crop169: ImageVector by lazy {
-        icon("Filled.Crop169", "M19,6H5c-1.1,0 -2,0.9 -2,2v8c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2zM19,16H5V8h14v8z")
     }
 
     val ArrowBack: ImageVector by lazy { icon("Filled.ArrowBack", "M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z") }
@@ -62,9 +48,5 @@ internal object EditIcons {
 
     val FitHeight: ImageVector by lazy {
         icon("Filled.UnfoldLess", "M7.41,18.59L8.83,20 12,16.83 15.17,20l1.41,-1.41L12,14l-4.59,4.59zM16.59,5.41L15.17,4 12,7.17 8.83,4 7.41,5.41 12,10l4.59,-4.59z")
-    }
-
-    val CropPortrait: ImageVector by lazy {
-        icon("Filled.CropPortrait", "M17,3H7c-1.1,0 -1.99,0.9 -1.99,2L5,19c0,1.1 0.89,2 1.99,2H17c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2zM17,19H7V5h10v14z")
     }
 }

@@ -28,7 +28,6 @@ import com.pixel.intelligentsearch.feature.search.today.cards.SiteCards
 import com.pixel.intelligentsearch.feature.search.today.cards.SiteData
 import com.pixel.intelligentsearch.feature.search.today.cards.SnapLayout
 import com.pixel.intelligentsearch.feature.search.today.cards.WidgetCards
-import com.pixel.intelligentsearch.feature.search.today.cards.shape.shapedFits
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.openAppCard
 import java.util.UUID
 
@@ -179,7 +178,7 @@ internal fun shapedSpoken(content: ShapedContent): String? {
 
 /**
  * The least side (dp) [content]'s shaped design reads at, at the user's [fontScale]: its main value at 11 dp or more
- * ([shapedFits]). With nothing to measure, 96 dp, or for one of the page's own parts with nothing to show yet
+ * ([com.pixel.intelligentsearch.feature.search.today.cards.shape.mainFits]). With nothing to measure, 96 dp, or for one of the page's own parts with nothing to show yet
  * ([emptyKind]), the least its smallest design will need, so it still reads once something comes.
  */
 internal fun leastShapeDp(content: ShapedContent?, fontScale: Float, emptyKind: CardKind? = null): Float {

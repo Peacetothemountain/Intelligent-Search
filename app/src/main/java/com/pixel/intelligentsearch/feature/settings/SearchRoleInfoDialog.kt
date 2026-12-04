@@ -69,6 +69,14 @@ internal fun SearchRoleInfoDialog(context: Context, onDismiss: () -> Unit) {
     val deviceSecure = remember(resumes) {
         (context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)?.isDeviceSecure == true
     }
+    val advancedProtectionEnabled = remember(resumes) {
+        if (android.os.Build.VERSION.SDK_INT >= 36) {
+            runCatching {
+                context.getSystemService(android.security.advancedprotection.AdvancedProtectionManager::class.java)
+                    ?.isAdvancedProtectionEnabled
+            }.getOrNull()
+        } else null
+    }
     val posture = remember(hardwareLevel, attestationResult, deviceSecure) {
         com.pixel.intelligentsearch.core.security.SecurityPosture.score(
             keyLevel = hardwareLevel,
@@ -146,7 +154,12 @@ internal fun SearchRoleInfoDialog(context: Context, onDismiss: () -> Unit) {
                         BatteryAndMemoryDiagnosticsPage(context = context)
                     }
                     else -> {
-                        HardwareSecurityPage(hardwareInfo = hardwareInfo, attestationResult = attestationResult, posture = posture)
+                        HardwareSecurityPage(
+                            hardwareInfo = hardwareInfo,
+                            attestationResult = attestationResult,
+                            posture = posture,
+                            advancedProtectionEnabled = advancedProtectionEnabled
+                        )
                     }
                 }
             }

@@ -2,6 +2,9 @@ package com.pixel.intelligentsearch.feature.tabs.gallery
 
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
+import com.pixel.intelligentsearch.feature.search.overlayScrimAlpha
+import com.pixel.intelligentsearch.feature.search.overlayScrimColor
+import com.pixel.intelligentsearch.feature.settings.oneLineAutoSize
 import com.pixel.intelligentsearch.feature.tabs.ui.*
 import android.view.RoundedCorner
 import androidx.activity.compose.BackHandler

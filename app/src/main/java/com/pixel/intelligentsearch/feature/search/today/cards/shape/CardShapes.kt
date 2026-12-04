@@ -90,9 +90,8 @@ internal class CardOutline(val r: FloatArray, val cx: Float, val cy: Float, val 
         val start = OUTLINE_POINTS * 3 / 4
         for (j in 0..OUTLINE_POINTS) {
             val i = (start + j) % OUTLINE_POINTS
-            val t = i * STEP
-            val x = left + half + (r[i] * cos(t) - cx) * k
-            val y = top + half + (r[i] * sin(t) - cy) * k
+            val x = left + half + (r[i] * COS[i] - cx) * k
+            val y = top + half + (r[i] * SIN[i] - cy) * k
             if (j == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         path.close()
@@ -112,6 +111,8 @@ internal class CardOutline(val r: FloatArray, val cx: Float, val cy: Float, val 
 
     companion object {
         const val STEP = (2.0 * PI / OUTLINE_POINTS).toFloat()
+        private val COS = FloatArray(OUTLINE_POINTS) { cos(it * STEP) }
+        private val SIN = FloatArray(OUTLINE_POINTS) { sin(it * STEP) }
 
         /** The largest optical size a shape may have before every shape is brought back within its square. */
         private const val OPT_MOST = 1.08f

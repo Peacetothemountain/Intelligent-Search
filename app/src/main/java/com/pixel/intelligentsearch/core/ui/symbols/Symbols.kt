@@ -313,8 +313,6 @@ object Symbols {
             val TrendingUp: ImageVector by lazy { symbol("TrendingUp", "M108-255q-12-12-11.5-28.5T108-311l211-214q23-23 57-23t57 23l103 104 208-206h-64q-17 0-28.5-11.5T640-667q0-17 11.5-28.5T680-707h160q17 0 28.5 11.5T880-667v160q0 17-11.5 28.5T840-467q-17 0-28.5-11.5T800-507v-64L593-364q-23 23-57 23t-57-23L376-467 164-255q-11 11-28 11t-28-11Z", autoMirror = true) }
         }
         object Filled {
-            /** Material Symbols Rounded "arrow_back", filled. */
-            val ArrowBack: ImageVector by lazy { symbol("ArrowBack", "m313-440 196 196q12 12 11.5 28T508-188q-12 11-28 11.5T452-188L188-452q-6-6-8.5-13t-2.5-15q0-8 2.5-15t8.5-13l264-264q11-11 27.5-11t28.5 11q12 12 12 28.5T508-715L313-520h447q17 0 28.5 11.5T800-480q0 17-11.5 28.5T760-440H313Z", autoMirror = true) }
             /** Material Symbols Rounded "arrow_forward", filled. */
             val ArrowForward: ImageVector by lazy { symbol("ArrowForward", "M647-440H200q-17 0-28.5-11.5T160-480q0-17 11.5-28.5T200-520h447L451-716q-12-12-11.5-28t12.5-28q12-11 28-11.5t28 11.5l264 264q6 6 8.5 13t2.5 15q0 8-2.5 15t-8.5 13L508-188q-11 11-27.5 11T452-188q-12-12-12-28.5t12-28.5l195-195Z", autoMirror = true) }
             /** Material Symbols Rounded "article", filled. */

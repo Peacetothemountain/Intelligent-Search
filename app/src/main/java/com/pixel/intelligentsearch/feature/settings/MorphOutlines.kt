@@ -22,6 +22,11 @@ internal object MorphOutlines {
 
     private val cache = HashMap<String, FloatArray>()
 
+    /** Returns cached outlines for [names] without computing, or null if any shape still needs sampling. */
+    fun peekSequence(names: List<String>): List<FloatArray>? = synchronized(cache) {
+        if (names.all { it in cache }) names.map { cache.getValue(it) } else null
+    }
+
     /** The outlines of the shapes [names], in that order. */
     fun forSequence(names: List<String>): List<FloatArray> = synchronized(cache) {
         names.map { name -> cache.getOrPut(name) { of(MaterialMorphShapes.byName.getValue(name)) } }

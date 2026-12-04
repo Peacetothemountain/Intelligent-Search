@@ -1,26 +1,28 @@
 package com.pixel.intelligentsearch.core.navigation
+
+import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-sealed class Route {
-    @Serializable @SerialName("main") data object Main : Route()
-    @Serializable @SerialName("appearance") data object Appearance : Route()
-    @Serializable @SerialName("search_sources") data object SearchSources : Route()
-    @Serializable @SerialName("search_behavior") data object SearchBehavior : Route()
-    @Serializable @SerialName("launch_portal") data object LaunchPortal : Route()
-    @Serializable @SerialName("app_search") data object AppSearch : Route()
-    @Serializable @SerialName("search_pills") data object SearchPills : Route()
-    @Serializable @SerialName("web_search") data object WebSearch : Route()
-    @Serializable @SerialName("contact_search") data object ContactSearch : Route()
-    @Serializable @SerialName("file_search") data object FileSearch : Route()
-    @Serializable @SerialName("widget_customization") data object WidgetCustomization : Route()
-    @Serializable @SerialName("manage_hidden_apps") data object ManageHiddenApps : Route()
-    @Serializable @SerialName("custom_icons") data object CustomIcons : Route()
-    @Serializable @SerialName("debug") data object Debug : Route()
-    @Serializable @SerialName("backup_restore") data object BackupRestore : Route()
-    @Serializable @SerialName("setup") data object Setup : Route()
-    @Serializable @SerialName("ai_answers") data object AiAnswers : Route()
+sealed class Route(val key: String) : NavKey {
+    @Serializable @SerialName("main") data object Main : Route("main")
+    @Serializable @SerialName("appearance") data object Appearance : Route("appearance")
+    @Serializable @SerialName("search_sources") data object SearchSources : Route("search_sources")
+    @Serializable @SerialName("search_behavior") data object SearchBehavior : Route("search_behavior")
+    @Serializable @SerialName("launch_portal") data object LaunchPortal : Route("launch_portal")
+    @Serializable @SerialName("app_search") data object AppSearch : Route("app_search")
+    @Serializable @SerialName("search_pills") data object SearchPills : Route("search_pills")
+    @Serializable @SerialName("web_search") data object WebSearch : Route("web_search")
+    @Serializable @SerialName("contact_search") data object ContactSearch : Route("contact_search")
+    @Serializable @SerialName("file_search") data object FileSearch : Route("file_search")
+    @Serializable @SerialName("widget_customization") data object WidgetCustomization : Route("widget_customization")
+    @Serializable @SerialName("manage_hidden_apps") data object ManageHiddenApps : Route("manage_hidden_apps")
+    @Serializable @SerialName("custom_icons") data object CustomIcons : Route("custom_icons")
+    @Serializable @SerialName("debug") data object Debug : Route("debug")
+    @Serializable @SerialName("backup_restore") data object BackupRestore : Route("backup_restore")
+    @Serializable @SerialName("setup") data object Setup : Route("setup")
+    @Serializable @SerialName("ai_answers") data object AiAnswers : Route("ai_answers")
 
     companion object {
         fun fromKey(key: String?): Route = when (key?.lowercase()?.trim()) {

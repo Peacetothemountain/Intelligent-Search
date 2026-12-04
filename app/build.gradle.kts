@@ -19,8 +19,8 @@ android {
         applicationId = "com.pixel.intelligentsearch"
         minSdk = 31
         targetSdk = 37
-        versionCode = 145
-        versionName = "9.9.2"
+        versionCode = 146
+        versionName = "9.9.3"
     }
 
     // The app is written in English only. Without this, every library's translations (about 80 languages)
@@ -219,8 +219,9 @@ dependencies {
   testImplementation(libs.androidx.datastore.preferences)
   kspTest(libs.hilt.android.compiler)
 
-  // Navigation & Serialization
-  implementation(libs.androidx.navigation.compose)
+  // Navigation 3 & Serialization
+  implementation(libs.androidx.navigation3.runtime)
+  implementation(libs.androidx.navigation3.ui)
   implementation(libs.kotlinx.serialization.json)
 
   // Room Database
@@ -231,7 +232,7 @@ dependencies {
   // Hilt
   implementation(libs.hilt.android)
   ksp(libs.hilt.android.compiler)
-  implementation(libs.hilt.navigation.compose)
+  implementation(libs.hilt.lifecycle.viewmodel.compose)
 
   // Graphics Shapes for Material Morph Animations
   implementation(libs.androidx.graphics.shapes)

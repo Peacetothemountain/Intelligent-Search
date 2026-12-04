@@ -225,7 +225,7 @@ private val FIRST_LOOKS: List<Look> = listOf(
 @Suppress("RestrictedApi")
 private fun hsl(rgb: Long): IntArray {
     val hct = com.google.android.material.color.utilities.Hct.fromInt(rgb.toInt() or 0xFF000000.toInt())
-    val max = GalleryPalette.maxChroma(hct.hue, hct.tone)
+    val max = com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper.maxChroma(hct.hue, hct.tone)
     val share = if (max <= 0.0) 0 else (hct.chroma / max * 100).toInt().coerceIn(0, 100)
     return intArrayOf(Math.round(hct.hue).toInt() % 360, share, Math.round(hct.tone).toInt().coerceIn(0, 100))
 }
@@ -361,7 +361,7 @@ internal fun Look.switchesTheme(phoneDark: Boolean): Boolean = search.theme != T
 /** Where its colors come from, the bar's and the search page's in one line (the search page always takes the wallpaper's). */
 internal fun Look.label(): String = if (dyn) "Bar and search: your wallpaper's colors" else "Bar: fixed colors · Search: your wallpaper's colors"
 
-internal enum class FactIcon { Dark, Light, G, Info, Contrast, Calendar, Palette, Paint }
+internal enum class FactIcon { Dark, Light, G, Contrast, Calendar }
 
 internal data class Fact(val icon: FactIcon, val text: String)
 

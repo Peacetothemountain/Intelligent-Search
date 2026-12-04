@@ -5,7 +5,6 @@ import com.pixel.intelligentsearch.feature.search.today.cards.AppCardState
 import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.ShapedContent
 import com.pixel.intelligentsearch.feature.search.today.cards.SnapLayout
-import kotlin.math.max
 
 /*
  * How small a card can go and still read: the grid asks these before it lets a card take a size.
@@ -55,13 +54,7 @@ internal fun mainUnits(content: ShapedContent): Float = when (content) {
     }
 }
 
-/**
- * Whether [content]'s shaped design reads at [side]: its main value draws at 11 dp or more after optical scaling (in
- * the shape that scales it least, so in any shape) at the user's [fontScale].
- */
-internal fun shapedFits(content: ShapedContent, side: Dp, fontScale: Float): Boolean = mainFits(mainUnits(content), side, fontScale)
-
-/** Whether a main value of [units] design units reads at [side], as [shapedFits] judges it. */
+/** Whether a main value of [units] design units reads at [side]: 11 dp or more after optical scaling. */
 internal fun mainFits(units: Float, side: Dp, fontScale: Float): Boolean {
     if (side.value <= 0f) return false
     val dp = units * shapedTextScale(fontScale) * LEAST_SHAPE_SCALE * side.value / DESIGN
@@ -85,46 +78,4 @@ internal fun leastMainUnits(kind: CardKind): Float = when (kind) {
     CardKind.YEAR -> 30f
     CardKind.TOMORROW -> 20f
     CardKind.CONTROLS, CardKind.APP, CardKind.SITE -> 12.5f
-}
-
-/**
- * Whether [content]'s box design (an app or website card) fits [width] by [height] without overflow at the user's
- * [fontScale], estimated from its lines' heights and its widest fixed parts. False for designs that have no box.
- */
-internal fun boxFits(content: ShapedContent, width: Dp, height: Dp, fontScale: Float): Boolean {
-    val w = width.value
-    val h = height.value
-    if (w <= 0f || h <= 0f) return false
-    val fs = fontScale.coerceAtLeast(0.5f)
-    val pad = 28f
-    val label = 14f * fs
-    val small = 15f * fs
-    val big = 33f * fs
-    return when (content) {
-        is ShapedContent.App -> {
-            val d = content.data
-            val m = d.model
-            val hasData = (d.state == AppCardState.READY || d.state == AppCardState.STALE) && m != null
-            val (bodyH, bodyW) = when {
-                !hasData -> (14f + max(28f, 21f * fs + small)) to (28f + 10f + 120f * fs)
-                m.layout == SnapLayout.HERO || m.layout == SnapLayout.CLOCK -> {
-                    val chars = if (m.layout == SnapLayout.CLOCK) 5 else m.hero.length.coerceAtLeast(1)
-                    (8f + big + if (m.labels.isEmpty()) 0f else small) to (chars * 0.56f * 30f * fs)
-                }
-                m.layout == SnapLayout.LIST -> if (m.rows.isEmpty()) {
-                    (12f + max(24f, 21f * fs + small)) to (34f + 70f * fs)
-                } else {
-                    (m.rows.size.coerceAtMost(3) * (8f + 18f * fs)) to (120f * fs)
-                }
-                else -> (6f + big + 10f + max(26f, 15f * fs)) to (7 * 26f + 6 * 2f)
-            }
-            val headW = 16f + 6f + 60f * fs
-            pad + label + bodyH <= h && pad + max(headW, bodyW) <= w
-        }
-        is ShapedContent.Site -> {
-            val textW = w * 0.56f - pad
-            pad + label + 8f + 21f * fs <= h && textW >= 90f * fs
-        }
-        else -> false
-    }
 }

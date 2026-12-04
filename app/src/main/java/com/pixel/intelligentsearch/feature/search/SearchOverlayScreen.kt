@@ -83,61 +83,8 @@ private val EmphasizedAccelerate = androidx.compose.animation.core.CubicBezierEa
 /** How long the panel takes to leave after a swipe to home is released. */
 private const val BACK_EXIT_MS = 200
 
-/**
- * Whether search opens with the field focused and the keyboard up (Show Keyboard When Search Opens). Every way in
- * reads it: the overlay for its focus, and the activity for the window's keyboard mode.
- */
-internal fun keyboardUpOnOpen(prefs: android.content.SharedPreferences): Boolean = prefs[SettingsManager.SHOW_KEYBOARD_ON_OPEN]
-
 /** How long a spoken question waits for a definition or forecast to arrive before it goes on to a web search. */
 private const val VOICE_ANSWER_WAIT_MS = 3500L
-
-/**
- * The engine's name as the search bar and "Search …" show it. A custom engine goes by the Search App Name the user
- * gave it in Web Search, or, left at its default, by its address's site name; until its address is valid, searches
- * go to Google, and so does the name.
- */
-internal fun searchProviderName(engine: String, customUrl: String, customName: String): String = when (engine) {
-    "DuckDuckGo", "Bing", "Google" -> engine
-    "Custom" -> com.pixel.intelligentsearch.core.security.CustomSearchUrl.displayName(customUrl)?.let { fromAddress ->
-        com.pixel.intelligentsearch.core.security.CustomSearchUrl.sanitizeEngineName(customName).trim()
-            .takeIf { it.isNotBlank() && it != SettingsManager.CUSTOM_SEARCH_ENGINE_NAME.default } ?: fromAddress
-    } ?: "Google"
-    else -> engine.ifBlank { "Google" }
-}
-
-/**
- * The first-run tutorial's steps on the search screen; Settings carries on from [TutorialManager.FIRST_SETTINGS_STEP].
- * Just Type It and Discover play here, over the real search bar: Discover's switch puts its button in that bar.
- */
-internal val OverlayTutorialSteps = mapOf(
-    0 to TutorialStepInfo("Welcome", "Thanks for installing Intelligent Search. Here's a quick tour of what it can do. [bugdroid]", showArrow = false),
-    1 to TutorialStepInfo("Search Bar", "This is your search bar. Start typing to find apps or search the web. Turn on contact and file search in Settings, and swipe a recent search away to remove it.", showArrow = true),
-    2 to TutorialStepInfo(
-        "Just Type It",
-        "Answers show as you type: a sum, a conversion, a word to define, a city's weather or \"timer 10 min\". " +
-            "Start with > to search only settings, or @ for contacts.",
-        showArrow = false,
-        demo = TutorialDemo.Answers
-    ),
-    3 to TutorialStepInfo(
-        "Discover",
-        "Your day on one page: the weather, your next event, quick controls and cards you arrange yourself.",
-        showArrow = false,
-        demo = TutorialDemo.Discover
-    ),
-    TutorialManager.SETTINGS_BUTTON_STEP to TutorialStepInfo("Settings", "Tap the Settings button ([three_bars]) to choose what search shows and how it looks. Tap Next to open Settings now.", showArrow = true, showCircle = true)
-)
-
-/** The name search shows for the app [packageName] ([activityName]'s icon, when known), or null when none lists it. */
-internal fun launchedAppName(state: SearchUiState, packageName: String, activityName: String?): String? {
-    fun AppItem.isIt() = this.packageName == packageName && (activityName == null || this.activityName == activityName)
-    return (state.filteredApps.firstOrNull { it.isIt() } ?: state.allApps.firstOrNull { it.isIt() }
-        ?: state.recentApps.firstOrNull { it.isIt() })?.name?.takeIf { it.isNotBlank() }
-}
-
-/** What the overlay says when an app it was asked to open didn't open. */
-internal fun couldNotOpenAppMessage(name: String?): String = if (name == null) "Couldn't open the app." else "Couldn't open $name."
 
 @Composable
 fun SearchOverlayScreen(
@@ -648,63 +595,13 @@ fun SearchOverlayScreen(
     }
 
     // The apps and Best Match for a set of results: what the screen draws, and what Enter opens from the newest results.
-    fun visibleAppsIn(state: SearchUiState): List<AppItem> {
-        val hidden = settingsState.hiddenApps
-        // Each launcher icon once: a package with two (Phone and Contacts) shows both.
-        return state.filteredApps.filter { !hidden.contains(it.packageName) }.distinctBy { Triple(it.packageName, it.activityName, it.userHandle) }
-    }
+    fun visibleAppsIn(state: SearchUiState): List<AppItem> = visibleAppsIn(state, settingsState.hiddenApps)
 
-    fun bestMatchIn(state: SearchUiState, apps: List<AppItem>): Any? = BestMatch.find(
-        // A search limited to one kind of result ("@jo") is matched by its words, without the marker.
-        state.scoped?.rest ?: state.query,
-        listOf(
-            BestMatch.Domain(appWeight, settingsState.searchApps, apps, ResultKeys::app) { it.name },
-            BestMatch.Domain(contactWeight, settingsState.searchContacts, state.contacts, ResultKeys::contact) { it.name },
-            BestMatch.Domain(fileWeight, settingsState.searchFiles, state.files, ResultKeys::file) { it.name }
-        ),
-        learnedPick = state.learnedPick
-    )
+    fun bestMatchIn(state: SearchUiState, apps: List<AppItem>): Any? =
+        bestMatchIn(state, apps, settingsState, appWeight, contactWeight, fileWeight)
 
-    /**
-     * The Android Settings page Enter opens for [state], or null when Enter searches the web as before. Only a typed
-     * query that is the page's own name or one of its words ("wifi", "dark mode") opens it, and only when it is the
-     * first row: no answer, action, Ask, "Did you mean" or result of any section sits above it. Web suggestions that
-     * are on but not in yet count as rows, so Enter can't open a page a moment before they show. With [apps] shown,
-     * the apps lead, so Quick Launch keeps Enter. The Lens, Voice and Assistant rows over a bottom bar show for every
-     * query, so they don't count.
-     */
-    fun topSettingIn(state: SearchUiState, apps: List<AppItem>, fromVoice: Boolean): com.pixel.intelligentsearch.core.search.AndroidSettingResult? {
-        // A spoken query can be misheard, so it searches.
-        if (fromVoice) return null
-        val setting = state.androidSettings.firstOrNull()?.takeIf { it.isStrongMatch } ?: return null
-        val typed = state.query.trim()
-        val page = (com.pixel.intelligentsearch.core.search.AndroidSettingsCatalog.pages + com.pixel.intelligentsearch.core.search.AppSettingsCatalog.pages)
-            .firstOrNull { it.id == setting.id } ?: return null
-        val namesIt = typed.equals(setting.title, ignoreCase = true) || page.keywords.any { typed.equals(it.trim(), ignoreCase = true) }
-        if (!namesIt) return null
-        // The switch card "wifi" or "dark mode" shows is that same setting, so it doesn't count as a row above it;
-        // nor does the storage answer, whose own tap opens the Storage page.
-        val answerAbove = state.instantAnswer != null && state.instantAnswer.iconType != "storage"
-        val rowAbove = state.mathResult != null || answerAbove || state.liveAnswer?.query == state.query ||
-            state.volumeSlider != null || state.spellingSuggestion != null ||
-            state.directActions.isNotEmpty() || state.aiAnswer != null ||
-            (state.askAi != null && com.pixel.intelligentsearch.core.ai.AiAnswers.questionIn(state.query) != null)
-        if (rowAbove) return null
-        val order = resultSectionOrder(appWeight, webWeight, contactWeight, fileWeight, state.androidSettings.any { it.isStrongMatch })
-        val above = order.takeWhile { it != "android_settings" }
-        val aboveIsEmpty = above.all { section ->
-            when (section) {
-                "apps" -> !settingsState.searchApps || apps.isEmpty()
-                "web" -> !(settingsState.searchWeb || suggestionsEnabled) || !suggestionsEnabled && displayedSuggestions(
-                    state.query, state.recentSearches, settingsState.searchPreviousSearches, state.webSuggestions, settingsState.webResultsCount
-                ).isEmpty()
-                "contacts" -> !settingsState.searchContacts || state.contacts.isEmpty()
-                "files" -> !settingsState.searchFiles || (state.files.isEmpty() && state.fileTypeFilter == null)
-                else -> true
-            }
-        }
-        return setting.takeIf { aboveIsEmpty }
-    }
+    fun topSettingIn(state: SearchUiState, apps: List<AppItem>, fromVoice: Boolean) =
+        topSettingIn(state, apps, fromVoice, settingsState, suggestionsEnabled, appWeight, webWeight, contactWeight, fileWeight)
 
     val visibleApps by remember { derivedStateOf { visibleAppsIn(uiState) } }
 
@@ -936,8 +833,12 @@ fun SearchOverlayScreen(
             }
             .recordLaunchOrigin(launchOrigin)
             .pointerInput(Unit) {
-                var dragJob: kotlinx.coroutines.Job? = null
                 val act = context.findActivity()
+                // Single conflated channel avoids allocating a new coroutine + Job on every 120-240 Hz touch move.
+                val dragSnaps = kotlinx.coroutines.channels.Channel<Float>(kotlinx.coroutines.channels.Channel.CONFLATED)
+                var snapRunner: kotlinx.coroutines.Job? = null
+                var settleJob: kotlinx.coroutines.Job? = null
+                var dragSeq = 0
                 // Where the pull has the panel now, followed both ways: changing their mind, the user pushes it back.
                 var dragProgress = 1f
                 // Whether this gesture has pulled the panel down at all; until it has, it leaves the panel alone.
@@ -963,8 +864,19 @@ fun SearchOverlayScreen(
                     } catch (_: Exception) {}
                     keyboardController?.show()
                 }
+                fun ensureSnapRunner() {
+                    if (snapRunner?.isActive == true) return
+                    snapRunner = coroutineScope.launch {
+                        for (progress in dragSnaps) {
+                            overlayProgressAnim.snapTo(progress)
+                        }
+                    }
+                }
                 detectVerticalDragGestures(
                     onDragStart = {
+                        dragSeq++
+                        settleJob?.cancel()
+                        settleJob = null
                         com.pixel.intelligentsearch.core.ui.WindowFramePacing.setHighRefreshRateCategory(act)
                         dragProgress = overlayProgressAnim.value
                         pulled = false
@@ -972,52 +884,81 @@ fun SearchOverlayScreen(
                         velocityTracker.resetTracking()
                     },
                     onDragEnd = {
+                        val mySeq = dragSeq
                         val commitThreshold = 0.75f
                         val still = android.os.SystemClock.uptimeMillis() - lastMoveAt > STILL_BEFORE_RELEASE_MS
                         val releaseVelocity = if (still) 0f else velocityTracker.calculateVelocity().y
                         if (!pulled) {
-                            WindowFramePacing.restoreDefaultRefreshRate(act)
-                        } else coroutineScope.launch {
-                            try {
-                                val opens = when {
-                                    releaseVelocity > flingVelocity && dragProgress < flingCloseBelow -> false
-                                    releaseVelocity < -flingVelocity -> true
-                                    else -> dragProgress > commitThreshold
+                            if (dragProgress < 0.99f) {
+                                settleJob = coroutineScope.launch {
+                                    try {
+                                        snapRunner?.cancel()
+                                        snapRunner = null
+                                        overlayProgressAnim.animateTo(
+                                            1f,
+                                            animationSpec = ExpressiveMotionTokens.criticallyDampedSpring()
+                                        )
+                                        if (dragSeq == mySeq) {
+                                            transitionState.targetState = true
+                                            restoreKeyboard()
+                                        }
+                                    } finally {
+                                        if (dragSeq == mySeq) WindowFramePacing.restoreDefaultRefreshRate(act)
+                                    }
                                 }
-                                val target = if (opens) 1f else 0f
-                                dragJob?.cancel()
-                                // A pull that closes is felt like a tap or Back that closes.
-                                if (!opens && transitionState.targetState) sensoryEngine.overlayDismiss(view)
-                                overlayProgressAnim.animateTo(
-                                    targetValue = target,
-                                    initialVelocity = -releaseVelocity / maxDragDistance,
-                                    animationSpec = ExpressiveMotionTokens.criticallyDampedSpring()
-                                )
-                                if (target == 0f) {
-                                    viewModel.onQueryChanged("")
-                                    finishWithoutTransition(act)
-                                } else {
-                                    // A pull that caught a closing panel and put it back leaves it open.
-                                    transitionState.targetState = true
-                                    restoreKeyboard()
-                                }
-                            } finally {
+                            } else if (dragSeq == mySeq) {
                                 WindowFramePacing.restoreDefaultRefreshRate(act)
+                            }
+                        } else {
+                            settleJob = coroutineScope.launch {
+                                try {
+                                    val opens = when {
+                                        releaseVelocity > flingVelocity && dragProgress < flingCloseBelow -> false
+                                        releaseVelocity < -flingVelocity -> true
+                                        else -> dragProgress > commitThreshold
+                                    }
+                                    val target = if (opens) 1f else 0f
+                                    snapRunner?.cancel()
+                                    snapRunner = null
+                                    // A pull that closes is felt like a tap or Back that closes.
+                                    if (!opens && transitionState.targetState) sensoryEngine.overlayDismiss(view)
+                                    overlayProgressAnim.animateTo(
+                                        targetValue = target,
+                                        initialVelocity = -releaseVelocity / maxDragDistance,
+                                        animationSpec = ExpressiveMotionTokens.criticallyDampedSpring()
+                                    )
+                                    if (dragSeq == mySeq) {
+                                        if (target == 0f) {
+                                            viewModel.onQueryChanged("")
+                                            finishWithoutTransition(act)
+                                        } else {
+                                            // A pull that caught a closing panel and put it back leaves it open.
+                                            transitionState.targetState = true
+                                            restoreKeyboard()
+                                        }
+                                    }
+                                } finally {
+                                    if (dragSeq == mySeq) WindowFramePacing.restoreDefaultRefreshRate(act)
+                                }
                             }
                         }
                     },
                     onDragCancel = {
-                        coroutineScope.launch {
+                        val mySeq = dragSeq
+                        settleJob = coroutineScope.launch {
                             try {
-                                dragJob?.cancel()
+                                snapRunner?.cancel()
+                                snapRunner = null
                                 overlayProgressAnim.animateTo(
                                     1f,
                                     animationSpec = ExpressiveMotionTokens.criticallyDampedSpring()
                                 )
-                                transitionState.targetState = true
-                                restoreKeyboard()
+                                if (dragSeq == mySeq) {
+                                    transitionState.targetState = true
+                                    restoreKeyboard()
+                                }
                             } finally {
-                                WindowFramePacing.restoreDefaultRefreshRate(act)
+                                if (dragSeq == mySeq) WindowFramePacing.restoreDefaultRefreshRate(act)
                             }
                         }
                     },
@@ -1032,10 +973,8 @@ fun SearchOverlayScreen(
                             val deltaProgress = dragAmount / maxDragDistance
                             val newProgress = (dragProgress - deltaProgress).coerceIn(0f, 1f)
                             dragProgress = newProgress
-                            dragJob?.cancel()
-                            dragJob = coroutineScope.launch {
-                                overlayProgressAnim.snapTo(newProgress)
-                            }
+                            ensureSnapRunner()
+                            dragSnaps.trySend(newProgress)
                             if (newProgress < 0.95f && !isKeyboardDismissedByUser) {
                                 isKeyboardDismissedByUser = true
                                 keyboardHiddenByDrag = true
@@ -1125,6 +1064,7 @@ fun SearchOverlayScreen(
             // Wide enough that the search bar keeps room for the words beside its buttons (a folded-open phone in
             // landscape gave it 360 dp, which showed only the end of a query).
             val listPaneWidth = (windowWidthDp * 0.42f).coerceIn(440.dp, 520.dp)
+            val defaultShellShape = remember { RoundedCornerShape(24.dp) }
 
             Box(
                 modifier = Modifier
@@ -1161,7 +1101,7 @@ fun SearchOverlayScreen(
                         // offscreen picture it took a new full-panel buffer each frame (over 100 MB of them, kept for
                         // seconds). Each drawing takes the fade itself then; predictive back keeps the one picture.
                         compositingStrategy = if (backProg == 0f && exit == 0f) CompositingStrategy.ModulateAlpha else CompositingStrategy.Auto
-                        shape = RoundedCornerShape(shellCornerRadius)
+                        shape = if (backProg == 0f) defaultShellShape else RoundedCornerShape(shellCornerRadius)
                         clip = true
                     }
                     .then(
@@ -1338,63 +1278,16 @@ fun SearchOverlayScreen(
             onOpenSettings = { onOpenSettings("appearance") }
         )
 
-        AnimatedVisibility(
+        HistoryClearedSnackbar(
             visible = showHistoryClearedSnackbar,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                .padding(bottom = if (settingsState.bottomSearch) 86.dp else 24.dp, start = 16.dp, end = 16.dp)
-                .zIndex(200f)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // At least 56dp, taller when large text wraps the message onto a second line.
-                    .heightIn(min = 56.dp)
-                    // Announced when it appears, so TalkBack users learn the history went and that Undo is there.
-                    .semantics { liveRegion = LiveRegionMode.Polite }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Search History Cleared",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
-                    )
-                    TextButton(
-                        onClick = {
-                            sensoryEngine.click(view)
-                            viewModel.undoClearSearchHistory()
-                            showHistoryClearedSnackbar = false
-                        }
-                    ) {
-                        Text(
-                            text = "Undo",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        }
+            bottomSearch = settingsState.bottomSearch,
+            onUndo = {
+                sensoryEngine.click(view)
+                viewModel.undoClearSearchHistory()
+                showHistoryClearedSnackbar = false
+            },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
 
         if (showTutorial) {
             TutorialSpotlightOverlay(

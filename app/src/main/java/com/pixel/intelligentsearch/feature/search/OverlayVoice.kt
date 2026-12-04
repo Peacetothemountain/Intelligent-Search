@@ -136,12 +136,15 @@ private fun Context.micRationale(): Boolean =
  */
 private const val OLD_VOICE_PERMISSION_PREFS = "voice_permission_state"
 private const val OLD_KEY_MIC_ASKED = "mic_asked"
+private val oldMicRecordChecked = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Context, Boolean>())
 
 private fun moveOldMicRecord(context: Context, micAllowed: Boolean) {
+    val app = context.applicationContext ?: context
+    if (oldMicRecordChecked.put(app, true) != null) return
     runCatching {
-        val old = context.getSharedPreferences(OLD_VOICE_PERMISSION_PREFS, Context.MODE_PRIVATE)
+        val old = app.getSharedPreferences(OLD_VOICE_PERMISSION_PREFS, Context.MODE_PRIVATE)
         if (!old.contains(OLD_KEY_MIC_ASKED)) return
-        if (old.getBoolean(OLD_KEY_MIC_ASKED, false) && !micAllowed) noteDecline(context, Manifest.permission.RECORD_AUDIO)
+        if (old.getBoolean(OLD_KEY_MIC_ASKED, false) && !micAllowed) noteDecline(app, Manifest.permission.RECORD_AUDIO)
         old.edit { clear() }
     }
 }

@@ -178,7 +178,7 @@ fun getAppName(context: Context, packageName: String): String {
  * profile's (badged) copy.
  */
 @Immutable
-class AppIcon(val themed: AppIconResult?, val fallback: ImageBitmap?)
+data class AppIcon(val themed: AppIconResult?, val fallback: ImageBitmap?)
 
 /**
  * [packageName]'s icon as every result draws it: from memory at once when it is there, else read off the main thread.

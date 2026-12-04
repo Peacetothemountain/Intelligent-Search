@@ -52,7 +52,8 @@ object AndroidSettingsCatalog {
         add(page("airplane", "Airplane Mode", Settings.ACTION_AIRPLANE_MODE_SETTINGS, "airplane",
             "airplane mode", "airplane", "air plane mode", "aeroplane mode", "flight mode"))
         add(page("bluetooth", "Bluetooth", Settings.ACTION_BLUETOOTH_SETTINGS, "bluetooth",
-            "bluetooth", "bt", "blue tooth", "pairing", "pair new device", "connected devices", "headphones", "earbuds"))
+            "bluetooth", "bt", "blue tooth", "pairing", "pair new device", "connected devices", "headphones", "earbuds",
+            "auracast", "audio sharing"))
         add(page("nfc", "NFC", Settings.ACTION_NFC_SETTINGS, "nfc", "nfc", "near field communication"))
         add(page("contactless", "Contactless Payments", Settings.ACTION_NFC_PAYMENT_SETTINGS, "contactless",
             "contactless payments", "tap and pay", "tap to pay", "nfc payment", "default payment app"))
@@ -79,7 +80,8 @@ object AndroidSettingsCatalog {
         add(page("auto_rotate", "Auto-Rotate Screen", Settings.ACTION_AUTO_ROTATE_SETTINGS, "auto_rotate",
             "auto rotate", "autorotate", "rotation", "screen rotation", "rotate"))
         add(page("wallpaper", "Wallpaper & Style", Intent.ACTION_SET_WALLPAPER, "wallpaper",
-            "wallpaper", "wallpapers", "change wallpaper", "background", "wallpaper and style"))
+            "wallpaper", "wallpapers", "change wallpaper", "background", "wallpaper and style",
+            "custom hues", "color intensity", "color theme", "theme colors"))
         add(page("screen_saver", "Screen Saver", Settings.ACTION_DREAM_SETTINGS, "screen_saver",
             "screen saver", "screensaver", "daydream"))
         add(page("sound", "Sound & Vibration", Settings.ACTION_SOUND_SETTINGS, "sound",
@@ -90,7 +92,7 @@ object AndroidSettingsCatalog {
         // Notifications & apps
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             add(page("notifications", "App Notifications", Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS, "notifications",
-                "notifications", "app notifications", "notification settings"))
+                "notifications", "app notifications", "notification settings", "priority notifications", "hilight"))
         }
         add(page("notification_access", "Device & App Notifications", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, "notification_access",
             "notification access", "notification listener", "notification read reply"))
@@ -121,7 +123,7 @@ object AndroidSettingsCatalog {
             "privacy", "permissions", "permission manager", "app permissions", "microphone access", "privacy dashboard"))
         add(page("security", "Security", Settings.ACTION_SECURITY_SETTINGS, "security",
             "security", "screen lock", "lock screen", "pin", "password", "pattern", "fingerprint", "face unlock",
-            "biometrics", "find my device"))
+            "biometrics", "find my device", "advanced protection"))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             add(page("passwords", "Passwords, Passkeys & Accounts", Settings.ACTION_CREDENTIAL_PROVIDER, "passwords",
                 "passwords", "passkeys", "password manager", "autofill", "credential manager"))

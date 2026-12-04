@@ -95,7 +95,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.R
-import com.pixel.intelligentsearch.feature.tabs.ui.MatteGrain
+import com.pixel.intelligentsearch.core.ui.expressive.MatteGrain
 import com.pixel.intelligentsearch.feature.tabs.ui.Springs
 import com.pixel.intelligentsearch.feature.tabs.ui.Symbols
 import com.pixel.intelligentsearch.feature.tabs.ui.bouncyClickable
@@ -235,15 +235,6 @@ internal fun CheckShape(modifier: Modifier = Modifier, size: Dp = 26.dp) {
     ShapeBadge(PolarShape.Cookie9, size, s.primary, modifier) { Icon(Symbols.Check, null, tint = s.onPrimary, modifier = Modifier.size(size * 0.65f)) }
 }
 
-/** The look's colors at a glance: a cookie in its rim (or pill) color with its pill (or icon) color in the middle. */
-@Composable
-internal fun LookTile(look: Look, phoneDark: Boolean, size: Dp) {
-    val sw = rememberSwatch(look, phoneDark)
-    Box(Modifier.size(size).background(sw[0], PolarShape.Cookie9), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(size - 14.dp).background(sw[1], CircleShape))
-    }
-}
-
 /** The bar's three colors: its rim or pill, its pill or icon, and its icon. */
 @Composable
 internal fun rememberSwatch(look: Look, phoneDark: Boolean): List<Color> {
@@ -358,7 +349,7 @@ internal fun MorphButton(b: GroupButton, height: Dp, rest: List<Dp>, modifier: M
                 if (withIcon) Icon(b.icon, null, tint = b.fg, modifier = Modifier.size(20.dp))
                 Text(
                     b.text, color = b.fg, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                    autoSize = com.pixel.intelligentsearch.feature.tabs.ui.oneLineAutoSize(style),
+                    autoSize = com.pixel.intelligentsearch.feature.settings.oneLineAutoSize(style),
                     modifier = Modifier.padding(start = if (withIcon) 8.dp else 0.dp),
                     style = style
                 )

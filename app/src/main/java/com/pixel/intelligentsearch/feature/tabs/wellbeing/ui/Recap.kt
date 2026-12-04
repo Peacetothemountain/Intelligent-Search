@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.tabs.wellbeing.ui
 
+import com.pixel.intelligentsearch.feature.settings.oneLineAutoSize
 import com.pixel.intelligentsearch.feature.tabs.ui.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState

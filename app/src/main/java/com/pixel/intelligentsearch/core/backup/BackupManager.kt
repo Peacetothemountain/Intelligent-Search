@@ -3,6 +3,7 @@ package com.pixel.intelligentsearch.core.backup
 import com.pixel.intelligentsearch.core.system.WidgetUpdater
 import com.pixel.intelligentsearch.core.data.settings.IntSetting
 import com.pixel.intelligentsearch.core.data.settings.SettingKey
+import com.pixel.intelligentsearch.core.data.settings.put
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -49,8 +50,9 @@ class BackupManager @Inject constructor(
      * with a software key, since Robolectric has no Keystore.
      */
     internal var backupPasskey: BackupPasskey
-        get() = passkey ?: BackupPasskey(context).also { passkey = it }
-        set(value) { passkey = value }
+        get() = passkey ?: synchronized(this) { passkey ?: BackupPasskey(context).also { passkey = it } }
+        set(value) { synchronized(this) { passkey = value } }
+    @Volatile
     private var passkey: BackupPasskey? = null
 
     companion object {
@@ -497,14 +499,14 @@ class BackupManager @Inject constructor(
         val bytes = serializeEnvelope(envelope).toByteArray(Charsets.UTF_8)
 
         var writeSuccess = false
-        // Method 1: Try openFileDescriptor with rwt / sync
+        // Method 1: Try openFileDescriptor with rwt / wt / w (SAF providers often throw on unsupported modes)
         try {
-            val pfd = context.contentResolver.openFileDescriptor(uri, "rwt")
-                ?: context.contentResolver.openFileDescriptor(uri, "wt")
-                ?: context.contentResolver.openFileDescriptor(uri, "w")
+            val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "rwt") }.getOrNull()
+                ?: runCatching { context.contentResolver.openFileDescriptor(uri, "wt") }.getOrNull()
+                ?: runCatching { context.contentResolver.openFileDescriptor(uri, "w") }.getOrNull()
             if (pfd != null) {
                 pfd.use { fd ->
-                    java.io.FileOutputStream(fd.fileDescriptor).let { fos ->
+                    java.io.FileOutputStream(fd.fileDescriptor).use { fos ->
                         fos.write(bytes)
                         fos.flush()
                         try { fd.fileDescriptor.sync() } catch (_: Throwable) {}
@@ -518,8 +520,8 @@ class BackupManager @Inject constructor(
 
         // Method 2: Fallback to openOutputStream if PFD failed
         if (!writeSuccess) {
-            val os = context.contentResolver.openOutputStream(uri, "wt")
-                ?: context.contentResolver.openOutputStream(uri, "w")
+            val os = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+                ?: runCatching { context.contentResolver.openOutputStream(uri, "w") }.getOrNull()
                 ?: throw IllegalArgumentException("Couldn’t write the backup to that file.")
             os.use { stream ->
                 stream.write(bytes)
@@ -720,23 +722,25 @@ class BackupManager @Inject constructor(
         val sharedPrefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         // Read before anything is restored: a phone on Tor stays on Tor whatever the file says.
         val torHere = com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(sharedPrefs)
+        // Parse sharedPreferencesJson once so schema flags and typed preference restore share the same JSONObject.
+        val parsedPrefsJson = if (payload.sharedPreferencesJson.isNotBlank() && payload.sharedPreferencesJson != "{}") {
+            runCatching { JSONObject(payload.sharedPreferencesJson) }
+                .onFailure { Log.w("BackupManager", "Failed to restore typed SharedPreferences", it) }
+                .getOrNull()
+        } else null
         // Files saved before the pill opacity became linear hold 50 for an opaque pill (schema 1 files never say).
-        val pillOpacityIsLinear = runCatching {
-            JSONObject(payload.sharedPreferencesJson).optJSONObject(SettingsManager.PILL_OPACITY_LINEAR_KEY)
-                ?.optBoolean("value") == true
-        }.getOrDefault(false)
+        val pillOpacityIsLinear = parsedPrefsJson?.optJSONObject(SettingsManager.PILL_OPACITY_LINEAR_KEY)
+            ?.optBoolean("value") == true
         // Files saved before Max Quick Panel Apps capped the chosen apps showed every one of them.
-        val quickPanelCapsChosenApps = runCatching {
-            JSONObject(payload.sharedPreferencesJson).optJSONObject(SettingsManager.QUICK_PANEL_CAPS_CHOSEN_APPS_KEY)
-                ?.optBoolean("value") == true
-        }.getOrDefault(false)
+        val quickPanelCapsChosenApps = parsedPrefsJson?.optJSONObject(SettingsManager.QUICK_PANEL_CAPS_CHOSEN_APPS_KEY)
+            ?.optBoolean("value") == true
         fun restoredInt(setting: SettingKey<*>?, value: Int): Int =
             if (setting == SettingsManager.PILL_OPACITY && !pillOpacityIsLinear) SettingsManager.pillOpacityFromOldScale(value) else value
 
         // 1. Restore all rich typed preferences from sharedPreferencesJson (Schema 2+)
-        if (payload.sharedPreferencesJson.isNotBlank() && payload.sharedPreferencesJson != "{}") {
+        if (parsedPrefsJson != null) {
             try {
-                val spObj = JSONObject(payload.sharedPreferencesJson)
+                val spObj = parsedPrefsJson
                 require(spObj.length() <= BackupPreferenceSchema.MAX_KEYS) { "Backup has too many settings" }
                 val editor = sharedPrefs.edit()
                 val localValues = sharedPrefs.all
@@ -831,40 +835,43 @@ class BackupManager @Inject constructor(
             }
         }
 
-        // 2. Restore the DataStore snapshot (the only settings source in schema 1 backups). updateSetting
-        // writes DataStore plus every SharedPreferences spelling of the key.
-        payload.preferencesMap.forEach { (k, v) ->
-            val restored = BOOLEAN_SETTING_KEYS[k]?.let { key ->
-                v.toBooleanStrictOrNull()
-                    ?.takeUnless { it && isPrivacyOptInKey(key.name) }
-                    ?.let { settingsManager.updateSetting(key, it) }
-            } ?: INT_SETTING_KEYS[k]?.let { key ->
-                v.toIntOrNull()
-                    ?.takeIf { value -> BackupPreferenceSchema.intRange(key.name)?.contains(value) ?: true }
-                    ?.let { settingsManager.updateSetting(key, restoredInt(key, it)) }
-            } ?: STRING_SETTING_KEYS[k]?.let { key ->
-                if (key == SettingsManager.CUSTOM_SEARCH_ENGINE_URL && !isValidCustomSearchUrl(v)) {
-                    null
-                } else if (leavesTor(torHere, key.name, v)) {
-                    null
-                } else {
-                    settingsManager.updateSetting(key, v)
+        // 2 & 3. Batch the DataStore snapshot (schema 1), custom bangs, and hidden apps into a single commit
+        // instead of queuing dozens of separate SharedPreferences apply() writes and listener notifications.
+        sharedPrefs.edit(commit = true) {
+            payload.preferencesMap.forEach { (k, v) ->
+                val restored = BOOLEAN_SETTING_KEYS[k]?.let { key ->
+                    v.toBooleanStrictOrNull()
+                        ?.takeUnless { it && isPrivacyOptInKey(key.name) }
+                        ?.also { put(key, it) }
+                } ?: INT_SETTING_KEYS[k]?.let { key ->
+                    v.toIntOrNull()
+                        ?.takeIf { value -> BackupPreferenceSchema.intRange(key.name)?.contains(value) ?: true }
+                        ?.also { put(key, restoredInt(key, it)) }
+                } ?: STRING_SETTING_KEYS[k]?.let { key ->
+                    if (key == SettingsManager.CUSTOM_SEARCH_ENGINE_URL && !isValidCustomSearchUrl(v)) {
+                        null
+                    } else if (leavesTor(torHere, key.name, v)) {
+                        null
+                    } else {
+                        put(key, v)
+                        v
+                    }
                 }
+                if (restored != null) restoredCount++
             }
-            if (restored != null) restoredCount++
+
+            // Restore Custom Bangs & Section Configs (including empty "[]" or emptyList() so clean backups clear prior items)
+            if (payload.customBangsJson.isNotBlank()) {
+                put(SettingsManager.CUSTOM_BANGS_JSON, payload.customBangsJson)
+                restoredCount++
+            }
+
+            put(SettingsManager.HIDDEN_APPS, payload.hiddenApps.toSet())
+            restoredCount += payload.hiddenApps.size
         }
         if (!quickPanelCapsChosenApps) {
-            sharedPrefs.edit { SettingsManager.fitQuickPanelToChosenApps(sharedPrefs, this) }
+            sharedPrefs.edit(commit = true) { SettingsManager.fitQuickPanelToChosenApps(sharedPrefs, this) }
         }
-
-        // 3. Restore Custom Bangs & Section Configs (including empty "[]" or emptyList() so clean backups clear prior items)
-        if (payload.customBangsJson.isNotBlank()) {
-            settingsManager.updateSetting(SettingsManager.CUSTOM_BANGS_JSON, payload.customBangsJson)
-            restoredCount++
-        }
-
-        settingsManager.updateSetting(SettingsManager.HIDDEN_APPS, payload.hiddenApps.toSet())
-        restoredCount += payload.hiddenApps.size
 
         // Scheduled work lives outside the settings file: a restored Calculator, Live Currency Rates or search engine
         // setting (Tor) can mean the daily rates download must stop. Applied now the settings are in, so a failure

@@ -2,6 +2,9 @@ package com.pixel.intelligentsearch.core.currency
 
 import android.app.job.JobInfo
 import android.content.Context
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
 import android.os.Looper
 import android.util.Log
 import com.pixel.intelligentsearch.AppJob
@@ -173,11 +176,25 @@ object CurrencyRateWork {
     private const val MAX_RETRIES = 3
     private val FIRST_RETRY_MS = TimeUnit.SECONDS.toMillis(30)
 
+    /** Avoids burning low-bandwidth satellite links on Android 17+ while staying unconstrained on earlier releases. */
+    private fun JobInfo.Builder.requireUnconstrainedNetwork() {
+        if (Build.VERSION.SDK_INT >= 37) {
+            setRequiredNetwork(
+                NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED)
+                    .build()
+            )
+        } else {
+            setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+        }
+    }
+
     /** Refreshes the rates once a day, the first time from half a day to a day from now (the first fetch is [fetchSoon]'s). */
     fun scheduleDaily(context: Context) {
         AppJob.CURRENCY_DAILY.schedule(context, keepExisting = true) {
             setPeriodic(TimeUnit.DAYS.toMillis(1), TimeUnit.HOURS.toMillis(12))
-            setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            requireUnconstrainedNetwork()
             setPersisted(true)
         }
     }
@@ -185,7 +202,7 @@ object CurrencyRateWork {
     /** Fetches the rates once, as soon as there is a network. */
     fun fetchSoon(context: Context) {
         AppJob.CURRENCY_FIRST_FETCH.schedule(context, keepExisting = true) {
-            setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            requireUnconstrainedNetwork()
             setPersisted(true)
         }
     }
@@ -202,7 +219,7 @@ object CurrencyRateWork {
         if (result != CurrencyRateRepository.RefreshResult.FAILED || attempt >= MAX_RETRIES) return
         AppJob.CURRENCY_RETRY.schedule(context) {
             setMinimumLatency(FIRST_RETRY_MS shl attempt)
-            setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            requireUnconstrainedNetwork()
             setExtras(android.os.PersistableBundle().apply { putInt(ATTEMPT, attempt + 1) })
             setPersisted(true)
         }

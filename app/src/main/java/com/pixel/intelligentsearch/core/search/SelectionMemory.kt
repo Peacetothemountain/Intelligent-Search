@@ -48,6 +48,11 @@ class SelectionMemory internal constructor(
     private val lock = Any()
     @Volatile private var loaded: Map<String, Entry>? = null
 
+    /** Warms the in-memory cache off the main thread so the first keystroke doesn't block on disk I/O. */
+    fun preload() {
+        entries()
+    }
+
     /** Everything remembered, read once; empty (and read again later) while storage is still locked. */
     private fun entries(): Map<String, Entry> {
         loaded?.let { return it }

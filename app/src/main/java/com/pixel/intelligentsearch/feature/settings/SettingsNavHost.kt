@@ -14,25 +14,28 @@ import android.content.Intent
 import android.content.SharedPreferences
 import androidx.compose.animation.*
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.core.*
+import com.pixel.intelligentsearch.core.navigation.Route
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.NavDisplay
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.semantics.*
 import com.pixel.intelligentsearch.core.ui.pageGlow
@@ -81,31 +84,37 @@ internal val SETTINGS_TUTORIAL_STEPS = mapOf(
     )
 )
 
-/**
- * A page ([closing]) leaving at the end of a back swipe, taken off the back stack by [pop] once its animation ([job])
- * has played, or at once by [finishNow] when the next swipe starts first.
- */
+private val routeBackStackSaver = listSaver<NavBackStack<Route>, String>(
+    save = { stack -> stack.map { it.key } },
+    restore = { keys ->
+        val routes = keys.map(Route::fromKey).ifEmpty { listOf(Route.Main) }
+        NavBackStack(*routes.toTypedArray())
+    }
+)
+
 /**
  * A page as last seen before another opened over it, with the glow's moment in it. [wallpaper]: the window showed
  * Android's wallpaper then (Gallery's windows look through to it), so the picture has holes where the wallpaper was.
  */
 private class PagePicture(val image: androidx.compose.ui.graphics.ImageBitmap, val glowTime: Float, val wallpaper: Boolean)
 
-private class LeavingPage(val closing: androidx.navigation.NavBackStackEntry?, private val pop: () -> Unit) {
+/**
+ * A page ([closing]) leaving at the end of a back swipe, taken off the back stack by [pop] once its animation ([job])
+ * has played, or at once by [finishNow] when the next swipe starts first.
+ */
+private class LeavingPage(val closing: Route?, private val pop: () -> Unit) {
     var job: kotlinx.coroutines.Job? = null
     private var left = false
 
-    /** Takes the page off the back stack once it has opened ([awaitOpened]), however often it is asked. */
-    suspend fun leave() {
-        if (left) return
-        awaitOpened(closing?.lifecycle)
+    /** Takes the page off the back stack at most once, however often it is asked. */
+    fun leave() {
         if (left) return
         left = true
         pop()
     }
 
     /** The page leaves now, as at the end of its animation, which stops. */
-    suspend fun finishNow() {
+    fun finishNow() {
         job?.cancel()
         leave()
     }
@@ -148,7 +157,9 @@ fun SettingsScreensHub(
         LocalSettingsViewModel provides viewModel,
         LocalSettingsState provides settingsState
     ) {
-        val navController = androidx.navigation.compose.rememberNavController()
+        val backStack = rememberSaveable(initialRoute, saver = routeBackStackSaver) {
+            NavBackStack(initialRoute)
+        }
         // Held by the hub so the clip stays loaded while moving between settings pages; MainSettingsScreen plays
         // it only while it is the resumed page.
         val bugdroidPlayer = rememberBugdroidPlayer(BugdroidClip.SETTINGS, autoPlay = false)
@@ -156,7 +167,7 @@ fun SettingsScreensHub(
         // Android's own back animation between pages: each page is remembered as it was last seen when another opens
         // over it, so a back swipe can show it underneath as the system shows the activity underneath.
         val nativeBack = remember { com.pixel.intelligentsearch.core.ui.NativeBackState() }
-        val pageSnapshots = remember { mutableStateMapOf<String, PagePicture>() }
+        val pageSnapshots = remember { mutableStateMapOf<Route, PagePicture>() }
         val pagePicture = remember { com.pixel.intelligentsearch.core.ui.PageSnapshotter { context.findActivity()?.window } }
         DisposableEffect(pagePicture) { onDispose { pagePicture.release() } }
         // Where the pages are in the window, for their pictures.
@@ -167,23 +178,23 @@ fun SettingsScreensHub(
         // The page a let-go back swipe is sending away while its animation plays, until it has left.
         val leavingPage = remember { mutableStateOf<LeavingPage?>(null) }
 
-        val currentBackStackEntry by navController.currentBackStackEntryAsState()
+        val currentRoute = backStack.lastOrNull()
         // A page back on top is shown live again: its picture is taken anew when another page next opens over it.
-        LaunchedEffect(currentBackStackEntry) {
-            currentBackStackEntry?.id?.let { pageSnapshots.remove(it) }
+        LaunchedEffect(currentRoute) {
+            currentRoute?.let { pageSnapshots.remove(it) }
         }
-        // Reading the current entry makes the shell recompose on every navigation, so the exit gesture below is
+        // Reading the back stack makes the shell recompose on every navigation, so the exit gesture below is
         // switched on and off as the user moves between Main and the sub-pages.
-        val hasSubScreensInNavHost = currentBackStackEntry.let { navController.previousBackStackEntry != null }
-        val onWidgetPage = currentBackStackEntry?.destination?.hasRoute<com.pixel.intelligentsearch.core.navigation.Route.WidgetCustomization>() == true
+        val hasSubScreensInNavHost = backStack.size > 1
+        val onWidgetPage = currentRoute == Route.WidgetCustomization
 
         // One drift for the glow behind the page and behind the picture of the page underneath. The picture has the
         // glow as it was when taken; as the real page takes the picture's place, the drift is set back to that moment,
         // so the light carries on from the picture and never jumps. It stands still on Widget Customization, which
         // has no glow, except while a back swipe shows the page underneath.
         // The tab Settings' main page shows (its floating pill: Settings, Gallery, Wellbeing), kept with the screen.
-        val mainTab = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialTab) }
-        val onMainPage = currentBackStackEntry?.destination?.hasRoute<com.pixel.intelligentsearch.core.navigation.Route.Main>() == true
+        val mainTab = rememberSaveable { mutableStateOf(initialTab) }
+        val onMainPage = currentRoute == Route.Main
         val onGallery = onMainPage && mainTab.value == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Gallery
         val glowClock = com.pixel.intelligentsearch.core.ui.rememberSettableMeshClock(
             isPaused = (onWidgetPage || onGallery) && !nativeBack.active,
@@ -201,17 +212,12 @@ fun SettingsScreensHub(
             enteringGlowTime = null
         }
 
-        // Goes back from the page on top once it has finished opening ([awaitOpened]), unless it has gone meanwhile.
-        fun popOnceOpened() {
-            val top = navController.currentBackStackEntry ?: return
-            navScope.launch {
-                awaitOpened(top.lifecycle)
-                if (navController.currentBackStackEntry === top) navController.popBackStack()
-            }
+        fun popTop() {
+            if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
         }
 
-        val onNavigate: (com.pixel.intelligentsearch.core.navigation.Route) -> Unit = { route ->
-            val leaving = navController.currentBackStackEntry
+        val onNavigate: (Route) -> Unit = { route ->
+            val leaving = backStack.lastOrNull()
             val glowTime = glowClock.floatValue
             // Only where Android really draws the wallpaper behind the window: in split screen or a desktop window the
             // picture's holes were drawn onto the wallpaper's mesh instead, and clearing behind it would show black.
@@ -222,10 +228,10 @@ fun SettingsScreensHub(
             // The picture is of the page as last drawn, so it is taken now, before the new page draws over it; it
             // arrives a few milliseconds later on its own and nothing waits for it.
             pagePicture.take(pageBounds) { picture ->
-                if (leaving != null && picture != null) pageSnapshots[leaving.id] = PagePicture(picture, glowTime, wallpaper)
+                if (leaving != null && picture != null) pageSnapshots[leaving] = PagePicture(picture, glowTime, wallpaper)
             }
-            navController.navigate(route) {
-                launchSingleTop = true
+            if (backStack.lastOrNull() != route) {
+                backStack.add(route)
             }
         }
 
@@ -285,10 +291,13 @@ fun SettingsScreensHub(
         }
 
         val onBack: () -> Unit = onBack@{
+            // While a back-swipe settle animation is still running, hold back the top-bar back arrow (at the same
+            // coordinates as the leaving page's arrow) so a tap meant for the leaving page doesn't pop a second page.
+            if (nativeBack.active) return@onBack
             // A quick double tap would pop the sub-page, then see the root and exit Settings entirely.
             if (!ClickDebouncer.canClick(cooldownMs = 400L, key = "settings_top_bar_back")) return@onBack
-            if (navController.previousBackStackEntry != null) {
-                popOnceOpened()
+            if (backStack.size > 1) {
+                popTop()
             } else {
                 handleExitBack()
             }
@@ -302,9 +311,9 @@ fun SettingsScreensHub(
             // A page opened since this handler was last switched off for it (a tap and a swipe in the same frame, or
             // the swipe reaching the app while the new page is still being built): the swipe goes back from that
             // page, as its own handler would, instead of closing Settings, which looked like the app crashing.
-            if (navController.previousBackStackEntry != null) {
+            if (backStack.size > 1) {
                 progressFlow.collect { }
-                popOnceOpened()
+                popTop()
                 return@PredictiveBackHandler
             }
             val act = context.findActivity()
@@ -346,16 +355,14 @@ fun SettingsScreensHub(
          * its (empty) exit transition is done: handing over before that flashed it over the page underneath for a
          * frame.
          */
-        suspend fun awaitLeft(closing: androidx.navigation.NavBackStackEntry?) {
-            snapshotFlow { navController.currentBackStackEntry?.id }.first { it != closing?.id }
-            kotlinx.coroutines.withTimeoutOrNull(1_000L) {
-                closing?.lifecycle?.currentStateFlow?.first { it == androidx.lifecycle.Lifecycle.State.DESTROYED }
-            }
+        suspend fun awaitLeft(closing: Route?) {
+            snapshotFlow { backStack.lastOrNull() }.first { it != closing }
+            withFrameNanos { }
             withFrameNanos { }
             instantPop = false
         }
 
-        suspend fun handOver(closing: androidx.navigation.NavBackStackEntry?) {
+        suspend fun handOver(closing: Route?) {
             awaitLeft(closing)
             carryGlowOnFromPicture()
             nativeBack.end()
@@ -468,91 +475,107 @@ fun SettingsScreensHub(
                     // Hidden from TalkBack while the tutorial covers it, so it can't be reached or activated.
                     .then(if (showTutorial) Modifier.clearAndSetSemantics {} else Modifier)
             ) {
-                NavHost(
-                    navController = navController,
-                    startDestination = initialRoute,
-                    enterTransition = {
-                        if (initialState.destination.route == null) {
-                            androidx.compose.animation.EnterTransition.None
-                        } else {
-                            slideInHorizontally(
-                                initialOffsetX = { (it * 0.25f).toInt() },
-                                animationSpec = tween(durationMillis = 280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                            ) + fadeIn(
-                                animationSpec = tween(durationMillis = 240, easing = androidx.compose.animation.core.LinearOutSlowInEasing)
-                            )
-                        }
-                    },
-                    exitTransition = {
-                        slideOutHorizontally(
-                            targetOffsetX = { -(it * 0.10f).toInt() },
-                            animationSpec = tween(durationMillis = 280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                        ) + fadeOut(
-                            animationSpec = tween(durationMillis = 200, easing = androidx.compose.animation.core.FastOutLinearInEasing)
-                        )
-                    },
-                    popEnterTransition = {
-                        if (instantPop) androidx.compose.animation.EnterTransition.None else slideInHorizontally(
-                            initialOffsetX = { -(it * 0.10f).toInt() },
-                            animationSpec = tween(durationMillis = 280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                NavDisplay(
+                    backStack = backStack,
+                    onBack = { popTop() },
+                    entryDecorators = listOf(
+                        rememberSaveableStateHolderNavEntryDecorator()
+                    ),
+                    transitionSpec = {
+                        (slideInHorizontally(
+                            initialOffsetX = { (it * 0.25f).toInt() },
+                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
                         ) + fadeIn(
-                            animationSpec = tween(durationMillis = 240, easing = androidx.compose.animation.core.LinearOutSlowInEasing)
-                        )
-                    },
-                    popExitTransition = {
-                        if (instantPop) androidx.compose.animation.ExitTransition.None else slideOutHorizontally(
-                            targetOffsetX = { (it * 0.25f).toInt() },
-                            animationSpec = tween(durationMillis = 280, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                            animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
+                        )) togetherWith (slideOutHorizontally(
+                            targetOffsetX = { -(it * 0.10f).toInt() },
+                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
                         ) + fadeOut(
-                            animationSpec = tween(durationMillis = 200, easing = androidx.compose.animation.core.FastOutLinearInEasing)
-                        )
-                    }
-                ) {
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.Main> {
-                        com.pixel.intelligentsearch.feature.tabs.SettingsTabs(
-                            tab = mainTab, hidePill = false, glowClock = glowClock, requestedTab = tourTab,
-                            openWidgetSettings = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.WidgetCustomization) }
-                        ) {
-                            MainSettingsScreen(
-                                prefs, onNavigate, onBack, context, bugdroidPlayer, showTutorial,
-                                pillRoom = com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT + com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP
-                            )
+                            animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
+                        ))
+                    },
+                    popTransitionSpec = {
+                        if (instantPop) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (slideInHorizontally(
+                                initialOffsetX = { -(it * 0.10f).toInt() },
+                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                            ) + fadeIn(
+                                animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
+                            )) togetherWith (slideOutHorizontally(
+                                targetOffsetX = { (it * 0.25f).toInt() },
+                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                            ) + fadeOut(
+                                animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
+                            ))
                         }
-                    }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.Appearance> { AppearanceScreen(prefs, onNavigate, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.CustomIcons> { CustomIconsScreen(prefs, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.SearchSources> { SearchSourcesScreen(onNavigate, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.SearchBehavior> { SearchBehaviorScreen(prefs, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.LaunchPortal> { LaunchPortalScreen(prefs, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.AppSearch> { AppSearchScreen(prefs, onNavigate, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.SearchPills> { SearchPillsScreen(prefs, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.WebSearch> { WebSearchScreen(prefs, onBack, onNavigate) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.AiAnswers> { AiAnswersScreen(onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.ContactSearch> { ContactSearchScreen(prefs, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.FileSearch> { FileSearchScreen(prefs, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.WidgetCustomization> { WidgetSettingsScreen(prefs, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.ManageHiddenApps> { ManageHiddenAppsScreen(prefs, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.BackupRestore> { BackupRestoreScreen(prefs, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.Setup> { SetupChecklistScreen(prefs, onNavigate, onBack) }
-                    composable<com.pixel.intelligentsearch.core.navigation.Route.Debug> {
-                        if (prefs[SettingsManager.DEBUG_UNLOCKED]) {
-                            DebugScreen(
-                                prefs = prefs,
-                                onBack = onBack,
-                                onDisableDebug = {
-                                    disableDebugMode(context, prefs)
-                                    if (!navController.popBackStack()) {
-                                        navController.navigate(com.pixel.intelligentsearch.core.navigation.Route.Main) {
-                                            popUpTo(0)
-                                        }
+                    },
+                    predictivePopTransitionSpec = {
+                        (slideInHorizontally(
+                            initialOffsetX = { -(it * 0.10f).toInt() },
+                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                        ) + fadeIn(
+                            animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
+                        )) togetherWith (slideOutHorizontally(
+                            targetOffsetX = { (it * 0.25f).toInt() },
+                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                        ) + fadeOut(
+                            animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
+                        ))
+                    },
+                    entryProvider = { route ->
+                        NavEntry(key = route, contentKey = route.key) {
+                            when (route) {
+                                Route.Main -> {
+                                    com.pixel.intelligentsearch.feature.tabs.SettingsTabs(
+                                        tab = mainTab, hidePill = false, glowClock = glowClock, requestedTab = tourTab,
+                                        openWidgetSettings = { onNavigate(Route.WidgetCustomization) }
+                                    ) {
+                                        MainSettingsScreen(
+                                            prefs, onNavigate, onBack, context, bugdroidPlayer, showTutorial,
+                                            pillRoom = com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT + com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP
+                                        )
                                     }
                                 }
-                            )
-                        } else {
-                            MainSettingsScreen(prefs, onNavigate, onBack, context, bugdroidPlayer, showTutorial)
+                                Route.Appearance -> AppearanceScreen(prefs, onNavigate, onBack)
+                                Route.CustomIcons -> CustomIconsScreen(prefs, onBack)
+                                Route.SearchSources -> SearchSourcesScreen(onNavigate, onBack)
+                                Route.SearchBehavior -> SearchBehaviorScreen(prefs, onBack)
+                                Route.LaunchPortal -> LaunchPortalScreen(prefs, onBack)
+                                Route.AppSearch -> AppSearchScreen(prefs, onNavigate, onBack)
+                                Route.SearchPills -> SearchPillsScreen(prefs, onBack)
+                                Route.WebSearch -> WebSearchScreen(prefs, onBack, onNavigate)
+                                Route.AiAnswers -> AiAnswersScreen(onBack)
+                                Route.ContactSearch -> ContactSearchScreen(prefs, onBack)
+                                Route.FileSearch -> FileSearchScreen(prefs, onBack)
+                                Route.WidgetCustomization -> WidgetSettingsScreen(prefs, onBack)
+                                Route.ManageHiddenApps -> ManageHiddenAppsScreen(prefs, onBack)
+                                Route.BackupRestore -> BackupRestoreScreen(prefs, onBack)
+                                Route.Setup -> SetupChecklistScreen(prefs, onNavigate, onBack)
+                                Route.Debug -> {
+                                    if (prefs[SettingsManager.DEBUG_UNLOCKED]) {
+                                        DebugScreen(
+                                            prefs = prefs,
+                                            onBack = onBack,
+                                            onDisableDebug = {
+                                                disableDebugMode(context, prefs)
+                                                if (backStack.size > 1) {
+                                                    backStack.removeAt(backStack.lastIndex)
+                                                } else {
+                                                    backStack.clear()
+                                                    backStack.add(Route.Main)
+                                                }
+                                            }
+                                        )
+                                    } else {
+                                        MainSettingsScreen(prefs, onNavigate, onBack, context, bugdroidPlayer, showTutorial)
+                                    }
+                                }
+                            }
                         }
                     }
-                }
+                )
             }
             
             if (showTutorial) {
@@ -606,7 +629,7 @@ fun SettingsScreensHub(
                     handOver(it.closing)
                 }
             }
-            val previous = navController.previousBackStackEntry
+            val previous = backStack.getOrNull(backStack.lastIndex - 1)
             if (previous == null) {
                 // The page that just left was the last sub-page: this swipe leaves Settings, as a swipe on Main does.
                 try {
@@ -626,9 +649,9 @@ fun SettingsScreensHub(
                 events.collect { event ->
                     if (!started) {
                         screenCorner = com.pixel.intelligentsearch.core.ui.screenCornerRadius(view)
-                        val picture = pageSnapshots[previous.id]
+                        val picture = pageSnapshots[previous]
                         // The picture has its page's glow in it; without one, the glow is drawn live in its place.
-                        val widgetPage = previous.destination.hasRoute<com.pixel.intelligentsearch.core.navigation.Route.WidgetCustomization>()
+                        val widgetPage = previous == Route.WidgetCustomization
                         enteringGlow = if (picture != null || widgetPage) 0f else 1f
                         enteringGlowTime = picture?.glowTime
                         enteringWallpaper = picture?.wallpaper == true
@@ -649,18 +672,18 @@ fun SettingsScreensHub(
             }
             if (!started) {
                 instantPop = false
-                popOnceOpened()
+                popTop()
                 com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(act)
                 return@PredictiveBackHandler
             }
             // Let go: the page leaves in a job of its own, as Android cancels this gesture's job when the next swipe
             // starts, and cancelled mid-animation the page stayed. The next swipe finishes it instead (above).
-            val closing = navController.currentBackStackEntry
+            val closing = backStack.lastOrNull()
             val leaving = LeavingPage(closing) {
                 // Unless the page has already gone another way meanwhile (the top bar's back arrow).
-                if (navController.currentBackStackEntry == closing) {
+                if (backStack.lastOrNull() == closing && backStack.size > 1) {
                     instantPop = true
-                    navController.popBackStack()
+                    backStack.removeAt(backStack.lastIndex)
                 }
             }
             leavingPage.value = leaving

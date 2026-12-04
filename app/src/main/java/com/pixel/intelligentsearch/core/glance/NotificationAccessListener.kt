@@ -40,7 +40,13 @@ class NotificationAccessListener : NotificationListenerService() {
     @Inject lateinit var index: NotificationIndex
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private val scope = CoroutineScope(
+        SupervisorJob() +
+            Dispatchers.Default.limitedParallelism(1) +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+                android.util.Log.w("NotificationListener", "Notification processing failed", throwable)
+            }
+    )
     private lateinit var indexer: NotificationIndexer
 
     override fun onCreate() {
@@ -101,31 +107,47 @@ internal class NotificationIndexer(
     private val extract: (StatusBarNotification) -> IndexedNotification?,
     private val unbind: () -> Unit
 ) {
+    private val lock = Any()
     /** False once disconnected, so a notification still queued from before can't land in the cleared index. */
     @Volatile private var connected = false
 
     fun onConnected(active: List<StatusBarNotification>) {
         if (!isOptedIn()) {
-            connected = false
-            index.clear()
+            synchronized(lock) {
+                connected = false
+                index.clear()
+            }
             unbind()
             return
         }
-        connected = true
-        index.replaceAll(active.mapNotNull(extract))
+        val entries = active.mapNotNull { runCatching { extract(it) }.getOrNull() }
+        synchronized(lock) {
+            if (!isOptedIn()) {
+                connected = false
+                index.clear()
+                return
+            }
+            connected = true
+            index.replaceAll(entries)
+        }
     }
 
     fun onPosted(sbn: StatusBarNotification) {
         if (!connected || !isOptedIn()) return
-        val entry = extract(sbn)
-        if (entry != null) index.post(entry) else index.remove(sbn.key)
+        val entry = runCatching { extract(sbn) }.getOrNull()
+        synchronized(lock) {
+            if (!connected || !isOptedIn()) return
+            if (entry != null) index.post(entry) else index.remove(sbn.key)
+        }
     }
 
     fun onRemoved(key: String) = index.remove(key)
 
     fun onDisconnected() {
-        connected = false
-        index.clear()
+        synchronized(lock) {
+            connected = false
+            index.clear()
+        }
     }
 
     fun onOptInChanged(on: Boolean) {
@@ -208,17 +230,24 @@ internal class NotificationExtractor(
             if (lockscreenVisibilityOverride == Notification.VISIBILITY_SECRET) return null
             if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
             val extras = notification.extras ?: Bundle.EMPTY
-            if (extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return null
+            // Third-party notifications can carry custom Parcelables in extras that fail during Bundle.unparcel().
+            val hasMediaSession = runCatching { extras.containsKey(Notification.EXTRA_MEDIA_SESSION) }.getOrElse { return null }
+            if (hasMediaSession) return null
             val messages = messagesOf(extras)
             val chronometer = chronometerOf(notification, packageName, clockPackages, bootTime)
             // Android 17's Clock posts no title: the timer's name ("10m Timer") is the label of its time.
-            val title = (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
-                ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)
-                ?: extras.getCharSequence(Notification.EXTRA_TITLE)
-                ?: chronometer?.let { timerMetricOf(extras)?.getCharSequence(METRIC_LABEL) })?.toString()?.trim().orEmpty()
-            val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n").orEmpty()
-            val body = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))
-                ?.toString().orEmpty()
+            val title = runCatching {
+                (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
+                    ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)
+                    ?: extras.getCharSequence(Notification.EXTRA_TITLE)
+                    ?: chronometer?.let { timerMetricOf(extras)?.getCharSequence(METRIC_LABEL) })?.toString()?.trim().orEmpty()
+            }.getOrElse { return null }
+            val lines = runCatching { extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n").orEmpty() }
+                .getOrDefault("")
+            val body = runCatching {
+                (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))
+                    ?.toString().orEmpty()
+            }.getOrDefault("")
             val whole = when {
                 messages.isNotEmpty() -> messages.joinToString("\n")
                 lines.isNotBlank() -> lines
@@ -376,8 +405,8 @@ internal class NotificationExtractor(
         /** The last few messages of a conversation, "Sender: text" where the sender is named. */
         private fun messagesOf(extras: Bundle): List<String> {
             @Suppress("DEPRECATION")
-            val parcels = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return emptyList()
-            return parcels.mapNotNull { (it as? Bundle)?.getCharSequence("text")?.toString() }.takeLast(MESSAGES_KEPT)
+            val parcels = runCatching { extras.getParcelableArray(Notification.EXTRA_MESSAGES) }.getOrNull() ?: return emptyList()
+            return parcels.mapNotNull { runCatching { (it as? Bundle)?.getCharSequence("text")?.toString() }.getOrNull() }.takeLast(MESSAGES_KEPT)
         }
 
         /**
@@ -394,15 +423,17 @@ internal class NotificationExtractor(
             val extras = notification.extras ?: return null
             val fromClock = packageName in clockPackages || notification.category == Notification.CATEGORY_STOPWATCH
             if (!fromClock) return null
-            if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) {
-                return IndexedNotification.Chronometer(
-                    countDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN),
-                    baseTime = notification.`when`
-                )
-            }
-            val time = timerMetricOf(extras)?.getBundle(METRIC_VALUE) ?: return null
-            val baseTime = if (time.containsKey(TIME_ZERO)) time.getLong(TIME_ZERO) else bootTime + time.getLong(TIME_ZERO_ELAPSED)
-            return IndexedNotification.Chronometer(countDown = time.getBoolean(TIME_COUNT_DOWN), baseTime = baseTime)
+            return runCatching {
+                if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) {
+                    return@runCatching IndexedNotification.Chronometer(
+                        countDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN),
+                        baseTime = notification.`when`
+                    )
+                }
+                val time = timerMetricOf(extras)?.getBundle(METRIC_VALUE) ?: return@runCatching null
+                val baseTime = if (time.containsKey(TIME_ZERO)) time.getLong(TIME_ZERO) else bootTime + time.getLong(TIME_ZERO_ELAPSED)
+                IndexedNotification.Chronometer(countDown = time.getBoolean(TIME_COUNT_DOWN), baseTime = baseTime)
+            }.getOrNull()
         }
 
         /**

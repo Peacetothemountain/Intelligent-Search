@@ -68,6 +68,7 @@ commits that were never on GitHub.
 | 9.7 | 140 | see `Release 9.7 (140)`; 136 to 139 were built and replaced before release | 2026-11-15 |
 | 9.8 | 141 | see `Release 9.8 (141)` | 2026-11-19 |
 | 9.9.2 | 145 | see `Release 9.9.2 (145)`; 142 to 144 were dev builds before release | 2026-11-28 |
+| 9.9.3 | 146 | see `Release 9.9.3 (146)` | 2026-12-03 |
 
 Some codes that reached Google Play were never committed with their number: 9.06 (105), 9.1.1 (109), and 111, 117 and
 119. A crash report from one of them belongs to the code between the tags either side of it: 105 sits between

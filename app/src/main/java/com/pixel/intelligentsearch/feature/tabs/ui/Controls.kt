@@ -74,12 +74,8 @@ internal object Springs {
     /** Fast spatial: indicators, a press's shape morph. */
     fun <T> fast(visibilityThreshold: T? = null): SpringSpec<T> = spring(0.6f, 800f, visibilityThreshold)
 
-    /** Slow spatial: large things travelling far. */
-    fun <T> slowSpatial(visibilityThreshold: T? = null): SpringSpec<T> = spring(0.8f, 200f, visibilityThreshold)
-
     /** Effects (colors, no overshoot). */
     fun <T> effects(visibilityThreshold: T? = null): SpringSpec<T> = spring(1f, 1600f, visibilityThreshold)
-    fun <T> fastEffects(visibilityThreshold: T? = null): SpringSpec<T> = spring(1f, 3800f, visibilityThreshold)
 
     /** Shape morphs. */
     fun <T> morph(visibilityThreshold: T? = null): SpringSpec<T> = spring(0.74f, 420f, visibilityThreshold)

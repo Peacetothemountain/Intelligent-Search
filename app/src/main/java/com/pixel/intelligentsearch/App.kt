@@ -78,7 +78,6 @@ class App : Application() {
         setupStrictMode()
         // Gives back the notification channel if a voice search's unmute was dropped after its screen closed.
         registerActivityLifecycleCallbacks(com.pixel.intelligentsearch.feature.voice.QuietEarcons.LeftMutedCheck)
-        deleteLegacyCrashLog()
         warmupServices()
     }
 
@@ -112,6 +111,8 @@ class App : Application() {
         } catch (_: Exception) {}
     }
 
+    private val trimGcInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         // UI_HIDDEN arrives every time the overlay is dismissed, so the app list stays: dropping it there made every
@@ -119,7 +120,15 @@ class App : Application() {
         if (level >= TRIM_MEMORY_BACKGROUND) {
             com.pixel.intelligentsearch.feature.search.clearAllUiMemoryCaches()
         }
-        if (level >= TRIM_MEMORY_UI_HIDDEN) Thread(::letGoOfOtherAppsResources, "LetGoOfAppResources").start()
+        if (level >= TRIM_MEMORY_UI_HIDDEN && trimGcInFlight.compareAndSet(false, true)) {
+            Thread({
+                try {
+                    letGoOfOtherAppsResources()
+                } finally {
+                    trimGcInFlight.set(false)
+                }
+            }, "LetGoOfAppResources").start()
+        }
     }
 
     /**
@@ -215,8 +224,9 @@ class App : Application() {
      * Non-blocking background warmup to achieve sub-50ms cold-start overlay presentation.
      */
     private fun warmupServices() {
-        appScope.launch {
+        appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
+                deleteLegacyCrashLog()
                 // Keep qualifying for the search role only while holding it, so Android doesn't revoke it; never claim
                 // the slot on start otherwise (that would override a later choice made in system settings).
                 if (com.pixel.intelligentsearch.core.system.SearchRoleManager.isSearchRoleHeld(this@App)) {

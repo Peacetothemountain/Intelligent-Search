@@ -16,11 +16,6 @@ val Icons.AutoMirrored.Outlined.InsertDriveFile: ImageVector
 
 private var _insertDriveFile: ImageVector? = null
 
-val Icons.AutoMirrored.Outlined.Label: ImageVector
-    get() = _label ?: icon("AutoMirrored.Outlined.Label", "M17.63,5.84C17.27,5.33,16.67,5,16,5L5,5.01C3.9,5.01,3,5.9,3,7v10c0,1.1.9,1.99,2,1.99L16,19c.67,0,1.27-.33,1.63-.84L22,12l-4.37-6.16zM16,17H5V7h11l3.55,5L16,17z", autoMirror = true).also { _label = it }
-
-private var _label: ImageVector? = null
-
 val Icons.AutoMirrored.Outlined.ManageSearch: ImageVector
     get() = _manageSearch ?: icon("AutoMirrored.Outlined.ManageSearch", "M7,9H2V7h5V9zM7,12H2v2h5V12zM20.59,19l-3.83-3.83C15.96,15.69,15.02,16,14,16c-2.76,0-5-2.24-5-5s2.24-5,5-5s5,2.24,5,5c0,1.02-.31,1.96-.83,2.75L22,17.59L20.59,19zM17,11c0-1.65-1.35-3-3-3s-3,1.35-3,3s1.35,3,3,3S17,12.65,17,11zM2,19h10v-2H2V19z", autoMirror = true).also { _manageSearch = it }
 

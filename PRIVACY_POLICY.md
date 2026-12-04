@@ -1,7 +1,7 @@
 # Privacy Policy & Privacy Governance
 
 **Effective Date:** November 11, 2026  
-**Last Updated:** November 28, 2026  
+**Last Updated:** December 3, 2026  
 **Application:** Intelligent Search (`com.pixel.intelligentsearch`)  
 **Developer / Publisher:** NG Designs  
 **Contact:** [support.ngdesigns@gmail.com](mailto:support.ngdesigns@gmail.com)  
@@ -55,9 +55,9 @@ Intelligent Search requires certain Android platform permissions solely to enabl
 * **Purpose**: Powers quick search-action tiles (such as Wi-Fi status, Do Not Disturb, Flashlight, Brightness, Screen Timeout, Auto-Rotate, and Airplane Mode).
 * **Processing & Security**: Reads network connectivity state locally to update toggle UI, and applies setting changes strictly when commanded by the user.
 
-### G. Biometric Security & Hardware Keys (`USE_BIOMETRIC`)
-* **Purpose**: Protects hidden applications, the encrypted backup screen, and your saved backup passphrase with your fingerprint, face unlock, or screen lock.
-* **Processing & Security**: Authentication is handled entirely by Android. Encryption keys are created inside the Android Keystore (in the StrongBox security chip, such as Titan M, where the device has one, otherwise in the processor's secure area) and cannot be copied out. Biometric data is never accessible to Intelligent Search.
+### G. Biometric Security & Hardware Keys (`USE_BIOMETRIC`, `QUERY_ADVANCED_PROTECTION_MODE`)
+* **Purpose**: Protects hidden applications, the encrypted backup screen, and your saved backup passphrase with your fingerprint, face unlock, or screen lock. On Android 16 and later, `QUERY_ADVANCED_PROTECTION_MODE` reads whether Android's Advanced Protection mode is enabled so the Hardware Security diagnostics card can display it.
+* **Processing & Security**: Authentication is handled entirely by Android. Encryption keys are created inside the Android Keystore (in the StrongBox security chip, such as Titan M, where the device has one, otherwise in the processor's secure area) and cannot be copied out. Biometric data is never accessible to Intelligent Search, and Advanced Protection status is read locally on the device only.
 
 ### H. Microphone (`android.permission.RECORD_AUDIO`)
 * **Purpose**: Voice search, used only when you start it (for example from the microphone button or when Intelligent Search is your default assistant).

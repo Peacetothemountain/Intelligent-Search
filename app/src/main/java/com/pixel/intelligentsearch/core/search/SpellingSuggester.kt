@@ -55,6 +55,8 @@ class SpellingSuggester(private val context: Context) : SpellCheckerSession.Spel
     override fun onGetSuggestions(results: Array<out SuggestionsInfo>?) = Unit
 
     fun close() {
+        pendingCallback = null
+        pendingQuery = null
         session?.close()
         session = null
     }
@@ -74,6 +76,7 @@ class SpellingSuggester(private val context: Context) : SpellCheckerSession.Spel
 
     companion object {
         private const val MAX_SUGGESTIONS = 3
+        private val WHITESPACE_REGEX = Regex("\\s+")
 
         /** A word the checker flags as a typo, not one it merely doesn't know. */
         fun isTypo(attributes: Int): Boolean =
@@ -91,7 +94,7 @@ class SpellingSuggester(private val context: Context) : SpellCheckerSession.Spel
             if (q.length < 3 || isWebAddress || answered) return false
             if (q.startsWith("!") || (shortcutTrigger.isNotEmpty() && q.startsWith(shortcutTrigger))) return false
             if (q.contains(" !") || (shortcutTrigger.isNotEmpty() && q.contains(" $shortcutTrigger"))) return false
-            return q.split(Regex("\\s+")).any { word -> word.length >= 3 && word.all { it.isLetter() || it == '\'' } }
+            return q.split(WHITESPACE_REGEX).any { word -> word.length >= 3 && word.all { it.isLetter() || it == '\'' } }
         }
 
         /**

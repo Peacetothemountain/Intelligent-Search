@@ -248,9 +248,6 @@ internal object MaterialMorphShapes {
         return transformed { x, y -> FloatFloatPair(x * c - y * s, x * s + y * c) }
     }
 
-    private fun RoundedPolygon.transformed(f: (Float, Float) -> FloatFloatPair): RoundedPolygon =
-        transformed(PointTransformer { x, y -> f(x, y) })
-
     private data class PointNRound(val o: Offset, val r: CornerRounding = CornerRounding.Unrounded)
 
     /** MaterialShapes' `doRepeat`: [points] repeated [reps] times around [center], mirrored in each section if asked. */
@@ -306,7 +303,10 @@ internal object MaterialMorphShapes {
  */
 internal class MorphShapeFit(val centerX: Float, val centerY: Float, val scale: Float) {
     companion object {
+        private val cache = java.util.WeakHashMap<RoundedPolygon, MorphShapeFit>()
+
         fun of(polygon: RoundedPolygon): MorphShapeFit {
+            synchronized(cache) { cache[polygon]?.let { return it } }
             val cx = polygon.centerX
             val cy = polygon.centerY
             // The outline's farthest point, sampled along every curve (the polygon's own bounds go by its control
@@ -321,7 +321,9 @@ internal class MorphShapeFit(val centerX: Float, val centerY: Float, val scale: 
                     farthest = max(farthest, hypot(x - cx, y - cy))
                 }
             }
-            return MorphShapeFit(cx, cy, if (farthest > 0f) 1f / farthest else 1f)
+            val fit = MorphShapeFit(cx, cy, if (farthest > 0f) 1f / farthest else 1f)
+            synchronized(cache) { cache[polygon] = fit }
+            return fit
         }
 
         private const val FIT_SAMPLES = 24

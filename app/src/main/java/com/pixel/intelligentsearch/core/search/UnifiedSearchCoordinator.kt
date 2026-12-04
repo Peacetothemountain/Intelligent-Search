@@ -604,14 +604,14 @@ class UnifiedSearchCoordinator @Inject constructor(
      * Tier 0 Instant Search (< 2ms) executed synchronously on keystrokes.
      * Evaluates instant calculators, system toggles/actions, and Radix Tree app prefix lookups.
      */
-    fun executeTier0Search(rawQuery: String): Tier0SearchResults {
+    fun executeTier0Search(rawQuery: String, includeSystemActions: Boolean = true): Tier0SearchResults {
         val query = rawQuery.trim()
         if (query.isEmpty()) {
             return Tier0SearchResults(query = query)
         }
 
-        // 1. Instant System Action / Slider Router
-        val systemAction = systemActionRouter.matchAction(query)
+        // 1. Instant System Action / Slider Router (skipped on main-thread keystrokes so Tier 1 handles Binder IPC once off Main)
+        val systemAction = if (includeSystemActions) systemActionRouter.matchAction(query) else null
 
         // 2. Instant Math, Scientific, & Unit Evaluator
         val mathResult = evaluateMath(query)

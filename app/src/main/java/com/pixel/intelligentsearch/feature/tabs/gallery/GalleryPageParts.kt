@@ -61,8 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pixel.intelligentsearch.feature.tabs.pageGlowTones
-import com.pixel.intelligentsearch.feature.tabs.ui.MatteGrain
+import com.pixel.intelligentsearch.core.ui.expressive.MatteGrain
+import com.pixel.intelligentsearch.core.ui.pageGlowTones
 import com.pixel.intelligentsearch.feature.tabs.ui.PreviewIconButton
 import com.pixel.intelligentsearch.feature.tabs.ui.Springs
 import com.pixel.intelligentsearch.feature.tabs.ui.Symbols

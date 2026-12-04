@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,11 +21,10 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Box
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import com.pixel.intelligentsearch.feature.settings.oneLineAutoSize
 
 /**
  * The top bar of every page in the preview, Intelligent Search's SettingsTopBar: the back arrow, the page's title in
@@ -96,16 +94,4 @@ internal fun SettingsPageTitle(
             if (isPaneTitle) paneTitle = text
         }
     )
-}
-
-/** A one-line text's auto size: from its own size down by at most [ONE_LINE_SHRINK], in quarter-sp steps. */
-internal fun oneLineAutoSize(style: TextStyle): TextAutoSize =
-    TextAutoSize.StepBased(minFontSize = oneLineMinFontSize(style), maxFontSize = style.fontSize, stepSize = ONE_LINE_AUTO_SIZE_STEP.sp)
-
-private const val ONE_LINE_AUTO_SIZE_STEP = 0.25f
-private const val ONE_LINE_SHRINK = 0.4f
-
-internal fun oneLineMinFontSize(style: TextStyle): TextUnit {
-    val max = style.fontSize.value
-    return (max - kotlin.math.floor(max * ONE_LINE_SHRINK / ONE_LINE_AUTO_SIZE_STEP) * ONE_LINE_AUTO_SIZE_STEP).sp
 }

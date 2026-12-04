@@ -275,6 +275,8 @@ internal class MorphBouncePhysics(
         val iterator: Iterator<Unit> = iterator { result = planDrop(step, start, snapshot, sheetCopy, queued) }
     }
     private var plan: Plan? = null
+    /** Incremental post-resize leave check stepped under [planBudgetNanos] so large resizes never stall a frame. */
+    private var leaveCheck: Iterator<Unit>? = null
     /** After a missed planning window the next plan gets twice the lead, up to [MAX_LEAD_BOOST] times. */
     private var leadBoost = 1
     /** The step at which to check, once the area has stopped changing, that every shape still leaves (0: none due). */
@@ -349,6 +351,7 @@ internal class MorphBouncePhysics(
         }
         sheetBase = newSheet().u
         plan = null
+        leaveCheck = null
         pending.clear()
         desired = if (first && autoSpawn) stepCount + ((FIRST_DROP_MIN + random.nextFloat() * (FIRST_DROP_MAX - FIRST_DROP_MIN)) / STEP).roundToInt()
         else max(desired, stepCount)
@@ -375,9 +378,10 @@ internal class MorphBouncePhysics(
     /**
      * The shapes' throws were planned for the area as it was. Once it has held still, the scene as it stands is run
      * forward, all of them together: any shape that wouldn't now fly off by itself, in time, leaves now (and the run is
-     * tried again without it), so no shape is ever left sitting on the floor.
+     * tried again without it), so no shape is ever left sitting on the floor. Stepped in [PLAN_SLICE]-step slices so
+     * production frames never stall; drained synchronously when [planBudgetNanos] == 0.
      */
-    private fun checkEveryShapeLeaves() {
+    private fun startLeaveCheck(): Iterator<Unit> = iterator {
         var removed = false
         while (bodies.isNotEmpty()) {
             val ghosts = bodies.map { b -> b.ghost().apply { contactTime = 0f; stuck = false } }
@@ -385,12 +389,15 @@ internal class MorphBouncePhysics(
             val s = Sheet(nodes + 1).also { it.copyFrom(sheet) }
             val stays = HashSet<Int>()
             var t = 0f
+            var steps = 0
             while (running.isNotEmpty() && t < MAX_LIFETIME) {
                 stepScene(running, s, null)
                 running.removeAll { gone(it) }
                 for (g in running) if (g.stuck) stays += g.id
                 if (stays.isNotEmpty()) break
                 t += STEP
+                steps++
+                if (steps % PLAN_SLICE == 0) yield(Unit)
             }
             if (t >= MAX_LIFETIME) for (g in running) stays += g.id
             if (stays.isEmpty()) break
@@ -404,15 +411,24 @@ internal class MorphBouncePhysics(
         }
     }
 
-    private fun newSheet(): Sheet {
-        val s = Sheet(nodes + 1)
+    private fun resetSheet(s: Sheet) {
+        s.u[0] = 0.0
+        s.u[nodes] = 0.0
         // Hanging under its own weight: a shallow parabola.
         for (i in 1 until nodes) {
             val x = i * nodeSpacing.toDouble()
             s.u[i] = lineDensity * GRAVITY * x * (width - x) / (2.0 * tension)
         }
-        return s
+        s.v.fill(0.0)
+        s.rest.fill(0.0)
+        s.heat.fill(0.0)
+        s.damage.fill(0.0)
+        s.load.fill(false)
+        s.rhs.fill(0.0)
+        s.cp.fill(0.0)
     }
+
+    private fun newSheet(): Sheet = Sheet(nodes + 1).also(::resetSheet)
 
     /**
      * Finds the sheet's tension and damping for this area: a shape of the middle size and the middle weight
@@ -432,8 +448,9 @@ internal class MorphBouncePhysics(
         val target = REFERENCE_SINK * 2f * r
         val v0 = sqrt(2f * GRAVITY * floor)
         val one = ArrayList<Body>(1)
+        val s = Sheet(nodes + 1)
         fun run(): Pair<Float, Float> {
-            val s = newSheet()
+            resetSheet(s)
             val b = Body(-1, r, REFERENCE_POUNDS * POUND).apply {
                 x = width / 2f; y = floor - r - 1e-3f; vy = v0; real = false; shapeIndex = 1
             }
@@ -489,9 +506,15 @@ internal class MorphBouncePhysics(
             plan?.let { if (it.step <= stepCount) abandonPlan() }
             if (checkLeavingAt in 1..stepCount) {
                 checkLeavingAt = 0
-                checkEveryShapeLeaves()
+                if (planBudgetNanos == 0L) {
+                    val iter = startLeaveCheck()
+                    while (iter.hasNext()) iter.next()
+                } else {
+                    plan = null
+                    leaveCheck = startLeaveCheck()
+                }
             }
-            if (autoSpawn) startPlans()
+            if (autoSpawn && leaveCheck == null) startPlans()
             stepScene(bodies, sheet, listener)
             floorEffects(STEP)
             var i = bodies.size - 1
@@ -529,10 +552,15 @@ internal class MorphBouncePhysics(
         }
     }
 
-    /** Works on the planned drop for up to [budgetNanos], and at least one slice of it, so it always moves on. */
+    /** Works on the pending leave-check or planned drop for up to [budgetNanos], and at least one slice of it. */
     fun work(budgetNanos: Long) {
         val end = System.nanoTime() + budgetNanos
         do {
+            val lc = leaveCheck
+            if (lc != null) {
+                if (lc.hasNext()) lc.next() else leaveCheck = null
+                continue
+            }
             val p = plan ?: return
             if (p.iterator.hasNext()) p.iterator.next() else settlePlan(p)
         } while (System.nanoTime() < end)
@@ -791,7 +819,7 @@ internal class MorphBouncePhysics(
             }
         }
         val spread = HEAT_SPREAD * dt / (dx * dx)
-        val cool = exp(-dt / COOLING_TIME)
+        val cool = SUBSTEP_COOL
         val heal = dt / RUBBER_HEAL_TIME
         val damageHeal = dt / DAMAGE_HEAL_TIME
         var prev = s.heat[0]
@@ -954,7 +982,7 @@ internal class MorphBouncePhysics(
         b.inContact = b.touched
         if (!b.inContact) {
             b.sinceLift += STEP
-            b.spin *= exp(-SPIN_AIR_DECAY * STEP)
+            b.spin *= SPIN_DECAY_STEP
         }
         b.penetration = max(b.y + b.radius - floor, 0f)
         if (!b.entered && b.y - b.radius >= 0f) b.entered = true
@@ -1329,7 +1357,32 @@ internal class MorphBouncePhysics(
         const val OUTLINE_POINTS = MorphOutlines.POINTS
         private val COS = DoubleArray(OUTLINE_POINTS) { cos(it * 2.0 * PI / OUTLINE_POINTS) }
         private val SIN = DoubleArray(OUTLINE_POINTS) { sin(it * 2.0 * PI / OUTLINE_POINTS) }
-        private val calibrated = HashMap<String, Pair<Double, Double>>()
+        private val SUBSTEP_COOL = exp(-(STEP / SUBSTEPS).toDouble() / COOLING_TIME)
+        private val SPIN_DECAY_STEP = exp(-SPIN_AIR_DECAY * STEP)
+        private val calibrated = java.util.concurrent.ConcurrentHashMap<String, Pair<Double, Double>>()
+
+        private fun calibrationKey(widthMetres: Float, heightMetres: Float, radiiMetres: List<Float>): String? {
+            if (widthMetres <= 0f || heightMetres <= 0f || radiiMetres.isEmpty()) return null
+            val nodes = max(MIN_SHEET_NODES, kotlin.math.ceil(widthMetres / radiiMetres.min().coerceAtLeast(1e-3f)).toInt())
+            val raw = radiiMetres[min(1, radiiMetres.size - 1)].coerceAtMost(heightMetres * MAX_RADIUS_SHARE).coerceAtLeast(1e-3f)
+            val step = ln(SIZE_STEP)
+            val r = exp((ln(raw) / step).roundToInt() * step)
+            return "$widthMetres,$nodes,$r"
+        }
+
+        /** Whether sheet tension/damping is already cached for this geometry so [resize] runs in sub-millisecond time. */
+        fun isCalibrated(widthMetres: Float, heightMetres: Float, radiiMetres: List<Float>): Boolean {
+            val key = calibrationKey(widthMetres, heightMetres, radiiMetres) ?: return true
+            return calibrated.containsKey(key)
+        }
+
+        /** Warms [calibrated] off the main thread for this geometry; safe to call on Dispatchers.Default. */
+        fun precalibrate(widthMetres: Float, heightMetres: Float, radiiMetres: List<Float>, outlines: List<FloatArray>) {
+            val key = calibrationKey(widthMetres, heightMetres, radiiMetres) ?: return
+            if (calibrated.containsKey(key)) return
+            MorphBouncePhysics(outlines = outlines, autoSpawn = false, planBudgetNanos = 0L)
+                .resize(widthMetres, heightMetres, radiiMetres)
+        }
 
         /** How much of its landing speed the hard ground under the rubber gives back to a shape of [density]. */
         fun hardRestitution(density: Float, speed: Float): Float {

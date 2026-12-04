@@ -1,0 +1,507 @@
+package com.pixel.intelligentsearch.feature.settings
+
+import android.os.SystemClock
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.core.data.settings.SettingKey
+import com.pixel.intelligentsearch.core.data.settings.rememberSetting
+import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
+import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
+import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import com.pixel.intelligentsearch.core.util.clampSafely
+
+@Composable
+private fun ResetSettingIconButton(contentDescription: String, onClick: () -> Unit) {
+    val context = LocalContext.current
+    // Material's own IconButton: the click haptic below is this button's one haptic.
+    IconButton(
+        onClick = {
+            performClickHaptic(context)
+            onClick()
+        },
+        shapes = IconButtonDefaults.shapes(),
+        modifier = Modifier.size(32.dp)
+    ) {
+        Icon(
+            imageVector = Symbols.Outlined.RestartAlt,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsSliderRow(
+    title: String,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    icon: ImageVector,
+    showDivider: Boolean,
+    steps: Int = 0,
+    onReset: (() -> Unit)? = null,
+    /** The value as shown beside the title and read by TalkBack ("8 dp"); without it TalkBack reads a percentage. */
+    valueText: ((Float) -> String)? = null
+) {
+    val inSegmented = LocalInSegmentedCard.current
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null, // decorative: the title is right beside it
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                // The value (and reset) sit beside the title when they fit, and move under it when large text or a
+                // narrow window leaves no room, so neither is ever clipped (see TitleWithTrailing).
+                TitleWithTrailing {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontFamily = GoogleSansFlex,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (valueText != null) {
+                            Text(
+                                text = valueText(value),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                        if (onReset != null) {
+                            ResetSettingIconButton(contentDescription = "Reset $title", onClick = onReset)
+                        }
+                    }
+                }
+                Android17Slider(
+                    value = value,
+                    onValueChange = onValueChange,
+                    valueRange = valueRange,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    steps = steps,
+                    label = title,
+                    valueDescription = valueText?.invoke(value) ?: "${value.toInt()}%"
+                )
+            }
+        }
+        if (showDivider && !inSegmented) {
+            SettingsRowDivider(start = 56.dp)
+        }
+    }
+}
+
+/**
+ * The "<label> Results" block shared by the Contact, File and Web search screens: title with the count and a reset
+ * button (back to [defaultCount]) at its end, as [SettingsSliderRow] shows its value, and a 1 to 20 slider. The title
+ * uses the settings row title style, like [PrioritySetting] below it.
+ */
+@Composable
+fun ResultsCountSetting(key: SettingKey<Int>, label: String, defaultCount: Int) {
+    var count by rememberSetting(key)
+    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        TitleWithTrailing {
+            Text(
+                text = "$label Results",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "$count",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                ResetSettingIconButton(contentDescription = "Reset $label Results", onClick = { count = defaultCount })
+            }
+        }
+        Android17Slider(
+            label = "$label results",
+            valueDescription = if (count == 1) "1 result" else "$count results",
+            value = count.toFloat(),
+            onValueChange = { count = it.toInt() },
+            valueRange = 1f..20f,
+            steps = 18,
+            isSquiggly = false,
+            modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)
+        )
+    }
+}
+
+@Composable
+fun Android17Slider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    modifier: Modifier = Modifier,
+    steps: Int = 0,
+    showTrack: Boolean = true,
+    isSquiggly: Boolean = true,
+    /** Accessible name; without it TalkBack announces an unlabeled adjustable. */
+    label: String? = null,
+    /** What TalkBack reads as the value ("Medium", "5 results"); without it TalkBack reads a percentage of the range. */
+    valueDescription: String? = null,
+    /** Called once a tap, a drag or an accessibility adjustment has finished setting the value. */
+    onValueChangeFinished: (() -> Unit)? = null
+) {
+    val fraction = ((value - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
+
+    val infiniteTransition = rememberInfiniteTransition(label = "squiggle")
+    // With animations turned off the wave is drawn still, and dragging doesn't roll it either.
+    val animationsEnabled by rememberAnimationsEnabled()
+    // Kept as State and read only inside the Canvas below: reading it here recomposed the slider (and its
+    // semantics and gesture setup) on every frame for as long as the screen was open.
+    val phase: State<Float> = if (isSquiggly && showTrack && animationsEnabled) {
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 2f * Math.PI.toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "phase"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+
+    val dragPhaseOffset = remember { mutableFloatStateOf(0f) }
+
+    val activeColor = MaterialTheme.colorScheme.primary
+    // Outline, slightly softened: at least 3:1 against the card in both themes, where surfaceVariant all but vanished.
+    val inactiveColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
+    val thumbColor = MaterialTheme.colorScheme.primary
+
+    val view = LocalView.current
+    val context = LocalContext.current
+    val hapticEngine = remember(context) { runCatching { PixelHapticEngine.get(context) }.getOrNull() }
+
+    val stepSize = if (steps > 0) {
+        (valueRange.endInclusive - valueRange.start) / (steps + 1)
+    } else {
+        1.0f
+    }
+
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
+    val currentValue by rememberUpdatedState(value)
+
+    fun snapValue(rawFraction: Float): Float {
+        val raw = valueRange.start + rawFraction * (valueRange.endInclusive - valueRange.start)
+        return if (steps > 0 && stepSize > 0f) {
+            val stepIndex = Math.round((raw - valueRange.start) / stepSize)
+            (valueRange.start + stepIndex * stepSize).coerceIn(valueRange.start, valueRange.endInclusive)
+        } else {
+            if (valueRange.endInclusive - valueRange.start >= 10f) {
+                Math.round(raw).toFloat().coerceIn(valueRange.start, valueRange.endInclusive)
+            } else {
+                raw.coerceIn(valueRange.start, valueRange.endInclusive)
+            }
+        }
+    }
+
+    var lastSliderHapticMs by remember { mutableLongStateOf(0L) }
+    fun processChange(rawFraction: Float) {
+        val snapped = snapValue(rawFraction)
+        if (snapped != currentValue) {
+            if (steps > 0) {
+                hapticEngine?.performPredictiveBackHaptic(view)
+            } else if (valueRange.endInclusive - valueRange.start >= 10f) {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastSliderHapticMs >= TactileSonicEngine.SCROLL_DETENT_SPACING_MS) {
+                    lastSliderHapticMs = now
+                    hapticEngine?.performPredictiveBackHaptic(view)
+                }
+            }
+            currentOnValueChange(snapped)
+        }
+    }
+
+    // Where along the track a pointer at [x] sits, as a fraction; the thumb's half-width is kept clear at each end.
+    fun PointerInputScope.fractionAt(x: Float): Float {
+        val thumbW = 6.dp.toPx()
+        val trackAvailableWidth = (size.width - thumbW).coerceAtLeast(1f)
+        return ((x - thumbW / 2f) / trackAvailableWidth).coerceIn(0f, 1f)
+    }
+
+    val cachedPath = remember { Path() }
+    val keyboardFocused = remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
+    val thumbWidthDp = animateDpAsState(
+        targetValue = if (isDragging && animationsEnabled) 4.dp else 5.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "slider_thumb_w"
+    )
+    val thumbHeightDp = animateDpAsState(
+        targetValue = if (isDragging && animationsEnabled) 40.dp else 36.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "slider_thumb_h"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            // Left and Right move a focused slider one step, so a keyboard can set what a tap or a drag sets
+            // (WCAG 2.1.1). The track isn't mirrored for right-to-left, so Right always raises the value.
+            .onFocusChanged { keyboardFocused.value = it.isFocused }
+            .focusRing(RoundedCornerShape(12.dp)) { keyboardFocused.value }
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                val up = when (event.key) {
+                    Key.DirectionRight -> true
+                    Key.DirectionLeft -> false
+                    else -> return@onKeyEvent false
+                }
+                val span = valueRange.endInclusive - valueRange.start
+                val by = if (steps > 0) stepSize else if (span >= 10f) 1f else span / 20f
+                val moved = snapValue(((currentValue + (if (up) by else -by) - valueRange.start) / span).coerceIn(0f, 1f))
+                if (moved != currentValue) {
+                    currentOnValueChange(moved)
+                    currentOnValueChangeFinished?.invoke()
+                }
+                true
+            }
+            .focusable()
+            .semantics(mergeDescendants = true) {
+                if (label != null) contentDescription = label
+                if (valueDescription != null) stateDescription = valueDescription
+                progressBarRangeInfo = ProgressBarRangeInfo(
+                    current = value,
+                    range = valueRange,
+                    steps = steps
+                )
+                setProgress { targetValue: Float ->
+                    val snapped = snapValue(((targetValue - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f))
+                    if (snapped != currentValue) {
+                        currentOnValueChange(snapped)
+                        currentOnValueChangeFinished?.invoke()
+                        true
+                    } else false
+                }
+            }
+            // A tap or a sideways drag sets the value. The down event is left unconsumed until the drag passes the
+            // horizontal touch slop, so a vertical swipe that starts on the slider still scrolls the page.
+            .pointerInput(steps, valueRange) {
+                detectTapGestures(onTap = {
+                    processChange(fractionAt(it.x))
+                    currentOnValueChangeFinished?.invoke()
+                })
+            }
+            .pointerInput(steps, valueRange) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        processChange(fractionAt(it.x))
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        if (animationsEnabled) dragPhaseOffset.floatValue += dragAmount * 0.04f
+                        processChange(fractionAt(change.position.x))
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        currentOnValueChangeFinished?.invoke()
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        currentOnValueChangeFinished?.invoke()
+                    }
+                )
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val trackHeight = 6.dp.toPx()
+            val baseAmplitude = 3.5.dp.toPx()
+            val waveLength = 32.dp.toPx()
+            val transitionLen = 16.dp.toPx()
+            val thumbWidth = thumbWidthDp.value.toPx()
+            val thumbHeight = thumbHeightDp.value.toPx()
+            // Material 3 1.5 Expressive slider gap: keeps active and inactive tracks clear of the vertical thumb bar.
+            val thumbTrackGap = 6.dp.toPx()
+            val halfThumbAndGap = thumbWidth / 2f + thumbTrackGap
+
+            val thumbX = (fraction * (size.width - thumbWidth) + thumbWidth / 2f).clampSafely(thumbWidth / 2f, size.width - thumbWidth / 2f)
+            val centerY = size.height / 2f
+            val yDots = centerY + 16.dp.toPx()
+            val effectivePhase = phase.value + dragPhaseOffset.floatValue
+            val activeEnd = (thumbX - halfThumbAndGap).coerceAtLeast(0f)
+            val inactiveStart = (thumbX + halfThumbAndGap).coerceAtMost(size.width)
+
+            // Draw active track
+            if (showTrack) {
+                if (isSquiggly) {
+                    if (activeEnd > 2f) {
+                        cachedPath.rewind()
+                        cachedPath.moveTo(0f, centerY)
+                        var x = 0f
+                        val step = 1.5f
+                        while (x <= activeEnd) {
+                            // Smooth envelope tapering at track start (0) and activeEnd
+                            val envLeft = if (x < transitionLen) {
+                                val t = (x / transitionLen).coerceIn(0f, 1f)
+                                t * t * (3f - 2f * t)
+                            } else 1f
+
+                            val distToEnd = activeEnd - x
+                            val envRight = if (distToEnd < transitionLen) {
+                                val t = (distToEnd / transitionLen).coerceIn(0f, 1f)
+                                t * t * (3f - 2f * t)
+                            } else 1f
+
+                            val envelope = envLeft * envRight
+
+                            // Silky unidirectional sine wave without breathing distortion
+                            val wave = Math.sin(x * (2.0 * Math.PI / waveLength) - effectivePhase).toFloat()
+                            val y = centerY + wave * baseAmplitude * envelope
+
+                            cachedPath.lineTo(x, y)
+                            x += step
+                        }
+                        cachedPath.lineTo(activeEnd, centerY)
+
+                        drawPath(
+                            path = cachedPath,
+                            color = activeColor,
+                            style = Stroke(
+                                width = trackHeight,
+                                cap = StrokeCap.Round
+                            )
+                        )
+                    }
+                } else {
+                    if (activeEnd > 1f) {
+                        drawLine(
+                            color = activeColor,
+                            start = Offset(0f, centerY),
+                            end = Offset(activeEnd, centerY),
+                            strokeWidth = trackHeight,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+
+                // Draw inactive track (Straight line with M3 1.5 stop indicator dot at end)
+                if (inactiveStart < size.width - 1f) {
+                    drawLine(
+                        color = inactiveColor,
+                        start = Offset(inactiveStart, centerY),
+                        end = Offset(size.width, centerY),
+                        strokeWidth = trackHeight,
+                        cap = StrokeCap.Round
+                    )
+                    if (size.width - inactiveStart > 10.dp.toPx()) {
+                        drawCircle(
+                            color = activeColor,
+                            radius = 2.dp.toPx(),
+                            center = Offset(size.width - 2.dp.toPx(), centerY)
+                        )
+                    }
+                }
+            }
+
+            // Draw tick marks (dots underneath track aligned with steps)
+            if (steps > 0) {
+                val tickRadius = 2.5.dp.toPx()
+                val segments = steps + 1
+                val availableWidth = size.width - thumbWidth
+                val startX = thumbWidth / 2f
+
+                for (i in 0..segments) {
+                    val cx = startX + i * (availableWidth / segments)
+                    drawCircle(
+                        color = if (cx <= thumbX + 1f) activeColor.copy(alpha = 0.55f) else inactiveColor.copy(alpha = 0.8f),
+                        radius = tickRadius,
+                        center = Offset(cx, yDots)
+                    )
+                }
+            }
+
+            // Draw thumb (vertical pill)
+            drawRoundRect(
+                color = thumbColor,
+                topLeft = Offset(thumbX - thumbWidth / 2f, centerY - thumbHeight / 2f),
+                size = Size(thumbWidth, thumbHeight),
+                cornerRadius = CornerRadius(thumbWidth / 2f)
+            )
+        }
+    }
+}

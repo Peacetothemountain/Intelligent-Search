@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import kotlinx.coroutines.CancellableContinuation
@@ -79,13 +80,6 @@ internal const val CARD_ALPHA = 0.88f
  */
 internal val ColorScheme.onPage: Color
     get() = onSurface
-
-/**
- * Accent text drawn on the page itself (Catch up's "From your notifications"). primary fell to about 4.4:1 under the
- * living light on Android 17's schemes, light and dark; onPrimaryContainer is the same hue a step further from the page.
- */
-internal val ColorScheme.accentOnPage: Color
-    get() = onPrimaryContainer
 
 /** The page's spring for things arriving: quick, with a little bounce. */
 internal fun <T> arriveSpring() = spring<T>(dampingRatio = 0.62f, stiffness = 240f)
@@ -203,21 +197,47 @@ internal fun rememberLoop(durationMs: Int, easing: Easing = FastOutSlowInEasing,
  * are as strong as text drawn over them ([onPage]) allows while keeping over 5:1.
  */
 @Composable
-internal fun LivingLight(warm: Color, modifier: Modifier = Modifier) {
+internal fun LivingLight(warm: Color, modifier: Modifier = Modifier, moving: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
     val animate by rememberAnimationsEnabled()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val thermal = remember(context) { com.pixel.intelligentsearch.core.performance.ADPFThermalManager.getInstance(context) }
+    val throttle by thermal.thermalThrottleLevel.collectAsStateWithLifecycle()
+    val hot = throttle >= com.pixel.intelligentsearch.core.performance.ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val dark = scheme.surface.luminance() < 0.5f
     val a = androidx.compose.ui.graphics.lerp(scheme.primaryContainer, scheme.primary, 0.3f).copy(alpha = if (dark) 0.65f else 0.6f)
     val b = androidx.compose.ui.graphics.lerp(scheme.tertiaryContainer, scheme.tertiary, 0.3f).copy(alpha = if (dark) 0.4f else 0.5f)
     val c = warm.copy(alpha = if (dark) 0.18f else 0.3f)
-    val t = if (animate) {
-        Triple(rememberLoop(48_000, reverse = true), rememberLoop(60_000, reverse = true), rememberLoop(40_000, reverse = true))
-    } else LoopReader { 0.3f }.let { Triple(it, it, it) }
+    // Quantize the 40–60s sweeps at 24 Hz (< 0.4 px step on 500–1000 px soft gradients) so full-screen redraws run
+    // 5x less often on 120 Hz displays, and hold still when off-page or thermally throttled.
+    val last = remember { floatArrayOf(0.3f, 0.3f, 0.3f) }
+    val t = when {
+        !animate -> remember { LoopReader { 0.3f }.let { Triple(it, it, it) } }
+        !moving || hot -> remember(last) {
+            Triple(LoopReader { last[0] }, LoopReader { last[1] }, LoopReader { last[2] })
+        }
+        else -> {
+            val l0 = rememberLoop(48_000, reverse = true)
+            val l1 = rememberLoop(60_000, reverse = true)
+            val l2 = rememberLoop(40_000, reverse = true)
+            val q0 = remember(l0) { derivedStateOf { (l0() * 1152f).toInt() / 1152f } }
+            val q1 = remember(l1) { derivedStateOf { (l1() * 1440f).toInt() / 1440f } }
+            val q2 = remember(l2) { derivedStateOf { (l2() * 960f).toInt() / 960f } }
+            remember(q0, q1, q2, last) {
+                Triple(
+                    LoopReader { q0.value.also { last[0] = it } },
+                    LoopReader { q1.value.also { last[1] = it } },
+                    LoopReader { q2.value.also { last[2] = it } }
+                )
+            }
+        }
+    }
     // Each glow's gradient is made once per size, around the origin at its smallest radius, then moved and scaled to
     // where the glow is on each frame. A gradient made new every frame kept the collector busy while the page sat open.
     Spacer(
         modifier.fillMaxSize().drawWithCache {
             val w = size.width
+            if (w <= 0f) return@drawWithCache onDrawBehind {}
             val ra = w * 0.75f
             val rb = w * 0.62f
             val rc = w * 0.5f
@@ -414,21 +434,6 @@ internal fun Modifier.breathe(): Modifier = composed {
         val s = 1f + 0.06f * breath()
         scaleX = s
         scaleY = s
-    }
-}
-
-/** A slow zoom and drift, as a slideshow does with a photo, 12 seconds each way. */
-internal fun Modifier.kenBurns(): Modifier = composed {
-    val animate by rememberAnimationsEnabled()
-    if (!animate) return@composed this
-    val zoom = rememberLoop(12_000, reverse = true)
-    graphicsLayer {
-        val p = zoom()
-        val s = 1f + 0.14f * p
-        scaleX = s
-        scaleY = s
-        translationX = -6.dp.toPx() * p
-        translationY = -4.dp.toPx() * p
     }
 }
 

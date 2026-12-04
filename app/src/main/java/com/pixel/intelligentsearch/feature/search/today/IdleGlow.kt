@@ -246,6 +246,7 @@ private fun IdleLight(time: LoopReader, seed: Float, outline: (() -> CardOutline
             .drawWithCache {
             painter.prepare(this, colors)
             val path = Path()
+            var lastOutline: CardOutline? = null
             if (outline == null) {
                 val corner = IDLE_CORNER.toPx()
                 path.addRoundRect(androidx.compose.ui.geometry.RoundRect(androidx.compose.ui.geometry.Rect(Offset.Zero, size), androidx.compose.ui.geometry.CornerRadius(corner)))
@@ -257,8 +258,12 @@ private fun IdleLight(time: LoopReader, seed: Float, outline: (() -> CardOutline
                 } else {
                     val side = min(size.width, size.height)
                     if (side <= 0f) return@onDrawBehind
-                    path.reset()
-                    outline().addTo(path, side, (size.width - side) / 2f, (size.height - side) / 2f)
+                    val current = outline()
+                    if (current !== lastOutline) {
+                        path.reset()
+                        current.addTo(path, side, (size.width - side) / 2f, (size.height - side) / 2f)
+                        lastOutline = current
+                    }
                     painter.draw(this, path, t, seed, colors)
                 }
             }

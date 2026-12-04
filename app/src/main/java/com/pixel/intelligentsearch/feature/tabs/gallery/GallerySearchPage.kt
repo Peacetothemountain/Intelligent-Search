@@ -70,29 +70,13 @@ import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.rectangle
 import androidx.graphics.shapes.star
 import com.pixel.intelligentsearch.R
+import com.pixel.intelligentsearch.feature.search.AGSL_MATRIX_SPARKLE_SHADER
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-
-/* ── OverlayBackdrop.kt ── */
-
-/** The most the overlay dims the wallpaper behind it: at Background Transparency 0. */
-internal const val MAX_OVERLAY_SCRIM = 0.7f
-
-/** How much of the extra dim stands in for blur where the phone has blur off. */
-internal const val BLUR_FALLBACK_DIM = 0.35f
-
-internal fun overlayScrimAlpha(transparency: Int, blur: Int, blurAvailable: Boolean): Float {
-    val base = (1f - transparency.coerceIn(0, 100) / 100f) * MAX_OVERLAY_SCRIM
-    if (blurAvailable) return base
-    return base + (1f - base) * BLUR_FALLBACK_DIM * (blur.coerceIn(0, 100) / 100f)
-}
-
-/** Dark: the scheme's scrim, which dims. Light: surfaceContainer, which washes the wallpaper out toward the panels. */
-internal fun overlayScrimColor(scheme: ColorScheme): Color = if (scheme.dark) scheme.scrim else scheme.surfaceContainer
 
 /* ── The Gemini input plate (core/ui/DynamicMeshShader.kt materialYouGeminiPlate), copied unchanged ── */
 
@@ -531,40 +515,6 @@ private fun Modifier.revealed(reveal: () -> Float, start: Float): Modifier = gra
 }
 
 /* ── The drifting star matrix (AnimatedMatrixBackground), its GPU path ── */
-
-private const val AGSL_MATRIX_SPARKLE_SHADER = """
-    uniform float2 uResolution;
-    uniform float uPhase;
-    uniform float uSpacing;
-    uniform float uSparkleSize;
-    uniform float uBaseAlpha;
-    uniform float uMinAlpha;
-    uniform float uOffsetDivisor;
-    layout(color) uniform half4 uBaseColor;
-
-    half4 main(float2 fragCoord) {
-        float row = floor(fragCoord.y / uSpacing);
-        float rowOffset = mod(row, 2.0) * (uSpacing * 0.5);
-        float col = floor((fragCoord.x - rowOffset) / uSpacing);
-        float2 center = float2((col + 0.5) * uSpacing + rowOffset, (row + 0.5) * uSpacing);
-        float2 d = abs(fragCoord - center);
-        if (d.x > uSparkleSize * 1.08 || d.y > uSparkleSize * 1.08) {
-            return half4(0.0);
-        }
-        float cellJitter = fract(sin(row * 12.9898 + col * 78.233) * 43758.5453) * 1.85;
-        float offsetPhase = (center.x + center.y) / uOffsetDivisor + cellJitter;
-        float wave = (sin(uPhase + offsetPhase) + 1.0) * 0.5;
-        float effectiveSize = max(uSparkleSize * (0.85 + 0.18 * wave), 0.001);
-        float dist = (sqrt(max(d.x, 0.0)) + sqrt(max(d.y, 0.0))) / sqrt(effectiveSize);
-        float shape = 1.0 - smoothstep(0.76, 1.01, dist);
-        if (shape <= 0.0) {
-            return half4(0.0);
-        }
-        float rawAlpha = wave * uBaseAlpha + uMinAlpha;
-        half finalAlpha = uBaseColor.a * half(clamp(rawAlpha, 0.0, 1.0) * shape);
-        return half4(uBaseColor.rgb * finalAlpha, finalAlpha);
-    }
-"""
 
 /** The Matrix Animation's stars, twinkling as the real search page's do; still with animations off. */
 @Composable

@@ -189,7 +189,9 @@ private fun ResultRows(s: OverlayScope) {
                 (shortcutsFirst && list.layoutInfo.visibleItemsInfo.firstOrNull()?.key in INLINE_SHORTCUT_KEYS)
         }.collect { listPosition.atTop = it }
     }
-    if (!inlineShortcutsFirst && listPosition.atTop) searchResultsListState.requestScrollToItem(0)
+    SideEffect {
+        if (!inlineShortcutsFirst && listPosition.atTop) searchResultsListState.requestScrollToItem(0)
+    }
     // With the rows first, a list just tall enough for them cut the top result off flat at the search bar (a 4:3
     // unfolded screen, a phone with the keyboard up): while the list shows its top, the top result is scrolled fully
     // into view as it arrives and as it grows (a forecast coming in), the rows above it leaving at the top edge.

@@ -457,6 +457,38 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         }
     }
 
+    private class RevisionWatcher(
+        val prefs: SharedPreferences,
+        private val counter: java.util.concurrent.atomic.AtomicLong
+    ) : SharedPreferences.OnSharedPreferenceChangeListener {
+        override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+            counter.incrementAndGet()
+        }
+    }
+
+    private val revisionCounter = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var revisionWatcher: RevisionWatcher? = null
+
+    /** Monotonic counter bumped on every write to [prefs]; O(1) change check without copying all preferences. */
+    val revision: Long
+        get() {
+            val current = prefs
+            if (revisionWatcher?.prefs !== current) {
+                synchronized(this) {
+                    val old = revisionWatcher
+                    if (old?.prefs !== current) {
+                        old?.prefs?.unregisterOnSharedPreferenceChangeListener(old)
+                        val next = RevisionWatcher(current, revisionCounter)
+                        current.registerOnSharedPreferenceChangeListener(next)
+                        revisionWatcher = next
+                        revisionCounter.incrementAndGet()
+                    }
+                }
+            }
+            return revisionCounter.get()
+        }
+
     /**
      * The backing file. Before the user's first unlock only device-protected storage is readable, so reads
      * there see defaults (and widgets render defaults) until unlock.

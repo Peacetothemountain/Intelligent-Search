@@ -281,7 +281,7 @@ internal fun PreviewSnackbar(snack: Snack?, bottom: Dp, onDismiss: () -> Unit, m
 /**
  * A dialog's surface, the same in every tab: the solid surface container high with the matte grain and 28 dp corners,
  * growing in from 0.7 on the spatial spring (scale only). The dim and the back gesture belong to whoever shows it
- * ([PreviewDialog], or Gallery's popup layer).
+ * (Gallery's popup layer).
  */
 @Composable
 internal fun DialogSurface(paneTitle: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -298,19 +298,4 @@ internal fun DialogSurface(paneTitle: String, modifier: Modifier = Modifier, con
             .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp),
         content = content
     )
-}
-
-/** A dialog over a static dim: a tap outside or back closes it. Pages cover the pill while it is open. */
-@Composable
-internal fun PreviewDialog(open: Boolean, onDismiss: () -> Unit, paneTitle: String, content: @Composable ColumnScope.() -> Unit) {
-    if (!open) return
-    BackHandler { onDismiss() }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(scrimColor())
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Close") { onDismiss() }
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) { DialogSurface(paneTitle, content = content) }
 }

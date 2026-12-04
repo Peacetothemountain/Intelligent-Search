@@ -97,10 +97,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.core.ui.PAGE_GLOW_FRAME_GAP_MS
+import com.pixel.intelligentsearch.core.ui.pageGlow
+import com.pixel.intelligentsearch.core.ui.rememberMeshClock
 import com.pixel.intelligentsearch.feature.tabs.PageChrome
-import com.pixel.intelligentsearch.feature.tabs.pageGlow
-import com.pixel.intelligentsearch.feature.tabs.PAGE_GLOW_FRAME_GAP_MS
-import com.pixel.intelligentsearch.feature.tabs.rememberMeshClock
 import androidx.compose.runtime.snapshotFlow
 import com.pixel.intelligentsearch.feature.tabs.rememberTabsSession
 import com.pixel.intelligentsearch.feature.tabs.ui.pageContainer

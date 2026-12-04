@@ -50,7 +50,8 @@ internal fun HardwareSecurityPage(
     hardwareInfo: SecurityHardwareInfo,
     attestationResult: AttestationResult?,
     posture: List<SecurityPosture.AxisScore>,
-    verifying: Boolean = attestationResult == null
+    verifying: Boolean = attestationResult == null,
+    advancedProtectionEnabled: Boolean? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val animationsEnabled by rememberAnimationsEnabled()
@@ -106,6 +107,13 @@ internal fun HardwareSecurityPage(
                 DetailLine("Hardware Security: ${hardwareInfo.chipName}", scheme.primary, FontWeight.SemiBold)
                 DetailLine("TEE Architecture: ${hardwareInfo.teeName}", scheme.onSurfaceVariant, null)
                 DetailLine("SoC Platform: ${hardwareInfo.socDisplayName}", scheme.onSurfaceVariant, null)
+                if (advancedProtectionEnabled != null) {
+                    DetailLine(
+                        text = "Advanced Protection: ${if (advancedProtectionEnabled) "On" else "Off"}",
+                        color = if (advancedProtectionEnabled) scheme.primary else scheme.onSurfaceVariant,
+                        fontWeight = if (advancedProtectionEnabled) FontWeight.SemiBold else null
+                    )
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 val status = when {
                     verifying || attestationResult == null -> "Verifying…"

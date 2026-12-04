@@ -176,11 +176,6 @@ val Icons.Outlined.Event: ImageVector
 
 private var _event: ImageVector? = null
 
-val Icons.Outlined.EventRepeat: ImageVector
-    get() = _eventRepeat ?: icon("Outlined.EventRepeat", "M21,12V6c0-1.1-.9-2-2-2h-1V2h-2v2H8V2H6v2H5C3.9,4,3,4.9,3,6v14c0,1.1.9,2,2,2h7v-2H5V10h14v2H21zM19,8H5V6h14V8zM15.64,20c.43,1.45,1.77,2.5,3.36,2.5c1.93,0,3.5-1.57,3.5-3.5s-1.57-3.5-3.5-3.5c-.95,0-1.82.38-2.45,1l1.45,0V18h-4v-4h1.5l0,1.43C16.4,14.55,17.64,14,19,14c2.76,0,5,2.24,5,5s-2.24,5-5,5c-2.42,0-4.44-1.72-4.9-4L15.64,20z").also { _eventRepeat = it }
-
-private var _eventRepeat: ImageVector? = null
-
 val Icons.Outlined.FilterListOff: ImageVector
     get() = _filterListOff ?: icon("Outlined.FilterListOff", "M10.83,8H21V6H8.83L10.83,8zM15.83,13H18v-2h-4.17L15.83,13zM14,16.83V18h-4v-2h3.17l-3-3H6v-2h2.17l-3-3H3V6h.17L1.39,4.22l1.41-1.41l18.38,18.38l-1.41,1.41L14,16.83z").also { _filterListOff = it }
 

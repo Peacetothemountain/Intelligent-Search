@@ -1,8 +1,6 @@
 package com.pixel.intelligentsearch.feature.widget
 
-import android.content.Intent
 import android.os.Build
-import android.os.Bundle
 import com.pixel.intelligentsearch.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -15,16 +13,6 @@ import dagger.hilt.android.AndroidEntryPoint
 class WidgetActivity : MainActivity() {
 
     override val translucentLaunch: Boolean get() = true
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        applyZeroTransitions()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        applyZeroTransitions()
-    }
 
     override fun finish() {
         super.finish()

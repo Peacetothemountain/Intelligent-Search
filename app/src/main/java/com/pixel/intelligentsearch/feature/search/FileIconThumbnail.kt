@@ -4,7 +4,7 @@ import com.pixel.intelligentsearch.core.ui.clearThemedIconCache
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*

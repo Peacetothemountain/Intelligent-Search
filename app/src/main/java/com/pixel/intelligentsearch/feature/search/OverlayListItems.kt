@@ -10,7 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.rounded.*
@@ -52,8 +52,8 @@ fun AppGridItem(
     onClick: () -> Unit
 ) {
     // Another profile's copy keeps its own (badged) icon: themed icons are looked up by package, i.e. the personal app.
-    val otherProfile = app.userHandle != null && app.userHandle != android.os.Process.myUserHandle()
-    val label = if (otherProfile) "${app.name}, Work" else app.name
+    val otherProfile = app.isOtherProfile()
+    val label = app.spokenAppLabel()
     val iconPx = with(LocalDensity.current) { 48.dp.roundToPx() }
     val appIcon = rememberAppIcon(app.packageName, iconPack, otherProfile, fallback = app.icon, sizePx = iconPx)
 
@@ -81,16 +81,34 @@ fun AppGridItem(
     }
 }
 
+/** What kind of app this is under its name in the Best Match card and detail pane. */
+internal fun AppItem.profileKindLabel(): String = when {
+    inPrivateSpace -> "Private App"
+    profileType == ProfileType.WORK -> "Work App"
+    profileType == ProfileType.CLONE -> "Clone App"
+    isOtherProfile() -> "Work App"
+    else -> "App"
+}
+
+/** TalkBack label for an app tile, naming the profile when the app lives outside the personal profile. */
+internal fun AppItem.spokenAppLabel(): String = when {
+    inPrivateSpace -> "$name, Private"
+    profileType == ProfileType.WORK -> "$name, Work"
+    profileType == ProfileType.CLONE -> "$name, Clone"
+    isOtherProfile() -> "$name, Work"
+    else -> name
+}
+
 /**
  * An app tile's width: 80 dp, growing with larger text (up to twice as wide) so a one-word name keeps its letters; the
  * row scrolls, so fewer tiles show at once.
  */
 @Composable
-private fun appTileWidth(): Dp = (80f * LocalDensity.current.fontScale.coerceIn(1f, 2f)).dp
+internal fun appTileWidth(): Dp = (80f * LocalDensity.current.fontScale.coerceIn(1f, 2f)).dp
 
 /** A name takes a second line with large text, where even the wider tile holds only a short word. */
 @Composable
-private fun appTileLines(): Int = if (LocalDensity.current.fontScale >= 1.3f) 2 else 1
+internal fun appTileLines(): Int = if (LocalDensity.current.fontScale >= 1.3f) 2 else 1
 
 @Composable
 fun SearchSettingsItem(onClick: () -> Unit) {

@@ -69,6 +69,7 @@ class AppLaunchAnimationOverlayTest {
     /** Whether the launch opens the app (false: it was turned off or removed since search listed it). */
     private var opens = true
     private val camera = FakeDeviceSearchSources().apps.single { it.packageName == "com.example.camera" }
+    private val calendar = FakeDeviceSearchSources().apps.single { it.packageName == "com.example.calendar" }
 
     @Before fun setUp() {
         hilt.inject()
@@ -151,9 +152,9 @@ class AppLaunchAnimationOverlayTest {
 
     @Test
     fun tappingAnAppInTheAppRowOpensItOutOfThatIcon() {
-        search("Camera")
-        val bounds = tap(icon(LaunchIconKeys.app(camera)))
-        assertEquals(listOf("com.example.camera"), launches.map { it.first })
+        search("Ca")
+        val bounds = tap(icon(LaunchIconKeys.app(calendar)))
+        assertEquals(listOf("com.example.calendar"), launches.map { it.first })
         assertOpensOutOf(bounds, launches.single().second)
     }
 
@@ -170,8 +171,8 @@ class AppLaunchAnimationOverlayTest {
     @Test
     fun theAppGrowsOutOfItsIconBeforeItIsStarted() = withAnimations {
         search("Camera")
-        val bounds = onScreen(icon(LaunchIconKeys.app(camera)))
-        icon(LaunchIconKeys.app(camera)).performClick()
+        val bounds = onScreen(icon(LaunchIconKeys.BEST_MATCH))
+        icon(LaunchIconKeys.BEST_MATCH).performClick()
         frames(16)
         assertEquals("the overlay draws the opening over itself", 1, openingLayers())
         assertTrue("the app waits until it has grown toward the middle", launches.isEmpty())
@@ -183,7 +184,7 @@ class AppLaunchAnimationOverlayTest {
     @Test
     fun theDrawnSplashIsGoneWhenTheOverlayComesBack() = withAnimations {
         search("Camera")
-        icon(LaunchIconKeys.app(camera)).performClick()
+        icon(LaunchIconKeys.BEST_MATCH).performClick()
         frames(800)
         assertEquals(1, launches.size)
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
@@ -196,7 +197,7 @@ class AppLaunchAnimationOverlayTest {
     @Test
     fun anAppThatNeverComesUpGivesTheOverlayBack() = withAnimations {
         search("Camera")
-        icon(LaunchIconKeys.app(camera)).performClick()
+        icon(LaunchIconKeys.BEST_MATCH).performClick()
         frames(800)
         assertEquals(1, launches.size)
         // The overlay stayed in front: nothing took over from the drawn splash.
@@ -208,7 +209,7 @@ class AppLaunchAnimationOverlayTest {
     fun anAppThatDoesNotOpenGivesTheOverlayBackAtOnceAndSaysSo() = withAnimations {
         opens = false
         search("Camera")
-        icon(LaunchIconKeys.app(camera)).performClick()
+        icon(LaunchIconKeys.BEST_MATCH).performClick()
         frames(800)
         assertEquals(1, launches.size)
         // Nothing waits for an app that can't come up: the drawn splash goes well before the handoff would give up.
@@ -219,11 +220,11 @@ class AppLaunchAnimationOverlayTest {
 
     @Test
     fun aSecondTapWhileAnAppOpensIsIgnored() = withAnimations {
-        search("Camera")
-        icon(LaunchIconKeys.app(camera)).performClick()
+        search("Ca")
+        icon(LaunchIconKeys.app(calendar)).performClick()
         frames(16)
         icon(LaunchIconKeys.BEST_MATCH).performClick()
         frames(800)
-        assertEquals(listOf("com.example.camera"), launches.map { it.first })
+        assertEquals(listOf("com.example.calendar"), launches.map { it.first })
     }
 }

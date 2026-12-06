@@ -23,7 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.rounded.*
@@ -133,11 +133,9 @@ private fun ResultRows(s: OverlayScope) {
     val webWeight = s.webWeight
     val contactWeight = s.contactWeight
     val fileWeight = s.fileWeight
-    val suggestionsEnabled = s.suggestionsEnabled
     val performAppLaunch = s.performAppLaunch
     val launchIcons = s.launchIcons
     val launchWebSearch = s.launchWebSearch
-    val visibleApps = s.visibleApps
     val bestMatch = s.bestMatch
     val filteredContacts = s.filteredContacts
     val filteredApps = s.filteredApps
@@ -166,6 +164,12 @@ private fun ResultRows(s: OverlayScope) {
     val allDisplaySuggestions = remember(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, settingsState.webResultsCount) {
         displayedSuggestions(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, settingsState.webResultsCount)
     }
+    val recentSearchesLower = remember(uiState.recentSearches) {
+        if (uiState.recentSearches.isEmpty()) emptySet()
+        else HashSet<String>(uiState.recentSearches.size * 2).apply {
+            for (r in uiState.recentSearches) add(r.lowercase(java.util.Locale.ROOT))
+        }
+    }
 
     val isBottomResults = settingsState.bottomSearch && settingsState.bottomSearchResult
     // With results over a bottom bar, the Lens, Voice and Assistant rows head the list. In a short window (a phone on
@@ -189,13 +193,23 @@ private fun ResultRows(s: OverlayScope) {
                 (shortcutsFirst && list.layoutInfo.visibleItemsInfo.firstOrNull()?.key in INLINE_SHORTCUT_KEYS)
         }.collect { listPosition.atTop = it }
     }
-    SideEffect {
-        if (!inlineShortcutsFirst && listPosition.atTop) searchResultsListState.requestScrollToItem(0)
+    val firstNavKey = firstResultListKey(s, sortedResultSections, allDisplaySuggestions)
+    val topListKey = uiState.scoped?.let { ResultListKeys.SCOPE_CHIP }
+        ?: uiState.systemToggle?.let { "system_toggle_card_${it.id}" }
+        ?: uiState.volumeSlider?.let { "volume_slider_${it.streamType}" }
+        ?: firstNavKey
+    LaunchedEffect(inlineShortcutsFirst, uiState.query, topListKey) {
+        if (inlineShortcutsFirst || !listPosition.atTop) return@LaunchedEffect
+        withFrameNanos { }
+        val list = searchResultsListState
+        if (!list.isScrollInProgress && (list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset != 0)) {
+            list.scrollToItem(0)
+        }
     }
     // With the rows first, a list just tall enough for them cut the top result off flat at the search bar (a 4:3
     // unfolded screen, a phone with the keyboard up): while the list shows its top, the top result is scrolled fully
     // into view as it arrives and as it grows (a forecast coming in), the rows above it leaving at the top edge.
-    val topResultKey = if (inlineShortcutsFirst) s.navRows.firstOrNull()?.firstOrNull()?.listKey else null
+    val topResultKey = if (inlineShortcutsFirst) firstNavKey else null
     LaunchedEffect(searchResultsListState, topResultKey) {
         if (topResultKey == null) return@LaunchedEffect
         snapshotFlow { searchResultsListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == topResultKey }?.size }
@@ -210,6 +224,7 @@ private fun ResultRows(s: OverlayScope) {
     val highlightedKey = s.ui.highlightedKey
     val animationsOn by com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
     LaunchedEffect(highlightedKey) {
+        if (highlightedKey == null) return@LaunchedEffect
         val rows = s.navRows
         val stop = rows.flatten().firstOrNull { it.key == highlightedKey } ?: return@LaunchedEffect
         val order = rows.map { it.first().listKey }
@@ -410,10 +425,17 @@ private fun ResultRows(s: OverlayScope) {
                     AiAnswerCard(
                         aiAnswer,
                         model = rememberAiModel(aiAnswer.provider),
-                        onOpenSettings = { page -> onOpenSettings(page) },
+                        onOpenSettings = { page ->
+                            hasStartedTyping = false
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            onOpenSettings(page)
+                        },
                         onRetry = { viewModel.askAi() }
                     ) {
                         hasStartedTyping = false
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
                         launchSafeIntent(context, com.pixel.intelligentsearch.core.bangs.AiAssistants.launchIntent(context, aiAnswer.provider.assistant, aiAnswer.question))
                     }
                 }
@@ -493,11 +515,14 @@ private fun ResultRows(s: OverlayScope) {
                 ) {
                     OverlaySectionLabel("Recent", inset = false)
                     if (distinctRecents.size > 7) {
+                        val clearAllDebounceKey = remember { Any() }
                         Surface(
                             onClick = {
-                                sensoryEngine.deleteThud(view)
-                                s.ui.takeRowAway { viewModel.clearSearchHistory() }
-                                showHistoryClearedSnackbar = true
+                                if (ClickDebouncer.canClick(key = clearAllDebounceKey)) {
+                                    sensoryEngine.deleteThud(view)
+                                    s.ui.takeRowAway { viewModel.clearSearchHistory() }
+                                    showHistoryClearedSnackbar = true
+                                }
                             },
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
@@ -582,7 +607,7 @@ private fun ResultRows(s: OverlayScope) {
             when (sec) {
                 "apps" -> {
                     val isAppsEnabled = settingsState.searchApps
-                    val displayApps = if (filteredApps.isNotEmpty()) filteredApps else visibleApps
+                    val displayApps = filteredApps
                     if (isAppsEnabled && displayApps.isNotEmpty()) {
                         resultRow(key = "apps_divider", contentType = "divider") { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), thickness = 0.8.dp, modifier = Modifier.padding(horizontal = 16.dp)) }
                         resultRow(key = ResultListKeys.APPS_ROW, contentType = "apps_row") {
@@ -595,15 +620,6 @@ private fun ResultRows(s: OverlayScope) {
                                 appRowState.scrollIntoView(appKey, isTowardEnd(appRowState, order, appKey), animationsOn)
                             }
                             LazyRow(state = appRowState, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                                if (uiState.query.isEmpty()) {
-                                    item(key = "search_settings_shortcut", contentType = "settings_shortcut") {
-                                        SearchSettingsItem {
-                                            if (ClickDebouncer.canClick()) {
-                                                onOpenSettings("main")
-                                            }
-                                        }
-                                    }
-                                }
                                 uniqueItems(displayApps, key = ResultListKeys::app, contentType = { "app_item" }) { app ->
                                     val iconKey = LaunchIconKeys.app(app)
                                     ResultMenuBox(s, ResultMenuTarget.App(app)) { openMenu ->
@@ -641,13 +657,13 @@ private fun ResultRows(s: OverlayScope) {
                 "web" -> {
                     // A search limited to one kind of result lists no past searches either, unless it found nothing:
                     // then what was typed ("@nasa") gets the web's suggestions like any other search.
-                    if ((settingsState.searchWeb || suggestionsEnabled) && uiState.query.isNotEmpty() &&
+                    if (settingsState.searchWeb && uiState.query.isNotEmpty() &&
                         (scoped == null || uiState.scopedFoundNothing())
                     ) {
                         if (allDisplaySuggestions.isNotEmpty()) {
                             resultRows(allDisplaySuggestions, key = { suggestion -> ResultListKeys.suggestion(suggestion.query) }, contentType = { "web_suggestion" }) { suggestion ->
                                 val query = suggestion.query
-                                val isRecent = uiState.recentSearches.any { it.equals(query, ignoreCase = true) }
+                                val isRecent = recentSearchesLower.isNotEmpty() && query.lowercase(java.util.Locale.ROOT) in recentSearchesLower
                                 // Past searches have a menu (Remove from History); the engine's suggestions keep none.
                                 ResultMenuBox(
                                     s,
@@ -662,11 +678,7 @@ private fun ResultRows(s: OverlayScope) {
                                         showThumbnail = true,
                                         onLongClick = openMenu,
                                         highlighted = { s.ui.highlightedKey == ResultListKeys.suggestion(query) },
-                                        onSearch = {
-                                            viewModel.onQueryChanged(query)
-                                            viewModel.addSearchHistory(query)
-                                            launchWebSearch(query)
-                                        },
+                                        onSearch = { launchWebSearch(query) },
                                         onRemove = { s.ui.takeRowAway { viewModel.removeSearchHistory(query) } },
                                         onFill = {
                                             hasStartedTyping = true
@@ -684,7 +696,7 @@ private fun ResultRows(s: OverlayScope) {
                 }
                 "contacts" -> {
                     val isContactsEnabled = settingsState.searchContacts
-                    val displayContacts = if (filteredContacts.isNotEmpty()) filteredContacts else uiState.contacts
+                    val displayContacts = filteredContacts
                     if (isContactsEnabled && displayContacts.isNotEmpty()) {
                         resultRow(key = "contacts_divider", contentType = "divider") { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), thickness = 0.8.dp, modifier = Modifier.padding(horizontal = 16.dp)) }
                         resultRows(displayContacts, key = ResultListKeys::contact, contentType = { "contact" }) { contact ->
@@ -698,6 +710,8 @@ private fun ResultRows(s: OverlayScope) {
                                         .moreOptions(openMenu)
                                         .expressiveRowClickable(onLongClick = openMenu) {
                                             hasStartedTyping = false
+                                            focusManager.clearFocus(force = true)
+                                            keyboardController?.hide()
                                             viewModel.recordOpened(contact)
                                             ContactActions.open(context, contact, isDirectCall)
                                         }
@@ -721,6 +735,8 @@ private fun ResultRows(s: OverlayScope) {
                                             // Pulled back by the touch target's margin so the first circle lines up with the name.
                                             ContactActionButtons(contactActions, settingsState.activeIconPack, Modifier.offset(x = (-4).dp)) {
                                                 hasStartedTyping = false
+                                                focusManager.clearFocus(force = true)
+                                                keyboardController?.hide()
                                                 viewModel.recordOpened(contact)
                                             }
                                         }
@@ -731,6 +747,8 @@ private fun ResultRows(s: OverlayScope) {
                                         onClick = {
                                             if (contact.phoneNumber.isNotBlank()) {
                                                 hasStartedTyping = false
+                                                focusManager.clearFocus(force = true)
+                                                keyboardController?.hide()
                                                 viewModel.recordOpened(contact)
                                                 launchSafeIntent(context, ContactActions.callIntent(contact.phoneNumber))
                                             }
@@ -745,7 +763,7 @@ private fun ResultRows(s: OverlayScope) {
                 }
                 "files" -> {
                     val isFilesEnabled = settingsState.searchFiles
-                    val displayFiles = if (filteredFiles.isNotEmpty()) filteredFiles else uiState.files
+                    val displayFiles = filteredFiles
                     val fileTypeFilter = uiState.fileTypeFilter
                     // A type named in the query shows its chip even before (or without) any file of that type.
                     if (isFilesEnabled && (displayFiles.isNotEmpty() || fileTypeFilter != null)) {
@@ -768,6 +786,8 @@ private fun ResultRows(s: OverlayScope) {
                                         .moreOptions(openMenu)
                                         .expressiveRowClickable(onLongClick = openMenu) {
                                             hasStartedTyping = false
+                                            focusManager.clearFocus(force = true)
+                                            keyboardController?.hide()
                                             viewModel.recordOpened(file)
                                             openFileResult(context, s.prefs, file)
                                         }
@@ -820,6 +840,8 @@ private class ListTopFlag {
 @Composable
 internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer) {
     val context = LocalContext.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val query = s.uiState.query
     when (instantAnswer.iconType) {
         "conversion" -> {
@@ -845,6 +867,8 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                 url = instantAnswer.title,
                 onClick = {
                     s.ui.hasStartedTyping = false
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
                     s.openWebAddress(instantAnswer.title)
                 }
             )
@@ -865,6 +889,8 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                 onClick = {
                     s.ui.hasStartedTyping = false
                     if (instantAnswer.iconType == "time") {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
                         launchSafeIntent(context, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
                     } else {
                         s.launchWebSearch(query)
@@ -879,6 +905,8 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                 iconType = instantAnswer.iconType,
                 onClick = {
                     s.ui.hasStartedTyping = false
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
                     launchSafeIntent(context, Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
                 }
             )

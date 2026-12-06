@@ -25,7 +25,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -37,8 +39,12 @@ import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
 import com.pixel.intelligentsearch.core.theme.SearchIconColors
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
@@ -68,28 +74,102 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 DynamicThemeDetector.invalidateCache()
                 clearBitmapCache()
-                WidgetDoodles.scheduleNextChange(context)
-                val pendingResult = goAsync()
-                updateAllWidgets(context, pendingResult)
+                WidgetLaunchReceiver.clearHomeCache()
+                dispatchDoodleAndUpdateAll(context)
             }
             // Which doodle the G shows depends on the date where the phone is, and some doodles on its region
             // (the language setting's country).
             Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_LOCALE_CHANGED -> {
-                WidgetDoodles.scheduleNextChange(context)
-                updateAllWidgets(context, goAsync())
+                dispatchDoodleAndUpdateAll(context)
             }
+        }
+    }
+
+    private fun dispatchDoodleAndUpdateAll(context: Context) {
+        val pendingResult = goAsync()
+        if (pendingResult != null) {
+            val appContext = context.applicationContext
+            try {
+                context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
+                    var handedOff = false
+                    try {
+                        runCatching { WidgetDoodles.scheduleNextChange(appContext) }
+                        updateAllWidgets(appContext, pendingResult)
+                        handedOff = true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "Error handling broadcast in onReceive", e)
+                    } finally {
+                        if (!handedOff) runCatching { pendingResult.finish() }
+                    }
+                }
+            } catch (e: Throwable) {
+                runCatching { pendingResult.finish() }
+                Log.e(TAG, "Failed to dispatch broadcast widget update", e)
+            }
+        } else {
+            // Direct invocation outside system broadcast dispatch (e.g. unit tests) runs synchronously.
+            WidgetDoodles.scheduleNextChange(context)
+            updateAllWidgets(context, null)
         }
     }
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         // Placed while the app was already running: watch the palette from now, not from the next start.
-        com.pixel.intelligentsearch.WidgetPaletteWatch.sync(context, keepExisting = true)
+        val pendingResult = goAsync()
+        if (pendingResult != null) {
+            val appContext = context.applicationContext
+            try {
+                context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
+                    try {
+                        com.pixel.intelligentsearch.WidgetPaletteWatch.sync(appContext, keepExisting = true)
+                        WidgetDoodles.scheduleNextChange(appContext, keepExisting = true)
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Error syncing widget watches in onEnabled", e)
+                    } finally {
+                        runCatching { pendingResult.finish() }
+                    }
+                }
+            } catch (e: Throwable) {
+                runCatching { pendingResult.finish() }
+                Log.w(TAG, "Failed to dispatch onEnabled sync", e)
+            }
+        } else {
+            com.pixel.intelligentsearch.WidgetPaletteWatch.sync(context, keepExisting = true)
+            WidgetDoodles.scheduleNextChange(context, keepExisting = true)
+        }
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        com.pixel.intelligentsearch.WidgetPaletteWatch.sync(context, keepExisting = true)
+        val pendingResult = goAsync()
+        if (pendingResult != null) {
+            val appContext = context.applicationContext
+            try {
+                context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
+                    try {
+                        com.pixel.intelligentsearch.WidgetPaletteWatch.sync(appContext, keepExisting = true)
+                        if (!com.pixel.intelligentsearch.WidgetPaletteWatch.anyPlaced(appContext)) {
+                            com.pixel.intelligentsearch.AppJob.DOODLE_CHANGE.cancel(appContext)
+                        }
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Error syncing widget watches in onDisabled", e)
+                    } finally {
+                        runCatching { pendingResult.finish() }
+                    }
+                }
+            } catch (e: Throwable) {
+                runCatching { pendingResult.finish() }
+                Log.w(TAG, "Failed to dispatch onDisabled sync", e)
+            }
+        } else {
+            com.pixel.intelligentsearch.WidgetPaletteWatch.sync(context, keepExisting = true)
+            if (!com.pixel.intelligentsearch.WidgetPaletteWatch.anyPlaced(context)) {
+                com.pixel.intelligentsearch.AppJob.DOODLE_CHANGE.cancel(context)
+            }
+        }
     }
 
     override fun onUpdate(
@@ -97,15 +177,16 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        WidgetDoodles.scheduleNextChange(context)
         val pendingResult = goAsync()
+        val appContext = context.applicationContext
         context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
             try {
-                updateWidgetsSync(context, appWidgetManager, appWidgetIds, forcedIsMaterial)
+                WidgetDoodles.scheduleNextChange(appContext)
+                updateWidgetsSync(appContext, appWidgetManager, appWidgetIds, forcedIsMaterial)
             } catch (e: Throwable) {
                 Log.e(TAG, "Error updating widgets in onUpdate", e)
             } finally {
-                pendingResult.finish()
+                pendingResult?.finish()
             }
         }
     }
@@ -117,13 +198,14 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         val pendingResult = goAsync()
+        val appContext = context.applicationContext
         context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
             try {
-                updateWidgetsSync(context, appWidgetManager, intArrayOf(appWidgetId), forcedIsMaterial)
+                updateWidgetsSync(appContext, appWidgetManager, intArrayOf(appWidgetId), forcedIsMaterial)
             } catch (e: Throwable) {
                 Log.e(TAG, "Error updating widget options", e)
             } finally {
-                pendingResult.finish()
+                pendingResult?.finish()
             }
         }
     }
@@ -206,60 +288,313 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        init {
-            DynamicThemeDetector.onThemeChangedCallback = { ctx ->
-                clearBitmapCache()
-                updateAllWidgets(ctx)
+        private const val UPDATE_ALL_DEBOUNCE_MS = 100L
+        private val updateAllLock = Any()
+        private var updateAllJob: Job? = null
+        private var updateAllGeneration: Long = 0L
+        private val pendingBroadcastResults = mutableListOf<android.content.BroadcastReceiver.PendingResult>()
+
+        /**
+         * Per-batch snapshot eliminating redundant PackageManager, dynamic theme, shortcut intent, TalkBack label,
+         * and SharedPreferences queries across multiple widgets, day/night pairs, responsive widths, and previews.
+         */
+        private class WidgetUpdateSnapshot(
+            val context: Context,
+            val prefs: SharedPreferences,
+            val themeMode: ThemeMode,
+            val isDark: Boolean,
+            val widgetThemeStyle: String,
+            val isPixelLauncher: Boolean,
+            private var cachedLightColors: DynamicThemeDetector.ResolvedWidgetColors? = null,
+            private var cachedDarkColors: DynamicThemeDetector.ResolvedWidgetColors? = null
+        ) {
+            val lightColors: DynamicThemeDetector.ResolvedWidgetColors
+                get() = cachedLightColors ?: DynamicThemeDetector.resolveWidgetColors(context, isDark = false)
+                    .also { cachedLightColors = it }
+
+            val darkColors: DynamicThemeDetector.ResolvedWidgetColors
+                get() = cachedDarkColors ?: DynamicThemeDetector.resolveWidgetColors(context, isDark = true)
+                    .also { cachedDarkColors = it }
+
+            fun colorsFor(dark: Boolean): DynamicThemeDetector.ResolvedWidgetColors =
+                if (dark) darkColors else lightColors
+
+            private data class SettingsKey(
+                val design: WidgetDesign,
+                val primaryColor: Int,
+                val isDynamicActive: Boolean
+            )
+
+            private val settingsStore = WidgetSettingsStore(prefs)
+            private val designSettings = HashMap<SettingsKey, WidgetDesignSettings>(4)
+            private var cachedIconAccentsTrue: SearchIconColors.Accents? = null
+            private var cachedIconAccentsFalse: SearchIconColors.Accents? = null
+            private var cachedVoiceIntent: Intent? = null
+            private val shortcutIntents = HashMap<String, Intent>()
+            private val circleIntents = HashMap<String, Intent>()
+            private val shortcutDescriptions = HashMap<String, String>()
+            private val configs = arrayOfNulls<WidgetDesignConfig>(4)
+            private var activityOptionsResolved = false
+            private var cachedActivityOptions: Bundle? = null
+            private var cachedCustomShortcutPrefs: Map<String, Any?>? = null
+            private var cachedLightEditorPageColor: Int? = null
+            private var cachedDarkEditorPageColor: Int? = null
+
+            fun loadDesignSettings(
+                design: WidgetDesign,
+                widgetColors: DynamicThemeDetector.ResolvedWidgetColors
+            ): WidgetDesignSettings = designSettings.getOrPut(
+                SettingsKey(design, widgetColors.primary, widgetColors.isDynamicActive)
+            ) {
+                settingsStore.load(design, WidgetDefaults(widgetColors.primary, widgetColors.isDynamicActive))
             }
+
+            fun iconAccents(flag: Boolean): SearchIconColors.Accents =
+                if (flag) {
+                    cachedIconAccentsTrue ?: SearchIconColors.themeAccents(context, true).also { cachedIconAccentsTrue = it }
+                } else {
+                    cachedIconAccentsFalse ?: SearchIconColors.themeAccents(context, false).also { cachedIconAccentsFalse = it }
+                }
+
+            fun getOrResolveConfig(isMaterialYou: Boolean, dark: Boolean): WidgetDesignConfig {
+                val idx = (if (isMaterialYou) 2 else 0) or (if (dark) 1 else 0)
+                return configs[idx] ?: resolveWidgetConfig(
+                    context = context,
+                    prefs = prefs,
+                    isMaterialYou = isMaterialYou,
+                    isDark = dark,
+                    widgetColors = colorsFor(dark),
+                    snapshot = this
+                ).also { configs[idx] = it }
+            }
+
+            fun voiceSearchIntent(): Intent =
+                cachedVoiceIntent ?: getVoiceSearchIntent(context).also { cachedVoiceIntent = it }
+
+            fun shortcutIntent(name: String): Intent =
+                shortcutIntents.getOrPut(name) { getShortcutIntent(context, name) }
+
+            fun circleActionIntent(actionIconStr: String): Intent =
+                circleIntents.getOrPut(actionIconStr) {
+                    when (actionIconStr) {
+                        "Search" -> getGeminiSearchIntent(context)
+                        "Assistant", "Voice", "Gemini" -> getVoiceActionIntent(context)
+                        "Now Playing" -> getNowPlayingIntent(context)
+                        "Google Lens" -> getLensSearchIntent(context)
+                        else -> getGeminiSearchIntent(context)
+                    }
+                }
+
+            fun shortcutDescription(key: String): String =
+                shortcutDescriptions.getOrPut(key) { getShortcutDescription(context, key, prefs) }
+
+            fun activityOptions(): Bundle? {
+                if (!activityOptionsResolved) {
+                    cachedActivityOptions = getPendingIntentActivityOptions(context)
+                    activityOptionsResolved = true
+                }
+                return cachedActivityOptions
+            }
+
+            fun customShortcutPrefs(): Map<String, Any?> =
+                cachedCustomShortcutPrefs ?: prefs.all.filterKeys {
+                    it.endsWith("_custom_type") || it.endsWith("_custom_value")
+                }.also { cachedCustomShortcutPrefs = it }
+
+            fun editorPage(dark: Boolean): Int = if (dark) {
+                cachedDarkEditorPageColor ?: editorPageColor(context, true).also { cachedDarkEditorPageColor = it }
+            } else {
+                cachedLightEditorPageColor ?: editorPageColor(context, false).also { cachedLightEditorPageColor = it }
+            }
+
+            companion object {
+                fun create(
+                    context: Context,
+                    prefs: SharedPreferences,
+                    preResolvedIsDark: Boolean? = null,
+                    preResolvedColors: DynamicThemeDetector.ResolvedWidgetColors? = null
+                ): WidgetUpdateSnapshot {
+                    val themeMode = ThemeMode.from(prefs[SettingsManager.THEME])
+                    val isDark = preResolvedIsDark
+                        ?: themeMode.isDark(ThemeMode.systemIsDark(context.resources.configuration))
+                    val light = when {
+                        preResolvedColors != null && !isDark -> preResolvedColors
+                        themeMode == ThemeMode.SYSTEM || !isDark -> DynamicThemeDetector.resolveWidgetColors(context, isDark = false)
+                        else -> null
+                    }
+                    val dark = when {
+                        preResolvedColors != null && isDark -> preResolvedColors
+                        themeMode == ThemeMode.SYSTEM || isDark -> DynamicThemeDetector.resolveWidgetColors(context, isDark = true)
+                        else -> null
+                    }
+                    return WidgetUpdateSnapshot(
+                        context = context,
+                        prefs = prefs,
+                        themeMode = themeMode,
+                        isDark = isDark,
+                        widgetThemeStyle = prefs[SettingsManager.WIDGET_THEME_STYLE],
+                        isPixelLauncher = WidgetLaunchReceiver.homeIsPixelLauncher(context),
+                        cachedLightColors = light,
+                        cachedDarkColors = dark
+                    )
+                }
+            }
+        }
+
+        /** Reuses immutable [PendingIntent] tokens across the 4 responsive widths of a single [appWidgetId]. */
+        private class WidgetSlotPendingIntents(
+            private val appWidgetId: Int,
+            private val snapshot: WidgetUpdateSnapshot,
+            private val doodle: Occasion?
+        ) {
+            private var mainPi: PendingIntent? = null
+            private var doodlePi: PendingIntent? = null
+            private var circlePi: PendingIntent? = null
+            private val shortcutPis = arrayOfNulls<PendingIntent>(4)
+
+            fun main(): PendingIntent = mainPi ?: overlayPendingIntent(
+                context = snapshot.context,
+                requestCode = getWidgetRequestCode(appWidgetId, SLOT_PILL),
+                intent = mainSearchIntent(snapshot.context, snapshot.prefs, appWidgetId),
+                isPixelLauncher = snapshot.isPixelLauncher,
+                activityOptions = snapshot.activityOptions(),
+                hasActivityOptions = true
+            ).also { mainPi = it }
+
+            fun doodle(): PendingIntent {
+                val occasion = doodle ?: return main()
+                return doodlePi ?: overlayPendingIntent(
+                    context = snapshot.context,
+                    requestCode = getWidgetRequestCode(appWidgetId, SLOT_G_LOGO),
+                    intent = doodleSearchIntent(snapshot.context, snapshot.prefs, appWidgetId, occasion),
+                    isPixelLauncher = snapshot.isPixelLauncher,
+                    activityOptions = snapshot.activityOptions(),
+                    hasActivityOptions = true
+                ).also { doodlePi = it }
+            }
+
+            fun shortcut(index: Int, item: ActiveShortcutItem): PendingIntent =
+                shortcutPis[index] ?: run {
+                    val slotCode = SLOT_SHORTCUT_0 + index
+                    val targetIntent = Intent(item.intent).apply {
+                        identifier = "widget_${appWidgetId}_slot_$slotCode"
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    overlayPendingIntent(
+                        context = snapshot.context,
+                        requestCode = getWidgetRequestCode(appWidgetId, slotCode),
+                        intent = targetIntent,
+                        isPixelLauncher = snapshot.isPixelLauncher,
+                        activityOptions = snapshot.activityOptions(),
+                        hasActivityOptions = true
+                    ).also { shortcutPis[index] = it }
+                }
+
+            fun circle(actionIconStr: String): PendingIntent =
+                circlePi ?: run {
+                    val circleActionIntent = Intent(snapshot.circleActionIntent(actionIconStr)).apply {
+                        identifier = "widget_${appWidgetId}_slot_circle"
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    }
+                    overlayPendingIntent(
+                        context = snapshot.context,
+                        requestCode = getWidgetRequestCode(appWidgetId, SLOT_CIRCLE),
+                        intent = circleActionIntent,
+                        isPixelLauncher = snapshot.isPixelLauncher,
+                        activityOptions = snapshot.activityOptions(),
+                        hasActivityOptions = true
+                    ).also { circlePi = it }
+                }
         }
 
         /**
          * Redraws every search bar widget, of each design, from the saved design and theme, so a design saved in Widget
          * Customization or a theme change reaches them all. Then the Android 15+ widget picker's previews.
+         * Coalesces rapid bursts within [UPDATE_ALL_DEBOUNCE_MS] so concurrent triggers never race on [AppWidgetManager.updateAppWidget].
          */
         fun updateAllWidgets(context: Context, pendingResult: android.content.BroadcastReceiver.PendingResult? = null) {
             val appContext = context.applicationContext
-            context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
-                try {
-                    val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@launch
-                    val prefs = SettingsManager.storedPrefs(appContext)
-                    val isDark = ThemeMode.from(prefs[SettingsManager.THEME])
-                        .isDark(ThemeMode.systemIsDark(appContext.resources.configuration))
-                    val widgetColors = DynamicThemeDetector.resolveWidgetColors(appContext, isDark)
-
-                    val providers = listOf(
-                        SearchWidgetProvider::class.java,
-                        SearchWidgetMaterialProvider::class.java,
-                        SearchBoxWidgetProvider::class.java
-                    )
-
-                    for (providerClass in providers) {
-                        try {
-                            val componentName = android.content.ComponentName(appContext, providerClass)
-                            val appWidgetIds = appWidgetManager.getAppWidgetIds(componentName)
-                            if (appWidgetIds != null && appWidgetIds.isNotEmpty()) {
-                                val forcedIsMaterial = when (providerClass) {
-                                    SearchWidgetMaterialProvider::class.java -> true
-                                    else -> null
-                                }
-                                updateWidgetsSync(appContext, appWidgetManager, appWidgetIds, forcedIsMaterial)
+            val scope = try {
+                context.appEntryPoint.applicationScope()
+            } catch (e: Throwable) {
+                runCatching { pendingResult?.finish() }
+                Log.e(TAG, "Failed to obtain application scope for widget update", e)
+                return
+            }
+            synchronized(updateAllLock) {
+                if (pendingResult != null) {
+                    pendingBroadcastResults.add(pendingResult)
+                }
+                val generation = ++updateAllGeneration
+                updateAllJob?.cancel()
+                updateAllJob = scope.launch(Dispatchers.IO) {
+                    try {
+                        delay(UPDATE_ALL_DEBOUNCE_MS)
+                        updateAllWidgetsSuspend(appContext)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "Failed to update all widgets asynchronously", e)
+                    } finally {
+                        val toFinish = synchronized(updateAllLock) {
+                            if (updateAllGeneration == generation) {
+                                updateAllJob = null
+                                pendingBroadcastResults.toList().also { pendingBroadcastResults.clear() }
+                            } else {
+                                emptyList()
                             }
-                        } catch (e: Throwable) {
-                            Log.w(TAG, "Provider query failed for ${providerClass.simpleName}", e)
+                        }
+                        for (result in toFinish) {
+                            runCatching { result.finish() }
                         }
                     }
+                }
+            }
+        }
 
-                    // Android 15+ (API 35) / Android 16 / Android 17 (Canary ZP11 / API 37)
-                    // Push dynamic personalized previews to system widget picker
-                    if (Build.VERSION.SDK_INT >= 35) {
-                        updateWidgetPickerPreviews(appContext, prefs, isDark, widgetColors) { provider, preview ->
-                            appWidgetManager.setWidgetPreview(provider, AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, preview)
+        /**
+         * Suspending counterpart of [updateAllWidgets] executing on [Dispatchers.IO], so background jobs
+         * can await completion before rescheduling or finishing.
+         */
+        suspend fun updateAllWidgetsSuspend(context: Context) = withContext(Dispatchers.IO) {
+            val appContext = context.applicationContext
+            val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@withContext
+            val prefs = SettingsManager.storedPrefs(appContext)
+            val snapshot = WidgetUpdateSnapshot.create(appContext, prefs)
+
+            val providers = listOf(
+                SearchWidgetProvider::class.java,
+                SearchWidgetMaterialProvider::class.java,
+                SearchBoxWidgetProvider::class.java
+            )
+
+            for (providerClass in providers) {
+                try {
+                    val componentName = ComponentName(appContext, providerClass)
+                    val appWidgetIds = appWidgetManager.getAppWidgetIds(componentName)
+                    if (appWidgetIds != null && appWidgetIds.isNotEmpty()) {
+                        val forcedIsMaterial = when (providerClass) {
+                            SearchWidgetMaterialProvider::class.java -> true
+                            else -> null
                         }
+                        updateWidgetsSync(appContext, appWidgetManager, appWidgetIds, forcedIsMaterial, snapshot)
                     }
                 } catch (e: Throwable) {
-                    Log.e(TAG, "Failed to update all widgets asynchronously", e)
-                } finally {
-                    pendingResult?.finish()
+                    Log.w(TAG, "Provider query failed for ${providerClass.simpleName}", e)
+                }
+            }
+
+            // Android 15+ (API 35) / Android 16 / Android 17 (Canary ZP11 / API 37)
+            // Push dynamic personalized previews to system widget picker
+            if (Build.VERSION.SDK_INT >= 35) {
+                updateWidgetPickerPreviewsInternal(
+                    context = appContext,
+                    prefs = prefs,
+                    isDark = snapshot.isDark,
+                    widgetColors = snapshot.colorsFor(snapshot.isDark),
+                    snapshot = snapshot
+                ) { provider, preview ->
+                    appWidgetManager.setWidgetPreview(provider, AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, preview)
                 }
             }
         }
@@ -282,15 +617,30 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             isDark: Boolean,
             widgetColors: DynamicThemeDetector.ResolvedWidgetColors,
             publish: (ComponentName, RemoteViews) -> Boolean
+        ) = updateWidgetPickerPreviewsInternal(context, prefs, isDark, widgetColors, snapshot = null, publish = publish)
+
+        private fun updateWidgetPickerPreviewsInternal(
+            context: Context,
+            prefs: SharedPreferences,
+            isDark: Boolean,
+            widgetColors: DynamicThemeDetector.ResolvedWidgetColors,
+            snapshot: WidgetUpdateSnapshot?,
+            publish: (ComponentName, RemoteViews) -> Boolean
         ) {
+            val batchSnapshot = snapshot ?: WidgetUpdateSnapshot.create(
+                context = context,
+                prefs = prefs,
+                preResolvedIsDark = isDark,
+                preResolvedColors = widgetColors
+            )
             for (design in WidgetDesign.entries) {
                 val isMaterialYou = design == WidgetDesign.MATERIAL
                 val provider = if (isMaterialYou) SearchWidgetMaterialProvider::class.java else SearchWidgetProvider::class.java
                 try {
-                    val inputs = previewInputs(context, prefs, design, isDark, widgetColors)
+                    val inputs = previewInputs(context, design, isDark, widgetColors, batchSnapshot)
                     if (publishedPreviews[provider.name] == inputs) continue
                     // No doodle: the picker keeps its preview long after the holiday is over.
-                    val preview = buildPickerPreview(context, prefs, isMaterialYou, isDark, widgetColors)
+                    val preview = buildPickerPreview(context, prefs, isMaterialYou, isDark, widgetColors, batchSnapshot)
                     if (publish(ComponentName(context, provider), preview)) {
                         publishedPreviews[provider.name] = inputs
                     } else {
@@ -305,18 +655,28 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         /** Everything a picker preview of [design] is drawn from, so an unchanged widget isn't pushed again. */
         private fun previewInputs(
             context: Context,
-            prefs: SharedPreferences,
             design: WidgetDesign,
             isDark: Boolean,
-            widgetColors: DynamicThemeDetector.ResolvedWidgetColors
-        ): List<Any?> = listOf(
-            WidgetSettingsStore(prefs).load(design, WidgetDefaults(widgetColors.primary, widgetColors.isDynamicActive)),
-            isDark,
-            widgetColors,
-            context.resources.displayMetrics.densityDpi,
-            // A shortcut set to open an app or a website is described by that app or site.
-            prefs.all.filterKeys { it.endsWith("_custom_type") || it.endsWith("_custom_value") }
-        )
+            widgetColors: DynamicThemeDetector.ResolvedWidgetColors,
+            snapshot: WidgetUpdateSnapshot
+        ): List<Any?> {
+            val themeMode = snapshot.themeMode
+            val otherColors = if (themeMode == ThemeMode.SYSTEM) {
+                snapshot.colorsFor(!isDark)
+            } else {
+                null
+            }
+            return listOf(
+                snapshot.loadDesignSettings(design, widgetColors),
+                themeMode,
+                isDark,
+                widgetColors,
+                otherColors,
+                context.resources.displayMetrics.densityDpi,
+                // A shortcut set to open an app or a website is described by that app or site.
+                snapshot.customShortcutPrefs()
+            )
+        }
 
         fun updateWidgetsAsync(
             context: Context,
@@ -380,13 +740,28 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             appWidgetManager: AppWidgetManager,
             appWidgetIds: IntArray,
             forcedIsMaterial: Boolean? = null
-        ) {
-            val prefs = SettingsManager.storedPrefs(context)
-            val isDark = ThemeMode.from(prefs[SettingsManager.THEME])
-                .isDark(ThemeMode.systemIsDark(context.resources.configuration))
+        ) = updateWidgetsSync(
+            context = context,
+            appWidgetManager = appWidgetManager,
+            appWidgetIds = appWidgetIds,
+            forcedIsMaterial = forcedIsMaterial,
+            snapshot = WidgetUpdateSnapshot.create(context, SettingsManager.storedPrefs(context))
+        )
 
-            val widgetColors = DynamicThemeDetector.resolveWidgetColors(context, isDark)
-            val widgetThemeStyle = prefs[SettingsManager.WIDGET_THEME_STYLE]
+        private fun updateWidgetsSync(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetIds: IntArray,
+            forcedIsMaterial: Boolean?,
+            snapshot: WidgetUpdateSnapshot
+        ) {
+            val prefs = snapshot.prefs
+            val widgetThemeStyle = snapshot.widgetThemeStyle
+            val buildViews: (Int, Boolean) -> Map<SizeF, RemoteViews> = if (snapshot.themeMode == ThemeMode.SYSTEM) {
+                ({ id, isMaterial -> buildDayNightResponsiveViews(context, prefs, id, isMaterial, snapshot) })
+            } else {
+                ({ id, isMaterial -> buildResponsiveViews(context, prefs, id, isMaterial, snapshot) })
+            }
 
             for (appWidgetId in appWidgetIds) {
                 try {
@@ -399,9 +774,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                         options = options
                     )
 
-                    val responsiveViews = RemoteViews(
-                        buildResponsiveViews(context, prefs, appWidgetId, isMaterialYou, isDark, widgetColors)
-                    )
+                    val responsiveViews = toResponsiveRemoteViews(buildViews(appWidgetId, isMaterialYou))
                     appWidgetManager.updateAppWidget(appWidgetId, responsiveViews)
                 } catch (e: Throwable) {
                     Log.e(TAG, "Failed to update widget $appWidgetId", e)
@@ -425,10 +798,53 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             isMaterialYou: Boolean,
             prefs: SharedPreferences = SettingsManager.storedPrefs(context)
         ): Map<SizeF, RemoteViews> {
-            val isDark = ThemeMode.from(prefs[SettingsManager.THEME])
-                .isDark(ThemeMode.systemIsDark(context.resources.configuration))
-            val widgetColors = DynamicThemeDetector.resolveWidgetColors(context, isDark)
-            return buildResponsiveViews(context, prefs, appWidgetId, isMaterialYou, isDark, widgetColors)
+            val snapshot = WidgetUpdateSnapshot.create(context, prefs)
+            if (snapshot.themeMode == ThemeMode.SYSTEM) {
+                return buildDayNightResponsiveViews(
+                    context = context,
+                    prefs = prefs,
+                    appWidgetId = appWidgetId,
+                    isMaterialYou = isMaterialYou,
+                    snapshot = snapshot
+                )
+            }
+            return buildResponsiveViews(context, prefs, appWidgetId, isMaterialYou, snapshot)
+        }
+
+        /**
+         * [buildResponsiveViews] carrying day/night pairs for [ThemeMode.SYSTEM] so the launcher flips Light/Dark
+         * instantaneously on system dark-mode toggle even while the app process is not running.
+         */
+        private fun buildDayNightResponsiveViews(
+            context: Context,
+            prefs: SharedPreferences,
+            appWidgetId: Int,
+            isMaterialYou: Boolean,
+            snapshot: WidgetUpdateSnapshot,
+            withDoodle: Boolean = true
+        ): Map<SizeF, RemoteViews> {
+            val lightConfig = snapshot.getOrResolveConfig(isMaterialYou = isMaterialYou, dark = false)
+            val darkConfig = snapshot.getOrResolveConfig(isMaterialYou = isMaterialYou, dark = true)
+            val doodle = if (withDoodle) currentDoodle(prefs, isMaterialYou) else null
+            val pendingIntents = WidgetSlotPendingIntents(appWidgetId, snapshot, doodle)
+            val maxItems = maxOf(lightConfig.allActiveItems.size, darkConfig.allActiveItems.size)
+            val byCount = HashMap<Int, RemoteViews>(4)
+            return listOf(ULTRA_COMPACT_WIDTH, COMPACT_WIDTH, STANDARD_WIDTH, EXPANDED_WIDTH).associateWith { width ->
+                val effectiveCount = minOf(shortcutsAt(width, lightConfig), maxItems)
+                byCount.getOrPut(effectiveCount) {
+                    buildRemoteViews(
+                        context = context,
+                        appWidgetId = appWidgetId,
+                        prefs = prefs,
+                        maxShortcuts = effectiveCount,
+                        config = lightConfig,
+                        darkConfig = darkConfig,
+                        doodle = doodle,
+                        snapshot = snapshot,
+                        pendingIntents = pendingIntents
+                    )
+                }
+            }
         }
 
         /** [buildResponsiveViews] in the given theme; [withDoodle] false leaves today's doodle out (for previews). */
@@ -437,17 +853,10 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             prefs: SharedPreferences,
             appWidgetId: Int,
             isMaterialYou: Boolean,
-            isDark: Boolean,
-            widgetColors: DynamicThemeDetector.ResolvedWidgetColors,
+            snapshot: WidgetUpdateSnapshot,
             withDoodle: Boolean = true
         ): Map<SizeF, RemoteViews> {
-            val config = resolveWidgetConfig(
-                context = context,
-                prefs = prefs,
-                isMaterialYou = isMaterialYou,
-                isDark = isDark,
-                widgetColors = widgetColors
-            )
+            val config = snapshot.getOrResolveConfig(isMaterialYou = isMaterialYou, dark = snapshot.isDark)
 
             // Android 12+ (API 31) through Android 17 (Canary ZP11 / API 37)
             // Multi-tier responsive RemoteViews definitions mapped to launcher grid constraints:
@@ -456,18 +865,43 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             // 3. Standard (260dp / 4 cells - default phone width): G logo + 2 shortcuts + circle (or 3 shortcuts)
             // 4. Expanded (340dp / 5 cells, foldables & tablets): G logo + all shortcuts
             val doodle = if (withDoodle) currentDoodle(prefs, isMaterialYou) else null
+            val pendingIntents = WidgetSlotPendingIntents(appWidgetId, snapshot, doodle)
+            val maxItems = config.allActiveItems.size
+            val byCount = HashMap<Int, RemoteViews>(4)
             // Strictly positive SizeF keys compliant with Android 12+ RemoteViews validation:
             // SizeF(0f, 0f) is forbidden by AOSP RemoteViews constructor.
             return listOf(ULTRA_COMPACT_WIDTH, COMPACT_WIDTH, STANDARD_WIDTH, EXPANDED_WIDTH).associateWith { width ->
-                buildRemoteViews(
-                    context = context,
-                    appWidgetId = appWidgetId,
-                    prefs = prefs,
-                    maxShortcuts = shortcutsAt(width, config),
-                    config = config,
-                    doodle = doodle
-                )
+                val effectiveCount = minOf(shortcutsAt(width, config), maxItems)
+                byCount.getOrPut(effectiveCount) {
+                    buildRemoteViews(
+                        context = context,
+                        appWidgetId = appWidgetId,
+                        prefs = prefs,
+                        maxShortcuts = effectiveCount,
+                        config = config,
+                        doodle = doodle,
+                        snapshot = snapshot,
+                        pendingIntents = pendingIntents
+                    )
+                }
             }
+        }
+
+        /**
+         * Collapses adjacent widths that resolved to the same [RemoteViews] instance into the smallest width for each
+         * distinct view tree, shrinking the Binder payload sent to the launcher without changing which layout any width
+         * picks. Returns the single [RemoteViews] directly when every width shows the same view tree.
+         */
+        internal fun toResponsiveRemoteViews(sizedViews: Map<SizeF, RemoteViews>): RemoteViews {
+            val deduped = LinkedHashMap<SizeF, RemoteViews>(sizedViews.size)
+            var previous: RemoteViews? = null
+            for ((size, views) in sizedViews.entries.sortedBy { it.key.width }) {
+                if (views !== previous) {
+                    deduped[size] = views
+                    previous = views
+                }
+            }
+            return if (deduped.size == 1) deduped.values.first() else RemoteViews(deduped)
         }
 
         /** How many shortcuts fit beside the G at [width]; the Material design's circle icon takes one place. */
@@ -499,7 +933,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         internal fun buildPinPreview(
             context: Context,
             isMaterialYou: Boolean
-        ): RemoteViews = RemoteViews(pinPreviewSizes(context, isMaterialYou))
+        ): RemoteViews = toResponsiveRemoteViews(pinPreviewSizes(context, isMaterialYou))
 
         /** The views [buildPinPreview] shows at each width: a placed widget's, without the doodle. */
         internal fun pinPreviewSizes(
@@ -507,10 +941,18 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             isMaterialYou: Boolean,
             prefs: SharedPreferences = SettingsManager.storedPrefs(context)
         ): Map<SizeF, RemoteViews> {
-            val isDark = ThemeMode.from(prefs[SettingsManager.THEME])
-                .isDark(ThemeMode.systemIsDark(context.resources.configuration))
-            val widgetColors = DynamicThemeDetector.resolveWidgetColors(context, isDark)
-            return buildResponsiveViews(context, prefs, appWidgetId = 0, isMaterialYou, isDark, widgetColors, withDoodle = false)
+            val snapshot = WidgetUpdateSnapshot.create(context, prefs)
+            if (snapshot.themeMode == ThemeMode.SYSTEM) {
+                return buildDayNightResponsiveViews(
+                    context = context,
+                    prefs = prefs,
+                    appWidgetId = 0,
+                    isMaterialYou = isMaterialYou,
+                    snapshot = snapshot,
+                    withDoodle = false
+                )
+            }
+            return buildResponsiveViews(context, prefs, appWidgetId = 0, isMaterialYou, snapshot, withDoodle = false)
         }
 
         /** A placed widget's [STANDARD_WIDTH] views without the doodle, for the widget picker's preview. */
@@ -519,15 +961,43 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             prefs: SharedPreferences,
             isMaterialYou: Boolean,
             isDark: Boolean,
-            widgetColors: DynamicThemeDetector.ResolvedWidgetColors
+            widgetColors: DynamicThemeDetector.ResolvedWidgetColors,
+            snapshot: WidgetUpdateSnapshot
         ): RemoteViews {
-            val config = resolveWidgetConfig(context, prefs, isMaterialYou, isDark, widgetColors)
+            val pendingIntents = WidgetSlotPendingIntents(appWidgetId = 0, snapshot = snapshot, doodle = null)
+            if (snapshot.themeMode == ThemeMode.SYSTEM) {
+                val lightConfig = pickerPreviewConfig(
+                    snapshot.getOrResolveConfig(isMaterialYou = isMaterialYou, dark = false),
+                    snapshot.editorPage(dark = false)
+                )
+                val darkConfig = pickerPreviewConfig(
+                    snapshot.getOrResolveConfig(isMaterialYou = isMaterialYou, dark = true),
+                    snapshot.editorPage(dark = true)
+                )
+                return buildRemoteViews(
+                    context = context,
+                    appWidgetId = 0,
+                    prefs = prefs,
+                    maxShortcuts = shortcutsAt(STANDARD_WIDTH, lightConfig),
+                    config = lightConfig,
+                    darkConfig = darkConfig,
+                    snapshot = snapshot,
+                    pendingIntents = pendingIntents
+                )
+            }
+            val config = if (isDark == snapshot.isDark && widgetColors == snapshot.colorsFor(isDark)) {
+                snapshot.getOrResolveConfig(isMaterialYou = isMaterialYou, dark = isDark)
+            } else {
+                resolveWidgetConfig(context, prefs, isMaterialYou, isDark, widgetColors, snapshot)
+            }
             return buildRemoteViews(
                 context = context,
                 appWidgetId = 0,
                 prefs = prefs,
                 maxShortcuts = shortcutsAt(STANDARD_WIDTH, config),
-                config = pickerPreviewConfig(config, editorPageColor(context, isDark))
+                config = pickerPreviewConfig(config, snapshot.editorPage(isDark)),
+                snapshot = snapshot,
+                pendingIntents = pendingIntents
             )
         }
 
@@ -568,15 +1038,17 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             prefs: SharedPreferences,
             isMaterialYou: Boolean,
             isDark: Boolean,
-            widgetColors: DynamicThemeDetector.ResolvedWidgetColors
+            widgetColors: DynamicThemeDetector.ResolvedWidgetColors,
+            snapshot: WidgetUpdateSnapshot? = null
         ): WidgetDesignConfig {
             // The same reader as Widget Customization, so the widget shows what the editor showed.
             val design = if (isMaterialYou) WidgetDesign.MATERIAL else WidgetDesign.SYSTEM
-            val settings = WidgetSettingsStore(prefs).load(design, WidgetDefaults(widgetColors.primary, widgetColors.isDynamicActive))
+            val settings = snapshot?.loadDesignSettings(design, widgetColors)
+                ?: WidgetSettingsStore(prefs).load(design, WidgetDefaults(widgetColors.primary, widgetColors.isDynamicActive))
             val isCustom = settings.subtheme == "Custom"
             val backdrop = WidgetColorRules.backdropAlphas(settings, isMaterialYou)
             val customBar = if (isCustom) WidgetColorRules.customBarColors(settings, isMaterialYou, widgetColors) else null
-            val actualCustomColor = settings.customColorInt
+            val actualCustomColor = if (isCustom) settings.customColorInt else 0
             val effectiveIconTheme = settings.gIconTheme
             // Keep System G is a choice within the Custom G style only, as the editor's preview shows.
             val useOriginalG = effectiveIconTheme == "System G Icon" || (effectiveIconTheme == "Custom G Icon" && settings.keepSystemG)
@@ -598,8 +1070,10 @@ open class SearchWidgetProvider : AppWidgetProvider() {
 
                 // The theme's accent for the pill's shade: the Light and Dark pills keep it whatever the theme.
                 val themePColor = customBar?.accent
-                    ?: (if (isPillLight == !isDark) widgetColors else DynamicThemeDetector.resolveWidgetColors(context, !isPillLight)).primary
-                val iconAccents = WidgetColorRules.materialIconAccents(settings, isPillLight) { SearchIconColors.themeAccents(context, it) }
+                    ?: (if (isPillLight == !isDark) widgetColors else snapshot?.colorsFor(!isPillLight) ?: DynamicThemeDetector.resolveWidgetColors(context, !isPillLight)).primary
+                val iconAccents = WidgetColorRules.materialIconAccents(settings, isPillLight) {
+                    snapshot?.iconAccents(it) ?: SearchIconColors.themeAccents(context, it)
+                }
 
                 val useMaterialYouIcons = WidgetColorRules.usesMaterialYouIcons(false, effectiveIconTheme, isPillLight, settings.subtheme)
                 val micIcon = if (useMaterialYouIcons) R.drawable.ic_mic else R.drawable.ic_mic_original
@@ -618,12 +1092,12 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                     iconAccents = iconAccents,
                     effectiveIconTheme = effectiveIconTheme,
                     actionIconStr = "None",
-                    allActiveItems = activeItems(context, settings, micIcon, useMaterialYouIcons),
+                    allActiveItems = activeItems(context, settings, micIcon, useMaterialYouIcons, snapshot),
                     isPillLight = isPillLight,
                     customIcons = WidgetColorRules.customIconColors(settings, isMaterialDesign = false, isPillLight = isPillLight, theme = widgetColors),
                     customBar = customBar,
                     shape = WidgetBarShape.of(settings, isMaterialDesign = false),
-                    plainIconTint = plainIconTint(context, customBar, isPillLight)
+                    plainIconTint = plainIconTint(context, customBar, isPillLight, snapshot)
                 )
             } else {
                 // MATERIAL DESIGN BAR: Dual-layer accent rim, companion circle button
@@ -635,7 +1109,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 val lockLight = WidgetColorRules.locksLight(settings, widgetColors)
                 val isDarkForWidget = if (lockBlack) lockDark else isDark
                 val effectiveWidgetColors = if (isDarkForWidget != isDark) {
-                    DynamicThemeDetector.resolveWidgetColors(context, isDarkForWidget)
+                    snapshot?.colorsFor(isDarkForWidget) ?: DynamicThemeDetector.resolveWidgetColors(context, isDarkForWidget)
                 } else {
                     widgetColors
                 }
@@ -664,7 +1138,9 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 // light one.
                 val themePColor = customBar?.accent
                     ?: WidgetColorRules.iconColor(effectiveWidgetColors.primary, true, lockDark, isPillLight, targetTone = 32.0)
-                val iconAccents = WidgetColorRules.materialIconAccents(settings, isPillLight) { SearchIconColors.themeAccents(context, it) }
+                val iconAccents = WidgetColorRules.materialIconAccents(settings, isPillLight) {
+                    snapshot?.iconAccents(it) ?: SearchIconColors.themeAccents(context, it)
+                }
 
                 WidgetDesignConfig(
                     isMaterialYou = true,
@@ -678,12 +1154,12 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                     iconAccents = iconAccents,
                     effectiveIconTheme = effectiveIconTheme,
                     actionIconStr = settings.actionIcon,
-                    allActiveItems = activeItems(context, settings, R.drawable.ic_mic, useMaterialYouIcons = true),
+                    allActiveItems = activeItems(context, settings, R.drawable.ic_mic, useMaterialYouIcons = true, snapshot),
                     isPillLight = isPillLight,
                     customIcons = WidgetColorRules.customIconColors(settings, isMaterialDesign = true, isPillLight = isPillLight, theme = widgetColors),
                     customBar = customBar,
                     shape = WidgetBarShape.of(settings, isMaterialDesign = true),
-                    plainIconTint = plainIconTint(context, customBar, isPillLight)
+                    plainIconTint = plainIconTint(context, customBar, isPillLight, snapshot)
                 )
             }
         }
@@ -692,25 +1168,38 @@ open class SearchWidgetProvider : AppWidgetProvider() {
          * The System G style's color for the mic, shortcuts and circle icon (its G stays Google's): the Custom
          * subtheme's plain icon, else the light theme's on-surface on a light pill and white on a dark one.
          */
-        private fun plainIconTint(context: Context, customBar: WidgetColorRules.CustomBarColors?, isPillLight: Boolean): Int =
-            customBar?.plainIcon ?: if (isPillLight) DynamicThemeDetector.resolveWidgetColors(context, false).onSurface else Color.WHITE
+        private fun plainIconTint(
+            context: Context,
+            customBar: WidgetColorRules.CustomBarColors?,
+            isPillLight: Boolean,
+            snapshot: WidgetUpdateSnapshot? = null
+        ): Int = customBar?.plainIcon ?: if (isPillLight) {
+            (snapshot?.lightColors ?: DynamicThemeDetector.resolveWidgetColors(context, false)).onSurface
+        } else {
+            Color.WHITE
+        }
 
         /** The slots the widget shows, in the user's order: the mic when voice is on, and each shortcut that is set. */
         private fun activeItems(
             context: Context,
             settings: WidgetDesignSettings,
             micIcon: Int,
-            useMaterialYouIcons: Boolean
+            useMaterialYouIcons: Boolean,
+            snapshot: WidgetUpdateSnapshot? = null
         ): List<ActiveShortcutItem> {
             val shortcuts = mapOf("shortcut1" to settings.shortcut1, "shortcut2" to settings.shortcut2, "shortcut3" to settings.shortcut3)
             val items = mutableListOf<ActiveShortcutItem>()
             for (key in settings.slotOrder.split(",").filter { it.isNotBlank() }) {
                 if (key == "mic") {
-                    if (settings.showVoice) items.add(ActiveShortcutItem("mic", "mic", micIcon, getVoiceSearchIntent(context)))
+                    if (settings.showVoice) {
+                        val voiceIntent = snapshot?.voiceSearchIntent() ?: getVoiceSearchIntent(context)
+                        items.add(ActiveShortcutItem("mic", "mic", micIcon, voiceIntent))
+                    }
                 } else {
                     val name = shortcuts[key] ?: continue
                     if (name != "None") {
-                        items.add(ActiveShortcutItem(key, name, getShortcutIconRes(name, useMaterialYouIcons), getShortcutIntent(context, name)))
+                        val intent = snapshot?.shortcutIntent(name) ?: getShortcutIntent(context, name)
+                        items.add(ActiveShortcutItem(key, name, getShortcutIconRes(name, useMaterialYouIcons), intent))
                     }
                 }
             }
@@ -723,17 +1212,21 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             prefs: SharedPreferences,
             maxShortcuts: Int,
             config: WidgetDesignConfig,
-            doodle: Occasion? = null
+            darkConfig: WidgetDesignConfig? = null,
+            doodle: Occasion? = null,
+            snapshot: WidgetUpdateSnapshot? = null,
+            pendingIntents: WidgetSlotPendingIntents? = null
         ): RemoteViews {
             val layoutId = if (config.isMaterialYou) R.layout.widget_search else R.layout.widget_search_colorful
             val views = RemoteViews(context.packageName, layoutId)
 
             bindShape(views, context, config)
-            bindBackdrop(views, config)
+            bindBackdrop(views, config, darkConfig)
 
-            bindGIcon(views, config, context, doodle)
+            bindGIcon(views, config, darkConfig, context, doodle)
 
             val activeItems = config.allActiveItems.take(maxShortcuts)
+            val darkActiveItems = darkConfig?.allActiveItems?.take(maxShortcuts)
             val viewIdTargets = listOf(
                 R.id.widget_voice_search,
                 R.id.widget_lens_search,
@@ -745,10 +1238,12 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 val targetViewId = viewIdTargets[i]
                 if (i < activeItems.size) {
                     val item = activeItems[i]
+                    val darkItem = darkActiveItems?.getOrNull(i)
                     views.setViewVisibility(targetViewId, View.VISIBLE)
 
                     // Dynamic TalkBack Accessibility Content Description
-                    val contentDesc = getShortcutDescription(context, item.actionName, prefs)
+                    val contentDesc = snapshot?.shortcutDescription(item.actionName)
+                        ?: getShortcutDescription(context, item.actionName, prefs)
                     views.setContentDescription(targetViewId, contentDesc)
 
                     val hasCustomShortcuts = config.effectiveIconTheme == "Custom G Icon"
@@ -756,48 +1251,64 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                     if (hasCustomShortcuts) {
                         // Each design keeps its own saved colors, so a System and a Material widget on the
                         // same home screen each follow their own customization.
-                        val colors = config.customIcons
-                        val customScColor = when (item.slotKey) {
-                            "mic" -> colors.mic
-                            "shortcut1" -> colors.shortcut1
-                            "shortcut2" -> colors.shortcut2
-                            "shortcut3" -> colors.shortcut3
-                            else -> config.themePColor
-                        }
-                        views.setImageViewResource(targetViewId, item.iconRes)
-                        views.setColorStateList(targetViewId, "setImageTintList", ColorStateList.valueOf(customScColor))
+                        val lightColor = customSlotColor(config, item.slotKey)
+                        val darkColor = darkConfig?.let { customSlotColor(it, item.slotKey) }
+                        views.setDayNightIconRes(context, targetViewId, item.iconRes, darkItem?.iconRes)
+                        views.setDayNightImageTint(targetViewId, lightColor, darkColor)
                         views.setInt(targetViewId, "setImageAlpha", 255)
                     } else when (config.effectiveIconTheme) {
                         "Accented G Icon" -> {
-                            views.setImageViewResource(targetViewId, item.iconRes)
-                            views.setColorStateList(targetViewId, "setImageTintList", ColorStateList.valueOf(config.themePColor))
+                            views.setDayNightIconRes(context, targetViewId, item.iconRes, darkItem?.iconRes)
+                            views.setDayNightImageTint(targetViewId, config.themePColor, darkConfig?.themePColor)
                             views.setInt(targetViewId, "setImageAlpha", 255)
                         }
                         "Material G Icon" -> {
                             val a = config.iconAccents
-                            val themedBitmap = createThemedShortcutBitmap(context, item.iconRes, a.primary, a.secondary, config.isPillLight, a.tertiary)
-                            if (themedBitmap != null) {
-                                views.setImageViewBitmap(targetViewId, themedBitmap)
+                            val lightBitmap = createThemedShortcutBitmap(context, item.iconRes, a.primary, a.secondary, config.isPillLight, a.tertiary)
+                            val darkBitmap = if (darkConfig != null) {
+                                val darkA = darkConfig.iconAccents
+                                createThemedShortcutBitmap(
+                                    context,
+                                    darkItem?.iconRes ?: item.iconRes,
+                                    darkA.primary,
+                                    darkA.secondary,
+                                    darkConfig.isPillLight,
+                                    darkA.tertiary
+                                )
+                            } else {
+                                null
+                            }
+                            if (lightBitmap != null && (darkConfig == null || darkBitmap != null)) {
+                                views.setDayNightBitmap(targetViewId, lightBitmap, darkBitmap)
                                 views.setColorStateList(targetViewId, "setImageTintList", null)
                             } else {
-                                views.setImageViewResource(targetViewId, item.iconRes)
-                                views.setColorStateList(targetViewId, "setImageTintList", ColorStateList.valueOf(config.themePColor))
+                                views.setDayNightIconRes(context, targetViewId, item.iconRes, darkItem?.iconRes)
+                                views.setDayNightImageTint(targetViewId, config.themePColor, darkConfig?.themePColor)
                             }
                             views.setInt(targetViewId, "setImageAlpha", 255)
                         }
                         else -> { // System G Icon
-                            views.setImageViewResource(targetViewId, item.iconRes)
-                            views.setColorStateList(targetViewId, "setImageTintList", ColorStateList.valueOf(config.plainIconTint))
+                            views.setDayNightIconRes(context, targetViewId, item.iconRes, darkItem?.iconRes)
+                            views.setDayNightImageTint(targetViewId, config.plainIconTint, darkConfig?.plainIconTint)
                             views.setInt(targetViewId, "setImageAlpha", 255)
                         }
                     }
 
-                    val slotCode = SLOT_SHORTCUT_0 + i
-                    val targetIntent = Intent(item.intent).apply {
-                        identifier = "widget_${appWidgetId}_slot_$slotCode"
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val pi = pendingIntents?.shortcut(i, item) ?: run {
+                        val slotCode = SLOT_SHORTCUT_0 + i
+                        val targetIntent = Intent(item.intent).apply {
+                            identifier = "widget_${appWidgetId}_slot_$slotCode"
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        overlayPendingIntent(
+                            context = context,
+                            requestCode = getWidgetRequestCode(appWidgetId, slotCode),
+                            intent = targetIntent,
+                            isPixelLauncher = snapshot?.isPixelLauncher ?: WidgetLaunchReceiver.homeIsPixelLauncher(context),
+                            activityOptions = snapshot?.activityOptions(),
+                            hasActivityOptions = snapshot != null
+                        )
                     }
-                    val pi = overlayPendingIntent(context, getWidgetRequestCode(appWidgetId, slotCode), targetIntent)
                     views.setOnClickPendingIntent(targetViewId, pi)
                 } else {
                     views.setViewVisibility(targetViewId, View.GONE)
@@ -805,15 +1316,25 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             }
 
             // Tap pill -> main search overlay
-            val mainPI = overlayPendingIntent(context, getWidgetRequestCode(appWidgetId, SLOT_PILL), mainSearchIntent(context, prefs, appWidgetId))
+            val mainPI = pendingIntents?.main() ?: overlayPendingIntent(
+                context = context,
+                requestCode = getWidgetRequestCode(appWidgetId, SLOT_PILL),
+                intent = mainSearchIntent(context, prefs, appWidgetId),
+                isPixelLauncher = snapshot?.isPixelLauncher ?: WidgetLaunchReceiver.homeIsPixelLauncher(context),
+                activityOptions = snapshot?.activityOptions(),
+                hasActivityOptions = snapshot != null
+            )
             views.setOnClickPendingIntent(R.id.widget_pill_container, mainPI)
             // On a doodle day, tapping the G searches for the day.
             views.setOnClickPendingIntent(
                 R.id.widget_g_logo,
-                if (doodle == null || !config.showGIcon) mainPI else overlayPendingIntent(
-                    context,
-                    getWidgetRequestCode(appWidgetId, SLOT_G_LOGO),
-                    doodleSearchIntent(context, prefs, appWidgetId, doodle)
+                if (doodle == null || !config.showGIcon) mainPI else pendingIntents?.doodle() ?: overlayPendingIntent(
+                    context = context,
+                    requestCode = getWidgetRequestCode(appWidgetId, SLOT_G_LOGO),
+                    intent = doodleSearchIntent(context, prefs, appWidgetId, doodle),
+                    isPixelLauncher = snapshot?.isPixelLauncher ?: WidgetLaunchReceiver.homeIsPixelLauncher(context),
+                    activityOptions = snapshot?.activityOptions(),
+                    hasActivityOptions = snapshot != null
                 )
             )
             views.setContentDescription(R.id.widget_pill_container, context.getString(R.string.widget_search_description))
@@ -825,18 +1346,27 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             } else {
                 views.setViewVisibility(R.id.widget_sound_search, View.VISIBLE)
                 views.setViewVisibility(R.id.widget_sound_background, View.VISIBLE)
-                val circleActionIntent = Intent(when (config.actionIconStr) {
-                    "Search" -> getGeminiSearchIntent(context)
-                    "Assistant", "Voice", "Gemini" -> getVoiceActionIntent(context)
-                    "Now Playing" -> getNowPlayingIntent(context)
-                    "Google Lens" -> getLensSearchIntent(context)
-                    else -> getGeminiSearchIntent(context)
-                }).apply {
-                    identifier = "widget_${appWidgetId}_slot_circle"
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                val circleActionPI = pendingIntents?.circle(config.actionIconStr) ?: run {
+                    val baseCircleIntent = snapshot?.circleActionIntent(config.actionIconStr) ?: when (config.actionIconStr) {
+                        "Search" -> getGeminiSearchIntent(context)
+                        "Assistant", "Voice", "Gemini" -> getVoiceActionIntent(context)
+                        "Now Playing" -> getNowPlayingIntent(context)
+                        "Google Lens" -> getLensSearchIntent(context)
+                        else -> getGeminiSearchIntent(context)
+                    }
+                    val circleActionIntent = Intent(baseCircleIntent).apply {
+                        identifier = "widget_${appWidgetId}_slot_circle"
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    }
+                    overlayPendingIntent(
+                        context = context,
+                        requestCode = getWidgetRequestCode(appWidgetId, SLOT_CIRCLE),
+                        intent = circleActionIntent,
+                        isPixelLauncher = snapshot?.isPixelLauncher ?: WidgetLaunchReceiver.homeIsPixelLauncher(context),
+                        activityOptions = snapshot?.activityOptions(),
+                        hasActivityOptions = snapshot != null
+                    )
                 }
-
-                val circleActionPI = overlayPendingIntent(context, getWidgetRequestCode(appWidgetId, SLOT_CIRCLE), circleActionIntent)
                 views.setOnClickPendingIntent(R.id.widget_sound_search, circleActionPI)
                 views.setOnClickPendingIntent(R.id.widget_sound_icon, circleActionPI)
 
@@ -859,35 +1389,71 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 val hasCustomAction = config.effectiveIconTheme == "Custom G Icon"
 
                 if (hasCustomAction) {
-                    val customActColor = config.customIcons.action
                     views.setImageViewResource(R.id.widget_sound_icon, circleActionIconRes)
-                    views.setColorStateList(R.id.widget_sound_icon, "setImageTintList", ColorStateList.valueOf(customActColor))
-                    views.setInt(R.id.widget_sound_icon, "setImageAlpha", 255)
+                    views.setDayNightImageTint(R.id.widget_sound_icon, config.customIcons.action, darkConfig?.customIcons?.action)
                 } else when (config.effectiveIconTheme) {
                     "Accented G Icon" -> {
                         views.setImageViewResource(R.id.widget_sound_icon, circleActionIconRes)
-                        views.setColorStateList(R.id.widget_sound_icon, "setImageTintList", ColorStateList.valueOf(config.themePColor))
+                        views.setDayNightImageTint(R.id.widget_sound_icon, config.themePColor, darkConfig?.themePColor)
                     }
                     "Material G Icon" -> {
                         val a = config.iconAccents
-                        val themedBitmap = createThemedActionIconBitmap(context, circleActionIconRes, a.primary, a.secondary, config.isPillLight, a.tertiary)
-                        if (themedBitmap != null) {
-                            views.setImageViewBitmap(R.id.widget_sound_icon, themedBitmap)
+                        val lightBitmap = createThemedActionIconBitmap(context, circleActionIconRes, a.primary, a.secondary, config.isPillLight, a.tertiary)
+                        val darkBitmap = if (darkConfig != null) {
+                            val darkA = darkConfig.iconAccents
+                            createThemedActionIconBitmap(context, circleActionIconRes, darkA.primary, darkA.secondary, darkConfig.isPillLight, darkA.tertiary)
+                        } else {
+                            null
+                        }
+                        if (lightBitmap != null && (darkConfig == null || darkBitmap != null)) {
+                            views.setDayNightBitmap(R.id.widget_sound_icon, lightBitmap, darkBitmap)
                             views.setColorStateList(R.id.widget_sound_icon, "setImageTintList", null)
                         } else {
                             views.setImageViewResource(R.id.widget_sound_icon, circleActionIconRes)
-                            views.setColorStateList(R.id.widget_sound_icon, "setImageTintList", ColorStateList.valueOf(config.themePColor))
+                            views.setDayNightImageTint(R.id.widget_sound_icon, config.themePColor, darkConfig?.themePColor)
                         }
                     }
                     else -> { // System G Icon
                         views.setImageViewResource(R.id.widget_sound_icon, circleActionIconRes)
-                        views.setColorStateList(R.id.widget_sound_icon, "setImageTintList", ColorStateList.valueOf(config.plainIconTint))
+                        views.setDayNightImageTint(R.id.widget_sound_icon, config.plainIconTint, darkConfig?.plainIconTint)
                     }
                 }
                 views.setInt(R.id.widget_sound_icon, "setImageAlpha", 255)
             }
 
             return views
+        }
+
+        private fun customSlotColor(config: WidgetDesignConfig, slotKey: String): Int = when (slotKey) {
+            "mic" -> config.customIcons.mic
+            "shortcut1" -> config.customIcons.shortcut1
+            "shortcut2" -> config.customIcons.shortcut2
+            "shortcut3" -> config.customIcons.shortcut3
+            else -> config.themePColor
+        }
+
+        private fun RemoteViews.setDayNightImageTint(viewId: Int, lightColor: Int, darkColor: Int?) {
+            if (darkColor != null) {
+                setColorStateList(viewId, "setImageTintList", ColorStateList.valueOf(lightColor), ColorStateList.valueOf(darkColor))
+            } else {
+                setColorStateList(viewId, "setImageTintList", ColorStateList.valueOf(lightColor))
+            }
+        }
+
+        private fun RemoteViews.setDayNightIconRes(context: Context, viewId: Int, lightRes: Int, darkRes: Int?) {
+            if (darkRes != null && darkRes != lightRes) {
+                setIcon(viewId, "setImageIcon", Icon.createWithResource(context, lightRes), Icon.createWithResource(context, darkRes))
+            } else {
+                setImageViewResource(viewId, lightRes)
+            }
+        }
+
+        private fun RemoteViews.setDayNightBitmap(viewId: Int, lightBitmap: Bitmap, darkBitmap: Bitmap?) {
+            if (darkBitmap != null && darkBitmap !== lightBitmap) {
+                setIcon(viewId, "setImageIcon", Icon.createWithBitmap(lightBitmap), Icon.createWithBitmap(darkBitmap))
+            } else {
+                setImageViewBitmap(viewId, lightBitmap)
+            }
         }
 
         private fun getShortcutDescription(context: Context, key: String, prefs: SharedPreferences? = null): String {
@@ -939,14 +1505,22 @@ open class SearchWidgetProvider : AppWidgetProvider() {
          * bar, a black fill, square boxes over the rounded bar, the bar sliding back in on the way home); with any other
          * launcher it stays an activity tap, which always opens.
          */
-        internal fun overlayPendingIntent(context: Context, requestCode: Int, intent: Intent): PendingIntent =
-            if (WidgetLaunchReceiver.homeIsPixelLauncher(context)) {
+        internal fun overlayPendingIntent(
+            context: Context,
+            requestCode: Int,
+            intent: Intent,
+            isPixelLauncher: Boolean = WidgetLaunchReceiver.homeIsPixelLauncher(context),
+            activityOptions: Bundle? = null,
+            hasActivityOptions: Boolean = false
+        ): PendingIntent =
+            if (isPixelLauncher) {
                 WidgetLaunchReceiver.pendingIntent(context, requestCode, intent)
             } else {
+                val options = if (hasActivityOptions) activityOptions else getPendingIntentActivityOptions(context)
                 PendingIntent.getActivity(
                     context, requestCode, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT or WidgetLaunchReceiver.tapFlags(intent),
-                    getPendingIntentActivityOptions(context)
+                    options
                 )
             }
 
@@ -962,11 +1536,12 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 }
             } else if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)) {
                 return if (!query.isNullOrBlank()) {
-                    torTopicSearch(context, query)!!
+                    torTopicSearch(context, query, prefs) ?: torSearchOrInstallIntent(context, query)
                 } else {
-                    com.pixel.intelligentsearch.core.security.SafeWebLaunch.installedTorBrowser(context)
+                    SafeWebLaunch.installedTorBrowser(context)
                         ?.let { context.packageManager.getLaunchIntentForPackage(it)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                        ?: torTopicSearch(context, "")!!
+                        ?: torTopicSearch(context, "", prefs)
+                        ?: torSearchOrInstallIntent(context, "")
                 }
             } else {
                 Intent("android.search.action.GLOBAL_SEARCH").apply {
@@ -1039,14 +1614,14 @@ open class SearchWidgetProvider : AppWidgetProvider() {
          * neither painted twice nor tinted by it. The icons are
          * outside the backdrop and stay fully opaque. Everything is set on every redraw, as in [bindShape].
          */
-        private fun bindBackdrop(views: RemoteViews, config: WidgetDesignConfig) {
+        private fun bindBackdrop(views: RemoteViews, config: WidgetDesignConfig, darkConfig: WidgetDesignConfig? = null) {
             val alphas = config.backdrop
             views.setFloat(R.id.widget_backdrop, "setAlpha", alphas.backdrop)
-            views.setColorStateList(R.id.widget_outer_background, "setImageTintList", ColorStateList.valueOf(config.rimColorOpaque))
+            views.setDayNightImageTint(R.id.widget_outer_background, config.rimColorOpaque, darkConfig?.rimColorOpaque)
             views.setInt(R.id.widget_outer_background, "setImageAlpha", WidgetColorRules.alphaInt(alphas.rim))
-            views.setColorStateList(R.id.widget_pill_background, "setImageTintList", ColorStateList.valueOf(config.pillColorOpaque))
+            views.setDayNightImageTint(R.id.widget_pill_background, config.pillColorOpaque, darkConfig?.pillColorOpaque)
             views.setInt(R.id.widget_pill_background, "setImageAlpha", 255)
-            views.setColorStateList(R.id.widget_sound_background, "setImageTintList", ColorStateList.valueOf(config.circleColorOpaque))
+            views.setDayNightImageTint(R.id.widget_sound_background, config.circleColorOpaque, darkConfig?.circleColorOpaque)
             views.setInt(R.id.widget_sound_background, "setImageAlpha", 255)
             views.setContentDescription(R.id.widget_outer_background, null)
             views.setContentDescription(R.id.widget_pill_background, null)
@@ -1057,7 +1632,13 @@ open class SearchWidgetProvider : AppWidgetProvider() {
          * Sets the G as the design asks, and on a doodle day plays the day's doodle around it (in the G's 48dp slot,
          * see the widget layouts), with TalkBack reading the day.
          */
-        private fun bindGIcon(views: RemoteViews, config: WidgetDesignConfig, context: Context, doodle: Occasion?) {
+        private fun bindGIcon(
+            views: RemoteViews,
+            config: WidgetDesignConfig,
+            darkConfig: WidgetDesignConfig?,
+            context: Context,
+            doodle: Occasion?
+        ) {
             val showGIcon = config.showGIcon
             val materialGIconTheme = config.effectiveIconTheme
             val pColor = config.themePColor
@@ -1080,21 +1661,26 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 views.setColorStateList(R.id.widget_g_logo, "setImageTintList", null)
             } else if (materialGIconTheme == "Material G Icon") {
                 val a = config.iconAccents
-                val gBitmap = createCustomMaterialGBitmap(a.primary, a.secondary, a.tertiary, isPillLight, context)
-                if (gBitmap != null) {
-                    views.setImageViewBitmap(R.id.widget_g_logo, gBitmap)
+                val lightBitmap = createCustomMaterialGBitmap(a.primary, a.secondary, a.tertiary, isPillLight, context)
+                val darkBitmap = if (darkConfig != null) {
+                    val darkA = darkConfig.iconAccents
+                    createCustomMaterialGBitmap(darkA.primary, darkA.secondary, darkA.tertiary, darkConfig.isPillLight, context)
+                } else {
+                    null
+                }
+                if (lightBitmap != null && (darkConfig == null || darkBitmap != null)) {
+                    views.setDayNightBitmap(R.id.widget_g_logo, lightBitmap, darkBitmap)
                     views.setColorStateList(R.id.widget_g_logo, "setImageTintList", null)
                 } else {
                     views.setImageViewResource(R.id.widget_g_logo, R.drawable.ic_g_logo)
-                    views.setColorStateList(R.id.widget_g_logo, "setImageTintList", ColorStateList.valueOf(pColor))
+                    views.setDayNightImageTint(R.id.widget_g_logo, pColor, darkConfig?.themePColor)
                 }
             } else if (materialGIconTheme == "Custom G Icon") {
-                val customGColor = config.customIcons.gIcon
                 views.setImageViewResource(R.id.widget_g_logo, R.drawable.ic_g_logo)
-                views.setColorStateList(R.id.widget_g_logo, "setImageTintList", ColorStateList.valueOf(customGColor))
+                views.setDayNightImageTint(R.id.widget_g_logo, config.customIcons.gIcon, darkConfig?.customIcons?.gIcon)
             } else if (materialGIconTheme == "Accented G Icon") {
                 views.setImageViewResource(R.id.widget_g_logo, R.drawable.ic_g_logo)
-                views.setColorStateList(R.id.widget_g_logo, "setImageTintList", ColorStateList.valueOf(pColor))
+                views.setDayNightImageTint(R.id.widget_g_logo, pColor, darkConfig?.themePColor)
             } else {
                 views.setImageViewResource(R.id.widget_g_logo, R.drawable.ic_g_logo_colored)
                 views.setColorStateList(R.id.widget_g_logo, "setImageTintList", null)

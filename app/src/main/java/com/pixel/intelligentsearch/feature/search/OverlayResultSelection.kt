@@ -11,6 +11,7 @@ import com.pixel.intelligentsearch.core.search.AndroidSettingsCatalog
 import com.pixel.intelligentsearch.core.search.AppSettingsCatalog
 import com.pixel.intelligentsearch.core.search.ResultKeys
 import com.pixel.intelligentsearch.core.security.CustomSearchUrl
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.feature.settings.TutorialDemo
 import com.pixel.intelligentsearch.feature.settings.TutorialManager
 import com.pixel.intelligentsearch.feature.settings.TutorialStepInfo
@@ -133,9 +134,11 @@ internal fun topSettingIn(
     val aboveIsEmpty = above.all { section ->
         when (section) {
             "apps" -> !settingsState.searchApps || apps.isEmpty()
-            "web" -> !(settingsState.searchWeb || suggestionsEnabled) || !suggestionsEnabled && displayedSuggestions(
-                state.query, state.recentSearches, settingsState.searchPreviousSearches, state.webSuggestions, settingsState.webResultsCount
-            ).isEmpty()
+            "web" -> !settingsState.searchWeb ||
+                (!(suggestionsEnabled && NetworkPolicy.engineSuggests(settingsState.searchEngine)) &&
+                    displayedSuggestions(
+                        state.query, state.recentSearches, settingsState.searchPreviousSearches, state.webSuggestions, settingsState.webResultsCount
+                    ).isEmpty())
             "contacts" -> !settingsState.searchContacts || state.contacts.isEmpty()
             "files" -> !settingsState.searchFiles || (state.files.isEmpty() && state.fileTypeFilter == null)
             else -> true

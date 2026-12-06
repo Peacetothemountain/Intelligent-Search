@@ -108,6 +108,10 @@ internal sealed interface AnswerAction {
     data class Translate(val text: String, val source: String?, val target: String) : AnswerAction
     /** An AI answer's "Continue in": [question] in [provider]'s assistant app or site. */
     data class ContinueInAssistant(val provider: AiProvider, val question: String) : AnswerAction
+    /** A failed AI answer's fix button: opens the settings page [route] that fixes it. */
+    data class OpenAiSettings(val route: String) : AnswerAction
+    /** A failed AI answer's "Try Again" button: sends the question again. */
+    data object RetryAi : AnswerAction
 }
 
 /**
@@ -308,8 +312,20 @@ internal data class NavSources(
         spellingSuggestion?.let { single(ResultListKeys.DID_YOU_MEAN, NavTarget.Correction(it)) }
         directActions.distinctBy(ResultListKeys::directAction).forEach { single(ResultListKeys.directAction(it), NavTarget.Action(it)) }
         val answer = aiAnswer
-        if (answer != null) single(ResultListKeys.AI_ANSWER, NavTarget.Answer(AnswerAction.ContinueInAssistant(answer.provider, answer.question)))
-        else aiAsk?.let { (provider, question) -> single(ResultListKeys.ASK_AI, NavTarget.AskAi(provider, question)) }
+        if (answer != null) {
+            val action = when (answer) {
+                is AiAnswerState.Failed -> {
+                    val page = answer.problem.settingsPage
+                    when {
+                        page != null -> AnswerAction.OpenAiSettings(page)
+                        answer.problem.retryable -> AnswerAction.RetryAi
+                        else -> AnswerAction.ContinueInAssistant(answer.provider, answer.question)
+                    }
+                }
+                else -> AnswerAction.ContinueInAssistant(answer.provider, answer.question)
+            }
+            single(ResultListKeys.AI_ANSWER, NavTarget.Answer(action))
+        } else aiAsk?.let { (provider, question) -> single(ResultListKeys.ASK_AI, NavTarget.AskAi(provider, question)) }
         glance.distinctBy { it.key }.forEach { add(listOf(NavStop(it.key, ResultListKeys.GLANCE, NavTarget.Glance(it)))) }
         bestMatch?.let { single(ResultListKeys.BEST_MATCH, NavTarget.Result(it, (it as? AppItem)?.let { LaunchIconKeys.BEST_MATCH })) }
         if (pinned.isNotEmpty()) {
@@ -324,9 +340,14 @@ internal data class NavSources(
                 NavStop(ResultListKeys.inRow(ResultListKeys.APPS_ROW, ResultListKeys.app(app)), ResultListKeys.APPS_ROW, NavTarget.Result(app, LaunchIconKeys.app(app)))
             })
             "android_settings" -> androidSettings.distinctBy(ResultListKeys::setting).forEach { single(ResultListKeys.setting(it), NavTarget.Result(it)) }
-            "web" -> suggestions.distinctBy { it.query }.forEach { suggestion ->
-                val isRecent = history.any { it.equals(suggestion.query, ignoreCase = true) }
-                single(ResultListKeys.suggestion(suggestion.query), NavTarget.WebQuery(suggestion.query, suggestion, isRecent))
+            "web" -> if (suggestions.isNotEmpty()) {
+                val historyLower = if (history.isEmpty()) emptySet() else HashSet<String>(history.size * 2).apply {
+                    for (h in history) add(h.lowercase(java.util.Locale.ROOT))
+                }
+                suggestions.distinctBy { it.query }.forEach { suggestion ->
+                    val isRecent = historyLower.isNotEmpty() && suggestion.query.lowercase(java.util.Locale.ROOT) in historyLower
+                    single(ResultListKeys.suggestion(suggestion.query), NavTarget.WebQuery(suggestion.query, suggestion, isRecent))
+                }
             }
             "contacts" -> contacts.distinctBy(ResultListKeys::contact).forEach { single(ResultListKeys.contact(it), NavTarget.Result(it)) }
             "files" -> {
@@ -410,20 +431,82 @@ internal fun navSources(s: OverlayScope): NavSources {
         recents = if (settings.searchPreviousSearches && query.isEmpty()) s.distinctRecents else emptyList(),
         answers = answers,
         sectionOrder = resultSectionOrder(s.appWeight, s.webWeight, s.contactWeight, s.fileWeight, uiState.androidSettings.any { it.isStrongMatch }),
-        apps = if (settings.searchApps) s.filteredApps.ifEmpty { s.visibleApps } else emptyList(),
+        apps = if (settings.searchApps) s.filteredApps else emptyList(),
         androidSettings = if (query.isNotEmpty()) uiState.androidSettings else emptyList(),
         // A search limited to one kind of result lists no past searches either, unless it found nothing.
-        suggestions = if ((settings.searchWeb || s.suggestionsEnabled) && query.isNotEmpty() &&
+        suggestions = if (settings.searchWeb && query.isNotEmpty() &&
             (uiState.scoped == null || uiState.scopedFoundNothing())
         ) {
             displayedSuggestions(query, uiState.recentSearches, settings.searchPreviousSearches, uiState.webSuggestions, settings.webResultsCount)
         } else emptyList(),
         history = uiState.recentSearches,
-        contacts = if (settings.searchContacts) s.filteredContacts.ifEmpty { uiState.contacts } else emptyList(),
+        contacts = if (settings.searchContacts) s.filteredContacts else emptyList(),
         fileTypeFilter = uiState.fileTypeFilter.takeIf { settings.searchFiles },
-        files = if (settings.searchFiles) s.filteredFiles.ifEmpty { uiState.files } else emptyList(),
+        files = if (settings.searchFiles) s.filteredFiles else emptyList(),
         notifications = if (query.isNotEmpty()) s.notificationHits else emptyList()
     )
+}
+
+/**
+ * O(1) lookup for the first reachable results-list item key (`s.navRows.firstOrNull()?.firstOrNull()?.listKey`),
+ * inspecting sections in the exact same order as [NavSources.rows] without allocating [NavSources] or [NavStop] lists
+ * during Composition on every keystroke.
+ */
+internal fun firstResultListKey(
+    s: OverlayScope,
+    sectionOrder: List<String>? = null,
+    displaySuggestions: List<WebSuggestion>? = null
+): String? {
+    val uiState = s.uiState
+    val settings = s.settingsState
+    val query = uiState.query
+    if (uiState.scoped != null) return ResultListKeys.SCOPE_CHIP
+    if (uiState.spellingSuggestion != null) return ResultListKeys.DID_YOU_MEAN
+    uiState.directActions.firstOrNull()?.let { return ResultListKeys.directAction(it) }
+    if (uiState.aiAnswer != null) return ResultListKeys.AI_ANSWER
+    if (uiState.askAi != null && AiAnswers.questionIn(query) != null) return ResultListKeys.ASK_AI
+    if (query.isEmpty() && s.glanceItems.isNotEmpty()) return ResultListKeys.GLANCE
+    if (s.bestMatch != null) return ResultListKeys.BEST_MATCH
+    if (query.isEmpty() && uiState.pinned.isNotEmpty()) return ResultListKeys.PINNED
+    if (settings.searchPreviousSearches && query.isEmpty()) {
+        s.distinctRecents.firstOrNull()?.let { return ResultListKeys.recent(it) }
+    }
+    if (uiState.mathResult != null) return ResultListKeys.MATH
+    val live = uiState.liveAnswer?.takeIf { it.query == query }
+    if (live != null) {
+        if (liveAnswerAction(live) != null) return ResultListKeys.LIVE_ANSWER
+    } else {
+        val instant = uiState.instantAnswer
+        if (instant != null && instantAnswerAction(instant, query) != null) return ResultListKeys.INSTANT_ANSWER
+    }
+    val sections = sectionOrder ?: resultSectionOrder(
+        s.appWeight, s.webWeight, s.contactWeight, s.fileWeight, uiState.androidSettings.any { it.isStrongMatch }
+    )
+    for (section in sections) {
+        when (section) {
+            "apps" -> if (settings.searchApps && s.filteredApps.isNotEmpty()) return ResultListKeys.APPS_ROW
+            "android_settings" -> if (query.isNotEmpty()) {
+                uiState.androidSettings.firstOrNull()?.let { return ResultListKeys.setting(it) }
+            }
+            "web" -> if (settings.searchWeb && query.isNotEmpty()) {
+                val suggestions = displaySuggestions ?: displayedSuggestions(
+                    query, uiState.recentSearches, settings.searchPreviousSearches, uiState.webSuggestions, settings.webResultsCount
+                )
+                suggestions.firstOrNull()?.let { return ResultListKeys.suggestion(it.query) }
+            }
+            "contacts" -> if (settings.searchContacts) {
+                s.filteredContacts.firstOrNull()?.let { return ResultListKeys.contact(it) }
+            }
+            "files" -> if (settings.searchFiles) {
+                if (uiState.fileTypeFilter != null) return ResultListKeys.FILE_TYPE_FILTER
+                s.filteredFiles.firstOrNull()?.let { return ResultListKeys.file(it) }
+            }
+        }
+    }
+    if (query.isNotEmpty()) {
+        s.notificationHits.firstOrNull()?.let { return ResultListKeys.notification(it) }
+    }
+    return null
 }
 
 /** Runs a suggested action as its row does: unlocks the Private Space, searches the clipboard's image, or opens its intent. */
@@ -484,8 +567,8 @@ internal fun openNavTarget(context: Context, s: OverlayScope, target: NavTarget)
         }
         is NavTarget.Answer -> {
             val action = target.action
-            // Copying stays in search, with the answer still up.
-            if (action !is AnswerAction.Copy) s.ui.hasStartedTyping = false
+            // Copying and retrying an AI answer stay in search, with the card still up.
+            if (action !is AnswerAction.Copy && action !is AnswerAction.RetryAi) s.ui.hasStartedTyping = false
             when (action) {
                 is AnswerAction.WebSearch -> s.launchWebSearch(action.query)
                 is AnswerAction.OpenAddress -> s.openWebAddress(action.address)
@@ -500,6 +583,8 @@ internal fun openNavTarget(context: Context, s: OverlayScope, target: NavTarget)
                 is AnswerAction.Translate -> openInGoogleTranslate(context, s, action.text, action.source, action.target)
                 is AnswerAction.ContinueInAssistant ->
                     launchSafeIntent(context, AiAssistants.launchIntent(context, action.provider.assistant, action.question))
+                is AnswerAction.OpenAiSettings -> s.onOpenSettings(action.route)
+                AnswerAction.RetryAi -> s.viewModel.askAi()
             }
         }
         // Nothing is sent until the row is chosen; then its answer card takes the row's place.

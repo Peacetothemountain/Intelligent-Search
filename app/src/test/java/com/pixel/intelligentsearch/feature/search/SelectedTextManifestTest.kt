@@ -59,7 +59,8 @@ class SelectedTextManifestTest {
         assertEquals(
             listOf(
                 Triple(listOf("android.intent.action.PROCESS_TEXT"), listOf("android.intent.category.DEFAULT"), listOf("text/plain" to 1)),
-                Triple(listOf("android.intent.action.SEND"), listOf("android.intent.category.DEFAULT"), listOf("text/plain" to 1))
+                Triple(listOf("android.intent.action.SEND"), listOf("android.intent.category.DEFAULT"), listOf("text/plain" to 1)),
+                Triple(listOf("android.intent.action.LOOK_UP_TEXT"), listOf("android.intent.category.DEFAULT"), listOf("text/plain" to 1))
             ),
             filters
         )

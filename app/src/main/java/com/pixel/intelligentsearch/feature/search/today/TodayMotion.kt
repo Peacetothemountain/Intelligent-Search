@@ -21,20 +21,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -106,7 +108,7 @@ private const val UNSET = Long.MIN_VALUE
 internal class LoopClock {
     private val loops = ArrayList<Loop>()
     private var waiting: CancellableContinuation<Unit>? = null
-    private var scale = 1f
+    private var scale by mutableFloatStateOf(1f)
 
     /** The latest frame's time. Reading it is what redraws a loop's reader on every frame. */
     private var frameNanos by mutableLongStateOf(0L)
@@ -148,11 +150,12 @@ internal class LoopClock {
 
     /** Where [loop] is now, from 0 to 1 after its easing. Read it in drawing or layout. */
     fun fraction(loop: Loop): Float {
+        val s = scale
+        if (s == 0f) return 1f
         val now = frameNanos
-        if (scale == 0f) return 1f
         val start = loop.start
         if (start == UNSET) return loop.easing.transform(0f)
-        val played = ((now - start) / scale).toLong()
+        val played = ((now - start) / s).toLong()
         val turns = played / loop.duration
         var f = (played - turns * loop.duration).toFloat() / loop.duration
         if (loop.reverse && turns % 2 == 1L) f = 1f - f
@@ -163,11 +166,18 @@ internal class LoopClock {
 /** The page's one [LoopClock]; without one, each loop has its own. */
 internal val LocalLoopClock = staticCompositionLocalOf<LoopClock?> { null }
 
-/** Gives [content] one [LoopClock] for all of its endless motion. */
+/** Gives [content] one [LoopClock] for all of its endless motion, paused while inactive or thermally throttled. */
 @Composable
-internal fun SharedLoops(content: @Composable () -> Unit) {
+internal fun SharedLoops(active: Boolean = true, content: @Composable () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val thermal = remember(context) { com.pixel.intelligentsearch.core.performance.ADPFThermalManager.getInstance(context) }
+    val throttle by thermal.thermalThrottleLevel.collectAsStateWithLifecycle()
+    val hot = throttle >= com.pixel.intelligentsearch.core.performance.ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    val running = active && !hot
     val clock = remember { LoopClock() }
-    LaunchedEffect(clock) { clock.run() }
+    LaunchedEffect(clock, running) {
+        if (running) clock.run()
+    }
     CompositionLocalProvider(LocalLoopClock provides clock, content = content)
 }
 
@@ -271,6 +281,7 @@ private fun DrawScope.glow(brush: Brush, made: Float, x: Float, y: Float, radius
  */
 internal fun Modifier.onFirstSeen(onSeen: () -> Unit): Modifier = composed {
     var seen by remember { mutableStateOf(false) }
+    if (seen) return@composed this
     val height = LocalWindowInfo.current.containerSize.height
     val margin = with(LocalDensity.current) { 40.dp.toPx() }
     onGloballyPositioned { coordinates ->
@@ -291,7 +302,10 @@ internal fun SettleText(text: String, style: TextStyle, color: Color, modifier: 
     val density = LocalDensity.current
     val letters = remember(text) { text.map { Animatable(if (animate) 0f else 1f) } }
     LaunchedEffect(text, animate) {
-        if (!animate) return@LaunchedEffect
+        if (!animate) {
+            letters.forEach { it.snapTo(1f) }
+            return@LaunchedEffect
+        }
         delay(delayMs)
         letters.forEachIndexed { i, letter ->
             launchLater(i * 28L) { letter.animateTo(1f, arriveSpring()) }
@@ -410,18 +424,22 @@ internal fun Modifier.sheen(): Modifier = composed {
     val p = rememberLoop(5_000, LinearEasing)
     // Sweeps in the last 30% of each cycle. Until then this holds at 0, and what it is on isn't drawn again.
     val sweep = remember(p) { derivedStateOf { ((p() - 0.7f) / 0.3f).coerceIn(0f, 1f) } }
-    drawWithContent {
-        drawContent()
-        val s = sweep.value
-        if (s <= 0f || s >= 1f) return@drawWithContent
-        val x = -size.width * 0.6f + s * size.width * 2.2f
-        drawRect(
-            Brush.linearGradient(
-                listOf(Color.Transparent, Color.White.copy(alpha = 0.12f), Color.Transparent),
-                start = Offset(x - size.width * 0.25f, 0f),
-                end = Offset(x + size.width * 0.25f, size.height)
-            )
+    drawWithCache {
+        val halfBand = size.width * 0.25f
+        val brush = Brush.linearGradient(
+            listOf(Color.Transparent, Color.White.copy(alpha = 0.12f), Color.Transparent),
+            start = Offset(-halfBand, 0f),
+            end = Offset(halfBand, size.height)
         )
+        onDrawWithContent {
+            drawContent()
+            val s = sweep.value
+            if (s <= 0f || s >= 1f) return@onDrawWithContent
+            val x = -size.width * 0.6f + s * size.width * 2.2f
+            translate(left = x) {
+                drawRect(brush, topLeft = Offset(-x, 0f), size = size)
+            }
+        }
     }
 }
 
@@ -446,6 +464,13 @@ internal val LocalConfetti = staticCompositionLocalOf { Confetti { } }
 
 private class Piece(val x: Float, val y: Float, val vx: Float, val vy: Float, val spin: Float, val color: Color, val born: Long)
 
+private class ConfettiState {
+    val pieces = mutableStateListOf<Piece>()
+    var origin = Offset.Zero
+    var colors: List<Color> = emptyList()
+    var animate = true
+}
+
 /**
  * Where confetti flies: bursts of 26 pieces in the page's colors, thrown up and falling with gravity and fading over
  * 1.3 seconds. Nothing with animations off.
@@ -454,22 +479,43 @@ private class Piece(val x: Float, val y: Float, val vx: Float, val vy: Float, va
 internal fun ConfettiHost(content: @Composable BoxScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val animate by rememberAnimationsEnabled()
-    val pieces = remember { mutableStateListOf<Piece>() }
-    var now by remember { mutableLongStateOf(0L) }
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    val state = remember { ConfettiState() }
     val colors = listOf(scheme.primary, scheme.tertiary, Color(0xFFF2B872), Color(0xFF9DD7A6))
-    val confetti = remember(animate) {
+    SideEffect {
+        state.animate = animate
+        state.colors = colors
+    }
+    val confetti = remember(state) {
         Confetti { at ->
-            if (!animate) return@Confetti
+            if (!state.animate) return@Confetti
+            val palette = state.colors
+            if (palette.isEmpty()) return@Confetti
+            val local = at - state.origin
             val t = System.nanoTime()
             repeat(26) { i ->
                 val angle = -Math.PI / 2 + (Random.nextFloat() - 0.5f) * 2.2f
                 val speed = 900f + Random.nextFloat() * 900f
-                pieces += Piece(at.x, at.y, (cos(angle) * speed).toFloat(), (sin(angle) * speed).toFloat(), Random.nextFloat() * 720f, colors[i % colors.size], t)
+                state.pieces += Piece(
+                    local.x, local.y,
+                    (cos(angle) * speed).toFloat(), (sin(angle) * speed).toFloat(),
+                    Random.nextFloat() * 720f, palette[i % palette.size], t
+                )
             }
         }
     }
-    LaunchedEffect(pieces.size) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { state.origin = it.boundsInWindow().topLeft }) {
+        CompositionLocalProvider(LocalConfetti provides confetti) { content() }
+        ConfettiLayer(state.pieces)
+    }
+}
+
+/** Isolated confetti overlay so burst state and frame ticks never recompose the host's content. */
+@Composable
+private fun ConfettiLayer(pieces: SnapshotStateList<Piece>) {
+    var now by remember { mutableLongStateOf(0L) }
+    val active = pieces.isNotEmpty()
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
         while (pieces.isNotEmpty()) {
             withFrameNanos { frame ->
                 now = frame
@@ -477,20 +523,16 @@ internal fun ConfettiHost(content: @Composable BoxScope.() -> Unit) {
             }
         }
     }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.boundsInWindow().topLeft }) {
-        CompositionLocalProvider(LocalConfetti provides Confetti { at -> confetti.burst(at - origin) }) { content() }
-        if (pieces.isNotEmpty()) {
-            Canvas(Modifier.fillMaxSize()) {
-                val size7 = Size(7.dp.toPx(), 11.dp.toPx())
-                for (p in pieces) {
-                    val age = ((now - p.born) / 1e9f).coerceAtLeast(0f)
-                    val x = p.x + p.vx * age
-                    val y = p.y + p.vy * age + 1600f * age * age
-                    val alpha = (1f - age / 1.3f).coerceIn(0f, 1f)
-                    rotate(p.spin * age, pivot = Offset(x, y)) {
-                        drawRect(p.color.copy(alpha = alpha), topLeft = Offset(x - size7.width / 2, y - size7.height / 2), size = size7)
-                    }
-                }
+    if (!active) return
+    Canvas(Modifier.fillMaxSize()) {
+        val size7 = Size(7.dp.toPx(), 11.dp.toPx())
+        for (p in pieces) {
+            val age = ((now - p.born) / 1e9f).coerceAtLeast(0f)
+            val x = p.x + p.vx * age
+            val y = p.y + p.vy * age + 1600f * age * age
+            val alpha = (1f - age / 1.3f).coerceIn(0f, 1f)
+            rotate(p.spin * age, pivot = Offset(x, y)) {
+                drawRect(p.color.copy(alpha = alpha), topLeft = Offset(x - size7.width / 2, y - size7.height / 2), size = size7)
             }
         }
     }

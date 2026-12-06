@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.os.Bundle
 import android.util.SizeF
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -74,9 +76,11 @@ internal fun LiveWidget(
         onDispose { cards.stopLive() }
     }
     val density = LocalDensity.current
+    val placeholderColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = CARD_ALPHA).toArgb()
     var size by remember { mutableStateOf(IntSize.Zero) }
     var view by remember { mutableStateOf<AppWidgetHostView?>(null) }
-    val told = remember { arrayOf(IntSize.Zero) }
+    // Track per AppWidgetHostView instance so a re-revealed private widget gets told its size again.
+    val told = remember(view) { arrayOf(IntSize.Zero) }
     // Told its size in dp, as a launcher tells it: at once the first time, and after that only once a resize has
     // settled. Each telling is a call to Android and wakes the widget's app to draw again, far too much per finger move.
     LaunchedEffect(size, view) {
@@ -88,13 +92,17 @@ internal fun LiveWidget(
     }
     // No backing of the page's own: a widget draws its own background and margins, as it does on the home screen.
     CoveredBox(private && !revealed, LiveShape, modifier.clip(LiveShape)) {
+        DisposableEffect(Unit) { onDispose { view = null } }
         // Another app's widget, laid out the way the phone reads, as on the home screen.
         com.pixel.intelligentsearch.core.theme.PhoneLayoutDirection {
             AndroidView(
                 factory = { ctx ->
-                    cards.host.createView(ctx, widgetId, provider).apply {
+                    runCatching { cards.host.createView(ctx, widgetId, provider) }.getOrNull()?.apply {
                         setPadding(0, 0, 0, 0)
                         view = this
+                    } ?: View(ctx).apply {
+                        setBackgroundColor(placeholderColor)
+                        view = null
                     }
                 },
                 modifier = Modifier

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.data.WebSuggestion
 import com.pixel.intelligentsearch.core.haptics.rememberTactileSonicEngine
 
@@ -17,7 +18,7 @@ internal fun LazyItemScope.OverlayRecentSearchRow(s: OverlayScope, recentQuery: 
     var textFieldValue by s.ui::textFieldValue
     val sensoryEngine = rememberTactileSonicEngine()
     val view = androidx.compose.ui.platform.LocalView.current
-    val swipe = rememberSwipeToDismiss(sensoryEngine, view, threshold = 120f, fadeDistance = 500f, maxDragFade = 0.7f) {
+    val swipe = rememberSwipeToDismiss(sensoryEngine, view, threshold = 104.dp, fadeDistance = 440.dp, maxDragFade = 0.7f) {
         s.ui.takeRowAway { viewModel.removeSearchHistory(recentQuery) }
     }
 

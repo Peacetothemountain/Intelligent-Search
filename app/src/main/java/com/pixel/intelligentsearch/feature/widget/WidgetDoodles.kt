@@ -56,13 +56,14 @@ object WidgetDoodles {
 
     /** When the active doodle next changes: the next [ROTATION_HOURS]-hour boundary on shared days, else next midnight change. */
     internal fun nextChangeAt(now: ZonedDateTime, region: String): ZonedDateTime {
-        val nextDayChange = OccasionCalendar.nextChange(now, region)
         val todays = OccasionCalendar.allOn(now.toLocalDate(), now.zone, region)
-        if (todays.size <= 1) return nextDayChange
-        val nextSlotHour = ((now.hour / ROTATION_HOURS) + 1) * ROTATION_HOURS
-        if (nextSlotHour >= 24) return nextDayChange
-        val nextSlot = now.toLocalDate().atTime(nextSlotHour, 0).atZone(now.zone)
-        return if (nextSlot.isBefore(nextDayChange)) nextSlot else nextDayChange
+        if (todays.size > 1) {
+            val nextSlotHour = ((now.hour / ROTATION_HOURS) + 1) * ROTATION_HOURS
+            if (nextSlotHour < 24) {
+                return now.toLocalDate().atTime(nextSlotHour, 0).atZone(now.zone)
+            }
+        }
+        return OccasionCalendar.nextChangeFrom(now, region, todays)
     }
 
     fun previewing(prefs: SharedPreferences): Occasion? =
@@ -84,6 +85,7 @@ object WidgetDoodles {
      * leaving one already arranged as it is.
      */
     fun scheduleNextChange(context: Context, keepExisting: Boolean = false) {
+        if (keepExisting && runCatching { AppJob.DOODLE_CHANGE.isPending(context) }.getOrDefault(false)) return
         val now = OccasionCalendar.now()
         val delayMs = Duration.between(now, nextChangeAt(now, OccasionCalendar.region())).toMillis() + AFTER_BOUNDARY_MS
         // Replacing it from inside the run that is redrawing ends that run; its work is already done.
@@ -94,8 +96,12 @@ object WidgetDoodles {
     }
 
     /** Redraws the widgets at a doodle day's start, slot swap or end, then arranges the next one. */
-    fun changeNow(context: Context) {
-        SearchWidgetProvider.updateAllWidgets(context)
+    suspend fun changeNow(context: Context) {
+        if (!com.pixel.intelligentsearch.WidgetPaletteWatch.anyPlaced(context)) {
+            AppJob.DOODLE_CHANGE.cancel(context)
+            return
+        }
+        SearchWidgetProvider.updateAllWidgetsSuspend(context)
         scheduleNextChange(context)
     }
 }

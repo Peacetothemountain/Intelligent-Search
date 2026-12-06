@@ -116,7 +116,7 @@ internal class AndroidSiteCards private constructor(
     init {
         scope.launch {
             try {
-                lock.withLock { load() }
+                load()
             } finally {
                 loaded.complete(Unit)
             }
@@ -308,24 +308,33 @@ internal class AndroidSiteCards private constructor(
         state.update { current -> current + (url to (current[url]?.copy(failed = true) ?: entry.toData(null))) }
     }
 
-    /** Fills [entries] and [sites] from the index, and deletes picture files no card uses. */
-    private fun load() {
+    /** Fills [entries] and [sites] from the index, decoding cached WebP bitmaps off [lock], and deletes unused picture files. */
+    private suspend fun load() {
         val loadedEntries = runCatching {
             if (!index.baseFile.exists()) return@runCatching emptyList()
             val array = JSONArray(String(index.readFully(), Charsets.UTF_8))
             (0 until array.length()).mapNotNull { array.optJSONObject(it)?.toEntry() }
         }.onFailure { Log.w(TAG, "Couldn't read the site cards' cache; starting fresh") }.getOrDefault(emptyList())
 
-        val data = LinkedHashMap<String, SiteData>()
+        val decoded = ArrayList<Pair<Entry, SiteData>>(loadedEntries.size)
         for (entry in loadedEntries) {
             val bitmap = entry.image?.let { name -> runCatching { decodeSiteImage(File(dir, name).readBytes()) }.getOrNull() }
             val kept = if (entry.image != null && bitmap == null) entry.copy(image = null) else entry
-            entries[kept.url] = kept
-            data[kept.url] = kept.toData(bitmap)
+            decoded += kept to kept.toData(bitmap)
         }
-        val used = entries.values.mapNotNullTo(HashSet()) { it.image } + INDEX
+
+        val used = HashSet<String>(decoded.size + 1)
+        val data = LinkedHashMap<String, SiteData>(decoded.size)
+        lock.withLock {
+            for ((kept, siteData) in decoded) {
+                entries[kept.url] = kept
+                data[kept.url] = siteData
+            }
+            for (entry in entries.values) entry.image?.let { used += it }
+            used += INDEX
+            state.update { current -> data.filterKeys { it !in current.keys } + current }
+        }
         dir.listFiles()?.forEach { file -> if (file.name !in used && !file.name.startsWith(INDEX)) runCatching { file.delete() } }
-        state.update { current -> data.filterKeys { it !in current.keys } + current }
     }
 
     /** Writes [entries] to the index, atomically, so a crash mid-write leaves the old index whole. */

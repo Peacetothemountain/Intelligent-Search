@@ -8,23 +8,34 @@ package com.pixel.intelligentsearch.feature.voice
  * "Bora Bora hotels". Runs on the phone, instantly, with no network.
  */
 object SpeechCleanup {
+    private val WHITESPACE = Regex("\\s+")
+
     // Only sounds that are never words: "mm" (millimetres) and "er" (emergency room) stay.
     private val fillers = setOf("um", "umm", "uh", "uhh", "uhm", "erm", "ah", "hmm", "hm", "mhm")
 
     /** Phrases after which the user restates what they meant; the restated words replace as many words before. */
-    private val corrections = listOf("no wait", "no no", "sorry i mean", "i mean", "no sorry", "actually no", "no", "sorry", "actually", "wait")
+    private val corrections: List<List<String>> = listOf(
+        "no wait", "no no", "sorry i mean", "i mean", "no sorry", "actually no", "no", "sorry", "actually", "wait"
+    ).map { it.split(' ') }
+
+    /** The one restart phrase searches hardly say, so it counts wherever it is said ("how to scratch that itch" aside). */
+    private val CLEAR_RESTART = listOf("scratch", "that")
+
+    /** The restart phrase people say in one breath before a new request ("weather in Boston never mind what time..."). */
+    private val NEVER_MIND = listOf("never", "mind")
 
     /**
      * Phrases that throw away everything said before them. The one word "nevermind" isn't one: it's the album, and a
      * word in titles.
      */
-    private val restarts = listOf("scratch that", "start over", "never mind", "forget that", "delete that", "cancel that")
-
-    /** The one restart phrase searches hardly say, so it counts wherever it is said ("how to scratch that itch" aside). */
-    private const val CLEAR_RESTART = "scratch that"
-
-    /** The restart phrase people say in one breath before a new request ("weather in Boston never mind what time..."). */
-    private const val NEVER_MIND = "never mind"
+    private val restarts: List<List<String>> = listOf(
+        CLEAR_RESTART,
+        listOf("start", "over"),
+        NEVER_MIND,
+        listOf("forget", "that"),
+        listOf("delete", "that"),
+        listOf("cancel", "that")
+    )
 
     /**
      * Words that make a restart phrase after them part of the sentence ("how to start over", "how do I delete that",
@@ -73,16 +84,25 @@ object SpeechCleanup {
         val isSaid: Boolean get() = bare.isNotEmpty() && bare !in fillers
     }
 
-    private fun tokenize(raw: String): List<Word> =
-        raw.replace(Regex("\\s+"), " ").trim().split(' ').filter { it.isNotBlank() }
-            .mapIndexed { i, text -> Word(text, startsPhrase = i == 0) }
+    private fun tokenize(raw: String): List<Word> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return trimmed.split(WHITESPACE).mapIndexed { i, text -> Word(text, startsPhrase = i == 0) }
+    }
 
-    /** Index where [phrase] (lower case, space separated) starts in [words] at or after [from], or -1. */
-    private fun find(words: List<Word>, phrase: String, from: Int = 0): Int {
-        val parts = phrase.split(' ')
-        outer@ for (i in from..words.size - parts.size) {
-            for (j in parts.indices) if (words[i + j].bare != parts[j]) continue@outer
-            return i
+    /** Whether [parts] (pre-split lower case words) match [words] starting at [at]. */
+    private fun matchesAt(words: List<Word>, parts: List<String>, at: Int): Boolean {
+        if (at + parts.size > words.size) return false
+        for (j in parts.indices) {
+            if (words[at + j].bare != parts[j]) return false
+        }
+        return true
+    }
+
+    /** Index where [parts] (pre-split lower case words) start in [words] at or after [from], or -1. */
+    private fun find(words: List<Word>, parts: List<String>, from: Int = 0): Int {
+        for (i in from..words.size - parts.size) {
+            if (matchesAt(words, parts, i)) return i
         }
         return -1
     }
@@ -116,9 +136,9 @@ object SpeechCleanup {
         var result = words
         var i = 0
         while (i < result.size) {
-            val phrase = restarts.firstOrNull { find(result, it, i) == i }
+            val phrase = restarts.firstOrNull { matchesAt(result, it, i) }
             if (phrase == null) { i++; continue }
-            val size = phrase.split(' ').size
+            val size = phrase.size
             val before = result.subList(0, i)
             val after = result.subList(i + size, result.size)
             val saidBefore = before.any { it.isSaid }
@@ -151,7 +171,7 @@ object SpeechCleanup {
         var guard = 0
         loop@ while (guard++ < 10) {
             for (phrase in corrections) {
-                val size = phrase.split(' ').size
+                val size = phrase.size
                 var at = find(result, phrase)
                 while (at >= 0) {
                     val before = result.subList(0, at)

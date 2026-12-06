@@ -22,15 +22,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -177,10 +180,21 @@ internal fun DiscoverGrid(
     val scope = rememberCoroutineScope()
     val motion = remember(scope) { PlacementMotion(scope) }
     val active = state.active
+    val layoutCache = remember(state) { GridLayoutCache() }
+    val liveSizeState = remember(active) {
+        active?.let { a ->
+            derivedStateOf { IntSize(a.rect.width.roundToInt(), a.rect.height.roundToInt()) }
+        }
+    }
+    val dragHeightInvalidation = remember(state) { mutableIntStateOf(0) }
 
-    val onPage = layout.cards.filter(shown).distinctBy { it.id }
-    val order = onPage.withIndex().associate { it.value.id to it.index }
-    val selected = state.selectedId?.takeIf { id -> editing && onPage.any { it.id == id } }
+    val currentShown by rememberUpdatedState(shown)
+    val onPage by remember(layout.cards) {
+        derivedStateOf { layout.cards.filter { currentShown(it) }.distinctBy { it.id } }
+    }
+    val order = remember(onPage) { onPage.withIndex().associate { it.value.id to it.index } }
+    val sortedOnPage = remember(onPage) { onPage.sortedBy { it.id } }
+    val selected = state.selectedId?.takeIf { id -> editing && id in order }
     // A selected card that leaves the page (switched off, or its app or website is gone) is let go: Back would be spent on nothing.
     // Not at once: a card can be off the page for a moment as it changes form (its shape's content is still being read).
     val gone = editing && state.selectedId != null && selected == null
@@ -192,7 +206,9 @@ internal fun DiscoverGrid(
 
     NewCards(state, layout)
     // A widget placed smaller than its app needs gets that size, once the page's width is known.
-    val widgetIds = layout.cards.mapNotNull { c -> c.widgetId.takeIf { c.kind == CardKind.APP && it != 0 } }
+    val widgetIds = remember(layout.cards) {
+        layout.cards.mapNotNull { c -> c.widgetId.takeIf { c.kind == CardKind.APP && it != 0 } }
+    }
     LaunchedEffect(widgetIds) {
         while (state.page <= 0) withFrameNanos { }
         if (!state.editing) state.fitWidgets()
@@ -212,7 +228,7 @@ internal fun DiscoverGrid(
                 Spacer(Modifier.layoutId(Part.DROP).landingOutline(spec))
             }
             // Composed in a fixed order, so moving a card never moves its node (or its content's state) in the tree.
-            for (spec in onPage.sortedBy { it.id }) {
+            for (spec in sortedOnPage) {
                 key(spec.id) {
                     CardHost(state, spec, order.getValue(spec.id), spec.id == selected, editing, active?.id == spec.id, card)
                 }
@@ -237,28 +253,53 @@ internal fun DiscoverGrid(
         val page = width + gap
         state.page = page
         state.gap = gap
-        val cardMeasurables = HashMap<String, Measurable>()
-        val parts = HashMap<Part, Measurable>()
+        val cardMeasurables = layoutCache.cardMeasurables
+        val parts = layoutCache.parts
+        val gripMeasurables = layoutCache.gripMeasurables
+        cardMeasurables.clear()
+        parts.clear()
+        gripMeasurables.clear()
         for (measurable in measurables) {
             when (val id = measurable.layoutId) {
                 is CardKey -> cardMeasurables[id.id] = measurable
                 is Part -> parts[id] = measurable
+                is GripKey -> gripMeasurables[id.grip] = measurable
             }
         }
         val live = state.active
-        val placeables = HashMap<String, Placeable>()
-        val flowCards = ArrayList<FlowCard>()
+        val liveSize = if (live != null) {
+            // Subscribe Measure ONLY to active card size changes (pinch/grip) and rare total-height changes,
+            // so 120 Hz pure drag translation skips card re-measurement completely and runs placement only.
+            dragHeightInvalidation.intValue
+            if (live === active && liveSizeState != null) {
+                liveSizeState.value
+            } else {
+                Snapshot.withoutReadObservation {
+                    IntSize(live.rect.width.roundToInt(), live.rect.height.roundToInt())
+                }
+            }
+        } else {
+            null
+        }
+        val initialLiveRect = if (live != null) Snapshot.withoutReadObservation { live.rect } else null
+        val stick = STICK.roundToPx()
+        val placeables = HashMap<String, Placeable>(onPage.size)
+        val flowCards = ArrayList<FlowCard>(onPage.size)
+        var liveIndex = -1
+        var liveSlotWidth = 0
+        var liveSlotHeight = 0
+        var liveGapPx = 0
         for (spec in onPage) {
             val measurable = cardMeasurables[spec.id] ?: continue
-            val isLive = live?.id == spec.id
-            val slotWidth = if (isLive) live.rect.width.roundToInt() else (spec.frame.width * page).roundToInt()
+            val isLive = live != null && live.id == spec.id
+            val slotWidth = if (isLive && liveSize != null) liveSize.width else (spec.frame.width * page).roundToInt()
             val drawnWidth = (slotWidth - gap).coerceIn(1, width.coerceAtLeast(1))
             val placeable = when (spec.mode) {
                 CardMode.NATURAL -> {
                     // A full card is as tall as its content, or as tall as the user made it.
                     val height = when {
                         isLive && live.autoHeight -> 0
-                        isLive -> live.rect.height.roundToInt() - gap
+                        isLive && liveSize != null -> liveSize.height - gap
                         spec.frame.height > 0f -> spec.frame.height.dp.roundToPx()
                         else -> 0
                     }
@@ -272,64 +313,171 @@ internal fun DiscoverGrid(
                 }
                 CardMode.SHAPED -> measurable.measure(Constraints.fixed(drawnWidth, drawnWidth))
                 CardMode.BOX -> {
-                    val height = if (isLive) live.rect.height.roundToInt() - gap else (spec.frame.height.takeIf { it > 0f } ?: BOX_DEFAULT_DP).dp.roundToPx()
+                    val height = if (isLive && liveSize != null) liveSize.height - gap else (spec.frame.height.takeIf { it > 0f } ?: BOX_DEFAULT_DP).dp.roundToPx()
                     measurable.measure(Constraints.fixed(drawnWidth, height.coerceAtLeast(1)))
                 }
             }
             placeables[spec.id] = placeable
             val slotHeight = placeable.height + gap
-            val left = if (isLive) live.rect.left.roundToInt() else (spec.frame.x * page).roundToInt().coerceIn(0, (page - slotWidth).coerceAtLeast(0))
-            if (isLive) live.measured = slotHeight
-            flowCards += FlowCard(spec.id, left, slotWidth, slotHeight, spec.frame.gap.dp.roundToPx())
+            val gapPx = spec.frame.gap.dp.roundToPx()
+            val left = if (isLive && initialLiveRect != null) {
+                initialLiveRect.left.roundToInt()
+            } else {
+                (spec.frame.x * page).roundToInt().coerceIn(0, (page - slotWidth).coerceAtLeast(0))
+            }
+            if (isLive) {
+                live.measured = slotHeight
+                liveIndex = flowCards.size
+                liveSlotWidth = slotWidth
+                liveSlotHeight = slotHeight
+                liveGapPx = gapPx
+            }
+            flowCards += FlowCard(spec.id, left, slotWidth, slotHeight, gapPx)
         }
-        val arranged = arrange(flowCards, live?.id, live?.rect?.top?.roundToInt() ?: 0, STICK.roundToPx(), live?.reference)
-        state.arranged = arranged
+        val initialLiveLeft = initialLiveRect?.left?.roundToInt() ?: Int.MIN_VALUE
+        val initialLiveTop = initialLiveRect?.top?.roundToInt() ?: 0
+        val measuredArranged = arrange(flowCards, live?.id, initialLiveTop, stick, live?.reference)
+        val measureGen = ++layoutCache.measureGeneration
+        layoutCache.workingFlowCards = flowCards
+        layoutCache.liveId = live?.id
+        layoutCache.liveIndex = liveIndex
+        layoutCache.liveSlotWidth = liveSlotWidth
+        layoutCache.liveSlotHeight = liveSlotHeight
+        layoutCache.liveGapPx = liveGapPx
+        layoutCache.lastArranged = measuredArranged
+        layoutCache.lastLiveLeft = initialLiveLeft
+        layoutCache.lastLiveTop = initialLiveTop
+        layoutCache.lastArrangedGeneration = measureGen
+
+        state.arranged = measuredArranged
         state.flowCards = flowCards
-        state.stick = STICK.roundToPx()
-        if (state.slots != arranged.rects) state.slots = arranged.rects
+        state.stick = stick
+        // Compare against non-snapshot shadow so MeasurePolicy never subscribes to state.slots and schedules a redundant second pass.
+        if (layoutCache.lastPublishedSlots != measuredArranged.rects) {
+            layoutCache.lastPublishedSlots = measuredArranged.rects
+            state.slots = measuredArranged.rects
+        }
         motion.retain(placeables.keys)
 
-        val height = (arranged.height - gap).coerceAtLeast(0)
+        val height = (measuredArranged.height - gap).coerceAtLeast(0)
         val outset = FRAME_OUTSET.roundToPx()
-        val selectedRect = selected?.let { arranged.rects[it] }
+        val selectedRect = selected?.let { measuredArranged.rects[it] }
         val frame = parts[Part.FRAME]?.let { m ->
-            selectedRect?.let { m.measure(Constraints.fixed(it.width - gap + 2 * outset, it.height - gap + 2 * outset)) }
+            selectedRect?.let {
+                m.measure(
+                    Constraints.fixed(
+                        (it.width - gap + 2 * outset).coerceAtLeast(0),
+                        (it.height - gap + 2 * outset).coerceAtLeast(0)
+                    )
+                )
+            }
         }
-        val landing = live?.let { arranged.rects[it.id] }
-        val drop = parts[Part.DROP]?.let { m -> landing?.let { m.measure(Constraints.fixed(it.width - gap, it.height - gap)) } }
-        val guides = parts[Part.GUIDES]?.measure(Constraints.fixed(width, height))
+        val drop = parts[Part.DROP]?.let { m ->
+            if (liveIndex >= 0) {
+                m.measure(Constraints.fixed((liveSlotWidth - gap).coerceAtLeast(0), (liveSlotHeight - gap).coerceAtLeast(0)))
+            } else {
+                null
+            }
+        }
+        val guides = parts[Part.GUIDES]?.measure(Constraints.fixed(width.coerceAtLeast(0), height))
         val touch = GRIP_TOUCH.roundToPx()
-        val grips = Grip.entries.mapNotNull { grip -> measurables.firstOrNull { it.layoutId == GripKey(grip) }?.let { grip to it.measure(Constraints.fixed(touch, touch)) } }
-        val landed = state.landed
+        val grips = if (gripMeasurables.isEmpty()) {
+            emptyList()
+        } else {
+            Grip.entries.mapNotNull { grip -> gripMeasurables[grip]?.let { grip to it.measure(Constraints.fixed(touch, touch)) } }
+        }
+        cardMeasurables.clear()
+        parts.clear()
+        gripMeasurables.clear()
+
+        var pendingLanded = state.landed
+        val landedId = pendingLanded?.first
         state.landed = null
 
         layout(width, height) {
+            val currentLive = state.active?.takeIf { it.id == layoutCache.liveId }
+            val liveRect = currentLive?.rect
+            val activeArranged = if (
+                currentLive != null &&
+                liveRect != null &&
+                layoutCache.liveIndex >= 0 &&
+                layoutCache.liveIndex < layoutCache.workingFlowCards.size
+            ) {
+                val liveLeft = liveRect.left.roundToInt()
+                val liveTop = liveRect.top.roundToInt()
+                if (liveLeft == layoutCache.lastLiveLeft &&
+                    liveTop == layoutCache.lastLiveTop &&
+                    layoutCache.lastArrangedGeneration == measureGen
+                ) {
+                    layoutCache.lastArranged ?: measuredArranged
+                } else {
+                    val working = layoutCache.workingFlowCards
+                    val idx = layoutCache.liveIndex
+                    if (working[idx].left != liveLeft) {
+                        working[idx] = FlowCard(
+                            currentLive.id,
+                            liveLeft,
+                            layoutCache.liveSlotWidth,
+                            layoutCache.liveSlotHeight,
+                            layoutCache.liveGapPx
+                        )
+                    }
+                    val next = arrange(working, currentLive.id, liveTop, stick, currentLive.reference)
+                    layoutCache.lastArranged = next
+                    layoutCache.lastLiveLeft = liveLeft
+                    layoutCache.lastLiveTop = liveTop
+                    layoutCache.lastArrangedGeneration = measureGen
+                    state.arranged = next
+                    state.flowCards = working
+                    if (layoutCache.lastPublishedSlots != next.rects) {
+                        layoutCache.lastPublishedSlots = next.rects
+                        state.slots = next.rects
+                    }
+                    val neededHeight = (next.height - gap).coerceAtLeast(0)
+                    if (neededHeight != height) {
+                        dragHeightInvalidation.intValue++
+                    }
+                    next
+                }
+            } else {
+                measuredArranged
+            }
+            val landing = currentLive?.let { activeArranged.rects[it.id] }
             if (drop != null && landing != null) drop.place(landing.left, landing.top)
+            val justLanded = pendingLanded
+            if (justLanded != null) pendingLanded = null
             for (spec in onPage) {
                 val placeable = placeables[spec.id] ?: continue
-                val rect = arranged.rects[spec.id] ?: continue
-                if (live?.id == spec.id) {
+                val rect = activeArranged.rects[spec.id] ?: continue
+                if (currentLive != null && liveRect != null && currentLive.id == spec.id) {
                     motion.forget(spec.id)
-                    placeable.place(live.rect.left.roundToInt(), live.rect.top.roundToInt(), zIndex = 10f)
+                    placeable.place(liveRect.left.roundToInt(), liveRect.top.roundToInt(), zIndex = 10f)
                 } else {
-                    if (landed?.first == spec.id) motion.jump(spec.id, IntOffset(landed.second.x.roundToInt(), landed.second.y.roundToInt()))
+                    if (justLanded?.first == spec.id) {
+                        motion.jump(spec.id, IntOffset(justLanded.second.x.roundToInt(), justLanded.second.y.roundToInt()))
+                    }
                     val moving = editing && state.animate
-                    placeable.place(motion.at(spec.id, IntOffset(rect.left, rect.top), moving), zIndex = if (landed?.first == spec.id) 5f else 0f)
+                    placeable.place(
+                        motion.at(spec.id, IntOffset(rect.left, rect.top), moving),
+                        zIndex = if (landedId == spec.id) 5f else 0f
+                    )
                 }
             }
-            if (frame != null && selectedRect != null) {
+            val activeSelectedRect = selected?.let { activeArranged.rects[it] }
+            if (frame != null && activeSelectedRect != null) {
                 frame.place(motion.peek(selected) - IntOffset(outset, outset), zIndex = 4f)
             }
             guides?.place(0, 0, zIndex = 11f)
             // The grips sit inside the selected card's bottom edge (where it is drawn now, following a grip's drag).
             val gripCard = selected?.let { id ->
-                live?.takeIf { it.id == id }?.rect?.let { IntRect(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) }
-                    ?: arranged.rects[id]?.let { IntRect(motion.peek(id), IntSize(it.width, it.height)) }
+                currentLive?.takeIf { it.id == id }?.let {
+                    liveRect?.let { r -> IntRect(r.left.roundToInt(), r.top.roundToInt(), r.right.roundToInt(), r.bottom.roundToInt()) }
+                } ?: activeArranged.rects[id]?.let { IntRect(motion.peek(id), IntSize(it.width, it.height)) }
             }
             val inset = GRIP_INSET.roundToPx()
             val half = gap / 2f
-            val placed = HashMap<Grip, Rect>()
-            if (gripCard != null) {
+            if (gripCard != null && grips.isNotEmpty()) {
+                val placed = HashMap<Grip, Rect>(grips.size)
                 // On a narrow card the bar steps left of the corner, so each keeps a whole touch area of its own.
                 val cornerX = gripCard.right - gap - inset
                 for ((grip, placeable) in grips) {
@@ -338,10 +486,35 @@ internal fun DiscoverGrid(
                     placeable.place(cx - touch / 2, cy - touch / 2, zIndex = 12f)
                     placed[grip] = Rect(cx - touch / 2f + half, cy - touch / 2f + half, cx + touch / 2f + half, cy + touch / 2f + half)
                 }
+                state.grips = placed
+            } else {
+                state.grips = emptyMap()
             }
-            state.grips = placed
         }
     }
+}
+
+/**
+ * Reusable scratch/cache state for [DiscoverGrid]'s layout pass. Keeps a non-snapshot shadow of
+ * published slot rectangles so writing [DiscoverEditState.slots] never subscribes MeasurePolicy to
+ * itself, and retains base card measurements across 120 Hz pure drag translation frames.
+ */
+private class GridLayoutCache {
+    val cardMeasurables = HashMap<String, Measurable>()
+    val parts = HashMap<Part, Measurable>()
+    val gripMeasurables = HashMap<Grip, Measurable>()
+    var workingFlowCards: ArrayList<FlowCard> = ArrayList()
+    var liveId: String? = null
+    var liveIndex: Int = -1
+    var liveSlotWidth: Int = 0
+    var liveSlotHeight: Int = 0
+    var liveGapPx: Int = 0
+    var measureGeneration: Int = 0
+    var lastArranged: Arranged? = null
+    var lastLiveLeft: Int = Int.MIN_VALUE
+    var lastLiveTop: Int = Int.MIN_VALUE
+    var lastArrangedGeneration: Int = -1
+    var lastPublishedSlots: Map<String, IntRect> = emptyMap()
 }
 
 /**
@@ -444,7 +617,7 @@ private fun AutoScroll(state: DiscoverEditState, scroll: ScrollState) {
             if (card.pinching) continue
             val grid = state.gridCoords?.takeIf { it.isAttached } ?: continue
             val view = state.chromeCoords?.takeIf { it.isAttached } ?: continue
-            val top = view.positionInRoot().y + state.topBarBottom.coerceAtLeast(0f) - view.positionInRoot().y
+            val top = (state.topBarBottom - view.positionInRoot().y).coerceAtLeast(0f)
             val bottom = view.size.height.toFloat() - with(state.density) { 110.dp.toPx() }
             val y = grid.positionInRoot().y - view.positionInRoot().y + card.rect.center.y
             val speed = when {
@@ -632,11 +805,12 @@ private fun CardHost(
     DisposableEffect(id) {
         onDispose { if (state.active?.id == id) state.cancel() }
     }
-    val lift by animateFloatAsState(
+    val liftState = animateFloatAsState(
         if (lifted) 1f else 0f,
         if (state.animate) spring(dampingRatio = 0.6f, stiffness = 600f) else tween(0),
         label = "card lift"
     )
+    val showLiftedBg by remember(lifted, liftState) { derivedStateOf { lifted || liftState.value > 0f } }
     val outline = remember(spec.mode, spec.shape) {
         if (spec.mode == CardMode.SHAPED) CardOutlineShape(spec.shape) else RoundedCornerShape(24.dp)
     }
@@ -688,6 +862,7 @@ private fun CardHost(
             .layoutId(CardKey(id))
             .then(semantics)
             .graphicsLayer {
+                val lift = liftState.value
                 val s = 1f + 0.035f * lift
                 scaleX = s
                 scaleY = s
@@ -695,7 +870,7 @@ private fun CardHost(
                 shape = outline
             }
             // Lifted over other cards, it is solid: the page's see-through cards would show what is under it.
-            .then(if (lifted || lift > 0f) Modifier.background(page, outline) else Modifier)
+            .then(if (showLiftedBg) Modifier.background(page, outline) else Modifier)
             .then(
                 if (editing) {
                     Modifier
@@ -739,22 +914,29 @@ private fun FitHeight(onCut: (Int) -> Unit, content: @Composable () -> Unit) {
         content = content,
         modifier = Modifier
             .graphicsLayer { compositingStrategy = if (cut.value) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
-            .drawWithContent {
-                if (!cut.value) {
-                    drawContent()
-                    return@drawWithContent
-                }
+            .drawWithCache {
                 val fade = 40.dp.toPx().coerceAtMost(size.height / 2f)
                 val r = 24.dp.toPx()
-                clipPath(Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r))) }) {
-                    this@drawWithContent.drawContent()
+                val fadeTopLeft = Offset(0f, size.height - fade)
+                val fadeSize = Size(size.width, fade)
+                var clip: Path? = null
+                var fadeBrush: Brush? = null
+                onDrawWithContent {
+                    if (!cut.value) {
+                        drawContent()
+                        return@onDrawWithContent
+                    }
+                    val roundClip = clip ?: Path().apply {
+                        addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r)))
+                    }.also { clip = it }
+                    val brush = fadeBrush ?: Brush.verticalGradient(
+                        0f to Color.Black, 1f to Color.Transparent, startY = size.height - fade, endY = size.height
+                    ).also { fadeBrush = it }
+                    clipPath(roundClip) {
+                        this@onDrawWithContent.drawContent()
+                    }
+                    drawRect(brush, topLeft = fadeTopLeft, size = fadeSize, blendMode = BlendMode.DstIn)
                 }
-                drawRect(
-                    Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = size.height - fade, endY = size.height),
-                    topLeft = Offset(0f, size.height - fade),
-                    size = Size(size.width, fade),
-                    blendMode = BlendMode.DstIn
-                )
             }
     ) { measurables, constraints ->
         // Nothing yet while the page builds its cards one by one as it opens.
@@ -853,20 +1035,29 @@ private fun GripHandle(state: DiscoverEditState, id: String, grip: Grip, visible
             Spacer(
                 Modifier
                     .size(if (grip == Grip.HEIGHT) 30.dp else 22.dp)
-                    .drawBehind {
+                    .drawWithCache {
                         val stroke = 4.dp.toPx()
+                        val backWidth = stroke + 3.dp.toPx()
                         if (grip == Grip.HEIGHT) {
                             val y = size.height / 2f
-                            drawLine(back, Offset(0f, y), Offset(size.width, y), stroke + 3.dp.toPx(), StrokeCap.Round)
-                            drawLine(color, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
+                            val start = Offset(0f, y)
+                            val end = Offset(size.width, y)
+                            onDrawBehind {
+                                drawLine(back, start, end, backWidth, StrokeCap.Round)
+                                drawLine(color, start, end, stroke, StrokeCap.Round)
+                            }
                         } else {
                             // A rounded corner, as the card's own: the arc of its bottom right.
                             val path = Path().apply {
                                 moveTo(size.width, 0f)
                                 quadraticTo(size.width, size.height, 0f, size.height)
                             }
-                            drawPath(path, back, style = Stroke(stroke + 3.dp.toPx(), cap = StrokeCap.Round))
-                            drawPath(path, color, style = Stroke(stroke, cap = StrokeCap.Round))
+                            val backStroke = Stroke(backWidth, cap = StrokeCap.Round)
+                            val frontStroke = Stroke(stroke, cap = StrokeCap.Round)
+                            onDrawBehind {
+                                drawPath(path, back, style = backStroke)
+                                drawPath(path, color, style = frontStroke)
+                            }
                         }
                     }
             )
@@ -905,21 +1096,29 @@ private fun Modifier.selectionFrame(spec: CardSpec): Modifier {
     val color = MaterialTheme.colorScheme.primary
     val shaped = spec.mode == CardMode.SHAPED
     val name = spec.shape
-    return drawBehind {
+    return drawWithCache {
         val stroke = 2.dp.toPx()
+        val style = Stroke(stroke)
         if (shaped) {
             val side = min(size.width, size.height) - stroke
             val path = Path()
             CardShapes.outline(name).addTo(path, side, (size.width - side) / 2f, (size.height - side) / 2f)
-            drawPath(path, color, style = Stroke(stroke))
+            onDrawBehind {
+                drawPath(path, color, style = style)
+            }
         } else {
-            drawRoundRect(
-                color,
-                topLeft = Offset(stroke / 2, stroke / 2),
-                size = Size(size.width - stroke, size.height - stroke),
-                cornerRadius = CornerRadius(28.dp.toPx()),
-                style = Stroke(stroke)
-            )
+            val topLeft = Offset(stroke / 2, stroke / 2)
+            val rectSize = Size(size.width - stroke, size.height - stroke)
+            val corner = CornerRadius(28.dp.toPx())
+            onDrawBehind {
+                drawRoundRect(
+                    color,
+                    topLeft = topLeft,
+                    size = rectSize,
+                    cornerRadius = corner,
+                    style = style
+                )
+            }
         }
     }
 }
@@ -932,19 +1131,26 @@ private fun Modifier.landingOutline(spec: CardSpec?): Modifier {
     val line = scheme.outline
     val shaped = spec?.mode == CardMode.SHAPED
     val name = spec?.shape ?: "circle"
-    return drawBehind {
+    return drawWithCache {
         val stroke = 1.5.dp.toPx()
         val dash = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
+        val style = Stroke(stroke, pathEffect = dash)
         if (shaped) {
             val side = min(size.width, size.height) - stroke
             val path = Path()
             CardShapes.outline(name).addTo(path, side, (size.width - side) / 2f, (size.height - side) / 2f)
-            drawPath(path, fill)
-            drawPath(path, line, style = Stroke(stroke, pathEffect = dash))
+            onDrawBehind {
+                drawPath(path, fill)
+                drawPath(path, line, style = style)
+            }
         } else {
             val r = CornerRadius(24.dp.toPx())
-            drawRoundRect(fill, cornerRadius = r)
-            drawRoundRect(line, Offset(stroke / 2, stroke / 2), Size(size.width - stroke, size.height - stroke), r, style = Stroke(stroke, pathEffect = dash))
+            val topLeft = Offset(stroke / 2, stroke / 2)
+            val rectSize = Size(size.width - stroke, size.height - stroke)
+            onDrawBehind {
+                drawRoundRect(fill, cornerRadius = r)
+                drawRoundRect(line, topLeft, rectSize, r, style = style)
+            }
         }
     }
 }

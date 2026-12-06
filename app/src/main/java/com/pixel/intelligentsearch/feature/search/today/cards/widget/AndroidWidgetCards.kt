@@ -86,6 +86,8 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
 
     /** How many live widgets are showing; main thread only. */
     private var liveUsers = 0
+    private var liveGen = 0
+    private var hostListening = false
 
     /** Whether live widgets are showing, read on the worker: the reader would take their updates, so reads wait. */
     @Volatile
@@ -94,31 +96,38 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
     /** Reads asked for while live widgets showed, run once they are gone. Worker only. */
     private val deferred = LinkedHashSet<Int>()
 
-    private val listen = Runnable { if (liveUsers > 0) runCatching { host.startListening() } }
-
     /**
      * A live widget starts showing. The first starts the host listening, so every live widget gets its app's updates
-     * and its buttons work. The reader shares the host's updates, so a read in progress is let go first and reads wait
-     * until no live widget shows. Main thread.
+     * and its buttons work. The reader shares the host's updates, so a read in progress is unbound on the worker first
+     * before [host.startListening] runs, and further reads wait until no live widget shows. Main thread.
      */
     fun startLive() {
         if (liveUsers++ > 0) return
         liveOn = true
-        val reading = connection != null
-        worker.post { unbind() }
-        // A reader let go just now stops listening from its own process; listen after it has.
-        main.removeCallbacks(listen)
-        if (reading) main.postDelayed(listen, 450) else listen.run()
+        val gen = ++liveGen
+        worker.post {
+            val wasBound = unbind()
+            val start = Runnable {
+                if (liveUsers > 0 && liveGen == gen && !hostListening) {
+                    hostListening = runCatching { host.startListening() }.isSuccess
+                }
+            }
+            // A reader let go just now stops listening from its own process; listen after it has.
+            if (wasBound) main.postDelayed(start, 450) else main.post(start)
+        }
     }
 
     /** A live widget stops showing; the last stops the host listening and runs the reads that waited. Main thread. */
     fun stopLive() {
         if (liveUsers == 0 || --liveUsers > 0) return
         liveOn = false
-        main.removeCallbacks(listen)
-        runCatching { host.stopListening() }
+        liveGen++
+        if (hostListening) {
+            hostListening = false
+            runCatching { host.stopListening() }
+        }
         worker.post {
-            if (deferred.isNotEmpty()) {
+            if (!liveOn && deferred.isNotEmpty()) {
                 val ids = deferred.toList()
                 deferred.clear()
                 refreshNow(ids)
@@ -134,6 +143,7 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
     // Everything below is touched on the worker thread only.
     private val records = HashMap<Int, CardRecord>()
     private val verdicts = HashMap<String, String>()
+    @Volatile
     private var connection: ServiceConnection? = null
     private var reader: Messenger? = null
     private val awaiting = LinkedHashSet<Int>()
@@ -151,35 +161,39 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
         if (ids.isNotEmpty()) worker.post { refreshNow(ids) }
     }
 
-    override suspend fun choices(): List<WidgetChoice> {
-        val candidates = withContext(Dispatchers.IO) {
-            val pm = app.packageManager
-            val launchable = HashMap<String, Boolean>()
-            runCatching { manager.getInstalledProvidersForProfile(Process.myUserHandle()) }.getOrDefault(emptyList())
-                .filter { info ->
-                    offered(info) &&
-                        launchable.getOrPut(info.provider.packageName) { pm.getLaunchIntentForPackage(info.provider.packageName) != null }
-                }
+    override suspend fun choices(): List<WidgetChoice> = withContext(Dispatchers.IO) {
+        val pm = app.packageManager
+        val launchable = HashMap<String, Boolean>()
+        val appLabels = HashMap<String, String>()
+        val looks = HashMap<String, Pair<Int, androidx.compose.ui.graphics.ImageBitmap?>>()
+        val providers = runCatching { manager.getInstalledProvidersForProfile(Process.myUserHandle()) }.getOrDefault(emptyList())
+        val out = ArrayList<WidgetChoice>(providers.size)
+        for (info in providers) {
+            val pkg = info.provider.packageName
+            if (pkg == app.packageName) continue
+            if (info.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN == 0) continue
+            if (info.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_SEARCHBOX != 0) continue
+            val simpleName = info.provider.className.substringAfterLast('.')
+            if (SEARCH_OR_SHORTCUT_CLASS.containsMatchIn(simpleName)) continue
+            if (!launchable.getOrPut(pkg) { pm.getLaunchIntentForPackage(pkg) != null }) continue
+            val rawLabel = runCatching { info.loadLabel(pm) }.getOrNull().orEmpty()
+            if (SEARCH_OR_SHORTCUT_LABEL.containsMatchIn(rawLabel)) continue
+            val (accent, icon) = looks.getOrPut(pkg) {
+                val bitmap = iconBitmap(app, pkg)
+                (bitmap?.let(::iconAccent) ?: NEUTRAL_ACCENT) to bitmap?.asImageBitmap()
+            }
+            val appName = appLabels.getOrPut(pkg) { appLabel(pm, pkg) }
+            out += WidgetChoice(
+                provider = info.provider,
+                packageName = pkg,
+                appLabel = appName,
+                widgetLabel = cleanText(rawLabel),
+                accent = accent,
+                icon = icon
+            )
         }
-        return withContext(Dispatchers.IO) {
-            val pm = app.packageManager
-            val looks = HashMap<String, Pair<Int, androidx.compose.ui.graphics.ImageBitmap?>>()
-            candidates.map { info ->
-                val pkg = info.provider.packageName
-                val (accent, icon) = looks.getOrPut(pkg) {
-                    val bitmap = iconBitmap(app, pkg)
-                    (bitmap?.let(::iconAccent) ?: NEUTRAL_ACCENT) to bitmap?.asImageBitmap()
-                }
-                WidgetChoice(
-                    provider = info.provider,
-                    packageName = pkg,
-                    appLabel = appLabel(pm, pkg),
-                    widgetLabel = cleanText(runCatching { info.loadLabel(pm) }.getOrNull()),
-                    accent = accent,
-                    icon = icon
-                )
-            }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, WidgetChoice::appLabel).thenBy(String.CASE_INSENSITIVE_ORDER, WidgetChoice::widgetLabel))
-        }
+        out.sortWith(compareBy(String.CASE_INSENSITIVE_ORDER, WidgetChoice::appLabel).thenBy(String.CASE_INSENSITIVE_ORDER, WidgetChoice::widgetLabel))
+        out
     }
 
     /** Widget ids allocated for an add that hasn't finished: [keepOnly] leaves them be. */
@@ -225,6 +239,7 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
                 records[widgetId] = newRecord(widgetId, info).let { r ->
                     if (needsSetup) r.copy(needsSetup = true, data = r.data.copy(state = AppCardState.SETUP)) else r
                 }
+                publish()
             }
             refreshNow(listOf(widgetId))
         }
@@ -244,20 +259,6 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
 
     // ---------------------------------------------------------------------------------------------------------------
     // Reading
-
-    /**
-     * Whether [info] can become a card before anything is read from it: a home-screen widget of another app that
-     * isn't a search bar or a row of shortcuts (these never change, so there is nothing to read).
-     */
-    private fun offered(info: AppWidgetProviderInfo): Boolean {
-        if (info.provider.packageName == app.packageName) return false
-        if (info.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN == 0) return false
-        if (info.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_SEARCHBOX != 0) return false
-        val simpleName = info.provider.className.substringAfterLast('.')
-        if (SEARCH_OR_SHORTCUT_CLASS.containsMatchIn(simpleName)) return false
-        val label = runCatching { info.loadLabel(app.packageManager) }.getOrNull().orEmpty()
-        return !SEARCH_OR_SHORTCUT_LABEL.containsMatchIn(label)
-    }
 
     private fun refreshNow(ids: List<Int>) {
         if (liveOn) {
@@ -398,14 +399,15 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
     }
 
     /** Lets the reader go; its process ends with it. Cards that never got a trusted read keep what they show. */
-    private fun unbind() {
+    private fun unbind(): Boolean {
         worker.removeCallbacks(cap)
         worker.removeCallbacks(grace)
-        val conn = connection ?: return
+        val conn = connection ?: return false
         connection = null
         reader = null
         awaiting.clear()
         runCatching { app.unbindService(conn) }
+        return true
     }
 
     // ---------------------------------------------------------------------------------------------------------------

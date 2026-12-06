@@ -77,8 +77,10 @@ private fun good(record: CardRecord, model: SnapModel, fingerprint: String, now:
             return null
         }
         val was = last.kind()
-        if ((was == "number" || was == "duration") && m.kind() != was) {
-            val key = "$fingerprint|${m.layout}|${m.kind()}"
+        val nowKind = m.kind()
+        val emptiedList = last.layout == SnapLayout.LIST && last.rows.isNotEmpty() && m.layout == SnapLayout.LIST && m.rows.isEmpty()
+        if (((was == "number" || was == "duration") && nowKind != was) || emptiedList) {
+            val key = if (emptiedList) "$fingerprint|${m.layout}|empty" else "$fingerprint|${m.layout}|$nowKind"
             val held = if (key == record.pendingKey) record else record.copy(pendingKey = key, pendingAt = now)
             if (now - held.pendingAt < HOLD_MS) {
                 return if (held == record && record.data.state == AppCardState.STALE) null
@@ -87,7 +89,7 @@ private fun good(record: CardRecord, model: SnapModel, fingerprint: String, now:
         }
         val old = last.number
         val new = m.number
-        if (old != null && new != null && old != new && m.kind() == was && m.unit == last.unit) m = m.copy(from = old)
+        if (old != null && new != null && old != new && nowKind == was && m.unit == last.unit) m = m.copy(from = old)
     }
     return record.copy(
         data = record.data.copy(state = AppCardState.READY, model = m, updatedAt = now),

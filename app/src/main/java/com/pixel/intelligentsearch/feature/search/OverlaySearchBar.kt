@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.util.findActivity
+import com.pixel.intelligentsearch.feature.settings.TutorialManager
 import com.pixel.intelligentsearch.feature.settings.tutorialTarget
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -25,7 +26,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.rounded.*
@@ -34,6 +35,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -44,6 +46,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -168,12 +171,13 @@ internal fun OverlaySearchBar(s: OverlayScope) {
             }
         }
 
-        val searchBarCornerRadius by androidx.compose.animation.core.animateDpAsState(
+        val searchBarCornerRadiusState = androidx.compose.animation.core.animateDpAsState(
             targetValue = if (textFieldValue.text.isNotEmpty()) 20.dp else 100.dp,
             animationSpec = com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens.morphSpring(),
             label = "search_pill_shape_morph"
         )
-        val searchBarShape = RoundedCornerShape(searchBarCornerRadius)
+        val searchBarShapeCache = remember { SearchBarShapeCache() }
+        val iconPalette = rememberSearchIconPalette()
         val showMic by rememberSetting(SettingsManager.OVERLAY_SHOW_MIC)
         val todayButton by rememberSetting(SettingsManager.TODAY_BUTTON)
         // Where the bar's buttons would leave the field room for a few letters only (most phones up to 412 dp, the
@@ -191,13 +195,13 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 8.dp)
                 .graphicsLayer {
-                    shape = searchBarShape
+                    shape = searchBarShapeCache.shapeFor(searchBarCornerRadiusState.value)
                     clip = true
                 }
                 // Gemini input plate design (Android 17 QPR3 Google app): deep Material You
                 // interior, light tone pooling along the bottom edge, ambient rim glow, bottom bevel
                 .materialYouGeminiPlate(
-                    cornerRadius = searchBarCornerRadius,
+                    cornerRadius = { searchBarCornerRadiusState.value },
                     alpha = pillAlpha(settingsState.pillOpacity)
                 )
                 // While the bar sits idle, that bottom light flows gently.
@@ -206,7 +210,11 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                     alpha = pillAlpha(settingsState.pillOpacity),
                     motion = com.pixel.intelligentsearch.core.ui.IdleFlowMotion.SearchBar
                 )
-                .listeningGlow(active = voice.active, level = { voice.level }, cornerRadius = searchBarCornerRadius)
+                .searchBarListeningGlow(
+                    active = voice.active,
+                    level = { voice.level },
+                    cornerRadiusState = searchBarCornerRadiusState
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -233,8 +241,8 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                         voice.stop()
                         viewModel.onQueryChanged("")
                         textFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
-                        // Voice is over, so the keyboard may come back.
-                        isKeyboardDismissedByUser = false
+                        // Voice is over, so the keyboard follows Show Keyboard When Search Opens.
+                        isKeyboardDismissedByUser = !keyboardUpOnOpen(prefs)
                     },
                     modifier = Modifier.size(48.dp)
                 ) {
@@ -268,6 +276,7 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                     Spacer(modifier = Modifier.width(2.dp))
                 }
                 SearchOverlayLensIcon(
+                    palette = iconPalette,
                     modifier = Modifier.size(28.dp)
                 )
             }
@@ -431,7 +440,7 @@ internal fun OverlaySearchBar(s: OverlayScope) {
             }
 
             AnimatedVisibility(
-                visible = uiState.query.isNotEmpty(),
+                visible = uiState.query.isNotEmpty() && !voice.active,
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut()
             ) {
@@ -487,7 +496,7 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                         .size(48.dp)
                         .semantics { contentDescription = "Search by voice" }
                 ) {
-                    SearchOverlayMicIcon(modifier = Modifier.size(28.dp))
+                    SearchOverlayMicIcon(palette = iconPalette.mic, modifier = Modifier.size(28.dp))
                 }
             }
 
@@ -500,13 +509,16 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                         hasStartedTyping = false
                         focusManager.clearFocus(force = true)
                         keyboardController?.hide()
+                        if (showTutorial && prefs[SettingsManager.TUTORIAL_STEP] == TutorialManager.SETTINGS_BUTTON_STEP) {
+                            prefs.edit { put(SettingsManager.TUTORIAL_STEP, TutorialManager.FIRST_SETTINGS_STEP) }
+                        }
                         onOpenSettings("main") 
                     }
                 },
                 modifier = Modifier
                     .size(48.dp)
                     .zIndex(if (showTutorial) 10000f else 0f)
-                    .tutorialTarget(com.pixel.intelligentsearch.feature.settings.TutorialManager.SETTINGS_BUTTON_STEP, prefs)
+                    .tutorialTarget(TutorialManager.SETTINGS_BUTTON_STEP, prefs)
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_three_bars),
@@ -558,4 +570,37 @@ internal fun OverlaySearchBar(s: OverlayScope) {
 private class FieldFocus(var scale: Float) {
     var focused = false
     var refocus = false
+}
+
+/** Caches the search bar's [RoundedCornerShape] while its animated corner radius is unchanged. */
+private class SearchBarShapeCache {
+    private var lastRadius = Dp.Unspecified
+    private var shape: RoundedCornerShape? = null
+
+    fun shapeFor(radius: Dp): RoundedCornerShape {
+        val cached = shape
+        if (cached != null && radius == lastRadius) return cached
+        return RoundedCornerShape(radius).also {
+            lastRadius = radius
+            shape = it
+        }
+    }
+}
+
+/**
+ * Isolates [listeningGlow]'s `Dp` corner-radius read into its own composed scope and only observes
+ * [cornerRadiusState] while voice listening is active, so typing/clearing triggers 0 [OverlaySearchBar] recompositions.
+ */
+private fun Modifier.searchBarListeningGlow(
+    active: Boolean,
+    level: () -> Float,
+    cornerRadiusState: State<Dp>
+): Modifier = composed {
+    var lastActiveRadius by remember { mutableStateOf(100.dp) }
+    val radius = if (active) {
+        cornerRadiusState.value.also { lastActiveRadius = it }
+    } else {
+        lastActiveRadius
+    }
+    this.listeningGlow(active = active, level = level, cornerRadius = radius)
 }

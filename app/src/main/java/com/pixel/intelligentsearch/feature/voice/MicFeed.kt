@@ -1,19 +1,25 @@
 package com.pixel.intelligentsearch.feature.voice
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.speech.RecognizerIntent
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import androidx.annotation.RequiresPermission
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.log10
 import kotlin.math.sqrt
 
@@ -31,7 +37,6 @@ import kotlin.math.sqrt
  * voice whichever engine listens.
  */
 internal class MicFeed private constructor(
-    private val record: AudioRecord,
     private val source: ParcelFileDescriptor,
     private val sink: ParcelFileDescriptor,
     private val main: Handler,
@@ -39,30 +44,62 @@ internal class MicFeed private constructor(
     private val onSpeechFrame: ((active: Boolean, level: Float) -> Unit)? = null,
     private val speechHint: (() -> Boolean)? = null,
 ) {
+    private val recordLock = Any()
     @Volatile private var running = true
+    @Volatile private var record: AudioRecord? = null
+    private var recordReleased = false
     @Volatile var isDeliveringSignal: Boolean = true
         private set
     val isRunning: Boolean
         get() = running
-    private var pumping = false
-    private var stopped = false
+    @Volatile private var audioSessionId: Int = AudioManager.AUDIO_SESSION_ID_GENERATE
+    @Volatile private var clientSilenced = false
+    private val recordingCallbackRegistered = AtomicBoolean(false)
+    private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>?) {
+            val sessionId = audioSessionId
+            val active = if (sessionId != AudioManager.AUDIO_SESSION_ID_GENERATE) {
+                configs?.firstOrNull { it.clientAudioSessionId == sessionId }
+            } else {
+                configs?.firstOrNull()
+            }
+            clientSilenced = active?.isClientSilenced == true
+        }
+    }
+    private val stopped = AtomicBoolean(false)
+    private val finished = AtomicBoolean(false)
+
+    private val pendingSpeechActive = AtomicBoolean(false)
+    private val pendingSpeechLevelBits = AtomicInteger(0)
+    private val hasPendingSpeech = AtomicBoolean(false)
+    private val pendingCoarseLevelBits = AtomicInteger(java.lang.Float.floatToRawIntBits(-2f))
+    private val hasPendingCoarse = AtomicBoolean(false)
+    private val uiDispatchQueued = AtomicBoolean(false)
+
+    private val deliverFrameRunnable = Runnable {
+        uiDispatchQueued.set(false)
+        if (!running || !isDeliveringSignal) return@Runnable
+        if (hasPendingSpeech.getAndSet(false)) {
+            onSpeechFrame?.invoke(
+                pendingSpeechActive.get(),
+                java.lang.Float.intBitsToFloat(pendingSpeechLevelBits.get())
+            )
+        }
+        if (hasPendingCoarse.getAndSet(false)) {
+            onLevel(java.lang.Float.intBitsToFloat(pendingCoarseLevelBits.get()))
+        }
+    }
+
+    private val deliverSilenceRunnable = Runnable {
+        if (running) {
+            onSpeechFrame?.invoke(false, 0f)
+        }
+    }
 
     private val pump = Thread({ pump() }, "MicFeed")
 
-    private fun start(): Boolean {
-        return try {
-            record.startRecording()
-            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                false
-            } else {
-                pump.start()
-                pumping = true
-                true
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not start recording", e)
-            false
-        }
+    private fun startThread() {
+        pump.start()
     }
 
     /**
@@ -81,128 +118,209 @@ internal class MicFeed private constructor(
 
     /** Stops recording and ends the audio; the engine sees it end as the microphone closing. Safe to call twice. */
     fun stop() {
-        main.removeCallbacksAndMessages(this)
-        if (stopped) return
-        stopped = true
+        main.removeCallbacks(deliverFrameRunnable)
+        main.removeCallbacks(deliverSilenceRunnable)
+        uiDispatchQueued.set(false)
+        if (!stopped.compareAndSet(false, true)) return
         running = false
         isDeliveringSignal = false
-        // Stopping wakes the recording thread, which then lets go of the recording and the write end.
-        runCatching { record.stop() }
-        if (!pumping) {
-            finish()
-        } else {
-            // Brief bounded join ensures AudioRecord releases before external handoffs (e.g. Gemini Live) open the mic.
-            runCatching { pump.join(50L) }
-        }
         // The read end is the app's to close: the engine got its own copy through the binder.
         runCatching { source.close() }
-    }
-
-    /** Closing the write end tells the engine the audio is over. */
-    private fun finish() {
-        isDeliveringSignal = false
-        runCatching { record.release() }
-        runCatching { sink.close() }
-    }
-
-    private fun pump() {
-        val buffer = ShortArray(CHUNK)
-        val bytes = ByteArray(CHUNK * 2)
-        val fd = sink.fileDescriptor
-        val speechGate = SpeechGate()
-        var hpPrevIn = 0f
-        var hpPrevOut = 0f
-        var silentChunks = 0
-        var emittedZeroAfterSilence = false
-        var pairParity = 0
-        var pairMaxLevel = -2f
-        while (running) {
-            val read = record.read(buffer, 0, buffer.size)
-            if (read <= 0) {
-                if (read == 0) continue else break
-            }
-            var sum = 0.0
-            var hpSum = 0.0
-            var zcr = 0
-            var prevSign = hpPrevOut >= 0f
-            for (i in 0 until read) {
-                val s = buffer[i].toInt()
-                sum += (s * s).toDouble()
-                bytes[2 * i] = (s and 0xFF).toByte()
-                bytes[2 * i + 1] = ((s shr 8) and 0xFF).toByte()
-
-                // 1-pole ~160 Hz high-pass filter kills chassis tap thumps, DC bias & HVAC rumble while preserving speech.
-                val sf = s.toFloat()
-                val y = HP_ALPHA * (hpPrevOut + sf - hpPrevIn)
-                hpPrevIn = sf
-                hpPrevOut = y
-                hpSum += (y * y).toDouble()
-                val sign = y >= 0f
-                if (i > 0 && sign != prevSign) zcr++
-                prevSign = sign
-            }
-            if (sum <= 0.0) {
-                silentChunks++
-            } else {
-                silentChunks = 0
-                emittedZeroAfterSilence = false
-            }
-            val silenced = runCatching { record.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
-            val delivering = running && !silenced && silentChunks < 6
-            isDeliveringSignal = delivering
-            val rms = sqrt(sum / read)
-            val level = levelOf(rms)
-            val hpRms = sqrt(hpSum / read)
-            val hpDbfs = if (hpRms < 1.0) -80f else (20.0 * log10(hpRms / 32_768.0)).toFloat().coerceIn(-80f, 0f)
-            val speechReading = if (onSpeechFrame != null && delivering) {
-                speechGate.update(hpDbfs, zcr, speechHint?.invoke() == true)
-            } else {
-                null
-            }
-            pairMaxLevel = maxOf(pairMaxLevel, level)
-            pairParity++
-            val emitCoarse = pairParity >= 2
-            val coarseLevel = pairMaxLevel
-            if (emitCoarse) {
-                pairParity = 0
-                pairMaxLevel = -2f
-            }
-            if (delivering) {
-                val speechCb = onSpeechFrame
-                main.postAtTime({
-                    if (running && isDeliveringSignal) {
-                        if (speechReading != null) {
-                            speechCb?.invoke(speechReading.active, speechReading.level)
-                        }
-                        if (emitCoarse) onLevel(coarseLevel)
-                    }
-                }, this, android.os.SystemClock.uptimeMillis())
-            } else if (!emittedZeroAfterSilence && running) {
-                // Emit a single zero reset when silenced/all-zero so visualizers drop cleanly to rest instead of freezing.
-                emittedZeroAfterSilence = true
-                val speechCb = onSpeechFrame
-                main.postAtTime({
-                    if (running) {
-                        speechCb?.invoke(false, 0f)
-                    }
-                }, this, android.os.SystemClock.uptimeMillis())
-            }
-            var off = 0
-            val length = read * 2
-            while (running && off < length) {
-                try {
-                    off += Os.write(fd, bytes, off, length - off)
-                } catch (e: ErrnoException) {
-                    // An engine that stopped reading (it has the words) or never read (it opened the microphone
-                    // itself): drop the audio rather than wait for it.
-                    if (e.errno == OsConstants.EAGAIN) break
-                    running = false
-                } catch (e: Exception) {
-                    running = false
+        // Wake AudioRecord.read() immediately without blocking Main on pump.join(); the audio thread
+        // owns AudioRecord.release() and closing the write end of the pipe.
+        val activeRecord = record
+        if (activeRecord != null) {
+            synchronized(recordLock) {
+                if (!recordReleased) {
+                    runCatching { activeRecord.stop() }
                 }
             }
         }
-        finish()
+    }
+
+    /** Closing the write end tells the engine the audio is over. */
+    private fun finish(fallbackRecord: AudioRecord?) {
+        running = false
+        isDeliveringSignal = false
+        if (!finished.compareAndSet(false, true)) return
+        val toRelease = synchronized(recordLock) {
+            recordReleased = true
+            val current = record ?: fallbackRecord
+            record = null
+            current
+        }
+        if (toRelease != null) {
+            if (recordingCallbackRegistered.compareAndSet(true, false)) {
+                runCatching { toRelease.unregisterAudioRecordingCallback(recordingCallback) }
+            }
+            runCatching { toRelease.stop() }
+            runCatching { toRelease.release() }
+        }
+        runCatching { sink.close() }
+    }
+
+    @SuppressLint("MissingPermission") // MicFeed.start requires RECORD_AUDIO.
+    private fun openAudioRecord(): AudioRecord? {
+        val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, ENCODING)
+        if (min <= 0) return null
+        val created = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            ENCODING,
+            maxOf(min, CHUNK * 2 * 8)
+        )
+        if (created.state != AudioRecord.STATE_INITIALIZED) {
+            runCatching { created.release() }
+            return null
+        }
+        return created
+    }
+
+    private fun pump() {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
+        var localRecord: AudioRecord? = null
+        try {
+            if (!running) return
+            val opened = openAudioRecord() ?: run {
+                running = false
+                return
+            }
+            localRecord = opened
+            val attached = synchronized(recordLock) {
+                if (running && !recordReleased) {
+                    record = opened
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!attached) return
+            opened.startRecording()
+            if (!running || opened.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                running = false
+                return
+            }
+            audioSessionId = runCatching { opened.audioSessionId }.getOrDefault(AudioManager.AUDIO_SESSION_ID_GENERATE)
+            clientSilenced = runCatching { opened.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
+            if (runCatching { opened.registerAudioRecordingCallback({ command -> command.run() }, recordingCallback) }.isSuccess) {
+                recordingCallbackRegistered.set(true)
+            }
+
+            val buffer = ShortArray(CHUNK)
+            val bytes = ByteArray(CHUNK * 2)
+            val fd = sink.fileDescriptor
+            val speechGate = SpeechGate()
+            var hpPrevIn = 0f
+            var hpPrevOut = 0f
+            var silentChunks = 0
+            var emittedZeroAfterSilence = false
+            var pairParity = 0
+            var pairMaxLevel = -2f
+            var hasEmittedSpeech = false
+            var lastEmittedSpeechActive = false
+            var lastEmittedSpeechLevel = 0f
+
+            while (running) {
+                val read = opened.read(buffer, 0, buffer.size)
+                if (read <= 0) {
+                    if (read == 0) continue else break
+                }
+                var sum = 0.0
+                var hpSum = 0.0
+                var zcr = 0
+                var prevSign = hpPrevOut >= 0f
+                for (i in 0 until read) {
+                    val s = buffer[i].toInt()
+                    sum += (s * s).toDouble()
+                    bytes[2 * i] = (s and 0xFF).toByte()
+                    bytes[2 * i + 1] = ((s shr 8) and 0xFF).toByte()
+
+                    // 1-pole ~160 Hz high-pass filter kills chassis tap thumps, DC bias & HVAC rumble while preserving speech.
+                    val sf = s.toFloat()
+                    val y = HP_ALPHA * (hpPrevOut + sf - hpPrevIn)
+                    hpPrevIn = sf
+                    hpPrevOut = y
+                    hpSum += (y * y).toDouble()
+                    val sign = y >= 0f
+                    if (i > 0 && sign != prevSign) zcr++
+                    prevSign = sign
+                }
+                if (sum <= 0.0) {
+                    silentChunks++
+                } else {
+                    silentChunks = 0
+                    emittedZeroAfterSilence = false
+                }
+                val delivering = running && !clientSilenced && silentChunks < 6
+                isDeliveringSignal = delivering
+                val rms = sqrt(sum / read)
+                val level = levelOf(rms)
+                val hpRms = sqrt(hpSum / read)
+                val hpDbfs = if (hpRms < 1.0) -80f else (20.0 * log10(hpRms / 32_768.0)).toFloat().coerceIn(-80f, 0f)
+                pairMaxLevel = maxOf(pairMaxLevel, level)
+                pairParity++
+                val emitCoarse = pairParity >= 2
+                val coarseLevel = pairMaxLevel
+                if (emitCoarse) {
+                    pairParity = 0
+                    pairMaxLevel = -2f
+                }
+                if (delivering) {
+                    var shouldDispatch = false
+                    if (onSpeechFrame != null) {
+                        speechGate.updateInPlace(hpDbfs, zcr, speechHint?.invoke() == true)
+                        val active = speechGate.lastActive
+                        val speechLvl = speechGate.lastLevel
+                        if (!hasEmittedSpeech || active != lastEmittedSpeechActive || speechLvl != lastEmittedSpeechLevel) {
+                            hasEmittedSpeech = true
+                            lastEmittedSpeechActive = active
+                            lastEmittedSpeechLevel = speechLvl
+                            pendingSpeechActive.set(active)
+                            pendingSpeechLevelBits.set(java.lang.Float.floatToRawIntBits(speechLvl))
+                            hasPendingSpeech.set(true)
+                            shouldDispatch = true
+                        }
+                    }
+                    if (emitCoarse) {
+                        pendingCoarseLevelBits.set(java.lang.Float.floatToRawIntBits(coarseLevel))
+                        hasPendingCoarse.set(true)
+                        shouldDispatch = true
+                    }
+                    if (shouldDispatch && uiDispatchQueued.compareAndSet(false, true)) {
+                        main.post(deliverFrameRunnable)
+                    }
+                } else if (!emittedZeroAfterSilence && running) {
+                    // Emit a single zero reset when silenced/all-zero so visualizers drop cleanly to rest instead of freezing.
+                    emittedZeroAfterSilence = true
+                    hasEmittedSpeech = true
+                    lastEmittedSpeechActive = false
+                    lastEmittedSpeechLevel = 0f
+                    if (onSpeechFrame != null) {
+                        main.post(deliverSilenceRunnable)
+                    }
+                }
+                var off = 0
+                val length = read * 2
+                while (running && off < length) {
+                    try {
+                        off += Os.write(fd, bytes, off, length - off)
+                    } catch (e: ErrnoException) {
+                        // An engine that stopped reading (it has the words) or never read (it opened the microphone
+                        // itself): drop the audio rather than wait for it.
+                        if (e.errno == OsConstants.EAGAIN) break
+                        running = false
+                    } catch (e: Exception) {
+                        running = false
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not start recording on MicFeed audio thread", e)
+            running = false
+        } finally {
+            finish(localRecord)
+        }
     }
 
     companion object {
@@ -216,7 +334,8 @@ internal class MicFeed private constructor(
 
         /**
          * Starts recording for an engine to listen to, or null when this Android can't hand an engine audio or the
-         * microphone can't be opened (the engine then opens it itself). Callbacks run on [main].
+         * pipe can't be created. AudioRecord construction and [AudioRecord.startRecording] run off the Main Thread on
+         * the dedicated audio thread. Callbacks run on [main].
          */
         @RequiresPermission(Manifest.permission.RECORD_AUDIO)
         fun start(
@@ -226,30 +345,14 @@ internal class MicFeed private constructor(
             onLevel: (Float) -> Unit
         ): MicFeed? {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
-            var record: AudioRecord? = null
             var pipe: Array<ParcelFileDescriptor>? = null
             return try {
-                val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, ENCODING)
-                if (min <= 0) return null
-                record = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, ENCODING,
-                    maxOf(min, CHUNK * 2 * 8)
-                )
-                if (record.state != AudioRecord.STATE_INITIALIZED) {
-                    record.release()
-                    return null
-                }
                 pipe = ParcelFileDescriptor.createPipe()
                 // The engine reads at its own pace and stops reading once it has the words; writing never waits.
                 Os.fcntlInt(pipe[1].fileDescriptor, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
-                val feed = MicFeed(record, pipe[0], pipe[1], main, onLevel, onSpeechFrame, speechHint)
-                if (feed.start()) feed else {
-                    feed.stop()
-                    null
-                }
+                MicFeed(pipe[0], pipe[1], main, onLevel, onSpeechFrame, speechHint).also { it.startThread() }
             } catch (e: Exception) {
                 Log.w(TAG, "Could not record for the speech engine", e)
-                runCatching { record?.release() }
                 pipe?.forEach { runCatching { it.close() } }
                 null
             }

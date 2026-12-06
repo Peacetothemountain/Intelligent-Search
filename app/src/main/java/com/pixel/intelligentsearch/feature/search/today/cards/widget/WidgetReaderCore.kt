@@ -137,18 +137,21 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
     }
 
     /** Reads up to [MAX_ROWS] rows of a widget's lists once their adapters have them, giving up after about two seconds. */
-    private fun items(card: Card, gen: Int, r: SnapRead, attempt: Int) {
+    private fun items(card: Card, gen: Int, r: SnapRead, attempt: Int, emptyPolls: Int = 0) {
         if (gen != card.gen) return // a newer update replaced this one
         try {
             val items = ArrayList<List<String>>()
             var done = true
+            var count = 0
             for (av in r.adapters) {
                 val adapter = av.adapter
                 if (adapter == null) {
                     done = false
                     continue
                 }
-                for (i in 0 until adapter.count) {
+                val n = adapter.count
+                count += n
+                for (i in 0 until n) {
                     if (items.size >= MAX_ROWS) break
                     val iv = adapter.getView(i, null, av)
                     layout(iv, if (av.width > 0) av.width else sizePx, 0)
@@ -160,8 +163,14 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
                     if (pieces.isNotEmpty()) items += pieces
                 }
             }
+            // RemoteViewsAdapter binds asynchronously and reports count == 0 until its RemoteViewsService answers;
+            // require several consecutive zero-count polls before trusting an empty list.
+            val nextEmpty = if (done && count == 0) emptyPolls + 1 else 0
+            if (done && count == 0 && nextEmpty < EMPTY_SETTLE_POLLS) {
+                done = false
+            }
             if (!done && attempt < 30) {
-                bg.postDelayed({ items(card, gen, r, attempt + 1) }, 70)
+                bg.postDelayed({ items(card, gen, r, attempt + 1, nextEmpty) }, 70)
                 return
             }
             r.items = items
@@ -205,6 +214,9 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
     }
 
     private companion object {
+        /** Consecutive 0-count polls (~0.9 s) required before resolving an async list widget as empty. */
+        const val EMPTY_SETTLE_POLLS = 12
+
         fun layout(v: View, w: Int, h: Int) {
             v.measure(
                 View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),

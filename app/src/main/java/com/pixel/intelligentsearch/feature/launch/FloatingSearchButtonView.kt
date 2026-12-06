@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.feature.launch
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -34,7 +35,6 @@ import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
 import com.pixel.intelligentsearch.core.theme.ThemeMode
 import com.pixel.intelligentsearch.core.ui.expressive.MatteShell
 import com.pixel.intelligentsearch.core.ui.expressive.expressivePress
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -75,7 +75,8 @@ internal fun FloatingSearchButton(interactions: InteractionSource) {
 internal class FloatingSearchButtonView(context: Context, private val host: Host) : FrameLayout(context) {
 
     interface Host {
-        fun position(): Pair<Int, Int>
+        fun posX(): Int
+        fun posY(): Int
         fun dragTo(x: Int, y: Int)
         /** The drag ended: settle against the nearer edge. */
         fun release()
@@ -87,7 +88,7 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
     val interactions = MutableInteractionSource()
     private var press: PressInteraction.Press? = null
 
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var touchSlopSq = computeTouchSlopSq(context)
     private var downRawX = 0f
     private var downRawY = 0f
     private var startX = 0
@@ -124,27 +125,48 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
 
     override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
 
-    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-        super.onInitializeAccessibilityNodeInfo(info)
-        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "Open search"))
-        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Hide until you unlock"))
-        info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_left, "Move to left edge"))
-        info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_right, "Move to right edge"))
-        info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_up, "Move up"))
-        info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_down, "Move down"))
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        touchSlopSq = computeTouchSlopSq(context)
     }
 
-    /** How far Move Up and Move Down go: two buttons' heights. */
-    private val moveStep = (FloatingSearchOverlays.BUTTON_SIZE_DP * 2 * resources.displayMetrics.density).roundToInt()
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.addAction(ACTION_OPEN)
+        info.addAction(ACTION_HIDE)
+        info.addAction(ACTION_MOVE_LEFT)
+        info.addAction(ACTION_MOVE_RIGHT)
+        info.addAction(ACTION_MOVE_UP)
+        info.addAction(ACTION_MOVE_DOWN)
+    }
+
+    /** How far Move Up and Move Down go: two buttons' heights, following the current display density. */
+    private fun moveStep(): Int =
+        (FloatingSearchOverlays.BUTTON_SIZE_DP * 2 * resources.displayMetrics.density).roundToInt()
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-        val (x, y) = host.position()
+        val x = host.posX()
+        val y = host.posY()
         // A drag to there and its release: clamped onto the screen, settled against the nearer edge and remembered.
-        val (toX, toY) = when (action) {
-            R.id.floating_button_move_left -> Int.MIN_VALUE to y
-            R.id.floating_button_move_right -> Int.MAX_VALUE to y
-            R.id.floating_button_move_up -> x to y - moveStep
-            R.id.floating_button_move_down -> x to y + moveStep
+        val toX: Int
+        val toY: Int
+        when (action) {
+            R.id.floating_button_move_left -> {
+                toX = Int.MIN_VALUE
+                toY = y
+            }
+            R.id.floating_button_move_right -> {
+                toX = Int.MAX_VALUE
+                toY = y
+            }
+            R.id.floating_button_move_up -> {
+                toX = x
+                toY = y - moveStep()
+            }
+            R.id.floating_button_move_down -> {
+                toX = x
+                toY = y + moveStep()
+            }
             else -> return super.performAccessibilityAction(action, arguments)
         }
         host.dragTo(toX, toY)
@@ -158,7 +180,8 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
             MotionEvent.ACTION_DOWN -> {
                 downRawX = event.rawX
                 downRawY = event.rawY
-                host.position().let { (x, y) -> startX = x; startY = y }
+                startX = host.posX()
+                startY = host.posY()
                 dragging = false
                 longPressed = false
                 startPress(event.x, event.y)
@@ -167,7 +190,7 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
-                if (!dragging && !longPressed && hypot(dx, dy) > touchSlop) {
+                if (!dragging && !longPressed && dx * dx + dy * dy > touchSlopSq) {
                     dragging = true
                     removeCallbacks(longPress)
                     endPress(cancelled = true)
@@ -216,5 +239,19 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
     override fun onDetachedFromWindow() {
         removeCallbacks(longPress)
         super.onDetachedFromWindow()
+    }
+
+    private companion object {
+        val ACTION_OPEN = AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "Open search")
+        val ACTION_HIDE = AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Hide until you unlock")
+        val ACTION_MOVE_LEFT = AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_left, "Move to left edge")
+        val ACTION_MOVE_RIGHT = AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_right, "Move to right edge")
+        val ACTION_MOVE_UP = AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_up, "Move up")
+        val ACTION_MOVE_DOWN = AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_down, "Move down")
+
+        fun computeTouchSlopSq(context: Context): Float {
+            val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+            return slop * slop
+        }
     }
 }

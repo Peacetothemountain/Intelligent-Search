@@ -8,6 +8,7 @@ import android.net.Uri
 import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ internal enum class ContactActionKind(val label: String, val packageName: String
 }
 
 /** One button on a contact result: what it opens, what TalkBack says, and the app whose icon it shows (if any). */
+@Immutable
 internal data class ContactAction(
     val kind: ContactActionKind,
     val intent: Intent,
@@ -50,6 +52,7 @@ internal data class ContactAction(
  * country local numbers belong to. Whether an app handles a link doesn't depend on the number in it, so this is
  * resolved once per resume rather than for every result.
  */
+@Immutable
 internal data class ContactActionTargets(
     val available: Set<ContactActionKind>,
     val telegramPackage: String? = null,

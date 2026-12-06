@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.search.today.cards.shape
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -10,6 +11,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.graphics.shapes.RoundedPolygon
 import com.pixel.intelligentsearch.feature.search.today.cards.CARD_SHAPES
 import com.pixel.intelligentsearch.feature.settings.MaterialMorphShapes
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.ceil
@@ -56,32 +58,85 @@ internal enum class ShapeClass {
  * [opt] is its optical size: the scale that gives it the same visual area as a circle filling the square, so a spiky
  * shape doesn't look smaller than a round one, scaled so the largest fills the square exactly (0.83 to 1).
  */
-@Immutable
-internal class CardOutline(val r: FloatArray, val cx: Float, val cy: Float, val span: Float, val opt: Float) {
+@Stable
+internal class CardOutline(val r: FloatArray, cx: Float, cy: Float, span: Float, opt: Float) {
+
+    var cx: Float = cx
+        private set
+
+    var cy: Float = cy
+        private set
+
+    var span: Float = span
+        private set
+
+    var opt: Float = opt
+        private set
 
     /** Design units per polygon unit, optical size included. */
-    val scale: Float = if (span > 0f) DESIGN / span * opt else 1f
+    var scale: Float = if (span > 0f) DESIGN / span * opt else 1f
+        private set
+
+    /** Incremented each time this outline is updated in place during a morph, so cached paths rebuild without allocating. */
+    var version: Int = 0
+        private set
+
+    private var innerValue: Float = Float.NaN
 
     /** The shortest distance from the design's middle to the outline, in design units. */
-    val inner: Float by lazy(LazyThreadSafetyMode.NONE) {
-        var m = Float.MAX_VALUE
-        for (i in 0 until OUTLINE_POINTS) {
-            val t = i * STEP
-            m = min(m, hypot((r[i] * cos(t) - cx) * scale, (r[i] * sin(t) - cy) * scale))
+    val inner: Float
+        get() {
+            val cached = innerValue
+            if (!cached.isNaN()) return cached
+            var m = Float.MAX_VALUE
+            val s = scale
+            val ox = cx
+            val oy = cy
+            for (i in 0 until OUTLINE_POINTS) {
+                m = min(m, hypot((r[i] * COS[i] - ox) * s, (r[i] * SIN[i] - oy) * s))
+            }
+            innerValue = m
+            return m
         }
-        m
-    }
 
     /** How much a design's content shrinks to stay inside a narrow middle: [inner] over 80, kept within 0.7 to 1. */
     val contentFit: Float get() = (inner / 80f).coerceIn(0.7f, 1f)
 
-    private val paths = HashMap<Float, Path>(4)
+    private var pathCount = 0
+    private var pathAts = FloatArray(4)
+    private var pathObjs = arrayOfNulls<Path>(4)
+    private var pathVersions = IntArray(4)
 
     /**
      * The outline in design units at [at] of its size round the middle (an edge gauge runs at 0.84 or so), starting at
-     * the top and running clockwise. Kept per [at], so it is built once per shape.
+     * the top and running clockwise. Kept per [at], so it is built once per shape (and rewound in place during a morph).
      */
-    fun path(at: Float = 1f): Path = paths.getOrPut(at) { Path().also { addTo(it, DESIGN, 0f, 0f, at) } }
+    fun path(at: Float = 1f): Path {
+        for (i in 0 until pathCount) {
+            if (pathAts[i] == at) {
+                val p = pathObjs[i]!!
+                if (pathVersions[i] != version) {
+                    p.rewind()
+                    addTo(p, DESIGN, 0f, 0f, at)
+                    pathVersions[i] = version
+                }
+                return p
+            }
+        }
+        val p = Path()
+        addTo(p, DESIGN, 0f, 0f, at)
+        if (pathCount == pathAts.size) {
+            val next = pathAts.size * 2
+            pathAts = pathAts.copyOf(next)
+            pathObjs = pathObjs.copyOf(next)
+            pathVersions = pathVersions.copyOf(next)
+        }
+        val idx = pathCount++
+        pathAts[idx] = at
+        pathObjs[idx] = p
+        pathVersions[idx] = version
+        return p
+    }
 
     /** Adds the outline to [path] in a square of [side] at [left], [top], at [at] of its size round the square's middle. */
     fun addTo(path: Path, side: Float, left: Float, top: Float, at: Float = 1f) {
@@ -96,6 +151,25 @@ internal class CardOutline(val r: FloatArray, val cx: Float, val cy: Float, val 
         }
         path.close()
     }
+
+    /** Updates this outline in place to [from] [k] of the way to [to], reusing its reach array and cached [Path]s. */
+    fun blendFrom(from: CardOutline, to: CardOutline, k: Float) {
+        val fromR = from.r
+        val toR = to.r
+        for (i in 0 until OUTLINE_POINTS) {
+            r[i] = fromR[i] + (toR[i] - fromR[i]) * k
+        }
+        cx = from.cx + (to.cx - from.cx) * k
+        cy = from.cy + (to.cy - from.cy) * k
+        span = (from.span + (to.span - from.span) * k).coerceAtLeast(0.01f)
+        opt = from.opt + (to.opt - from.opt) * k
+        scale = if (span > 0f) DESIGN / span * opt else 1f
+        innerValue = Float.NaN
+        version++
+    }
+
+    /** An independent snapshot of this outline's current geometry. */
+    fun copy(): CardOutline = CardOutline(r.copyOf(), cx, cy, span, opt)
 
     /** This outline [k] of the way to [other] (k may overshoot 1 a little, as a spring does). */
     fun blend(other: CardOutline, k: Float): CardOutline {
@@ -117,6 +191,9 @@ internal class CardOutline(val r: FloatArray, val cx: Float, val cy: Float, val 
         /** The largest optical size a shape may have before every shape is brought back within its square. */
         private const val OPT_MOST = 1.08f
 
+        /** An empty reusable outline buffer for in-place morphing via [blendFrom]. */
+        fun empty(): CardOutline = CardOutline(FloatArray(OUTLINE_POINTS), 0f, 0f, 1f, 1f)
+
         /** An outline from its reaches, measuring its bounds and optical size. */
         fun of(r: FloatArray): CardOutline {
             var x0 = Float.MAX_VALUE
@@ -125,9 +202,8 @@ internal class CardOutline(val r: FloatArray, val cx: Float, val cy: Float, val 
             var y1 = -Float.MAX_VALUE
             var area = 0.0
             for (i in 0 until OUTLINE_POINTS) {
-                val t = i * STEP
-                val x = r[i] * cos(t)
-                val y = r[i] * sin(t)
+                val x = r[i] * COS[i]
+                val y = r[i] * SIN[i]
                 x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
                 area += r[i].toDouble() * r[i] * PI / OUTLINE_POINTS
             }
@@ -157,18 +233,18 @@ internal object CardShapes {
 
     private const val SAMPLES_PER_CUBIC = 48
 
-    private val outlines = HashMap<String, CardOutline>()
-    private val lobeAngles = HashMap<String, FloatArray>()
+    private val outlines = ConcurrentHashMap<String, CardOutline>()
+    private val lobeAngles = ConcurrentHashMap<String, FloatArray>()
 
     /** The circle every unknown name falls back to. */
     private val circle: CardOutline by lazy { CardOutline.of(FloatArray(OUTLINE_POINTS) { 1f }) }
 
     /** [name]'s outline, sampled the first time it is asked for and shared from then on (a circle for unknown names). */
-    fun outline(name: String): CardOutline = synchronized(outlines) {
-        outlines.getOrPut(name) {
-            val polygon = MATERIAL[name]?.let { MaterialMorphShapes.byName[it] }
-            if (polygon == null) circle else CardOutline.of(sample(polygon))
-        }
+    fun outline(name: String): CardOutline {
+        outlines[name]?.let { return it }
+        val polygon = MATERIAL[name]?.let { MaterialMorphShapes.byName[it] }
+        val created = if (polygon == null) circle else CardOutline.of(sample(polygon))
+        return outlines.putIfAbsent(name, created) ?: created
     }
 
     /** How a design arranges itself round [name]. */
@@ -188,9 +264,12 @@ internal object CardShapes {
      * The directions of [name]'s lobes, in degrees clockwise from the top (a lobed shape's compartments), or an empty
      * array for shapes without lobes.
      */
-    fun lobes(name: String): FloatArray = synchronized(lobeAngles) {
-        lobeAngles.getOrPut(name) {
-            val n = LOBES[name] ?: return@getOrPut FloatArray(0)
+    fun lobes(name: String): FloatArray {
+        lobeAngles[name]?.let { return it }
+        val n = LOBES[name]
+        val created = if (n == null) {
+            FloatArray(0)
+        } else {
             val o = outline(name)
             val step = OUTLINE_POINTS / n
             // The phase whose n evenly spaced directions reach farthest: the lobes' tips.
@@ -203,6 +282,7 @@ internal object CardShapes {
             }
             FloatArray(n) { j -> ((best + j * step) + 90f) % 360f }
         }
+        return lobeAngles.putIfAbsent(name, created) ?: created
     }
 
     /** [polygon]'s outline: the outermost reach of its curves in each direction round its center, sampled densely. */

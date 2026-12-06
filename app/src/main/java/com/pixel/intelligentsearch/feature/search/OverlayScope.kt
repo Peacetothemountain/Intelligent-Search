@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,6 +23,7 @@ import com.pixel.intelligentsearch.core.data.IntelligentSearchSettings
  * popups are up, whether they dismissed the keyboard. The two values that survive the activity being recreated
  * are handed in as saveable state.
  */
+@Stable
 internal class OverlayUiState(
     hasStartedTyping: MutableState<Boolean>,
     isKeyboardDismissedByUser: MutableState<Boolean>,
@@ -121,30 +123,32 @@ internal class OverlayUiState(
 
 /**
  * What the overlay screen hands its sections (search bar, quick-app panel, results list): the current state and
- * results, the shared [ui] state, and the screen's actions. Built on every composition of the screen, so the
- * sections always see the values the screen just computed.
+ * results, the shared [ui] state, and the screen's actions. Remembered once per overlay screen with Compose
+ * snapshot-state properties and stable callback wrappers, so each section skips cleanly when none of the
+ * properties it reads changed.
  */
+@Stable
 internal class OverlayScope(
-    val onOpenSettings: (String) -> Unit,
+    onOpenSettings: (String) -> Unit,
     val viewModel: SearchViewModel,
-    val uiState: SearchUiState,
-    val settingsState: IntelligentSearchSettings,
+    uiState: SearchUiState,
+    settingsState: IntelligentSearchSettings,
     val prefs: SharedPreferences,
     val ui: OverlayUiState,
-    val showTutorial: Boolean,
-    val searchProviderName: String,
-    val appWeight: Int,
-    val webWeight: Int,
-    val contactWeight: Int,
-    val fileWeight: Int,
-    val suggestionsEnabled: Boolean,
+    showTutorial: Boolean,
+    searchProviderName: String,
+    appWeight: Int,
+    webWeight: Int,
+    contactWeight: Int,
+    fileWeight: Int,
+    suggestionsEnabled: Boolean,
     val focusRequester: FocusRequester,
     /** Voice search for the search bar's mic button and the assistant gesture. */
     val voice: OverlayVoice,
     val listState: LazyListState,
     /** Launches an app: package, profile (null = personal), launcher activity if known, and what it was opened from. */
-    val performLaunch: (String, android.os.UserHandle?, String?, LaunchSource) -> Unit,
-    val performAppLaunch: (AppItem, LaunchSource) -> Unit,
+    performLaunch: (String, android.os.UserHandle?, String?, LaunchSource) -> Unit,
+    performAppLaunch: (AppItem, LaunchSource) -> Unit,
     /** The app icons on screen; mark each with Modifier.launchIcon so apps opened from it open out of it. */
     val launchIcons: LaunchIcons,
     /**
@@ -152,31 +156,153 @@ internal class OverlayScope(
      * known, what it was opened from, and how to start it. The app grows out of its icon first (AppOpeningLayer), and
      * [start] then gets the ActivityOptions and source bounds to start it with, and returns whether it opened.
      */
-    val openApp: (String, android.os.UserHandle?, String?, LaunchSource, (AppLaunchOptions) -> Boolean) -> Unit,
-    val closeOverlay: () -> Unit,
-    val launchWebSearch: (String) -> Unit,
-    val openWebAddress: (String) -> Unit,
+    openApp: (String, android.os.UserHandle?, String?, LaunchSource, (AppLaunchOptions) -> Boolean) -> Unit,
+    closeOverlay: () -> Unit,
+    launchWebSearch: (String) -> Unit,
+    openWebAddress: (String) -> Unit,
     /**
      * "Go" for a query once its results are in: Enter (after [onEnter]'s highlight) and the voice
      * check button, both following [OverlayEnterKey]. The flag says it was spoken rather than typed.
      */
-    val submitQuery: (query: String, fromVoice: Boolean) -> Unit,
-    val visibleApps: List<AppItem>,
-    val bestMatch: Any?,
-    val bestMatchText: String?,
-    val filteredContacts: List<ContactItem>,
+    submitQuery: (query: String, fromVoice: Boolean) -> Unit,
+    visibleApps: List<AppItem>,
+    bestMatch: Any?,
+    bestMatchText: String?,
+    filteredContacts: List<ContactItem>,
     /** The Call, Message, Email and chat buttons this device can answer, for contact results. */
-    val contactActionTargets: ContactActionTargets,
+    contactActionTargets: ContactActionTargets,
     /** Whether an app on the phone opens as the calculator; without one, a calculation offers no Open Calculator. */
     val hasCalculatorApp: Boolean = true,
-    val filteredApps: List<AppItem>,
-    val filteredFiles: List<FileItem>,
-    val distinctRecents: List<String>,
+    filteredApps: List<AppItem>,
+    filteredFiles: List<FileItem>,
+    distinctRecents: List<String>,
     /** At a Glance's cards for the empty search. */
-    val glanceItems: List<com.pixel.intelligentsearch.core.glance.GlanceItem> = emptyList(),
+    glanceItems: List<com.pixel.intelligentsearch.core.glance.GlanceItem> = emptyList(),
     /** The notifications matching the query (Search Your Notifications). */
-    val notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification> = emptyList()
+    notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification> = emptyList()
 ) {
+    var uiState: SearchUiState by mutableStateOf(uiState)
+        private set
+    var settingsState: IntelligentSearchSettings by mutableStateOf(settingsState)
+        private set
+    var showTutorial: Boolean by mutableStateOf(showTutorial)
+        private set
+    var searchProviderName: String by mutableStateOf(searchProviderName)
+        private set
+    var appWeight: Int by mutableIntStateOf(appWeight)
+        private set
+    var webWeight: Int by mutableIntStateOf(webWeight)
+        private set
+    var contactWeight: Int by mutableIntStateOf(contactWeight)
+        private set
+    var fileWeight: Int by mutableIntStateOf(fileWeight)
+        private set
+    var suggestionsEnabled: Boolean by mutableStateOf(suggestionsEnabled)
+        private set
+    var visibleApps: List<AppItem> by mutableStateOf(visibleApps)
+        private set
+    var bestMatch: Any? by mutableStateOf(bestMatch)
+        private set
+    var bestMatchText: String? by mutableStateOf(bestMatchText)
+        private set
+    var filteredContacts: List<ContactItem> by mutableStateOf(filteredContacts)
+        private set
+    var contactActionTargets: ContactActionTargets by mutableStateOf(contactActionTargets)
+        private set
+    var filteredApps: List<AppItem> by mutableStateOf(filteredApps)
+        private set
+    var filteredFiles: List<FileItem> by mutableStateOf(filteredFiles)
+        private set
+    var distinctRecents: List<String> by mutableStateOf(distinctRecents)
+        private set
+    var glanceItems: List<com.pixel.intelligentsearch.core.glance.GlanceItem> by mutableStateOf(glanceItems)
+        private set
+    var notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification> by mutableStateOf(notificationHits)
+        private set
+
+    private var onOpenSettingsImpl = onOpenSettings
+    private var performLaunchImpl = performLaunch
+    private var performAppLaunchImpl = performAppLaunch
+    private var openAppImpl = openApp
+    private var closeOverlayImpl = closeOverlay
+    private var launchWebSearchImpl = launchWebSearch
+    private var openWebAddressImpl = openWebAddress
+    private var submitQueryImpl = submitQuery
+
+    val onOpenSettings: (String) -> Unit = { onOpenSettingsImpl(it) }
+    val performLaunch: (String, android.os.UserHandle?, String?, LaunchSource) -> Unit =
+        { pkg, user, activity, from -> performLaunchImpl(pkg, user, activity, from) }
+    val performAppLaunch: (AppItem, LaunchSource) -> Unit =
+        { app, from -> performAppLaunchImpl(app, from) }
+    val openApp: (String, android.os.UserHandle?, String?, LaunchSource, (AppLaunchOptions) -> Boolean) -> Unit =
+        { pkg, user, activity, from, start -> openAppImpl(pkg, user, activity, from, start) }
+    val closeOverlay: () -> Unit = { closeOverlayImpl() }
+    val launchWebSearch: (String) -> Unit = { launchWebSearchImpl(it) }
+    val openWebAddress: (String) -> Unit = { openWebAddressImpl(it) }
+    val submitQuery: (query: String, fromVoice: Boolean) -> Unit =
+        { query, fromVoice -> submitQueryImpl(query, fromVoice) }
+
+    fun update(
+        onOpenSettings: (String) -> Unit,
+        uiState: SearchUiState,
+        settingsState: IntelligentSearchSettings,
+        showTutorial: Boolean,
+        searchProviderName: String,
+        appWeight: Int,
+        webWeight: Int,
+        contactWeight: Int,
+        fileWeight: Int,
+        suggestionsEnabled: Boolean,
+        performLaunch: (String, android.os.UserHandle?, String?, LaunchSource) -> Unit,
+        performAppLaunch: (AppItem, LaunchSource) -> Unit,
+        openApp: (String, android.os.UserHandle?, String?, LaunchSource, (AppLaunchOptions) -> Boolean) -> Unit,
+        closeOverlay: () -> Unit,
+        launchWebSearch: (String) -> Unit,
+        openWebAddress: (String) -> Unit,
+        submitQuery: (query: String, fromVoice: Boolean) -> Unit,
+        visibleApps: List<AppItem>,
+        bestMatch: Any?,
+        bestMatchText: String?,
+        filteredContacts: List<ContactItem>,
+        contactActionTargets: ContactActionTargets,
+        filteredApps: List<AppItem>,
+        filteredFiles: List<FileItem>,
+        distinctRecents: List<String>,
+        glanceItems: List<com.pixel.intelligentsearch.core.glance.GlanceItem>,
+        notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification>
+    ) {
+        onOpenSettingsImpl = onOpenSettings
+        performLaunchImpl = performLaunch
+        performAppLaunchImpl = performAppLaunch
+        openAppImpl = openApp
+        closeOverlayImpl = closeOverlay
+        launchWebSearchImpl = launchWebSearch
+        openWebAddressImpl = openWebAddress
+        submitQueryImpl = submitQuery
+
+        this.uiState = uiState
+        this.settingsState = settingsState
+        this.showTutorial = showTutorial
+        this.searchProviderName = searchProviderName
+        this.appWeight = appWeight
+        this.webWeight = webWeight
+        this.contactWeight = contactWeight
+        this.fileWeight = fileWeight
+        this.suggestionsEnabled = suggestionsEnabled
+        this.visibleApps = visibleApps
+        this.bestMatch = bestMatch
+        this.bestMatchText = bestMatchText
+        this.filteredContacts = filteredContacts
+        this.contactActionTargets = contactActionTargets
+        this.filteredApps = filteredApps
+        this.filteredFiles = filteredFiles
+        this.distinctRecents = distinctRecents
+        this.glanceItems = glanceItems
+        this.notificationHits = notificationHits
+    }
+
+    private val navRowsState = derivedStateOf { navSources(this).rows() }
+
     /** What the arrow keys can reach in the results now, a row per result ([OverlayKeyboardNav]). */
-    val navRows: List<List<NavStop>> by lazy { navSources(this).rows() }
+    val navRows: List<List<NavStop>> get() = navRowsState.value
 }

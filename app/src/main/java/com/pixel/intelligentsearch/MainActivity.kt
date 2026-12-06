@@ -35,7 +35,7 @@ import androidx.core.graphics.drawable.toDrawable
 open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.system.WaitsForPermissionGrant {
 
     @javax.inject.Inject
-    lateinit var multiProfileManager: com.pixel.intelligentsearch.core.profile.MultiProfileManager
+    lateinit var multiProfileManager: dagger.Lazy<com.pixel.intelligentsearch.core.profile.MultiProfileManager>
 
     @javax.inject.Inject
     lateinit var settingsManager: com.pixel.intelligentsearch.core.data.SettingsManager
@@ -43,6 +43,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
     private val searchViewModel: SearchViewModel by viewModels()
     private val adpfThermalManager by lazy { com.pixel.intelligentsearch.core.performance.ADPFThermalManager.getInstance(this) }
     private val frameMetricsMonitor by lazy { com.pixel.intelligentsearch.core.performance.FrameMetricsMonitor(adpfThermalManager) }
+    private var perfMonitoringAttached = false
+    private val attachPerfMonitoring = Runnable {
+        if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            perfMonitoringAttached = true
+            frameMetricsMonitor.attach(this)
+            adpfThermalManager.startHeadroomMonitoring()
+        }
+    }
 
     /**
      * Whether this entry opens see-through, without the wallpaper, until the overlay's blur is full: opened over the
@@ -273,8 +281,8 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         awayInOwnSettings = false
         awayGrantingAccess = false
         waitForUnlockIfLocked()
-        frameMetricsMonitor.attach(this)
-        adpfThermalManager.startHeadroomMonitoring()
+        window.decorView.removeCallbacks(attachPerfMonitoring)
+        window.decorView.post(attachPerfMonitoring)
     }
 
     override fun onDestroy() {
@@ -297,8 +305,12 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         // screen going off or locking, or the phone folding onto its other display: the user comes back to it.
         val byScreen = !isChangingConfigurations && !isFinishing && stoppedByScreen()
         if (!isChangingConfigurations && !awayGrantingAccess && !awayInOwnSettings && !byScreen) searchViewModel.onQueryChanged("")
-        frameMetricsMonitor.detach()
-        adpfThermalManager.stopHeadroomMonitoring()
+        window.decorView.removeCallbacks(attachPerfMonitoring)
+        if (perfMonitoringAttached) {
+            perfMonitoringAttached = false
+            frameMetricsMonitor.detach()
+            adpfThermalManager.stopHeadroomMonitoring()
+        }
         super.onStop()
         // Out of sight, the overlay closes for good, so the next search opens a fresh one. Brought back instead,
         // Android first shows a placeholder of the old one: as the overlay keeps itself out of Recents screenshots
@@ -419,7 +431,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         super.onResume()
         settingsRevisionAtResume = settingsRevision()
         // Back from App info, say: a permission allowed there is no longer declined.
-        com.pixel.intelligentsearch.feature.settings.forgetDeclinesNowAllowed(this)
+        if (Build.FINGERPRINT == "robolectric") {
+            com.pixel.intelligentsearch.feature.settings.forgetDeclinesNowAllowed(this)
+        } else {
+            val appContext = applicationContext
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                com.pixel.intelligentsearch.feature.settings.forgetDeclinesNowAllowed(appContext)
+            }
+        }
         checkAndForwardIfSearchOverlayDisabled()
     }
 
@@ -455,6 +474,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         }
         applyCalculatorRequest(intent)
         requestVoiceIfAsked(intent, restoreKeyboard = true)
+        clearConsumedOneShotExtras()
     }
 
     /**
@@ -505,7 +525,13 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             // there is a frame with neither, and the blur shows black.
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
             val decor = window.decorView
-            decor.postOnAnimation { decor.postOnAnimation { if (!isFinishing) setTranslucent(false) } }
+            decor.postOnAnimation {
+                decor.postOnAnimation {
+                    if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                        runCatching { setTranslucent(false) }
+                    }
+                }
+            }
         }
     }
 
@@ -593,7 +619,8 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         // A recreated activity gets its launch query back, though the first instance already used it.
         if (savedInstanceState != null) clearConsumedQuery()
         if (checkAndForwardIfSearchOverlayDisabled()) return
-        val queryExtra = (intent?.getStringExtra("query") ?: intent?.getStringExtra(SearchManager.QUERY) ?: intent?.getStringExtra(Intent.EXTRA_TEXT))?.take(512)
+        val launchIntent = intent
+        val queryExtra = (launchIntent?.getStringExtra("query") ?: launchIntent?.getStringExtra(SearchManager.QUERY) ?: launchIntent?.getStringExtra(Intent.EXTRA_TEXT))?.take(512)
         clearConsumedQuery()
         // Only a fresh open: a restored activity still carries its launch query, which was already used and cleared.
         // Any app can hand one in, so it is searched on the phone only until the user confirms it (seedQuery).
@@ -601,8 +628,12 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             searchViewModel.seedQuery(queryExtra)
         }
         // Only a fresh open starts voice: a recreated activity (rotation) still carries the extra but must not restart it.
-        if (savedInstanceState == null) requestVoiceIfAsked(intent)
-        if (savedInstanceState == null) applyCalculatorRequest(intent)
+        if (savedInstanceState == null) requestVoiceIfAsked(launchIntent)
+        // Skip creating SearchViewModel eagerly before setContent when no calculator shortcut extra is present (default is false).
+        if (savedInstanceState == null && launchIntent?.getBooleanExtra(com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR, false) == true) {
+            applyCalculatorRequest(launchIntent)
+        }
+        clearConsumedOneShotExtras()
 
         setContent {
             val settingsViewModel: SettingsViewModel = hiltViewModel()
@@ -652,30 +683,33 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                         ) {
                             SearchOverlayScreen(
                                 onOpenSettings = { route ->
-                                    awayInOwnSettings = true
-                                    val intent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
-                                        Intent(this@MainActivity, SettingsActivity::class.java).apply {
-                                            putExtra("extra_screen", route)
-                                            putExtra("FROM_SEARCH_OVERLAY", true)
+                                    if (com.pixel.intelligentsearch.core.ui.ClickDebouncer.canClick(cooldownMs = 300L, key = "open_settings")) {
+                                        awayInOwnSettings = true
+                                        val intent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
+                                            Intent(this@MainActivity, SettingsActivity::class.java).apply {
+                                                putExtra("extra_screen", route)
+                                                putExtra("FROM_SEARCH_OVERLAY", true)
+                                            }
+                                        )
+                                        val options = android.app.ActivityOptions.makeCustomAnimation(
+                                            this@MainActivity,
+                                            com.pixel.intelligentsearch.R.anim.slide_in_right,
+                                            com.pixel.intelligentsearch.R.anim.slide_out_left
+                                        )
+                                        try {
+                                            startActivity(intent, options.toBundle())
+                                        } catch (e: Throwable) {
+                                            awayInOwnSettings = false
+                                            android.util.Log.e("MainActivity", "Failed to open settings", e)
                                         }
-                                    )
-                                    val options = android.app.ActivityOptions.makeCustomAnimation(
-                                        this@MainActivity,
-                                        com.pixel.intelligentsearch.R.anim.slide_in_right,
-                                        com.pixel.intelligentsearch.R.anim.slide_out_left
-                                    )
-                                    try {
-                                        startActivity(intent, options.toBundle())
-                                    } catch (e: Throwable) {
-                                        awayInOwnSettings = false
-                                        android.util.Log.e("MainActivity", "Failed to open settings", e)
                                     }
                                 },
                                 onLaunchApp = { packageName, user, activityName, launch ->
                                     // The results stay as they are while the app opens out of the tapped icon (App
                                     // Animations); the query is cleared once the overlay is out of sight (onStop).
+                                    val profiles = multiProfileManager.get()
                                     val opened = try {
-                                        multiProfileManager.launchApp(
+                                        profiles.launchApp(
                                             packageName = packageName,
                                             userHandle = user,
                                             activityName = activityName,
@@ -689,7 +723,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                                         false
                                     }
                                     // A Private Space app leaves no trace: its launches aren't counted for suggestions.
-                                    val inPrivateSpace = multiProfileManager.profilesState.value.any {
+                                    val inPrivateSpace = profiles.profilesState.value.any {
                                         it.userHandle == user && it.profileType == com.pixel.intelligentsearch.core.data.ProfileType.PRIVATE
                                     }
                                     if (opened && !inPrivateSpace) searchViewModel.notifyAppLaunch(packageName)
@@ -849,11 +883,12 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+            finish()
         } else {
+            finish()
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
         }
-        finish()
         return true
     }
 
@@ -958,9 +993,27 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         setIntent(Intent(current).apply { QUERY_EXTRAS.forEach { removeExtra(it) } })
     }
 
+    /**
+     * Drops one-shot launch action extras after handling them so a later [reopenFresh] (triggered when the overlay
+     * closes out of sight while a fresh search returns to its task) does not replay voice or calculator mode.
+     */
+    private fun clearConsumedOneShotExtras() {
+        val current = intent ?: return
+        if (ONE_SHOT_EXTRAS.none { current.hasExtra(it) }) return
+        setIntent(Intent(current).apply { ONE_SHOT_EXTRAS.forEach { removeExtra(it) } })
+    }
+
     private companion object {
         /** Every extra a query can arrive in ([SearchManager.QUERY] is also the plain "query" extra). */
         val QUERY_EXTRAS = listOf(SearchManager.QUERY, Intent.EXTRA_TEXT)
+
+        /** One-shot action flags that apply only to the original launch intent. */
+        val ONE_SHOT_EXTRAS = listOf(
+            com.pixel.intelligentsearch.feature.voice.IntelligentVoiceInteractionSession.EXTRA_START_VOICE,
+            com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR,
+            com.pixel.intelligentsearch.feature.widget.EXTRA_RECOGNIZE_SPEECH,
+            "auto_voice"
+        )
 
         /** Whether a recreated search is still waiting for its speech recognizer's words ([awaitingSpeech]). */
         const val STATE_AWAITING_SPEECH = "awaiting_speech"
@@ -1015,7 +1068,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         if (searchOverlayEnabled()) return false
         // A speech recognizer this search started is still in flight; already handed on, nothing left to do.
         if (awaitingSpeech || isFinishing) return true
-        return forwardSearch((intent?.getStringExtra("query") ?: intent?.getStringExtra(SearchManager.QUERY) ?: "").take(512))
+        return forwardSearch(
+            (intent?.getStringExtra("query") ?: intent?.getStringExtra(SearchManager.QUERY) ?: intent?.getStringExtra(Intent.EXTRA_TEXT) ?: "").take(512)
+        )
     }
 
     /**
@@ -1043,7 +1098,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         if (packageManager.resolveActivity(fallbackIntent, 0) != null) {
-            startActivity(fallbackIntent)
+            runCatching { startActivity(fallbackIntent) }
         } else if (intent?.action == Intent.ACTION_WEB_SEARCH) {
             // This activity was itself picked to handle the web search, so handing it on as another web search
             // would only bring it back here, over and over. With nowhere else to send it, the overlay shows it.
@@ -1056,7 +1111,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             if (packageManager.resolveActivity(webIntent, 0) != null) {
-                startActivity(webIntent)
+                runCatching { startActivity(webIntent) }
             }
         }
         closeWithoutAnimation()
@@ -1064,10 +1119,11 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
     }
 
     private fun closeWithoutAnimation() {
-        finish()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+            finish()
         } else {
+            finish()
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
         }

@@ -19,7 +19,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.rounded.*
@@ -183,6 +183,8 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                         Spacer(modifier = Modifier.height(10.dp))
                         ContactActionChips(contactActions, settingsState.activeIconPack) {
                             hasStartedTyping = false
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
                             s.viewModel.recordOpened(match)
                         }
                     }
@@ -190,7 +192,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                 is AppItem -> {
                     // Another profile's copy keeps its own (badged) icon and has no quick actions: those would open
                     // the personal app, putting the event or alarm in the wrong profile.
-                    val otherProfile = match.userHandle != null && match.userHandle != android.os.Process.myUserHandle()
+                    val otherProfile = match.isOtherProfile()
                     val iconPx = with(LocalDensity.current) { 52.dp.roundToPx() }
                     val appIcon = rememberAppIcon(match.packageName, settingsState.activeIconPack, otherProfile, fallback = match.icon, sizePx = iconPx)
 
@@ -215,7 +217,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        if (otherProfile) "Work App" else "App",
+                                        match.profileKindLabel(),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 13.sp,
                                         fontFamily = GoogleSansFlex
@@ -268,6 +270,8 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                             .moreOptions(openMenu)
                             .bouncyClickable(onLongClick = openMenu) {
                                 hasStartedTyping = false
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
                                 s.viewModel.recordOpened(match)
                                 openFileResult(context, s.prefs, match)
                             }

@@ -159,6 +159,8 @@ internal fun easeOut(x: Float): Float {
     return 1f - (1f - c).pow(3)
 }
 
+private val WHITESPACE = Regex("\\s+")
+
 /**
  * The drawing kit for one card's shaped design on its 180-unit square. The card sets it up before each draw (the
  * canvas already moved and scaled so one unit is [k] pixels) and the design draws in design units. Text and icons that
@@ -205,8 +207,48 @@ internal class Stage(val type: CardType) {
     private var inContent = false
     private val measure = PathMeasure()
     private val segment = Path()
+    private val clipCircle = Path()
     private val arc = android.graphics.Path()
     private val oval = RectF()
+    private val glowCache = ArrayList<CachedGlow>(2)
+    private var lastStrokeWidth = Float.NaN
+    private var lastStroke: Stroke? = null
+    private var altStrokeWidth = Float.NaN
+    private var altStroke: Stroke? = null
+    private var lastEffectWidth = Float.NaN
+    private var lastEffect: PathEffect? = null
+    private var lastEffectStroke: Stroke? = null
+
+    private class CachedGlow(
+        var color: Color,
+        var opacity: Float,
+        var hasMiddle: Boolean,
+        var middleColor: Color,
+        var middleOpacity: Float,
+        var brush: Brush
+    )
+
+    private fun roundStroke(width: Float, effect: PathEffect? = null): Stroke {
+        if (effect != null) {
+            val cached = lastEffectStroke
+            if (cached != null && width == lastEffectWidth && effect === lastEffect) return cached
+            return Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = effect).also {
+                lastEffectWidth = width
+                lastEffect = effect
+                lastEffectStroke = it
+            }
+        }
+        val first = lastStroke
+        if (first != null && width == lastStrokeWidth) return first
+        val second = altStroke
+        if (second != null && width == altStrokeWidth) return second
+        val created = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        altStrokeWidth = lastStrokeWidth
+        altStroke = lastStroke
+        lastStrokeWidth = width
+        lastStroke = created
+        return created
+    }
 
     /** How far through drawing in something [delay] ms in and [duration] ms long is, eased (1 with animations off). */
     fun p(delay: Float, duration: Float): Float = if (!animate) 1f else easeOut((t - delay) / duration)
@@ -228,14 +270,57 @@ internal class Stage(val type: CardType) {
 
     /** A soft radial light of [color] at [opacity], centered at [fx], [fy] of the square, [fr] of it in radius. */
     fun glow(color: Color, opacity: Float, fx: Float, fy: Float, fr: Float, middle: Pair<Color, Float>? = null) {
-        val center = Offset(fx * DESIGN, fy * DESIGN)
+        val cx = fx * DESIGN
+        val cy = fy * DESIGN
         val radius = (fr * DESIGN).coerceAtLeast(1f)
-        val stops = if (middle == null) {
-            arrayOf(0f to color.copy(alpha = opacity * alpha), 1f to color.copy(alpha = 0f))
-        } else {
-            arrayOf(0f to color.copy(alpha = opacity * alpha), 0.45f to middle.first.copy(alpha = middle.second * alpha), 1f to color.copy(alpha = 0f))
+        val effOpacity = opacity * alpha
+        val hasMiddle = middle != null
+        val midColor = middle?.first ?: Color.Unspecified
+        val effMidOpacity = if (middle != null) middle.second * alpha else 0f
+        var brush: Brush? = null
+        for (i in 0 until glowCache.size) {
+            val e = glowCache[i]
+            if (e.color == color && e.opacity == effOpacity && e.hasMiddle == hasMiddle &&
+                (!hasMiddle || (e.middleColor == midColor && e.middleOpacity == effMidOpacity))
+            ) {
+                brush = e.brush
+                break
+            }
         }
-        scope.drawRect(Brush.radialGradient(*stops, center = center, radius = radius), Offset.Zero, Size(DESIGN, DESIGN))
+        if (brush == null) {
+            brush = if (!hasMiddle) {
+                Brush.radialGradient(
+                    0f to color.copy(alpha = effOpacity),
+                    1f to color.copy(alpha = 0f),
+                    center = Offset.Zero,
+                    radius = DESIGN
+                )
+            } else {
+                Brush.radialGradient(
+                    0f to color.copy(alpha = effOpacity),
+                    0.45f to midColor.copy(alpha = effMidOpacity),
+                    1f to color.copy(alpha = 0f),
+                    center = Offset.Zero,
+                    radius = DESIGN
+                )
+            }
+            if (glowCache.size < 4) {
+                glowCache += CachedGlow(color, effOpacity, hasMiddle, midColor, effMidOpacity, brush)
+            } else {
+                val e = glowCache[0]
+                e.color = color
+                e.opacity = effOpacity
+                e.hasMiddle = hasMiddle
+                e.middleColor = midColor
+                e.middleOpacity = effMidOpacity
+                e.brush = brush
+            }
+        }
+        scope.translate(cx, cy) {
+            scale(radius / DESIGN, pivot = Offset.Zero) {
+                drawCircle(brush, DESIGN, Offset.Zero)
+            }
+        }
     }
 
     /** The living light: a soft glow of [color] drifting slowly inside the shape. */
@@ -247,7 +332,7 @@ internal class Stage(val type: CardType) {
 
     /** The outline at [at] of its size, stroked [width] wide in [color]. */
     fun edge(at: Float, color: Color, width: Float, effect: PathEffect? = null) {
-        scope.drawPath(outline.path(at), dim(color), style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = effect))
+        scope.drawPath(outline.path(at), dim(color), style = roundStroke(width, effect))
     }
 
     /** The outline at [at] of its size from [from] to [to] of the way round (clockwise from the top), stroked. */
@@ -260,7 +345,7 @@ internal class Stage(val type: CardType) {
         val length = measure.length
         segment.reset()
         if (!measure.getSegment(a * length, b * length, segment, true)) return
-        scope.drawPath(segment, dim(color), style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        scope.drawPath(segment, dim(color), style = roundStroke(width))
     }
 
     /** An edge gauge: a faint track round the outline at [at] and [fraction] of it in [color] from the top. */
@@ -337,7 +422,7 @@ internal class Stage(val type: CardType) {
     fun lines(s: String, size: Float, maxWidth: Float, maxLines: Int, weight: Int = W_REGULAR): List<String> {
         if (s.isBlank() || maxLines <= 0) return emptyList()
         val paint = setUp(size, weight, 0f, Color.Unspecified)
-        val words = s.trim().split(Regex("\\s+"))
+        val words = s.trim().split(WHITESPACE)
         val out = ArrayList<String>()
         var line = ""
         var i = 0
@@ -417,8 +502,9 @@ internal class Stage(val type: CardType) {
     /** Draws [image] in a circle of [radius] at [cx], [cy], unless it would be too small to read. */
     fun imageCircle(image: ImageBitmap, cx: Float, cy: Float, radius: Float) {
         if (!iconLegible(radius * 2f)) return
-        val clip = Path().apply { addOval(androidx.compose.ui.geometry.Rect(cx - radius, cy - radius, cx + radius, cy + radius)) }
-        scope.clipPath(clip) { image(image, cx, cy, radius * 2f) }
+        clipCircle.rewind()
+        clipCircle.addOval(androidx.compose.ui.geometry.Rect(cx - radius, cy - radius, cx + radius, cy + radius))
+        scope.clipPath(clipCircle) { image(image, cx, cy, radius * 2f) }
     }
 
     /** The Private cover's stripes over the whole square: the cover color with faint diagonal lines every 8 units. */

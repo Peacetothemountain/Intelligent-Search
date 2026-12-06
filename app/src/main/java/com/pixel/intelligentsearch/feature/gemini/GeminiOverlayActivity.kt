@@ -24,11 +24,11 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
@@ -45,9 +45,12 @@ import com.pixel.intelligentsearch.core.theme.ThemeMode
 import com.pixel.intelligentsearch.core.ui.WindowFramePacing
 import com.pixel.intelligentsearch.feature.voice.Dictation
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
 
@@ -71,7 +74,15 @@ class GeminiOverlayActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val finishDismissRunnable = Runnable { finishQuietly() }
     private val haptics by lazy { PixelHapticEngine.get(this) }
-    private lateinit var dictation: Dictation
+    private var dictationInitialized by mutableStateOf(false)
+    private val dictation by lazy(LazyThreadSafetyMode.NONE) {
+        dictationInitialized = true
+        Dictation(this)
+    }
+
+    private fun cancelDictationIfInitialized() {
+        if (dictationInitialized) dictation.cancel()
+    }
 
     private var themeSetting by mutableStateOf<String?>(null)
     private var mode by mutableStateOf(GeminiOverlayMode.Pill)
@@ -89,6 +100,7 @@ class GeminiOverlayActivity : ComponentActivity() {
     private var leftWhileWaiting = false
     private var reopening = false
     private var answerJob: Job? = null
+    private var attachmentJob: Job? = null
 
     private val requestMicPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -109,7 +121,7 @@ class GeminiOverlayActivity : ComponentActivity() {
     ) { uri ->
         awaitingPickerOrPermission = false
         leftWhileWaiting = false
-        if (uri != null) stageAttachment(uri)
+        if (uri != null) stageAttachment(uri) else closeAttachSheet()
     }
 
     private val pickDocument = registerForActivityResult(
@@ -117,7 +129,7 @@ class GeminiOverlayActivity : ComponentActivity() {
     ) { uri ->
         awaitingPickerOrPermission = false
         leftWhileWaiting = false
-        if (uri != null) stageAttachment(uri)
+        if (uri != null) stageAttachment(uri) else closeAttachSheet()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -142,8 +154,6 @@ class GeminiOverlayActivity : ComponentActivity() {
         applyZeroTransitions()
         themeSetting = SettingsManager.storedPrefs(this)[SettingsManager.THEME]
 
-        dictation = Dictation(this)
-
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (closing || handedOff || isFinishing) return
@@ -153,7 +163,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                         closeAttachSheet()
                     }
                     GeminiOverlayMode.VoiceBar -> {
-                        if (dictation.phase.value != Dictation.Phase.Idle) {
+                        if (dictationInitialized && dictation.phase.value != Dictation.Phase.Idle) {
                             haptics.performPredictiveBackHaptic(window.decorView)
                             dictation.cancel()
                             statusMessage = null
@@ -165,7 +175,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                         }
                     }
                     GeminiOverlayMode.AskBar -> {
-                        if (isAskBarExpanded && promptText.isEmpty() && answerState == null && attachment == null) {
+                        if (isAskBarExpanded && promptText.isEmpty() && answerState == null && attachment == null && statusMessage.isNullOrBlank()) {
                             haptics.performPredictiveBackHaptic(window.decorView)
                             isAskBarExpanded = false
                             autoFocusAskBar = false
@@ -180,65 +190,77 @@ class GeminiOverlayActivity : ComponentActivity() {
 
         setContent {
             val darkTheme = ThemeMode.from(themeSetting).isDark(isSystemInDarkTheme())
-            val dictationPhase = dictation.phase.value
-            val liveTranscript = dictation.liveTranscript.value
-            val speechActive = dictation.isSpeechActive.value
-            val isListening = dictationPhase != Dictation.Phase.Idle
 
-            SideEffect {
+            LaunchedEffect(darkTheme) {
                 WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = !darkTheme
             }
 
             // Watchdog for stalled Starting phase + speech-active-aware auto-submit & polite no-speech timeout.
-            LaunchedEffect(mode, dictationPhase, liveTranscript, speechActive) {
-                if (mode != GeminiOverlayMode.VoiceBar) return@LaunchedEffect
-                when (dictationPhase) {
-                    Dictation.Phase.Starting -> {
-                        delay(VOICE_START_TIMEOUT_MS)
-                        if (mode == GeminiOverlayMode.VoiceBar && dictation.phase.value == Dictation.Phase.Starting) {
-                            dictation.cancel()
-                            statusMessage = "Voice couldn't connect. Tap to try again."
-                        }
+            // Observed via snapshotFlow so dictation phase/transcript/speech-activity updates never recompose root.
+            LaunchedEffect(Unit) {
+                snapshotFlow {
+                    val currentMode = mode
+                    if (currentMode != GeminiOverlayMode.VoiceBar) {
+                        VoiceWatchdogSnapshot(currentMode, Dictation.Phase.Idle, "", false)
+                    } else {
+                        val initialized = dictationInitialized
+                        VoiceWatchdogSnapshot(
+                            mode = currentMode,
+                            phase = if (initialized) dictation.phase.value else Dictation.Phase.Idle,
+                            liveTranscript = if (initialized) dictation.liveTranscript.value else "",
+                            speechActive = if (initialized) dictation.isSpeechActive.value else false
+                        )
                     }
-                    Dictation.Phase.Listening -> {
-                        if (liveTranscript.isNotBlank()) {
-                            delay(if (speechActive) VOICE_AUTO_SUBMIT_MS else VOICE_END_OF_SPEECH_SUBMIT_MS)
-                            haptics.performPredictiveBackHaptic(window.decorView)
-                            dictation.finish()
-                        } else if (speechActive) {
-                            delay(VOICE_SPEECH_GRACE_MS)
-                            if (dictation.liveTranscript.value.isBlank()) {
+                }.collectLatest { state ->
+                    if (state.mode != GeminiOverlayMode.VoiceBar) return@collectLatest
+                    when (state.phase) {
+                        Dictation.Phase.Starting -> {
+                            delay(VOICE_START_TIMEOUT_MS)
+                            if (mode == GeminiOverlayMode.VoiceBar && dictation.phase.value == Dictation.Phase.Starting) {
                                 dictation.cancel()
-                                statusMessage = "Didn't catch that. Tap to try again."
-                            }
-                        } else {
-                            delay(VOICE_NO_SPEECH_MS)
-                            if (dictation.liveTranscript.value.isBlank() && !dictation.isSpeechActive.value) {
-                                dictation.cancel()
-                                statusMessage = "Didn't catch that. Tap to try again."
+                                statusMessage = "Voice couldn't connect. Tap to try again."
                             }
                         }
+                        Dictation.Phase.Listening -> {
+                            if (state.liveTranscript.isNotBlank()) {
+                                delay(if (state.speechActive) VOICE_AUTO_SUBMIT_MS else VOICE_END_OF_SPEECH_SUBMIT_MS)
+                                haptics.performPredictiveBackHaptic(window.decorView)
+                                dictation.finish()
+                            } else if (state.speechActive) {
+                                delay(VOICE_SPEECH_GRACE_MS)
+                                if (dictation.liveTranscript.value.isBlank()) {
+                                    dictation.cancel()
+                                    statusMessage = "Didn't catch that. Tap to try again."
+                                }
+                            } else {
+                                delay(VOICE_NO_SPEECH_MS)
+                                if (dictation.liveTranscript.value.isBlank() && !dictation.isSpeechActive.value) {
+                                    dictation.cancel()
+                                    statusMessage = "Didn't catch that. Tap to try again."
+                                }
+                            }
+                        }
+                        else -> Unit
                     }
-                    else -> Unit
                 }
             }
 
             IntelligentSearchTheme(darkTheme = darkTheme) {
                 GeminiOverlayScreen(
-                    mode = mode,
-                    baseMode = if (mode == GeminiOverlayMode.AttachSheet) previousMode else mode,
-                    isListening = isListening,
-                    isSpeechActive = speechActive,
-                    voiceLevel = { dictation.speechLevel.floatValue },
-                    liveTranscript = liveTranscript,
-                    promptText = promptText,
-                    attachment = attachment,
-                    answerState = answerState,
-                    statusMessage = statusMessage,
-                    closing = closing,
-                    rippleTrigger = rippleTrigger,
-                    isAskBarExpanded = isAskBarExpanded,
-                    autoFocusAskBar = autoFocusAskBar,
+                    modeProvider = { mode },
+                    baseModeProvider = { if (mode == GeminiOverlayMode.AttachSheet) previousMode else mode },
+                    isListeningProvider = { dictationInitialized && dictation.phase.value != Dictation.Phase.Idle },
+                    isSpeechActiveProvider = { dictationInitialized && dictation.isSpeechActive.value },
+                    voiceLevel = { if (dictationInitialized) dictation.speechLevel.floatValue else 0f },
+                    liveTranscriptProvider = { if (dictationInitialized) dictation.liveTranscript.value else "" },
+                    promptTextProvider = { promptText },
+                    attachmentProvider = { attachment },
+                    answerStateProvider = { answerState },
+                    statusMessageProvider = { statusMessage },
+                    closingProvider = { closing },
+                    rippleTriggerProvider = { rippleTrigger },
+                    isAskBarExpandedProvider = { isAskBarExpanded },
+                    autoFocusAskBarProvider = { autoFocusAskBar },
                     onExpandAskBar = {
                         if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return@GeminiOverlayScreen
                         isAskBarExpanded = true
@@ -258,7 +280,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                     onSubmitPrompt = ::submitPrompt,
                     onOpenAskBar = {
                         if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return@GeminiOverlayScreen
-                        dictation.cancel()
+                        cancelDictationIfInitialized()
                         statusMessage = null
                         isAskBarExpanded = true
                         autoFocusAskBar = true
@@ -295,7 +317,10 @@ class GeminiOverlayActivity : ComponentActivity() {
                         autoFocusAskBar = true
                         mode = GeminiOverlayMode.AskBar
                     },
-                    onClearAttachment = { attachment = null },
+                    onClearAttachment = {
+                        attachmentJob?.cancel()
+                        attachment = null
+                    },
                     // Official Google Gemini Live (with the blue-and-black Live bubble — never reopens corner swipe!).
                     onShareScreen = ::handOffGeminiLive,
                     onOpenGeminiLive = ::handOffGeminiLive,
@@ -323,7 +348,8 @@ class GeminiOverlayActivity : ComponentActivity() {
         WindowFramePacing.setHighRefreshRateCategory(this)
         mainHandler.removeCallbacks(finishDismissRunnable)
         answerJob?.cancel()
-        if (::dictation.isInitialized) dictation.cancel()
+        attachmentJob?.cancel()
+        cancelDictationIfInitialized()
         themeSetting = SettingsManager.storedPrefs(this)[SettingsManager.THEME]
         closing = false
         handedOff = false
@@ -364,8 +390,8 @@ class GeminiOverlayActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        if (!isChangingConfigurations && !awaitingPickerOrPermission && ::dictation.isInitialized) {
-            dictation.cancel()
+        if (!isChangingConfigurations && !awaitingPickerOrPermission) {
+            cancelDictationIfInitialized()
         }
     }
 
@@ -381,8 +407,9 @@ class GeminiOverlayActivity : ComponentActivity() {
         }
         val screenLocked = isScreenLockedOrOff()
         if (!isChangingConfigurations && !isFinishing && (handedOff || closing || !screenLocked)) {
-            if (::dictation.isInitialized) dictation.cancel()
+            cancelDictationIfInitialized()
             answerJob?.cancel()
+            attachmentJob?.cancel()
             finishQuietly()
         }
     }
@@ -390,7 +417,8 @@ class GeminiOverlayActivity : ComponentActivity() {
     override fun onDestroy() {
         WindowFramePacing.restoreDefaultRefreshRate(this)
         answerJob?.cancel()
-        if (::dictation.isInitialized) dictation.cancel()
+        attachmentJob?.cancel()
+        cancelDictationIfInitialized()
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -400,7 +428,7 @@ class GeminiOverlayActivity : ComponentActivity() {
         autoFocusAskBar = false
         if (mode != GeminiOverlayMode.AttachSheet) {
             if (mode == GeminiOverlayMode.VoiceBar) {
-                dictation.cancel()
+                cancelDictationIfInitialized()
                 isAskBarExpanded = false
                 previousMode = GeminiOverlayMode.AskBar
             } else {
@@ -430,7 +458,7 @@ class GeminiOverlayActivity : ComponentActivity() {
     private fun toggleMic() {
         if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
         statusMessage = null
-        val currentPhase = dictation.phase.value
+        val currentPhase = if (dictationInitialized) dictation.phase.value else Dictation.Phase.Idle
         if (currentPhase != Dictation.Phase.Idle) {
             when {
                 currentPhase == Dictation.Phase.Finishing && dictation.liveTranscript.value.isNotBlank() -> {
@@ -470,6 +498,11 @@ class GeminiOverlayActivity : ComponentActivity() {
         autoFocusAskBar = false
         hideKeyboard()
         statusMessage = null
+        if (answerState != null && !GeminiOverlayHandoff.requiresGeminiApp(promptText)) {
+            answerJob?.cancel()
+            answerState = null
+            promptText = ""
+        }
         mode = GeminiOverlayMode.VoiceBar
         dictation.start(
             onFinished = { words ->
@@ -522,22 +555,31 @@ class GeminiOverlayActivity : ComponentActivity() {
     private fun stageAttachment(uri: Uri) {
         answerJob?.cancel()
         answerState = null
-        val displayName = resolveDisplayName(uri)
-        val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
-            ?: displayName?.substringAfterLast('.', "")
-                ?.takeIf { it.isNotBlank() }
-                ?.lowercase(Locale.ROOT)
-                ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
-        val fallbackLabel = when {
-            mime?.startsWith("image/") == true -> "Photo"
-            mime?.startsWith("video/") == true -> "Video"
-            else -> "File"
-        }
-        attachment = GeminiAttachment(uri = uri, label = displayName ?: fallbackLabel, mimeType = mime)
+        attachmentJob?.cancel()
+        attachment = GeminiAttachment(uri = uri, label = "File", mimeType = null)
         isAskBarExpanded = true
         autoFocusAskBar = true
         mode = GeminiOverlayMode.AskBar
         statusMessage = null
+        attachmentJob = lifecycleScope.launch {
+            val (label, mime) = withContext(Dispatchers.IO) {
+                val displayName = resolveDisplayName(uri)
+                val resolvedMime = runCatching { contentResolver.getType(uri) }.getOrNull()
+                    ?: displayName?.substringAfterLast('.', "")
+                        ?.takeIf { it.isNotBlank() }
+                        ?.lowercase(Locale.ROOT)
+                        ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+                val fallbackLabel = when {
+                    resolvedMime?.startsWith("image/") == true -> "Photo"
+                    resolvedMime?.startsWith("video/") == true -> "Video"
+                    else -> "File"
+                }
+                (displayName ?: fallbackLabel) to resolvedMime
+            }
+            if (attachment?.uri == uri && !closing && !handedOff && !isFinishing) {
+                attachment = GeminiAttachment(uri = uri, label = label, mimeType = mime)
+            }
+        }
     }
 
     private fun resolveDisplayName(uri: Uri): String? = runCatching {
@@ -617,8 +659,9 @@ class GeminiOverlayActivity : ComponentActivity() {
         handedOff = true
         mainHandler.removeCallbacks(finishDismissRunnable)
         hideKeyboard()
-        dictation.cancel()
+        cancelDictationIfInitialized()
         answerJob?.cancel()
+        attachmentJob?.cancel()
         window.decorView.alpha = 0f
         if (!GeminiOverlayHandoff.openGeminiLive(this)) {
             Toast.makeText(applicationContext, "Couldn't open Gemini Live.", Toast.LENGTH_SHORT).show()
@@ -631,8 +674,9 @@ class GeminiOverlayActivity : ComponentActivity() {
         handedOff = true
         mainHandler.removeCallbacks(finishDismissRunnable)
         hideKeyboard()
-        dictation.cancel()
+        cancelDictationIfInitialized()
         answerJob?.cancel()
+        attachmentJob?.cancel()
         window.decorView.alpha = 0f
         if (!action()) {
             Toast.makeText(applicationContext, failureToast, Toast.LENGTH_SHORT).show()
@@ -651,8 +695,9 @@ class GeminiOverlayActivity : ComponentActivity() {
         closing = true
         hideKeyboard()
         if (playHaptic) haptics.performPredictiveBackCancelHaptic(window.decorView)
-        dictation.cancel()
+        cancelDictationIfInitialized()
         answerJob?.cancel()
+        attachmentJob?.cancel()
         mainHandler.removeCallbacks(finishDismissRunnable)
         if (!ValueAnimator.areAnimatorsEnabled()) {
             finishQuietly()
@@ -698,10 +743,17 @@ class GeminiOverlayActivity : ComponentActivity() {
         }
     }
 
+    private data class VoiceWatchdogSnapshot(
+        val mode: GeminiOverlayMode,
+        val phase: Dictation.Phase,
+        val liveTranscript: String,
+        val speechActive: Boolean
+    )
+
     internal companion object {
         const val DISMISS_MS = 210L
         const val VOICE_START_TIMEOUT_MS = 5_000L
-        const val VOICE_AUTO_SUBMIT_MS = 1_400L
+        const val VOICE_AUTO_SUBMIT_MS = 4_500L
         const val VOICE_END_OF_SPEECH_SUBMIT_MS = 700L
         const val VOICE_SPEECH_GRACE_MS = 4_000L
         const val VOICE_NO_SPEECH_MS = 7_000L

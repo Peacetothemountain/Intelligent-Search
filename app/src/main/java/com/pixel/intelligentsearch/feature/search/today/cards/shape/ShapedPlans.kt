@@ -1,6 +1,6 @@
 package com.pixel.intelligentsearch.feature.search.today.cards.shape
 
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.Event
 import com.pixel.intelligentsearch.core.ui.icons.filled.Forum
 import com.pixel.intelligentsearch.core.ui.icons.filled.History

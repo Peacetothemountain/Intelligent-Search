@@ -39,11 +39,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import com.pixel.intelligentsearch.core.net.HttpsCall
 import com.pixel.intelligentsearch.core.net.HttpsClient
 import com.pixel.intelligentsearch.core.net.HttpsGet
-import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -78,6 +83,8 @@ internal sealed interface ThumbnailSource {
 internal object ResultThumbnails {
     private val cache = com.pixel.intelligentsearch.core.ui.imageBitmapLruCache<String>(heapDivisor = 32)
     private val failedAt = android.util.LruCache<String, Long>(256)
+    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlight = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
 
     private const val RETRY_AFTER_MS = 60_000L
     private const val TIMEOUT_MS = 2_500
@@ -109,6 +116,8 @@ internal object ResultThumbnails {
     fun clear() {
         cache.evictAll()
         failedAt.evictAll()
+        inFlight.values.forEach { it.cancel() }
+        inFlight.clear()
     }
 
     /** The picture for [source] at [px] square, or null when there is none to show. */
@@ -116,25 +125,65 @@ internal object ResultThumbnails {
         val key = cacheKey(source, px)
         cache.get(key)?.let { return it }
         failedAt.get(key)?.let { if (android.os.SystemClock.elapsedRealtime() - it < RETRY_AFTER_MS) return null }
-        val image = withContext(Dispatchers.IO) {
-            try {
-                when (source) {
-                    is ThumbnailSource.Web -> webImage(source.url, px)
-                    // The full-size display photo when there is one (the 96 px thumbnail is soft at 40 dp on a
-                    // high-density screen), else the thumbnail; null for a contact without a photo.
-                    is ThumbnailSource.ContactPhoto -> android.provider.ContactsContract.Contacts
-                        .openContactPhotoInputStream(context.contentResolver, source.uri.toUri(), true)
-                        ?.use { com.pixel.intelligentsearch.core.ui.decodeSampledBitmap(it.readBytes(), px) }
-                    is ThumbnailSource.MediaFile -> mediaThumbnail(context, source, px)
-                }?.asImageBitmap()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
+        val appContext = context.applicationContext ?: context
+        var created: Deferred<ImageBitmap?>? = null
+        val deferred = inFlight.computeIfAbsent(key) {
+            loadScope.async(start = CoroutineStart.LAZY) {
+                try {
+                    val image = try {
+                        when (source) {
+                            is ThumbnailSource.Web -> webImage(source.url, px)
+                            is ThumbnailSource.ContactPhoto -> contactPhoto(appContext, source.uri, px)
+                            is ThumbnailSource.MediaFile -> mediaThumbnail(appContext, source, px)
+                        }?.asImageBitmap()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (image != null) cache.put(key, image) else failedAt.put(key, android.os.SystemClock.elapsedRealtime())
+                    image
+                } finally {
+                    created?.let { inFlight.remove(key, it) }
+                }
+            }.also { created = it }
         }
-        if (image != null) cache.put(key, image) else failedAt.put(key, android.os.SystemClock.elapsedRealtime())
-        return image
+        return deferred.await()
+    }
+
+    /**
+     * Decodes a contact's high-resolution display photo directly at the needed size via [android.graphics.ImageDecoder]
+     * (no full-size ByteArray buffer), falling back to [android.provider.ContactsContract.Contacts.openContactPhotoInputStream]
+     * for thumbnail blobs or providers that don't expose `display_photo`.
+     */
+    private fun contactPhoto(context: Context, uri: String, px: Int): Bitmap? {
+        val contactUri = uri.toUri()
+        val displayPhotoUri = android.net.Uri.withAppendedPath(
+            contactUri,
+            android.provider.ContactsContract.Contacts.Photo.DISPLAY_PHOTO
+        )
+        val decoded = try {
+            val source = android.graphics.ImageDecoder.createSource(context.contentResolver, displayPhotoUri)
+            android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                val size = info.size
+                if (size.width > 0 && size.height > 0 && (size.width > px || size.height > px)) {
+                    val scale = maxOf(px.toFloat() / size.width, px.toFloat() / size.height)
+                    if (scale < 1f) {
+                        decoder.setTargetSize(
+                            (size.width * scale).toInt().coerceAtLeast(1),
+                            (size.height * scale).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (decoded != null) return decoded
+        return android.provider.ContactsContract.Contacts
+            .openContactPhotoInputStream(context.contentResolver, contactUri, true)
+            ?.use { com.pixel.intelligentsearch.core.ui.decodeSampledBitmap(it.readBytes(), px) }
     }
 
     private fun webImage(url: String, px: Int): Bitmap? {
@@ -259,6 +308,8 @@ internal fun Modifier.matteRing(): Modifier {
     return drawWithCache {
         val bandWidth = 1.75.dp.toPx()
         val rimWidth = 0.75.dp.toPx()
+        val bandStroke = Stroke(bandWidth)
+        val rimStroke = Stroke(rimWidth)
         val radius = size.minDimension / 2f
         val bandRadius = radius - bandWidth / 2f
         val rimRadius = radius - bandWidth - rimWidth / 2f
@@ -268,10 +319,10 @@ internal fun Modifier.matteRing(): Modifier {
         val grainStroke = (0.6.dp.toPx()).coerceAtLeast(1f)
         onDrawWithContent {
             drawContent()
-            drawCircle(band, radius = bandRadius, style = Stroke(bandWidth))
+            drawCircle(band, radius = bandRadius, style = bandStroke)
             drawPoints(specks.first, PointMode.Points, grainLight, strokeWidth = grainStroke, cap = StrokeCap.Round)
             drawPoints(specks.second, PointMode.Points, grainDark, strokeWidth = grainStroke, cap = StrokeCap.Round)
-            drawCircle(rimBrush, radius = rimRadius, style = Stroke(rimWidth))
+            drawCircle(rimBrush, radius = rimRadius, style = rimStroke)
         }
     }
 }

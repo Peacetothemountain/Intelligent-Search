@@ -94,7 +94,7 @@ internal fun OverlayScope.onEnter(context: Context, highlighted: NavTarget?) {
             // in search with the same words (asking the AI, dropping a file filter) leaves Enter free.
             val staysInSearch = outcome.target is NavTarget.AskAi || outcome.target is NavTarget.RemoveFileTypeFilter ||
                 outcome.target is NavTarget.RemoveScope || outcome.target is NavTarget.Correction ||
-                (outcome.target as? NavTarget.Answer)?.action is AnswerAction.Copy
+                (outcome.target as? NavTarget.Answer)?.action.let { it is AnswerAction.Copy || it is AnswerAction.RetryAi }
             if (!staysInSearch) ui.enterTakenFor = query
             openNavTarget(context, this, outcome.target)
         }

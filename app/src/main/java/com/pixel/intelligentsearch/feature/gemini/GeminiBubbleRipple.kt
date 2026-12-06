@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
@@ -71,6 +73,86 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 private val IS_ROBOLECTRIC: Boolean = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+private val FALLBACK_SHADOW_LAYERS = floatArrayOf(9f, 6.5f, 4.2f, 2.2f, 1.0f)
+private val FALLBACK_SHADOW_WEIGHTS = floatArrayOf(0.08f, 0.13f, 0.20f, 0.26f, 0.30f)
+
+/**
+ * Process-scoped AGSL shader cache: compiles each [RuntimeShader] once per process rather than
+ * synchronously compiling SkSL on the Main Thread every time the Gemini overlay opens.
+ *
+ * Accessed on the UI thread during Compose composition / draw.
+ */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object GeminiShaderCache {
+    class CachedShader(val shader: RuntimeShader, val brush: ShaderBrush)
+
+    private var barPlateResolved = false
+    private var barPlateCached: CachedShader? = null
+
+    private var starWaveResolved = false
+    private var starWaveCached: CachedShader? = null
+
+    private var glowingOrbResolved = false
+    private var glowingOrbCached: CachedShader? = null
+
+    private var openingEdgeWaveResolved = false
+    private var openingEdgeWaveCached: CachedShader? = null
+
+    fun barPlate(): CachedShader? {
+        if (!barPlateResolved) {
+            barPlateCached = compile("BarPlate", AGSL_OFFICIAL_GEMINI_BAR_PLATE)
+            barPlateResolved = true
+        }
+        return barPlateCached
+    }
+
+    fun starWave(): CachedShader? {
+        if (!starWaveResolved) {
+            starWaveCached = compile("StarWave", AGSL_GEMINI_STAR_WAVE)
+            starWaveResolved = true
+        }
+        return starWaveCached
+    }
+
+    fun glowingOrb(): CachedShader? {
+        if (!glowingOrbResolved) {
+            glowingOrbCached = compile("Orb", AGSL_GEMINI_GLOWING_ORB)
+            glowingOrbResolved = true
+        }
+        return glowingOrbCached
+    }
+
+    fun openingEdgeWave(): CachedShader? {
+        if (!openingEdgeWaveResolved) {
+            openingEdgeWaveCached = compile("EdgeWave", AGSL_GEMINI_OPENING_EDGE_WAVE)
+            openingEdgeWaveResolved = true
+        }
+        return openingEdgeWaveCached
+    }
+
+    private fun compile(label: String, source: String): CachedShader? =
+        runCatching {
+            val shader = RuntimeShader(source)
+            CachedShader(shader, ShaderBrush(shader))
+        }.onFailure {
+            android.util.Log.e("GeminiBubbleRipple", "$label AGSL compile failed", it)
+        }.getOrNull()
+}
+
+private class OfficialBarPlateDrawParams(
+    radiusPx: Float,
+    alpha: Float,
+    bevelScale: Float,
+    dpPx: Float,
+    colors: OfficialBarPlateColors
+) {
+    var radiusPx by mutableFloatStateOf(radiusPx)
+    var alpha by mutableFloatStateOf(alpha)
+    var bevelScale by mutableFloatStateOf(bevelScale)
+    var dpPx by mutableFloatStateOf(dpPx)
+    var colors by mutableStateOf(colors)
+}
 
 /**
  * Dynamic Material You palette for the Gemini floating pill overlay, official Gemini Voice / Ask bars,
@@ -256,38 +338,51 @@ internal fun Modifier.officialGeminiBarPlate(
     val clampedAlpha = alpha.coerceIn(0f, 1f)
     val clampedBevel = bevelScale.coerceIn(0.35f, 1.5f)
 
-    val shader = remember {
+    val cachedShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !IS_ROBOLECTRIC) {
-            runCatching { RuntimeShader(AGSL_OFFICIAL_GEMINI_BAR_PLATE) }.getOrNull()
+            GeminiShaderCache.barPlate()
         } else {
             null
         }
     }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
-        val brush = remember(shader) { ShaderBrush(shader) }
-        return this.drawWithCache {
-            val w = size.width.coerceAtLeast(1f)
-            val h = size.height.coerceAtLeast(1f)
-            val expandedTopLeft = Offset(-shadowPadPx, -shadowPadPx)
-            val expandedSize = Size(w + 2f * shadowPadPx, h + shadowPadPx + shadowBottomPadPx)
-            onDrawBehind {
-                shader.setFloatUniform("uSize", w, h)
-                shader.setFloatUniform("uRadius", radiusPx)
-                shader.setFloatUniform("uDp", dpPx)
-                shader.setFloatUniform("uAlpha", clampedAlpha)
-                shader.setFloatUniform("uIsDark", if (colors.isDark) 1f else 0f)
-                shader.setFloatUniform("uBevelScale", clampedBevel)
-                shader.setColorUniform("uCore", colors.core)
-                shader.setColorUniform("uVelvet", colors.velvet)
-                shader.setColorUniform("uSide", colors.side)
-                shader.setColorUniform("uRim", colors.rim)
-                shader.setColorUniform("uTopRim", colors.topRim)
-                shader.setColorUniform("uBorder", colors.lightBorder)
-                shader.setColorUniform("uShadow", colors.shadow)
-                drawRect(brush = brush, topLeft = expandedTopLeft, size = expandedSize)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && cachedShader != null) {
+        val params = remember {
+            OfficialBarPlateDrawParams(radiusPx, clampedAlpha, clampedBevel, dpPx, colors)
+        }
+        if (params.radiusPx != radiusPx) params.radiusPx = radiusPx
+        if (params.alpha != clampedAlpha) params.alpha = clampedAlpha
+        if (params.bevelScale != clampedBevel) params.bevelScale = clampedBevel
+        if (params.dpPx != dpPx) params.dpPx = dpPx
+        if (params.colors != colors) params.colors = colors
+        val drawModifier = remember(cachedShader, params, shadowPadPx, shadowBottomPadPx) {
+            Modifier.drawWithCache {
+                val w = size.width.coerceAtLeast(1f)
+                val h = size.height.coerceAtLeast(1f)
+                val expandedTopLeft = Offset(-shadowPadPx, -shadowPadPx)
+                val expandedSize = Size(w + 2f * shadowPadPx, h + shadowPadPx + shadowBottomPadPx)
+                val shader = cachedShader.shader
+                val brush = cachedShader.brush
+                onDrawBehind {
+                    val currentColors = params.colors
+                    shader.setFloatUniform("uSize", w, h)
+                    shader.setFloatUniform("uRadius", params.radiusPx)
+                    shader.setFloatUniform("uDp", params.dpPx)
+                    shader.setFloatUniform("uAlpha", params.alpha)
+                    shader.setFloatUniform("uIsDark", if (currentColors.isDark) 1f else 0f)
+                    shader.setFloatUniform("uBevelScale", params.bevelScale)
+                    shader.setColorUniform("uCore", currentColors.core)
+                    shader.setColorUniform("uVelvet", currentColors.velvet)
+                    shader.setColorUniform("uSide", currentColors.side)
+                    shader.setColorUniform("uRim", currentColors.rim)
+                    shader.setColorUniform("uTopRim", currentColors.topRim)
+                    shader.setColorUniform("uBorder", currentColors.lightBorder)
+                    shader.setColorUniform("uShadow", currentColors.shadow)
+                    drawRect(brush = brush, topLeft = expandedTopLeft, size = expandedSize)
+                }
             }
         }
+        return this.then(drawModifier)
     }
 
     return this.drawWithCache {
@@ -390,13 +485,11 @@ internal fun Modifier.officialGeminiBarPlate(
         val lightBorderStroke = if (!colors.isDark) Stroke(width = 0.85.dp.toPx()) else null
 
         onDrawBehind {
-            val shadowLayers = floatArrayOf(9f, 6.5f, 4.2f, 2.2f, 1.0f)
-            val shadowWeights = floatArrayOf(0.08f, 0.13f, 0.20f, 0.26f, 0.30f)
-            for (i in shadowLayers.indices) {
-                val pad = shadowLayers[i] * dpPx
+            for (i in FALLBACK_SHADOW_LAYERS.indices) {
+                val pad = FALLBACK_SHADOW_LAYERS[i] * dpPx
                 val sr = r + pad * 0.72f
                 drawRoundRect(
-                    color = colors.shadow.copy(alpha = (shadowPeak * shadowWeights[i]).coerceIn(0f, 0.42f)),
+                    color = colors.shadow.copy(alpha = (shadowPeak * FALLBACK_SHADOW_WEIGHTS[i]).coerceIn(0f, 0.42f)),
                     topLeft = Offset(-pad, -pad + shadowOffsetY),
                     size = Size(w + 2f * pad, h + 2f * pad),
                     cornerRadius = CornerRadius(sr, sr)
@@ -558,18 +651,17 @@ internal fun GeminiBubbleRippleField(
     waveStrength: () -> Float = { 0f },
     time: () -> Float = { 0f }
 ) {
-    val shader = remember {
+    val cachedShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !IS_ROBOLECTRIC) {
-            runCatching { RuntimeShader(AGSL_GEMINI_STAR_WAVE) }
-                .onFailure { android.util.Log.e("GeminiBubbleRipple", "AGSL compile failed", it) }
-                .getOrNull()
+            GeminiShaderCache.starWave()
         } else {
             null
         }
     }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
-        val brush = remember(shader) { ShaderBrush(shader) }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && cachedShader != null) {
+        val shader = cachedShader.shader
+        val brush = cachedShader.brush
         Box(
             modifier = modifier
                 .requiredSize(size)
@@ -625,11 +717,9 @@ internal fun GeminiGlowingOrb(
     time: () -> Float = { 0f },
     enabled: Boolean = true
 ) {
-    val shader = remember {
+    val cachedShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !IS_ROBOLECTRIC) {
-            runCatching { RuntimeShader(AGSL_GEMINI_GLOWING_ORB) }
-                .onFailure { android.util.Log.e("GeminiBubbleRipple", "Orb AGSL compile failed", it) }
-                .getOrNull()
+            GeminiShaderCache.glowingOrb()
         } else {
             null
         }
@@ -651,8 +741,9 @@ internal fun GeminiGlowingOrb(
                 }
             )
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
-            val brush = remember(shader) { ShaderBrush(shader) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && cachedShader != null) {
+            val shader = cachedShader.shader
+            val brush = cachedShader.brush
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -678,93 +769,121 @@ internal fun GeminiGlowingOrb(
                     }
             )
         } else {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val a = appear().coerceIn(0f, 1f)
-                if (a <= 0.004f) return@Canvas
-                val ws = waveStrength().coerceIn(0f, 1f)
-                val t = time()
-                val maxR = this.size.minDimension / 2f
-                val center = Offset(this.size.width / 2f, this.size.height / 2f)
-                val coreR = maxR * 0.90f
-                val core = palette.orbCore
-                val mid = palette.orbMid
-                val rim = palette.orbRim
-                val shadowColor = if (palette.isDark) Color.Black else Color(0xFF0D0A12)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val maxR = this.size.minDimension / 2f
+                        val center = Offset(this.size.width / 2f, this.size.height / 2f)
+                        val coreR = maxR * 0.90f
+                        val core = palette.orbCore
+                        val mid = palette.orbMid
+                        val rim = palette.orbRim
+                        val shadowColor = if (palette.isDark) Color.Black else Color(0xFF0D0A12)
+                        val shadowCenter = Offset(center.x, center.y + 2.dp.toPx())
+                        val shadowRadius = maxR * 0.985f
 
-                // Soft ambient elevation shadow inside the 92dp bounds (matches officialGeminiBarPlate)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.00f to shadowColor.copy(alpha = (if (palette.isDark) 0.32f else 0.12f) * a),
-                        0.86f to shadowColor.copy(alpha = (if (palette.isDark) 0.24f else 0.08f) * a),
-                        1.00f to Color.Transparent,
-                        center = Offset(center.x, center.y + 2.dp.toPx()),
-                        radius = maxR * 0.985f
-                    ),
-                    radius = maxR * 0.985f,
-                    center = Offset(center.x, center.y + 2.dp.toPx())
-                )
-
-                // Obsidian-velvet (Dark) / porcelain-velvet (Light) body matching the speaking/typing bar
-                drawCircle(
-                    color = core.copy(alpha = a),
-                    radius = coreR,
-                    center = center
-                )
-                val velvetPeak = if (palette.isDark) 0.72f else 0.56f
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        0.00f to Color.Transparent,
-                        0.32f to Color.Transparent,
-                        0.68f to mid.copy(alpha = velvetPeak * 0.48f * a),
-                        1.00f to mid.copy(alpha = velvetPeak * a),
-                        startY = center.y - coreR,
-                        endY = center.y + coreR
-                    ),
-                    radius = coreR,
-                    center = center
-                )
-
-                // Wire-free concave inner bevel cushion + delicate top catchlight matching officialGeminiBarPlate
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.00f to Color.Transparent,
-                        0.66f to Color.Transparent,
-                        0.88f to rim.copy(alpha = (if (palette.isDark) 0.42f else 0.34f) * a),
-                        1.00f to rim.copy(alpha = (if (palette.isDark) 0.78f else 0.58f) * a),
-                        center = center,
-                        radius = coreR
-                    ),
-                    radius = coreR,
-                    center = center
-                )
-                val topCatch = if (palette.isDark) palette.pillBorderTop else Color.White.copy(alpha = 0.75f)
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        0.00f to topCatch.copy(alpha = (if (palette.isDark) 0.42f else 0.68f) * a),
-                        0.18f to Color.Transparent,
-                        1.00f to Color.Transparent,
-                        startY = center.y - coreR,
-                        endY = center.y + coreR
-                    ),
-                    radius = coreR,
-                    center = center
-                )
-
-                if (ws > 0.01f) {
-                    val crestY = center.y + coreR * (0.65f - 1.15f * smoothStep(0.05f, 0.95f, t / OPENING_WAVE_SECONDS))
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.00f to palette.halftoneWave.copy(alpha = 0.30f * ws * a),
-                            0.65f to palette.halftoneWave.copy(alpha = 0.10f * ws * a),
+                        val shadowBrush = Brush.radialGradient(
+                            0.00f to shadowColor.copy(alpha = if (palette.isDark) 0.32f else 0.12f),
+                            0.86f to shadowColor.copy(alpha = if (palette.isDark) 0.24f else 0.08f),
                             1.00f to Color.Transparent,
-                            center = Offset(center.x, crestY),
-                            radius = coreR * 0.92f
-                        ),
-                        radius = coreR,
-                        center = center
-                    )
-                }
-            }
+                            center = shadowCenter,
+                            radius = shadowRadius
+                        )
+                        val velvetPeak = if (palette.isDark) 0.72f else 0.56f
+                        val velvetBrush = Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            0.32f to Color.Transparent,
+                            0.68f to mid.copy(alpha = velvetPeak * 0.48f),
+                            1.00f to mid.copy(alpha = velvetPeak),
+                            startY = center.y - coreR,
+                            endY = center.y + coreR
+                        )
+                        val rimBrush = Brush.radialGradient(
+                            0.00f to Color.Transparent,
+                            0.66f to Color.Transparent,
+                            0.88f to rim.copy(alpha = if (palette.isDark) 0.42f else 0.34f),
+                            1.00f to rim.copy(alpha = if (palette.isDark) 0.78f else 0.58f),
+                            center = center,
+                            radius = coreR
+                        )
+                        val topCatch = if (palette.isDark) palette.pillBorderTop else Color.White.copy(alpha = 0.75f)
+                        val topCatchBrush = Brush.verticalGradient(
+                            0.00f to topCatch.copy(alpha = if (palette.isDark) 0.42f else 0.68f),
+                            0.18f to Color.Transparent,
+                            1.00f to Color.Transparent,
+                            startY = center.y - coreR,
+                            endY = center.y + coreR
+                        )
+                        val waveRadius = coreR * 0.92f
+                        val waveBrush = Brush.radialGradient(
+                            0.00f to palette.halftoneWave.copy(alpha = 0.30f),
+                            0.65f to palette.halftoneWave.copy(alpha = 0.10f),
+                            1.00f to Color.Transparent,
+                            center = Offset.Zero,
+                            radius = waveRadius
+                        )
+                        val orbClipPath = Path().apply {
+                            addOval(Rect(center.x - coreR, center.y - coreR, center.x + coreR, center.y + coreR))
+                        }
+
+                        onDrawBehind {
+                            val a = appear().coerceIn(0f, 1f)
+                            if (a <= 0.004f) return@onDrawBehind
+                            val ws = waveStrength().coerceIn(0f, 1f)
+                            val t = time()
+
+                            // Soft ambient elevation shadow inside the 92dp bounds (matches officialGeminiBarPlate)
+                            drawCircle(
+                                brush = shadowBrush,
+                                radius = shadowRadius,
+                                center = shadowCenter,
+                                alpha = a
+                            )
+
+                            // Obsidian-velvet (Dark) / porcelain-velvet (Light) body matching the speaking/typing bar
+                            drawCircle(
+                                color = core.copy(alpha = a),
+                                radius = coreR,
+                                center = center
+                            )
+                            drawCircle(
+                                brush = velvetBrush,
+                                radius = coreR,
+                                center = center,
+                                alpha = a
+                            )
+
+                            // Wire-free concave inner bevel cushion + delicate top catchlight matching officialGeminiBarPlate
+                            drawCircle(
+                                brush = rimBrush,
+                                radius = coreR,
+                                center = center,
+                                alpha = a
+                            )
+                            drawCircle(
+                                brush = topCatchBrush,
+                                radius = coreR,
+                                center = center,
+                                alpha = a
+                            )
+
+                            if (ws > 0.01f) {
+                                val crestY = center.y + coreR * (0.65f - 1.15f * smoothStep(0.05f, 0.95f, t / OPENING_WAVE_SECONDS))
+                                clipPath(orbClipPath) {
+                                    translate(left = center.x, top = crestY) {
+                                        drawCircle(
+                                            brush = waveBrush,
+                                            radius = waveRadius,
+                                            center = Offset.Zero,
+                                            alpha = (ws * a).coerceIn(0f, 1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            )
         }
     }
 }
@@ -819,79 +938,90 @@ internal fun GeminiVoiceDotsEqualizer(
             return@LaunchedEffect
         }
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var lastFrame = 0L
-            var fastEnv = 0f
-            var slowEnv = 0f
-            var acc = 0f
-            var settledAtRest = true
-            val hopRate = 27f
-            val hopDt = 1f / hopRate
+            ring.fill(0f)
+            hopFrac = 0f
+            fallbackWordImpulse[0] = 0f
+            frameTick++
+            try {
+                var lastFrame = 0L
+                var fastEnv = 0f
+                var slowEnv = 0f
+                var acc = 0f
+                var settledAtRest = true
+                val hopRate = 27f
+                val hopDt = 1f / hopRate
 
-            while (isActive) {
-                if (settledAtRest && latestVoiceLevel() <= 0.005f && fallbackWordImpulse[0] <= 0.005f) {
-                    // Sleep with zero Choreographer wakeups while waiting calmly at rest so LTPO can downclock.
-                    val startPulseVersion = wordPulseVersion
-                    snapshotFlow {
-                        latestVoiceLevel() > 0.005f || wordPulseVersion != startPulseVersion
-                    }.first { it }
-                    lastFrame = 0L
-                }
-                withFrameNanos { frameTime ->
-                    if (lastFrame == 0L) lastFrame = frameTime
-                    val dt = ((frameTime - lastFrame) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    lastFrame = frameTime
-
-                    fallbackWordImpulse[0] = (fallbackWordImpulse[0] - dt * 3.8f).coerceAtLeast(0f)
-                    val gatedRaw = latestVoiceLevel().coerceIn(0f, 1f)
-                    val raw = if (gatedRaw > 0.005f || fallbackWordImpulse[0] > 0.005f) {
-                        max(gatedRaw, fallbackWordImpulse[0])
-                    } else {
-                        0f
+                while (isActive) {
+                    if (settledAtRest && latestVoiceLevel() <= 0.005f && fallbackWordImpulse[0] <= 0.005f) {
+                        // Sleep with zero Choreographer wakeups while waiting calmly at rest so LTPO can downclock.
+                        val startPulseVersion = wordPulseVersion
+                        snapshotFlow {
+                            latestVoiceLevel() > 0.005f || wordPulseVersion != startPulseVersion
+                        }.first { it }
+                        lastFrame = 0L
                     }
+                    withFrameNanos { frameTime ->
+                        if (lastFrame == 0L) lastFrame = frameTime
+                        val dt = ((frameTime - lastFrame) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        lastFrame = frameTime
 
-                    val fastTau = if (raw > fastEnv) 0.016f else 0.048f
-                    fastEnv += (raw - fastEnv) * (1f - exp(-dt / fastTau))
-                    val slowTau = if (raw > slowEnv) 0.14f else 0.20f
-                    slowEnv += (raw - slowEnv) * (1f - exp(-dt / slowTau))
-
-                    if (raw == 0f && fastEnv < 0.008f) {
-                        fastEnv = 0f
-                        slowEnv = 0f
-                    }
-
-                    val syllableKick = if (raw > 0.01f || latestSpeechActive) {
-                        ((fastEnv - slowEnv) * 1.15f).coerceIn(0f, 0.26f)
-                    } else {
-                        0f
-                    }
-                    val pulseDrive = (fastEnv + syllableKick).coerceIn(0f, 1f)
-
-                    ring[0] = pulseDrive
-                    acc += dt
-                    while (acc >= hopDt) {
-                        for (k in 6 downTo 1) ring[k] = ring[k - 1]
-                        acc -= hopDt
-                    }
-                    hopFrac = (acc * hopRate).coerceIn(0f, 1f)
-
-                    var anyActive = false
-                    for (k in 0..6) {
-                        if (ring[k] > 0.002f) {
-                            anyActive = true
-                            break
+                        fallbackWordImpulse[0] = (fallbackWordImpulse[0] - dt * 3.8f).coerceAtLeast(0f)
+                        val gatedRaw = latestVoiceLevel().coerceIn(0f, 1f)
+                        val raw = if (gatedRaw > 0.005f || fallbackWordImpulse[0] > 0.005f) {
+                            max(gatedRaw, fallbackWordImpulse[0])
+                        } else {
+                            0f
                         }
-                    }
-                    if (!anyActive && fallbackWordImpulse[0] <= 0.005f) {
-                        ring.fill(0f)
-                        if (!settledAtRest) {
-                            settledAtRest = true
+
+                        val fastTau = if (raw > fastEnv) 0.016f else 0.048f
+                        fastEnv += (raw - fastEnv) * (1f - exp(-dt / fastTau))
+                        val slowTau = if (raw > slowEnv) 0.14f else 0.20f
+                        slowEnv += (raw - slowEnv) * (1f - exp(-dt / slowTau))
+
+                        if (raw == 0f && fastEnv < 0.008f) {
+                            fastEnv = 0f
+                            slowEnv = 0f
+                        }
+
+                        val syllableKick = if (raw > 0.01f || latestSpeechActive) {
+                            ((fastEnv - slowEnv) * 1.15f).coerceIn(0f, 0.26f)
+                        } else {
+                            0f
+                        }
+                        val pulseDrive = (fastEnv + syllableKick).coerceIn(0f, 1f)
+
+                        ring[0] = pulseDrive
+                        acc += dt
+                        while (acc >= hopDt) {
+                            for (k in 6 downTo 1) ring[k] = ring[k - 1]
+                            acc -= hopDt
+                        }
+                        hopFrac = (acc * hopRate).coerceIn(0f, 1f)
+
+                        var anyActive = false
+                        for (k in 0..6) {
+                            if (ring[k] > 0.002f) {
+                                anyActive = true
+                                break
+                            }
+                        }
+                        if (!anyActive && fallbackWordImpulse[0] <= 0.005f) {
+                            ring.fill(0f)
+                            if (!settledAtRest) {
+                                settledAtRest = true
+                                frameTick++
+                            }
+                        } else {
+                            settledAtRest = false
                             frameTick++
                         }
-                    } else {
-                        settledAtRest = false
-                        frameTick++
                     }
                 }
+            } finally {
+                ring.fill(0f)
+                hopFrac = 0f
+                fallbackWordImpulse[0] = 0f
+                frameTick++
             }
         }
     }
@@ -956,122 +1086,134 @@ private fun GeminiBubbleRippleFallback(
     time: () -> Float = { 0f }
 ) {
     val starPath = remember { Path() }
-    Canvas(modifier = modifier.requiredSize(size)) {
-        val a = appear().coerceIn(0f, 1f)
-        if (a <= 0.005f) return@Canvas
-        val ws = waveStrength().coerceIn(0f, 1f)
-        val t = time()
-        val dpPx = density
-        val cx = this.size.width / 2f
-        val cy = this.size.height / 2f
-        val maxRDp = min(cx, cy) / dpPx
-        val orbR = orbRimRadius.value.coerceAtLeast(1f)
-        val fieldR = orbR * STAR_FIELD_RADIUS_FACTOR
+    Box(
+        modifier = modifier
+            .requiredSize(size)
+            .drawWithCache {
+                val dpPx = density
+                val cx = this.size.width / 2f
+                val cy = this.size.height / 2f
+                val center = Offset(cx, cy)
+                val maxRDp = min(cx, cy) / dpPx
+                val orbR = orbRimRadius.value.coerceAtLeast(1f)
+                val fieldR = orbR * STAR_FIELD_RADIUS_FACTOR
+                val mistOuterDp = min(orbR * 2.15f, maxRDp * 0.92f)
+                val mistOuterPx = mistOuterDp * dpPx
+                val mistInner = (orbR * 0.94f / mistOuterDp).coerceIn(0.05f, 0.65f)
+                val mistMid = ((orbR * 1.46f) / mistOuterDp).coerceIn(mistInner + 0.05f, 0.85f)
+                val mistBrush = Brush.radialGradient(
+                    0.00f to palette.halftoneAura.copy(alpha = 1f),
+                    mistInner to palette.halftoneAura.copy(alpha = 1f),
+                    mistMid to palette.halftoneAura.copy(alpha = 0.38f),
+                    1.00f to Color.Transparent,
+                    center = center,
+                    radius = mistOuterPx
+                )
+                val sqrt2Inv = 0.70710678f
+                val cells = (fieldR * 1.08f / STAR_PITCH_DP).toInt() + 2
 
-        // Soft Material You atmospheric cushion hugging the orb during the opening wave.
-        val mistPeak = (if (palette.isDark) 0.42f else 0.52f) * (1f + 0.22f * ws) * smoothStep(0f, 0.85f, a)
-        val mistOuterDp = min(orbR * 2.15f, maxRDp * 0.92f)
-        val mistInner = (orbR * 0.94f / mistOuterDp).coerceIn(0.05f, 0.65f)
-        val mistMid = ((orbR * 1.46f) / mistOuterDp).coerceIn(mistInner + 0.05f, 0.85f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to palette.halftoneAura.copy(alpha = mistPeak.coerceIn(0f, 0.85f)),
-                mistInner to palette.halftoneAura.copy(alpha = mistPeak.coerceIn(0f, 0.85f)),
-                mistMid to palette.halftoneAura.copy(alpha = (mistPeak * 0.38f).coerceIn(0f, 0.85f)),
-                1.00f to Color.Transparent,
-                center = Offset(cx, cy),
-                radius = mistOuterDp * dpPx
-            ),
-            radius = mistOuterDp * dpPx,
-            center = Offset(cx, cy)
-        )
+                onDrawBehind {
+                    val a = appear().coerceIn(0f, 1f)
+                    if (a <= 0.005f) return@onDrawBehind
+                    val ws = waveStrength().coerceIn(0f, 1f)
+                    val t = time()
 
-        val sqrt2Inv = 0.70710678f
-        val cells = (fieldR * 1.08f / STAR_PITCH_DP).toInt() + 2
-        for (i in -cells..cells) {
-            for (j in -cells..cells) {
-                val idX = i + 0.5f
-                val idY = j + 0.5f
-                val lx = idX * STAR_PITCH_DP
-                val ly = idY * STAR_PITCH_DP
-                var sxDp = (lx - ly) * sqrt2Inv
-                var syDp = (lx + ly) * sqrt2Inv
-                val baseR = hypot(sxDp, syDp)
-                if (baseR < orbR * 0.95f || baseR > fieldR * 1.04f) continue
+                    // Soft Material You atmospheric cushion hugging the orb during the opening wave.
+                    val mistPeak = ((if (palette.isDark) 0.42f else 0.52f) * (1f + 0.22f * ws) * smoothStep(0f, 0.85f, a))
+                        .coerceIn(0f, 0.85f)
+                    drawCircle(
+                        brush = mistBrush,
+                        radius = mistOuterPx,
+                        center = center,
+                        alpha = mistPeak
+                    )
 
-                val nx = sxDp / fieldR
-                val ny = syDp / fieldR
+                    for (i in -cells..cells) {
+                        for (j in -cells..cells) {
+                            val idX = i + 0.5f
+                            val idY = j + 0.5f
+                            val lx = idX * STAR_PITCH_DP
+                            val ly = idY * STAR_PITCH_DP
+                            var sxDp = (lx - ly) * sqrt2Inv
+                            var syDp = (lx + ly) * sqrt2Inv
+                            val baseR = hypot(sxDp, syDp)
+                            if (baseR < orbR * 0.95f || baseR > fieldR * 1.04f) continue
 
-                // Smooth curl + upward wall-flow displacement during the 1.25s opening wave.
-                if (ws > 0.002f) {
-                    val curlPhaseX = nx * 4.2f + ny * 3.1f - t * 3.4f
-                    val curlPhaseY = nx * 3.3f - ny * 4.0f + t * 2.8f
-                    val wallWrapX = -nx * ny * 0.85f
-                    val wallWrapY = -(0.45f + 0.55f * (1f - abs(ny)))
-                    sxDp += (0.55f * sin(curlPhaseX) + 0.65f * wallWrapX) * ws
-                    syDp += (0.55f * cos(curlPhaseY) + 0.85f * wallWrapY) * ws
-                }
+                            val nx = sxDp / fieldR
+                            val ny = syDp / fieldR
 
-                val cr = hypot(sxDp, syDp)
-                if (cr < orbR * 0.95f || cr > fieldR * 1.04f) continue
+                            // Smooth curl + upward wall-flow displacement during the 1.25s opening wave.
+                            if (ws > 0.002f) {
+                                val curlPhaseX = nx * 4.2f + ny * 3.1f - t * 3.4f
+                                val curlPhaseY = nx * 3.3f - ny * 4.0f + t * 2.8f
+                                val wallWrapX = -nx * ny * 0.85f
+                                val wallWrapY = -(0.45f + 0.55f * (1f - abs(ny)))
+                                sxDp += (0.55f * sin(curlPhaseX) + 0.65f * wallWrapX) * ws
+                                syDp += (0.55f * cos(curlPhaseY) + 0.85f * wallWrapY) * ws
+                            }
 
-                // Balanced symmetric Gemini halo with subtle organic breathing (`1927.png`)
-                val lobe = (0.95f + 0.05f * cos(nx * 3.2f) * cos(ny * 3.2f)).coerceIn(0.88f, 1.02f)
-                val effFieldR = fieldR * lobe
-                val rad = (1f - smoothStep(orbR * 0.96f, effFieldR, cr)).coerceIn(0f, 1f)
-                if (rad <= 0.01f) continue
+                            val cr = hypot(sxDp, syDp)
+                            if (cr < orbR * 0.95f || cr > fieldR * 1.04f) continue
 
-                // Curved upward wall wave + G4NeuralMotionShaders rolling wave
-                var waveScale = 1f
-                var waveAlphaAdd = 0f
-                var hi = (rad.pow(1.35f) * 0.45f).coerceIn(0f, 1f)
-                if (ws > 0.002f) {
-                    val sWall = ((1f - ny) * 0.46f + 0.14f * (1f - abs(nx))).coerceIn(0f, 1f)
-                    val tauW = t - (0.04f + sWall * 0.42f)
-                    val crest = (smoothStep(0.0f, 0.22f, tauW) * (1f - smoothStep(0.30f, 0.72f, tauW))).pow(1.1f)
-                    val roll = 0.55f * sin(nx * 4.2f - ny * 3.2f + t * 4.8f) +
-                        0.45f * cos(nx * 2.6f + ny * 4.4f - t * 3.6f)
-                    val roll01 = (0.5f + 0.5f * roll).coerceIn(0f, 1f)
-                    waveScale = 1f + (-0.28f + 0.66f * (0.55f * crest + 0.45f * roll01)) * ws
-                    waveAlphaAdd = (0.32f * crest + 0.16f * roll01 - 0.12f) * ws
-                    hi = (hi + (0.65f * crest + 0.35f * roll01) * ws).coerceIn(0f, 1f)
-                }
+                            // Balanced symmetric Gemini halo with subtle organic breathing (`1927.png`)
+                            val lobe = (0.95f + 0.05f * cos(nx * 3.2f) * cos(ny * 3.2f)).coerceIn(0.88f, 1.02f)
+                            val effFieldR = fieldR * lobe
+                            val rad = (1f - smoothStep(orbR * 0.96f, effFieldR, cr)).coerceIn(0f, 1f)
+                            if (rad <= 0.01f) continue
 
-                val baseTone = rad.pow(0.86f)
-                val rDp = (0.36f + 1.88f * baseTone) * waveScale
-                val outerFade = smoothStep(0.02f, 0.24f, rad)
-                val orbFade = smoothStep(orbR * 0.94f, orbR * 1.03f, cr)
-                val baseAlpha = (0.30f + 0.66f * rad.pow(0.72f) + waveAlphaAdd).coerceIn(0.05f, 0.96f)
-                val alpha = (baseAlpha * outerFade * orbFade * a).coerceIn(0f, 1f)
-                if (alpha < 0.018f) continue
+                            // Curved upward wall wave + G4NeuralMotionShaders rolling wave
+                            var waveScale = 1f
+                            var waveAlphaAdd = 0f
+                            var hi = (rad.pow(1.35f) * 0.45f).coerceIn(0f, 1f)
+                            if (ws > 0.002f) {
+                                val sWall = ((1f - ny) * 0.46f + 0.14f * (1f - abs(nx))).coerceIn(0f, 1f)
+                                val tauW = t - (0.04f + sWall * 0.42f)
+                                val crest = (smoothStep(0.0f, 0.22f, tauW) * (1f - smoothStep(0.30f, 0.72f, tauW))).pow(1.1f)
+                                val roll = 0.55f * sin(nx * 4.2f - ny * 3.2f + t * 4.8f) +
+                                    0.45f * cos(nx * 2.6f + ny * 4.4f - t * 3.6f)
+                                val roll01 = (0.5f + 0.5f * roll).coerceIn(0f, 1f)
+                                waveScale = 1f + (-0.28f + 0.66f * (0.55f * crest + 0.45f * roll01)) * ws
+                                waveAlphaAdd = (0.32f * crest + 0.16f * roll01 - 0.12f) * ws
+                                hi = (hi + (0.65f * crest + 0.35f * roll01) * ws).coerceIn(0f, 1f)
+                            }
 
-                val starColor = lerp(palette.halftoneStar, palette.halftoneWave, hi)
-                val px = cx + sxDp * dpPx
-                val py = cy + syDp * dpPx
-                val rPx = rDp * dpPx
+                            val baseTone = rad.pow(0.86f)
+                            val rDp = (0.36f + 1.88f * baseTone) * waveScale
+                            val outerFade = smoothStep(0.02f, 0.24f, rad)
+                            val orbFade = smoothStep(orbR * 0.94f, orbR * 1.03f, cr)
+                            val baseAlpha = (0.30f + 0.66f * rad.pow(0.72f) + waveAlphaAdd).coerceIn(0.05f, 0.96f)
+                            val alpha = (baseAlpha * outerFade * orbFade * a).coerceIn(0f, 1f)
+                            if (alpha < 0.018f) continue
 
-                // G4NeuralMotionShaders astroid-to-dot blend (strictly e0 < e1!):
-                // dotBlend = 0 for R >= 1.15dp (crisp 4-point Gemini star), 1 for R <= 0.52dp (silky micro-dot)!
-                val dotBlend = 1f - smoothStep(0.52f, 1.15f, rDp)
-                if (dotBlend > 0.85f) {
-                    val dotR = rPx * 0.62f
-                    drawCircle(color = starColor.copy(alpha = alpha * 0.24f), radius = dotR * 1.45f, center = Offset(px, py))
-                    drawCircle(color = starColor.copy(alpha = alpha), radius = dotR, center = Offset(px, py))
-                } else {
-                    val waist = (0.26f + 0.40f * dotBlend) * rPx
-                    starPath.reset()
-                    starPath.moveTo(px, py - rPx)
-                    starPath.quadraticTo(px + waist, py - waist, px + rPx, py)
-                    starPath.quadraticTo(px + waist, py + waist, px, py + rPx)
-                    starPath.quadraticTo(px - waist, py + waist, px - rPx, py)
-                    starPath.quadraticTo(px - waist, py - waist, px, py - rPx)
-                    starPath.close()
-                    drawCircle(color = starColor.copy(alpha = alpha * 0.20f), radius = rPx * 0.62f, center = Offset(px, py))
-                    drawPath(path = starPath, color = starColor.copy(alpha = alpha))
+                            val starColor = lerp(palette.halftoneStar, palette.halftoneWave, hi)
+                            val px = cx + sxDp * dpPx
+                            val py = cy + syDp * dpPx
+                            val rPx = rDp * dpPx
+
+                            // G4NeuralMotionShaders astroid-to-dot blend (strictly e0 < e1!):
+                            // dotBlend = 0 for R >= 1.15dp (crisp 4-point Gemini star), 1 for R <= 0.52dp (silky micro-dot)!
+                            val dotBlend = 1f - smoothStep(0.52f, 1.15f, rDp)
+                            if (dotBlend > 0.85f) {
+                                val dotR = rPx * 0.62f
+                                drawCircle(color = starColor.copy(alpha = alpha * 0.24f), radius = dotR * 1.45f, center = Offset(px, py))
+                                drawCircle(color = starColor.copy(alpha = alpha), radius = dotR, center = Offset(px, py))
+                            } else {
+                                val waist = (0.26f + 0.40f * dotBlend) * rPx
+                                starPath.reset()
+                                starPath.moveTo(px, py - rPx)
+                                starPath.quadraticTo(px + waist, py - waist, px + rPx, py)
+                                starPath.quadraticTo(px + waist, py + waist, px, py + rPx)
+                                starPath.quadraticTo(px - waist, py + waist, px - rPx, py)
+                                starPath.quadraticTo(px - waist, py - waist, px, py - rPx)
+                                starPath.close()
+                                drawCircle(color = starColor.copy(alpha = alpha * 0.20f), radius = rPx * 0.62f, center = Offset(px, py))
+                                drawPath(path = starPath, color = starColor.copy(alpha = alpha))
+                            }
+                        }
+                    }
                 }
             }
-        }
-    }
+    )
 }
 
 /**
@@ -1099,18 +1241,17 @@ internal fun GeminiOpeningEdgeWave(
     val maxCornerPx = with(density) { 72.dp.toPx() }
     val squeezeMaxPx = with(density) { GEMINI_SQUEEZE_INSET.toPx() }
 
-    val shader = remember {
+    val cachedShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !IS_ROBOLECTRIC) {
-            runCatching { RuntimeShader(AGSL_GEMINI_OPENING_EDGE_WAVE) }
-                .onFailure { android.util.Log.e("GeminiBubbleRipple", "EdgeWave AGSL compile failed", it) }
-                .getOrNull()
+            GeminiShaderCache.openingEdgeWave()
         } else {
             null
         }
     }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
-        val brush = remember(shader) { ShaderBrush(shader) }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && cachedShader != null) {
+        val shader = cachedShader.shader
+        val brush = cachedShader.brush
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -1195,170 +1336,206 @@ private fun GeminiOpeningEdgeWaveFallback(
     val diamondPath = remember { Path() }
     val framePath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
     val screenPath = remember { Path() }
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val str = (burstStrength() * visibilityAlpha()).coerceIn(0f, 1f)
-        val p = burstProgress().coerceIn(0f, 1f)
-        if (str <= 0.004f || p <= 0.001f || p >= 0.998f) return@Canvas
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val dpPx = density
+                val squeezeMaxPx = GEMINI_SQUEEZE_INSET.toPx()
+                fun resolveCorner(insets: android.view.WindowInsets?): Float =
+                    (insets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat()
+                        ?.takeIf { it > 4f } ?: defaultCornerPx).coerceIn(0f, min(w, h) * 0.18f)
+                var resolvedInsets = view.rootWindowInsets
+                var rBot = resolveCorner(resolvedInsets)
 
-        val t = p * OPENING_WAVE_SECONDS
-        val w = size.width
-        val h = size.height
-        val dpPx = density
-        val rBot = (view.rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat()
-            ?.takeIf { it > 4f } ?: defaultCornerPx).coerceIn(0f, min(w, h) * 0.18f)
-        val inset = geminiSqueezeAmount(t) * GEMINI_SQUEEZE_INSET.toPx()
-        val innerRect = RoundRect(inset, inset, w - inset, h - inset, CornerRadius(rBot, rBot))
-        if (inset > 0.5f) {
-            framePath.reset()
-            framePath.fillType = PathFillType.EvenOdd
-            framePath.addRect(Rect(0f, 0f, w, h))
-            framePath.addRoundRect(innerRect)
-            drawPath(framePath, color = Color.Black.copy(alpha = str))
-        }
-        screenPath.reset()
-        screenPath.addRoundRect(innerRect)
-        val gain = (if (palette.isDark) 0.92f else 0.72f) * str
-
-        val eBot = smoothStep(0.03f, 0.22f, t) * (1f - smoothStep(0.62f, 1.18f, t))
-        val eLeftPlume = smoothStep(0.10f, 0.32f, t) * (1f - smoothStep(0.68f, 1.22f, t))
-        val eRightPlume = smoothStep(0.04f, 0.20f, t) * (1f - smoothStep(0.52f, 1.02f, t))
-
-        clipPath(screenPath) {
-            // 1. Soft wide-diffused bottom cradle cloud (no thin neon border)
-            val botH = 128.dp.toPx()
-            drawRect(
-                brush = Brush.verticalGradient(
+                val botH = 128.dp.toPx()
+                val botTopLeft = Offset(0f, h - botH)
+                val botSize = Size(w, botH)
+                val botBrush = Brush.verticalGradient(
                     0.00f to Color.Transparent,
-                    0.35f to palette.edgeMain.copy(alpha = 0.14f * eBot * gain),
-                    0.70f to palette.edgeMain.copy(alpha = 0.42f * eBot * gain),
-                    1.00f to palette.edgeBright.copy(alpha = 0.72f * eBot * gain),
+                    0.35f to palette.edgeMain.copy(alpha = 0.14f),
+                    0.70f to palette.edgeMain.copy(alpha = 0.42f),
+                    1.00f to palette.edgeBright.copy(alpha = 0.72f),
                     startY = h - botH,
                     endY = h
-                ),
-                topLeft = Offset(0f, h - botH),
-                size = Size(w, botH)
-            )
-
-            // 2. Traveling warm Material You tertiary heart along bottom cradle (`off_t115.png`)
-            val warmX = w * (0.74f - 0.28f * smoothStep(0.08f, 0.85f, t))
-            val warmCenter = Offset(warmX, h)
-            val warmR = 96.dp.toPx()
-            scale(scaleX = 2.1f, scaleY = 1.0f, pivot = warmCenter) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.00f to palette.edgeAccent.copy(alpha = 0.76f * eBot * gain),
-                        0.55f to palette.edgeMain.copy(alpha = 0.34f * eBot * gain),
-                        1.00f to Color.Transparent,
-                        center = warmCenter,
-                        radius = warmR
-                    ),
-                    radius = warmR,
-                    center = warmCenter
                 )
-            }
 
-            // 3. Billowing lower-left atmospheric cloud plume (`off_t115.png`: wide, dreamy, lower-half only!)
-            if (eLeftPlume * gain > 0.005f) {
+                val warmR = 96.dp.toPx()
+                val warmBrush = Brush.radialGradient(
+                    0.00f to palette.edgeAccent.copy(alpha = 0.76f),
+                    0.55f to palette.edgeMain.copy(alpha = 0.34f),
+                    1.00f to Color.Transparent,
+                    center = Offset.Zero,
+                    radius = warmR
+                )
+
                 val leftCenter = Offset(0f, h * 0.78f)
                 val leftR = 148.dp.toPx()
                 val coolPlume = lerp(palette.edgeMain, palette.edgeAccent2, 0.38f)
-                scale(scaleX = 1.0f, scaleY = 1.85f, pivot = leftCenter) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.00f to lerp(coolPlume, palette.edgeBright, 0.42f).copy(alpha = 0.74f * eLeftPlume * gain),
-                            0.48f to coolPlume.copy(alpha = 0.40f * eLeftPlume * gain),
-                            1.00f to Color.Transparent,
-                            center = leftCenter,
-                            radius = leftR
-                        ),
-                        radius = leftR,
-                        center = leftCenter
-                    )
-                }
-            }
+                val leftPlumeBrush = Brush.radialGradient(
+                    0.00f to lerp(coolPlume, palette.edgeBright, 0.42f).copy(alpha = 0.74f),
+                    0.48f to coolPlume.copy(alpha = 0.40f),
+                    1.00f to Color.Transparent,
+                    center = leftCenter,
+                    radius = leftR
+                )
 
-            // 4. Soft lower-right corner bloom (`off_swipe_right_overview.png`)
-            if (eRightPlume * gain > 0.005f) {
                 val rightCenter = Offset(w, h * 0.86f)
                 val rightR = 118.dp.toPx()
-                scale(scaleX = 0.95f, scaleY = 1.55f, pivot = rightCenter) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.00f to palette.edgeBright.copy(alpha = 0.70f * eRightPlume * gain),
-                            0.50f to palette.edgeMain.copy(alpha = 0.34f * eRightPlume * gain),
-                            1.00f to Color.Transparent,
-                            center = rightCenter,
-                            radius = rightR
-                        ),
-                        radius = rightR,
-                        center = rightCenter
-                    )
-                }
-            }
+                val rightPlumeBrush = Brush.radialGradient(
+                    0.00f to palette.edgeBright.copy(alpha = 0.70f),
+                    0.50f to palette.edgeMain.copy(alpha = 0.34f),
+                    1.00f to Color.Transparent,
+                    center = rightCenter,
+                    radius = rightR
+                )
 
-            // 5. Curl-warped 45-degree diamond/dot particle swarm across the lower cradle (`SamsyPlate`)
-            val dotEnv = smoothStep(0.03f, 0.16f, t) * (1f - smoothStep(0.76f, 1.22f, t))
-            if (dotEnv * str > 0.01f) {
-                val pitchDp = 5.6f
-                val sqrt2Inv = 0.70710678f
-                val stepDp = pitchDp * sqrt2Inv
-                val wDp = w / dpPx
-                val hDp = h / dpPx
-                val bandHDp = min(hDp * 0.28f, 220f)
-                // Tight parallelogram bounds for bxDp in [-8, wDp + 8] and byFromBotDp in [2, bandHDp]:
-                // iu + iv = byFromBotDp / stepDp and iu - iv = (bxDp - wDp * 0.5) / stepDp.
-                val sMin = kotlin.math.floor(2f / stepDp).toInt()
-                val sMax = kotlin.math.ceil(bandHDp / stepDp).toInt()
-                val dMin = kotlin.math.floor((-8f - wDp * 0.5f) / stepDp).toInt()
-                val dMax = kotlin.math.ceil((wDp * 0.5f + 8f) / stepDp).toInt()
-                val iuMin = kotlin.math.floor((sMin + dMin) / 2f).toInt()
-                val iuMax = kotlin.math.ceil((sMax + dMax) / 2f).toInt()
-                for (iu in iuMin..iuMax) {
-                    val ivMin = max(sMin - iu, iu - dMax)
-                    val ivMax = min(sMax - iu, iu - dMin)
-                    for (iv in ivMin..ivMax) {
-                        val bxDp = (iu - iv) * stepDp + wDp * 0.5f
-                        val byFromBotDp = (iu + iv) * stepDp
-                        if (bxDp < -8f || bxDp > wDp + 8f || byFromBotDp < 2f || byFromBotDp > bandHDp) continue
+                onDrawBehind {
+                    val str = (burstStrength() * visibilityAlpha()).coerceIn(0f, 1f)
+                    val p = burstProgress().coerceIn(0f, 1f)
+                    if (str <= 0.004f || p <= 0.001f || p >= 0.998f) return@onDrawBehind
 
-                        // Smooth curl-like streamline displacement (preserves crisp undeformed diamond shape!)
-                        val ph1 = bxDp * 0.028f + byFromBotDp * 0.022f - t * 2.8f
-                        val ph2 = bxDp * 0.021f - byFromBotDp * 0.031f + t * 2.2f
-                        val curlX = 4.6f * sin(ph1) + 2.4f * cos(ph2)
-                        val curlY = -4.2f * cos(ph1) + 2.2f * sin(ph2)
-                        val pxDp = bxDp + curlX
-                        val pyFromBotDp = byFromBotDp + curlY
-                        if (pxDp < 1f || pxDp > wDp - 1f || pyFromBotDp < 2f) continue
+                    if (resolvedInsets == null) {
+                        view.rootWindowInsets?.let { fresh ->
+                            resolvedInsets = fresh
+                            rBot = resolveCorner(fresh)
+                        }
+                    }
 
-                        val uNorm = (pxDp / max(wDp, 1f)).coerceIn(0f, 1f)
-                        val cornerLift = max(1f - smoothStep(0.0f, 0.28f, uNorm), smoothStep(0.72f, 1.0f, uNorm))
-                        val reachDp = 96f + 78f * cornerLift
-                        val vertFade = smoothStep(2f, 12f, pyFromBotDp) * (1f - smoothStep(reachDp * 0.45f, reachDp, pyFromBotDp))
-                        if (vertFade <= 0.02f) continue
+                    val t = p * OPENING_WAVE_SECONDS
+                    val inset = geminiSqueezeAmount(t) * squeezeMaxPx
+                    val innerRect = RoundRect(inset, inset, w - inset, h - inset, CornerRadius(rBot, rBot))
+                    if (inset > 0.5f) {
+                        framePath.reset()
+                        framePath.fillType = PathFillType.EvenOdd
+                        framePath.addRect(Rect(0f, 0f, w, h))
+                        framePath.addRoundRect(innerRect)
+                        drawPath(framePath, color = Color.Black.copy(alpha = str))
+                    }
+                    screenPath.reset()
+                    screenPath.addRoundRect(innerRect)
+                    val gain = (if (palette.isDark) 0.92f else 0.72f) * str
 
-                        val waveVal = 0.5f + 0.5f * sin(bxDp * 0.042f - byFromBotDp * 0.036f + t * 3.8f)
-                        val streamMask = smoothStep(0.18f, 0.86f, waveVal)
-                        val rDp = 0.65f + 0.78f * streamMask
-                        val dotA = (vertFade * streamMask * dotEnv * str * (if (palette.isDark) 0.62f else 0.44f))
-                            .coerceIn(0f, 0.72f)
-                        if (dotA <= 0.02f) continue
+                    val eBot = smoothStep(0.03f, 0.22f, t) * (1f - smoothStep(0.62f, 1.18f, t))
+                    val eLeftPlume = smoothStep(0.10f, 0.32f, t) * (1f - smoothStep(0.68f, 1.22f, t))
+                    val eRightPlume = smoothStep(0.04f, 0.20f, t) * (1f - smoothStep(0.52f, 1.02f, t))
+                    val botAlpha = (eBot * gain).coerceIn(0f, 1f)
 
-                        val px = pxDp * dpPx
-                        val py = h - pyFromBotDp * dpPx
-                        val rPx = rDp * dpPx
-                        val dotCol = lerp(palette.halftoneDot, palette.edgeCore, 0.45f * streamMask).copy(alpha = dotA)
-                        diamondPath.reset()
-                        diamondPath.moveTo(px, py - rPx)
-                        diamondPath.lineTo(px + rPx, py)
-                        diamondPath.lineTo(px, py + rPx)
-                        diamondPath.lineTo(px - rPx, py)
-                        diamondPath.close()
-                        drawPath(diamondPath, color = dotCol)
+                    clipPath(screenPath) {
+                        // 1. Soft wide-diffused bottom cradle cloud (no thin neon border)
+                        drawRect(
+                            brush = botBrush,
+                            topLeft = botTopLeft,
+                            size = botSize,
+                            alpha = botAlpha
+                        )
+
+                        // 2. Traveling warm Material You tertiary heart along bottom cradle (`off_t115.png`)
+                        val warmX = w * (0.74f - 0.28f * smoothStep(0.08f, 0.85f, t))
+                        translate(left = warmX, top = h) {
+                            scale(scaleX = 2.1f, scaleY = 1.0f, pivot = Offset.Zero) {
+                                drawCircle(
+                                    brush = warmBrush,
+                                    radius = warmR,
+                                    center = Offset.Zero,
+                                    alpha = botAlpha
+                                )
+                            }
+                        }
+
+                        // 3. Billowing lower-left atmospheric cloud plume (`off_t115.png`: wide, dreamy, lower-half only!)
+                        val leftAlpha = (eLeftPlume * gain).coerceIn(0f, 1f)
+                        if (leftAlpha > 0.005f) {
+                            scale(scaleX = 1.0f, scaleY = 1.85f, pivot = leftCenter) {
+                                drawCircle(
+                                    brush = leftPlumeBrush,
+                                    radius = leftR,
+                                    center = leftCenter,
+                                    alpha = leftAlpha
+                                )
+                            }
+                        }
+
+                        // 4. Soft lower-right corner bloom (`off_swipe_right_overview.png`)
+                        val rightAlpha = (eRightPlume * gain).coerceIn(0f, 1f)
+                        if (rightAlpha > 0.005f) {
+                            scale(scaleX = 0.95f, scaleY = 1.55f, pivot = rightCenter) {
+                                drawCircle(
+                                    brush = rightPlumeBrush,
+                                    radius = rightR,
+                                    center = rightCenter,
+                                    alpha = rightAlpha
+                                )
+                            }
+                        }
+
+                        // 5. Curl-warped 45-degree diamond/dot particle swarm across the lower cradle (`SamsyPlate`)
+                        val dotEnv = smoothStep(0.03f, 0.16f, t) * (1f - smoothStep(0.76f, 1.22f, t))
+                        if (dotEnv * str > 0.01f) {
+                            val pitchDp = 5.6f
+                            val sqrt2Inv = 0.70710678f
+                            val stepDp = pitchDp * sqrt2Inv
+                            val wDp = w / dpPx
+                            val hDp = h / dpPx
+                            val bandHDp = min(hDp * 0.28f, 220f)
+                            // Tight parallelogram bounds for bxDp in [-8, wDp + 8] and byFromBotDp in [2, bandHDp]:
+                            // iu + iv = byFromBotDp / stepDp and iu - iv = (bxDp - wDp * 0.5) / stepDp.
+                            val sMin = kotlin.math.floor(2f / stepDp).toInt()
+                            val sMax = kotlin.math.ceil(bandHDp / stepDp).toInt()
+                            val dMin = kotlin.math.floor((-8f - wDp * 0.5f) / stepDp).toInt()
+                            val dMax = kotlin.math.ceil((wDp * 0.5f + 8f) / stepDp).toInt()
+                            val iuMin = kotlin.math.floor((sMin + dMin) / 2f).toInt()
+                            val iuMax = kotlin.math.ceil((sMax + dMax) / 2f).toInt()
+                            for (iu in iuMin..iuMax) {
+                                val ivMin = max(sMin - iu, iu - dMax)
+                                val ivMax = min(sMax - iu, iu - dMin)
+                                for (iv in ivMin..ivMax) {
+                                    val bxDp = (iu - iv) * stepDp + wDp * 0.5f
+                                    val byFromBotDp = (iu + iv) * stepDp
+                                    if (bxDp < -8f || bxDp > wDp + 8f || byFromBotDp < 2f || byFromBotDp > bandHDp) continue
+
+                                    // Smooth curl-like streamline displacement (preserves crisp undeformed diamond shape!)
+                                    val ph1 = bxDp * 0.028f + byFromBotDp * 0.022f - t * 2.8f
+                                    val ph2 = bxDp * 0.021f - byFromBotDp * 0.031f + t * 2.2f
+                                    val curlX = 4.6f * sin(ph1) + 2.4f * cos(ph2)
+                                    val curlY = -4.2f * cos(ph1) + 2.2f * sin(ph2)
+                                    val pxDp = bxDp + curlX
+                                    val pyFromBotDp = byFromBotDp + curlY
+                                    if (pxDp < 1f || pxDp > wDp - 1f || pyFromBotDp < 2f) continue
+
+                                    val uNorm = (pxDp / max(wDp, 1f)).coerceIn(0f, 1f)
+                                    val cornerLift = max(1f - smoothStep(0.0f, 0.28f, uNorm), smoothStep(0.72f, 1.0f, uNorm))
+                                    val reachDp = 96f + 78f * cornerLift
+                                    val vertFade = smoothStep(2f, 12f, pyFromBotDp) * (1f - smoothStep(reachDp * 0.45f, reachDp, pyFromBotDp))
+                                    if (vertFade <= 0.02f) continue
+
+                                    val waveVal = 0.5f + 0.5f * sin(bxDp * 0.042f - byFromBotDp * 0.036f + t * 3.8f)
+                                    val streamMask = smoothStep(0.18f, 0.86f, waveVal)
+                                    val rDp = 0.65f + 0.78f * streamMask
+                                    val dotA = (vertFade * streamMask * dotEnv * str * (if (palette.isDark) 0.62f else 0.44f))
+                                        .coerceIn(0f, 0.72f)
+                                    if (dotA <= 0.02f) continue
+
+                                    val px = pxDp * dpPx
+                                    val py = h - pyFromBotDp * dpPx
+                                    val rPx = rDp * dpPx
+                                    val dotCol = lerp(palette.halftoneDot, palette.edgeCore, 0.45f * streamMask).copy(alpha = dotA)
+                                    diamondPath.reset()
+                                    diamondPath.moveTo(px, py - rPx)
+                                    diamondPath.lineTo(px + rPx, py)
+                                    diamondPath.lineTo(px, py + rPx)
+                                    diamondPath.lineTo(px - rPx, py)
+                                    diamondPath.close()
+                                    drawPath(diamondPath, color = dotCol)
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
+    )
 }
 
 private fun smoothStep(edge0: Float, edge1: Float, x: Float): Float {

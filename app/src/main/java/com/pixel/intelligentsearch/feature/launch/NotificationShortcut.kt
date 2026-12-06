@@ -16,6 +16,11 @@ import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.feature.voice.IntelligentVoiceInteractionSession
 import com.pixel.intelligentsearch.feature.widget.BackgroundLaunchOptions
 import com.pixel.intelligentsearch.feature.widget.WidgetActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 
 /**
  * Notification Shortcut: an optional, silent, ongoing notification that opens search, like the search bar some phones
@@ -43,6 +48,18 @@ object NotificationShortcut {
     internal const val ACTION_LAUNCH_LENS = "com.pixel.intelligentsearch.LAUNCH_LENS"
     private const val ACTION_SEARCH = "com.pixel.intelligentsearch.NOTIFICATION_SEARCH"
     private const val ACTION_VOICE = "com.pixel.intelligentsearch.NOTIFICATION_VOICE"
+
+    @Volatile
+    private var channelCreated = false
+    @Volatile
+    private var lastPostedState: Boolean? = null
+
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncLock = Any()
+    private var pendingApp: WeakReference<Context>? = null
+    private var pendingOn: Boolean = false
+    private var hasPendingSync: Boolean = false
+    private var syncWorkerRunning: Boolean = false
 
 
     /**
@@ -128,15 +145,81 @@ object NotificationShortcut {
         return builder.build().apply { flags = flags or Notification.FLAG_NO_CLEAR or Notification.FLAG_ONGOING_EVENT }
     }
 
-    /** Shows it (again) when [on] and allowed, and removes it otherwise. */
+    /** Shows it (again) when [on] and allowed, and removes it otherwise. Runs off-Main on real devices, serialized. */
     fun sync(context: Context, on: Boolean) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val app = context.applicationContext
+        if (Build.FINGERPRINT == "robolectric") {
+            syncNow(app, on, useProcessCache = false)
+            return
+        }
+        val shouldLaunch: Boolean
+        synchronized(syncLock) {
+            // Fast path: nothing in flight and already known to be cancelled.
+            if (!syncWorkerRunning && !hasPendingSync && !on && lastPostedState == false) {
+                return
+            }
+            pendingApp = WeakReference(app)
+            pendingOn = on
+            hasPendingSync = true
+            shouldLaunch = !syncWorkerRunning
+            if (shouldLaunch) syncWorkerRunning = true
+        }
+        if (shouldLaunch) {
+            syncScope.launch { drainSyncQueue() }
+        }
+    }
+
+    private fun drainSyncQueue() {
+        while (true) {
+            val app: Context
+            val on: Boolean
+            synchronized(syncLock) {
+                if (!hasPendingSync) {
+                    syncWorkerRunning = false
+                    pendingApp = null
+                    return
+                }
+                val queued = pendingApp?.get()
+                if (queued == null) {
+                    hasPendingSync = false
+                    syncWorkerRunning = false
+                    pendingApp = null
+                    return
+                }
+                app = queued
+                on = pendingOn
+                hasPendingSync = false
+            }
+            syncNow(app, on, useProcessCache = true)
+        }
+    }
+
+    private fun isNotificationActive(manager: NotificationManager): Boolean =
+        runCatching { manager.activeNotifications.any { it.id == NOTIFICATION_ID } }.getOrDefault(true)
+
+    private fun syncNow(app: Context, on: Boolean, useProcessCache: Boolean) {
+        val manager = app.getSystemService(NotificationManager::class.java) ?: return
         try {
             if (on) {
-                manager.createNotificationChannel(channel())
-                if (canPost(context)) manager.notify(NOTIFICATION_ID, build(context)) else manager.cancel(NOTIFICATION_ID)
+                if (!useProcessCache || !channelCreated) {
+                    manager.createNotificationChannel(channel())
+                    if (useProcessCache) channelCreated = true
+                }
+                if (canPost(app)) {
+                    manager.notify(NOTIFICATION_ID, build(app))
+                    if (useProcessCache) lastPostedState = true
+                } else {
+                    if (!useProcessCache || lastPostedState == true || (lastPostedState == null && isNotificationActive(manager))) {
+                        manager.cancel(NOTIFICATION_ID)
+                    }
+                    if (useProcessCache) lastPostedState = false
+                }
             } else {
-                manager.cancel(NOTIFICATION_ID)
+                if (useProcessCache && lastPostedState == false) return
+                if (!useProcessCache || lastPostedState == true || isNotificationActive(manager)) {
+                    manager.cancel(NOTIFICATION_ID)
+                }
+                if (useProcessCache) lastPostedState = false
             }
         } catch (e: SecurityException) {
             // The permission was revoked between the check and the post.

@@ -12,6 +12,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -27,16 +28,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -44,12 +47,15 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
 import com.pixel.intelligentsearch.core.system.GoogleApps
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 import com.pixel.intelligentsearch.feature.search.today.NebulaPainter
+import com.pixel.intelligentsearch.feature.search.today.SharedLoops
 import com.pixel.intelligentsearch.feature.search.today.hueOf
 import com.pixel.intelligentsearch.feature.search.today.rememberLoop
 import com.pixel.intelligentsearch.feature.voice.MicFeed
@@ -67,7 +73,7 @@ import kotlin.math.min
  * cancel haptic when it closes having heard nothing, as a gesture let go before it committed.
  */
 class VoiceNebulaActivity : ComponentActivity() {
-    private enum class Phase { Listening, Searching, Closing }
+    private enum class Phase { AwaitingPermission, Listening, Searching, Closing }
 
     private val main = Handler(Looper.getMainLooper())
     private val haptics by lazy { PixelHapticEngine.get(this) }
@@ -81,12 +87,17 @@ class VoiceNebulaActivity : ComponentActivity() {
     private val tones by lazy { QuietEarcons(this, Handler(Looper.getMainLooper())) }
     private val level = mutableFloatStateOf(0f)
     private var heard by mutableStateOf("")
-    private var phase by mutableStateOf(Phase.Listening)
-    private var barTop = -1
+    private var phase by mutableStateOf(Phase.AwaitingPermission)
+    private var barTop by mutableIntStateOf(-1)
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) listen()
-        else if (torActive()) finishQuietly()
-        else openGoogleVoice()
+        if (granted) {
+            phase = Phase.Listening
+            listen()
+        } else if (torActive()) {
+            finishQuietly()
+        } else {
+            openGoogleVoice()
+        }
     }
 
     private fun torActive(): Boolean =
@@ -96,8 +107,20 @@ class VoiceNebulaActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         barTop = intent.sourceBounds?.top ?: -1
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when (phase) {
+                    Phase.Listening -> close()
+                    Phase.AwaitingPermission -> finishQuietly()
+                    Phase.Searching, Phase.Closing -> Unit
+                }
+            }
+        })
         if (torActive()) {
             if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
                 android.widget.Toast.makeText(
@@ -112,17 +135,25 @@ class VoiceNebulaActivity : ComponentActivity() {
             openGoogleVoice()
             return
         }
+        val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        phase = if (hasMic) Phase.Listening else Phase.AwaitingPermission
         setContent { IntelligentSearchTheme(darkTheme = true) { Listening() } }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) listen()
-        else askMic.launch(Manifest.permission.RECORD_AUDIO)
+        if (hasMic) listen() else askMic.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        barTop = intent.sourceBounds?.top ?: -1
     }
 
     override fun onStop() {
         super.onStop()
         // Leaving (Home, a call) ends it: nothing keeps listening out of sight.
+        // Stay alive while awaiting the first-time RECORD_AUDIO permission dialog.
         if (!isChangingConfigurations && phase == Phase.Listening) {
             stopListening()
-            finish()
+            finishQuietly()
         }
     }
 
@@ -153,11 +184,11 @@ class VoiceNebulaActivity : ComponentActivity() {
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             .apply { if (tor) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true) }
+        main.postDelayed(enough, LONGEST_MS)
         feed?.let {
             // One session for as long as the audio runs; the first phrase heard is the search (see [listener]).
             it.into(intent, wholeSession = true)
             main.postDelayed(noWords, NO_WORDS_MS)
-            main.postDelayed(enough, LONGEST_MS)
         } ?: tones.hold()
         try {
             r.startListening(intent)
@@ -292,10 +323,11 @@ class VoiceNebulaActivity : ComponentActivity() {
 
     private fun finishQuietly() {
         if (isFinishing) return
-        finish()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+            finish()
         } else {
+            finish()
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
         }
@@ -303,8 +335,20 @@ class VoiceNebulaActivity : ComponentActivity() {
 
     @Composable
     private fun Listening() {
-        val scheme = MaterialTheme.colorScheme
+        if (phase == Phase.AwaitingPermission) return
         val animations by rememberAnimationsEnabled()
+        val context = LocalContext.current
+        val thermal = remember(context) { ADPFThermalManager.getInstance(context) }
+        val throttle by thermal.thermalThrottleLevel.collectAsStateWithLifecycle()
+        val animateNebula = animations && throttle < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+        SharedLoops(active = animateNebula) {
+            ListeningNebula(animations = animations, moving = animateNebula)
+        }
+    }
+
+    @Composable
+    private fun ListeningNebula(animations: Boolean, moving: Boolean) {
+        val scheme = MaterialTheme.colorScheme
         val clock = rememberLoop(LOOP_MS, LinearEasing)
         val painter = remember { NebulaPainter() }
         val sound = remember { FloatArray(SOUND_VALUES) }
@@ -322,7 +366,10 @@ class VoiceNebulaActivity : ComponentActivity() {
                 .pointerInput(Unit) { detectTapGestures { if (phase == Phase.Listening) close() } }
                 .semantics {
                     contentDescription = if (heard.isEmpty()) "Voice search, listening. Double-tap to cancel." else heard
-                    liveRegion = LiveRegionMode.Polite
+                    // Omit liveRegion while listening so TalkBack never reads partial results back into the mic.
+                    if (phase != Phase.Listening) {
+                        liveRegion = LiveRegionMode.Polite
+                    }
                 }
         ) {
             val heightPx = with(density) { maxHeight.toPx() }
@@ -332,26 +379,30 @@ class VoiceNebulaActivity : ComponentActivity() {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .drawBehind {
-                        val a = shown.value
+                    .drawWithCache {
                         // Shade gathered around the nebula, wherever the bar is, so it stands out on any wallpaper.
-                        drawRect(
-                            Brush.radialGradient(
-                                0f to Color.Black.copy(alpha = 0.55f), 0.6f to Color.Black.copy(alpha = 0.25f), 1f to Color.Transparent,
-                                center = androidx.compose.ui.geometry.Offset(size.width / 2f, centerY),
-                                radius = size.width * 0.95f
-                            ),
-                            alpha = a
+                        val shadeBrush = Brush.radialGradient(
+                            0f to Color.Black.copy(alpha = 0.55f),
+                            0.6f to Color.Black.copy(alpha = 0.25f),
+                            1f to Color.Transparent,
+                            center = androidx.compose.ui.geometry.Offset(size.width / 2f, centerY),
+                            radius = size.width * 0.95f
                         )
-                        if (a <= 0.01f) return@drawBehind
-                        val seconds = clock() * LOOP_MS / 1000f
-                        val l = level.floatValue
-                        sound[0] = l; sound[1] = l; sound[2] = 0.7f * l; sound[3] = 0.5f * l
-                        sound[4] = min(1f, max(0f, l - last[0]) * 4f)
-                        last[0] = l
-                        val drop = if (phase == Phase.Listening) 0f else (1f - a) * SETTLE_DROP.toPx()
-                        drawIntoCanvas {
-                            painter.draw(it.nativeCanvas, size.width / 2f, centerY + drop, NEBULA.toPx(), seconds, sound, phase == Phase.Listening, true, hue, animations, a)
+                        val nebulaPx = NEBULA.toPx()
+                        val settleDropPx = SETTLE_DROP.toPx()
+                        onDrawBehind {
+                            val a = shown.value
+                            drawRect(shadeBrush, alpha = a)
+                            if (a <= 0.01f) return@onDrawBehind
+                            val seconds = clock() * LOOP_MS / 1000f
+                            val l = level.floatValue
+                            sound[0] = l; sound[1] = l; sound[2] = 0.7f * l; sound[3] = 0.5f * l
+                            sound[4] = min(1f, max(0f, l - last[0]) * 4f)
+                            last[0] = l
+                            val drop = if (phase == Phase.Listening) 0f else (1f - a) * settleDropPx
+                            drawIntoCanvas {
+                                painter.draw(it.nativeCanvas, size.width / 2f, centerY + drop, nebulaPx, seconds, sound, phase == Phase.Listening, true, hue, moving, a)
+                            }
                         }
                     }
             )

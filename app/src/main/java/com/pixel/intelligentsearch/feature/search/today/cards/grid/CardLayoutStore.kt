@@ -49,6 +49,7 @@ internal class CardLayoutStore(context: Context) {
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val state = MutableStateFlow(DiscoverLayout.DEFAULT)
+    private val loadedState = MutableStateFlow(false)
     private val lock = Any()
     private var loaded = false
     private val waiting = ArrayList<(DiscoverLayout) -> DiscoverLayout>()
@@ -57,7 +58,7 @@ internal class CardLayoutStore(context: Context) {
     val layout: StateFlow<DiscoverLayout> = state.asStateFlow()
 
     /** Whether the saved layout has been read, so [layout] is the user's own. */
-    val isLoaded: Boolean get() = synchronized(lock) { loaded }
+    val isLoaded: StateFlow<Boolean> = loadedState.asStateFlow()
 
     init {
         scope.launch {
@@ -69,6 +70,7 @@ internal class CardLayoutStore(context: Context) {
                 waiting.clear()
                 loaded = true
                 state.value = normalizedLayout(next)
+                loadedState.value = true
                 any
             }
             if (edited) save()
@@ -126,7 +128,7 @@ internal fun layoutForBackup(context: Context): String? {
     val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     val saved = prefs.getString(KEY, null) ?: return null
     // The store's own copy is newer than the file while a save is on its way.
-    val layout = instance?.takeIf { it.isLoaded }?.layout?.value ?: decodeLayout(saved)
+    val layout = instance?.takeIf { it.isLoaded.value }?.layout?.value ?: decodeLayout(saved)
     return encodeLayout(layout.copy(cards = layout.cards.filter { it.kind != CardKind.APP }))
 }
 

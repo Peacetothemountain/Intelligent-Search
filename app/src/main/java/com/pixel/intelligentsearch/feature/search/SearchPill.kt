@@ -8,7 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
@@ -28,12 +28,16 @@ import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.data.*
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** The app icon's size in a quick-app pill at full [SearchPill] scale. */
 internal val QuickAppIconSize = 22.dp
 
 /** Test tag on a quick-app pill's icon. */
 internal const val QUICK_APP_ICON_TAG = "quick_app_icon"
+
+private val REST_PILL_SHAPE = RoundedCornerShape(24.dp)
 
 @Composable
 fun SearchPill(iconRes: Int? = null, iconBitmap: AppIconResult? = null, title: String, scale: Float = 1f, launchIcon: LaunchIconTarget? = null, onClick: () -> Unit) {
@@ -43,15 +47,38 @@ fun SearchPill(iconRes: Int? = null, iconBitmap: AppIconResult? = null, title: S
     val textSize = (14 * scale).sp
 
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    var isPressed by remember { mutableStateOf(false) }
+    var morphRadiusDp by remember { mutableFloatStateOf(24f) }
 
-    val cornerRadius by animateDpAsState(
-        targetValue = if (isPressed) 12.dp else 24.dp,
-        animationSpec = ExpressiveMotionTokens.morphSpring(),
-        label = "pill_corner_morph"
-    )
+    // Single collector with lazy Animatable allocated only on first press: idle pills on cold overlay open
+    // allocate zero Animatable / Channel / SideEffect / SpringSpec state and reuse REST_PILL_SHAPE.
+    LaunchedEffect(interactionSource) {
+        var pressCount = 0
+        var anim: Animatable<Float, AnimationVector1D>? = null
+        var animJob: Job? = null
+        interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is PressInteraction.Press -> pressCount++
+                is PressInteraction.Release, is PressInteraction.Cancel -> pressCount = (pressCount - 1).coerceAtLeast(0)
+                else -> return@collect
+            }
+            val nowPressed = pressCount > 0
+            if (nowPressed != isPressed) {
+                isPressed = nowPressed
+                val target = if (nowPressed) 12f else 24f
+                val cornerAnim = anim ?: Animatable(morphRadiusDp).also { anim = it }
+                animJob?.cancel()
+                animJob = launch {
+                    cornerAnim.animateTo(target, ExpressiveMotionTokens.morphSpring()) {
+                        morphRadiusDp = value
+                    }
+                    morphRadiusDp = target
+                }
+            }
+        }
+    }
 
-    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val shape = if (morphRadiusDp == 24f) REST_PILL_SHAPE else RoundedCornerShape(morphRadiusDp.coerceAtLeast(0f).dp)
 
     Row(
         modifier = Modifier

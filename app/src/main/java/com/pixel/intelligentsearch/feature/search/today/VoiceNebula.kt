@@ -36,7 +36,7 @@ internal class NebulaPainter {
     private var coreShader: Shader? = null
     private var colorKey = Float.NaN
     private var coreColor = 0
-    private var volColor = 0
+    private var darkVolColor = 0
 
     private val ox = FloatArray(LOBES)
     private val oy = FloatArray(LOBES)
@@ -44,8 +44,8 @@ internal class NebulaPainter {
     private val vy = FloatArray(LOBES)
     private val px = FloatArray(LOBES)
     private val py = FloatArray(LOBES)
-    private val pr = FloatArray(LOBES)
     private val ps = FloatArray(LOBES)
+    private val invTwoSigmaSq = FloatArray(LOBES)
     private val bands = FloatArray(3)
     private var onset = 0f
     private var energy = 0f
@@ -54,11 +54,24 @@ internal class NebulaPainter {
     private var lastT = Float.NaN
 
     private val random = Random(7)
-    private val starA = FloatArray(STARS) { random.nextFloat() * TAU }
-    private val starR = FloatArray(STARS) { sqrt(random.nextFloat()) * 0.85f }
-    private val starTw = FloatArray(STARS) { 1.5f + random.nextFloat() * 3.5f }
-    private val starPh = FloatArray(STARS) { random.nextFloat() * TAU }
+    private val starCosA = FloatArray(STARS)
+    private val starSinA = FloatArray(STARS)
+    private val starR: FloatArray
+    private val starTw: FloatArray
+    private val starPh: FloatArray
     private val starDrift = FloatArray(STARS)
+
+    init {
+        // Preserve exact Random(7) draw order (angles, radii, twinkle rates, phases) while precomputing cos/sin.
+        for (i in 0 until STARS) {
+            val a = random.nextFloat() * TAU
+            starCosA[i] = cos(a)
+            starSinA[i] = sin(a)
+        }
+        starR = FloatArray(STARS) { sqrt(random.nextFloat()) * 0.85f }
+        starTw = FloatArray(STARS) { 1.5f + random.nextFloat() * 3.5f }
+        starPh = FloatArray(STARS) { random.nextFloat() * TAU }
+    }
 
     /**
      * Draws the nebula centerd on [cx], [cy] in a square [w] pixels wide, at [t] seconds. [sound] is loudness, low, middle,
@@ -77,8 +90,8 @@ internal class NebulaPainter {
             sparkle = if (talking) 0.6f else 0f
         } else {
             val target = if (talking) level else 0f
-            energy += (target - energy) * (1f - exp(-dt * (if (target > energy) 14f else 4f)))
-            sparkle += ((if (talking) 0.35f + level * 0.9f else 0f) - sparkle) * (1f - exp(-dt * (if (talking) 6f else 2f)))
+            energy += (target - energy) * (1f - fastNegExp(dt * (if (target > energy) 14f else 4f)))
+            sparkle += ((if (talking) 0.35f + level * 0.9f else 0f) - sparkle) * (1f - fastNegExp(dt * (if (talking) 6f else 2f)))
             spin += dt * (0.18f + energy * 0.5f)
         }
         val e = energy
@@ -93,10 +106,12 @@ internal class NebulaPainter {
         val ha = (if (dark) 0.08f else 0.07f) * (1f + 0.25f * sin(t * 0.8f)) * (1f + e * 0.8f) * shown
         disc(c, haloShader, cx, cy, r * 2.3f, ha)
 
+        val lobeAlphaGain = (if (dark) 0.62f else 0.5f) * (1f + e * 0.3f) * shown
+        val idleWobbleScale = 1f - min(1f, e * 2f)
         for (i in 0 until LOBES) {
             val show = if (i < 3) 1f else max(0f, sin(t * 0.23f + 1.3f)) * (0.4f + e)
             val a = PHASE[i] + t * (0.21f + 0.07f * i) * 0.35f + spin * 0.4f
-            val d = r * (DIST[i] + 0.1f * sin(t * 0.5f + i * 2.1f) + 0.07f * sin(t * 0.17f + i * 1.9f) * (1f - min(1f, e * 2f)))
+            val d = r * (DIST[i] + 0.1f * sin(t * 0.5f + i * 2.1f) + 0.07f * sin(t * 0.17f + i * 1.9f) * idleWobbleScale)
             val band = bands[i % 3]
             val push = r * (0.42f * band + 0.26f * onset) * (if (i % 2 == 1) 1f else 0.7f)
             val ta = a + (i - 1) * 0.4f
@@ -108,9 +123,11 @@ internal class NebulaPainter {
             oy[i] += vy[i] * dt
             px[i] = cx + cos(a) * d + ox[i]
             py[i] = cy + sin(a) * d + oy[i]
-            pr[i] = r * SIZE[i] * (1f + 0.12f * sin(t * 0.7f + i) + band * 0.25f)
+            val lobeR = r * SIZE[i] * (1f + 0.12f * sin(t * 0.7f + i) + band * 0.25f)
+            val twoSigmaSq = lobeR * lobeR * 0.45f
+            invTwoSigmaSq[i] = if (twoSigmaSq > 0f) 1f / twoSigmaSq else Float.MAX_VALUE
             ps[i] = show
-            if (show > 0.01f) disc(c, lobeShaders[i], px[i], py[i], pr[i] * 1.55f, (if (dark) 0.62f else 0.5f) * show * (1f + e * 0.3f) * shown)
+            if (show > 0.01f) disc(c, lobeShaders[i], px[i], py[i], lobeR * 1.55f, lobeAlphaGain * show)
         }
         // the core where the volumes meet, in the color's light tone
         val mx = (px[0] + px[1] + px[2]) / 3f
@@ -121,43 +138,62 @@ internal class NebulaPainter {
         val cell = r / 5.5f
         val h = cell * HALF_SQRT2
         val span = ceil(r * 1.5f / h).toInt()
+        val stippleRadiusScale = 0.5f * cell * 0.38f
         dotPaint.color = if (dark) coreColor else android.graphics.Color.WHITE
         dotPaint.alpha = ((if (dark) 0.1f else 0.22f) * shown * 255f).toInt().coerceIn(0, 255)
         for (ga in -span..span) {
+            val x = mx + ga * h
             var gc = -span + ((ga + span) and 1)
             while (gc <= span) {
-                val x = mx + ga * h
                 val y = my + gc * h
                 val v = density(x, y)
-                if (v >= 0.18f) c.drawCircle(x, y, 0.5f * cell * 0.38f * v.pow(0.75f), dotPaint)
+                if (v >= 0.18f) {
+                    val sv = sqrt(v)
+                    c.drawCircle(x, y, stippleRadiusScale * (sv * sqrt(sv)), dotPaint)
+                }
                 gc += 2
             }
         }
         // the stardust: sparkling while it speaks, drifting outward and starting again near the core
+        val driftStep = if (talking || sparkle > 0.02f) dt * (0.05f + level * 0.35f) * (if (talking) 1f else 0.3f) else 0f
+        val spinAng = spin * 0.3f
+        val cosSpin = cos(spinAng)
+        val sinSpin = sin(spinAng)
+        val starBaseAlphaShown = (0.06f + 0.7f * sparkle) * shown
+        val starSizeSparkle = 0.35f + sparkle * 0.35f
+        val starAlphaGain = if (dark) 0.85f else 0.8f
+        val crossHalf = 0.25f * u
+        dotPaint.color = if (dark) coreColor else darkVolColor
         for (s in 0 until STARS) {
-            if (talking || sparkle > 0.02f) starDrift[s] += dt * (0.05f + level * 0.35f) * (if (talking) 1f else 0.3f)
+            if (driftStep != 0f) starDrift[s] += driftStep
             var sr = starR[s] + starDrift[s]
             if (sr > 1.15f) {
                 starR[s] = 0.1f + sqrt(random.nextFloat()) * 0.35f
                 starDrift[s] = 0f
-                starA[s] = random.nextFloat() * TAU
+                val newA = random.nextFloat() * TAU
+                starCosA[s] = cos(newA)
+                starSinA[s] = sin(newA)
                 sr = starR[s]
             }
-            val ang = starA[s] + spin * 0.3f
-            val x = mx + cos(ang) * sr * r
-            val y = my + sin(ang) * sr * r
             val tw = (0.5f + 0.5f * sin(t * starTw[s] + starPh[s])).pow(2.2f)
             val edge = if (sr > 0.95f) max(0f, (1.15f - sr) / 0.2f) else 1f
-            val a3 = (0.06f + 0.7f * sparkle) * tw * min(1f, density(x, y) * 1.6f) * edge * shown
+            val maxA3 = starBaseAlphaShown * tw * edge
+            if (maxA3 < 0.02f) continue
+            val ca = starCosA[s]
+            val sa = starSinA[s]
+            val dist = sr * r
+            val x = mx + (ca * cosSpin - sa * sinSpin) * dist
+            val y = my + (sa * cosSpin + ca * sinSpin) * dist
+            val a3 = maxA3 * min(1f, density(x, y) * 1.6f)
             if (a3 < 0.02f) continue
-            val sz = (0.35f + tw * (0.35f + sparkle * 0.35f)) * u
-            dotPaint.color = if (dark) coreColor else darker(volColor)
-            dotPaint.alpha = (min(1f, a3 * (if (dark) 0.85f else 0.8f)) * 255f).toInt()
+            val sz = (0.35f + tw * starSizeSparkle) * u
+            dotPaint.alpha = (min(1f, a3 * starAlphaGain) * 255f).toInt()
             c.drawCircle(x, y, sz, dotPaint)
             if (tw > 0.985f && sparkle > 0.5f) {
                 dotPaint.alpha = (min(1f, a3) * 0.45f * 255f).toInt()
-                c.drawRect(x - sz * 2.2f, y - 0.25f * u, x + sz * 2.2f, y + 0.25f * u, dotPaint)
-                c.drawRect(x - 0.25f * u, y - sz * 2.2f, x + 0.25f * u, y + sz * 2.2f, dotPaint)
+                val crossLen = sz * 2.2f
+                c.drawRect(x - crossLen, y - crossHalf, x + crossLen, y + crossHalf, dotPaint)
+                c.drawRect(x - crossHalf, y - crossLen, x + crossHalf, y + crossLen, dotPaint)
             }
         }
     }
@@ -165,8 +201,12 @@ internal class NebulaPainter {
     private fun density(x: Float, y: Float): Float {
         var v = 0f
         for (i in 0 until LOBES) {
-            val q = ((x - px[i]) * (x - px[i]) + (y - py[i]) * (y - py[i])) / (pr[i] * pr[i] * 0.45f)
-            v += ps[i] * exp(-q)
+            val weight = ps[i]
+            if (weight <= 0f) continue
+            val dx = x - px[i]
+            val dy = y - py[i]
+            val q = (dx * dx + dy * dy) * invTwoSigmaSq[i]
+            if (q < EXP_LUT_MAX) v += weight * fastNegExp(q)
         }
         return min(1f, v * 0.7f)
     }
@@ -188,7 +228,7 @@ internal class NebulaPainter {
         colorKey = key
         val vol = if (dark) hsv(hue, 0.72f, 0.38f) else hsv(hue, 0.62f, 0.62f)
         val core = if (dark) hsv(hue, 0.4f, 0.78f) else hsv(hue, 0.42f, 0.86f)
-        volColor = vol
+        darkVolColor = darker(vol)
         coreColor = core
         haloShader = gradient(vol, GAUSS)
         coreShader = gradient(core, GAUSS)
@@ -210,6 +250,12 @@ internal class NebulaPainter {
         const val TAU = (2 * PI).toFloat()
         const val HALF_SQRT2 = 0.70710677f
         const val SPRING = 90f
+        const val EXP_LUT_SIZE = 1024
+        const val EXP_LUT_MAX = 12f
+        const val EXP_LUT_SCALE = (EXP_LUT_SIZE - 1) / EXP_LUT_MAX
+        val NEG_EXP_LUT = FloatArray(EXP_LUT_SIZE) { i ->
+            exp(-(i * EXP_LUT_MAX / (EXP_LUT_SIZE - 1)))
+        }
         val DAMP = 2f * sqrt(SPRING) * 0.75f
         val SIZE = floatArrayOf(0.78f, 0.64f, 0.52f, 0.46f)
         val DIST = floatArrayOf(0.3f, 0.44f, 0.52f, 0.5f)
@@ -224,6 +270,17 @@ internal class NebulaPainter {
             floatArrayOf(0f, 1f), floatArrayOf(0.2f, 0.96f), floatArrayOf(0.4f, 0.82f), floatArrayOf(0.55f, 0.62f),
             floatArrayOf(0.68f, 0.38f), floatArrayOf(0.8f, 0.17f), floatArrayOf(0.9f, 0.06f), floatArrayOf(1f, 0f)
         )
+
+        fun fastNegExp(x: Float): Float {
+            if (!(x < EXP_LUT_MAX)) return 0f
+            if (x <= 0f) return 1f
+            val pos = x * EXP_LUT_SCALE
+            val idx = pos.toInt()
+            if (idx >= EXP_LUT_SIZE - 1) return NEG_EXP_LUT[EXP_LUT_SIZE - 1]
+            val frac = pos - idx
+            val a = NEG_EXP_LUT[idx]
+            return a + (NEG_EXP_LUT[idx + 1] - a) * frac
+        }
 
         fun hsv(h: Float, s: Float, v: Float) = android.graphics.Color.HSVToColor(floatArrayOf(h, s.coerceIn(0f, 1f), v.coerceIn(0f, 1f)))
         fun withAlpha(color: Int, a: Float) = (color and 0x00FFFFFF) or ((a * 255f).toInt().coerceIn(0, 255) shl 24)

@@ -41,7 +41,33 @@ internal object BestMatch {
                 }
             }
         }
-        return plain.lowercase(Locale.ROOT).replace(WORDS, " ").trim()
+        return collapseSpaces(plain.lowercase(Locale.ROOT))
+    }
+
+    /** Collapses whitespace runs to single spaces and trims, avoiding regex work for already-clean strings. */
+    private fun collapseSpaces(text: String): String {
+        val len = text.length
+        if (len == 0) return text
+        var needsCollapse = text[0].isWhitespace() || text[len - 1].isWhitespace()
+        if (!needsCollapse) {
+            var prevSpace = false
+            for (i in 0 until len) {
+                val c = text[i]
+                if (c == ' ') {
+                    if (prevSpace) {
+                        needsCollapse = true
+                        break
+                    }
+                    prevSpace = true
+                } else if (c.isWhitespace()) {
+                    needsCollapse = true
+                    break
+                } else {
+                    prevSpace = false
+                }
+            }
+        }
+        return if (!needsCollapse) text else text.replace(WORDS, " ").trim()
     }
 
     /**
@@ -62,22 +88,65 @@ internal object BestMatch {
                 withKey(domain, learnedPick)?.let { return it }
             }
         }
-        val tiers: List<(String) -> Boolean> = listOf(
-            { name -> name == q },
-            { name -> name.startsWith(q) },
-            { name -> name.split(' ').any { it.startsWith(q) } }
-        )
-        for (matches in tiers) {
-            for (domain in ordered) {
-                firstMatch(domain, matches)?.let { return it }
+        val queryHasSpace = ' ' in q
+        var bestTier = 3 // 0 = exact, 1 = prefix, 2 = word prefix
+        var bestItem: Any? = null
+        for (domain in ordered) {
+            val match = findBetterInDomain(domain, q, queryHasSpace, bestTier)
+            if (match != null) {
+                bestTier = match.tier
+                bestItem = match.item
+                if (bestTier == 0) return bestItem
             }
         }
-        return null
+        return bestItem
     }
+
+    private class TieredMatch(val tier: Int, val item: Any)
 
     private fun <T : Any> withKey(domain: Domain<T>, key: String): T? =
         domain.items.firstOrNull { item -> domain.keyOf(item) == key }
 
-    private fun <T : Any> firstMatch(domain: Domain<T>, matches: (String) -> Boolean): T? =
-        domain.items.firstOrNull { item -> matches(fold(domain.nameOf(item))) }
+    /**
+     * Single pass over [domain.items], folding each item's name at most once and keeping only matches strictly better
+     * than [currentBestTier] so earlier domains and earlier items always win ties.
+     */
+    private fun <T : Any> findBetterInDomain(
+        domain: Domain<T>,
+        q: String,
+        queryHasSpace: Boolean,
+        currentBestTier: Int
+    ): TieredMatch? {
+        val items = domain.items
+        if (items.isEmpty()) return null
+        var bestTier = currentBestTier
+        var bestItem: T? = null
+        for (i in items.indices) {
+            val item = items[i]
+            val name = fold(domain.nameOf(item))
+            val tier = when {
+                name == q -> 0
+                bestTier > 1 && name.startsWith(q) -> 1
+                bestTier > 2 && !queryHasSpace && hasLaterWordStartingWith(name, q) -> 2
+                else -> 3
+            }
+            if (tier < bestTier) {
+                bestTier = tier
+                bestItem = item
+                if (bestTier == 0) return TieredMatch(0, item)
+            }
+        }
+        return bestItem?.let { TieredMatch(bestTier, it) }
+    }
+
+    /** Whether any space-delimited word after the first in [name] starts with single-word [q]. */
+    private fun hasLaterWordStartingWith(name: String, q: String): Boolean {
+        var space = name.indexOf(' ')
+        while (space >= 0) {
+            val start = space + 1
+            if (name.startsWith(q, start)) return true
+            space = name.indexOf(' ', start)
+        }
+        return false
+    }
 }

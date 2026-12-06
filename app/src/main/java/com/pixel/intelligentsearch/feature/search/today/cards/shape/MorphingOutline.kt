@@ -27,17 +27,19 @@ internal class MorphingOutline(name: String) {
     private var target = name
     private val progress = Animatable(1f)
     private var lastT = -1f
-    private var last: CardOutline = to
+    private var morphed: CardOutline? = null
 
     /** The outline now. Reading it in drawing redraws on every step of a morph. */
     val current: CardOutline
         get() {
             val t = progress.value
             if (t >= 1f) return to
-            if (t == lastT) return last
-            last = from.blend(to, spring(t))
-            lastT = t
-            return last
+            val buf = morphed ?: CardOutline.empty().also { morphed = it }
+            if (t != lastT) {
+                buf.blendFrom(from, to, spring(t))
+                lastT = t
+            }
+            return buf
         }
 
     /** Morphs to [name] from wherever the outline is now (at once when [animate] is false). */
@@ -46,7 +48,8 @@ internal class MorphingOutline(name: String) {
             if (!animate && progress.value < 1f) progress.snapTo(1f)
             return
         }
-        from = current
+        val cur = current
+        from = if (cur === morphed) cur.copy() else cur
         to = CardShapes.outline(name)
         target = name
         lastT = -1f

@@ -3,10 +3,12 @@ package com.pixel.intelligentsearch.feature.search.today
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -122,9 +124,9 @@ private fun DrawScope.drawDayArc(fraction: Float, day: Boolean, color: Color, su
         drawCircle(sunColor.copy(alpha = sunColor.alpha * 0.2f), radius = 3.4f * unit * glow, center = center)
         drawCircle(sunColor, radius = 2.2f * unit, center = center)
     } else {
-        drawGlyph(moonPath(c.x, c.y), sunColor, unit, inset)
+        drawGlyph(MOON_PATH, c.x, c.y, sunColor, unit, inset)
         val sx = if (c.x < 12f) c.x + 5.2f else c.x - 5.4f
-        drawGlyph(sparklePath(sx, c.y - 1.6f), color, unit, inset)
+        drawGlyph(SPARKLE_PATH, sx, c.y - 1.6f, color, unit, inset)
     }
 }
 
@@ -134,19 +136,21 @@ private const val DOT_SPACING = 2.6f
 private const val HORIZON_STROKE = 1.4f
 private const val ARC_STROKE = 1.35f
 
-/** A crescent moon centered near ([x], [y]): a disc with a bite out of its upper right. */
-private fun moonPath(x: Float, y: Float): String =
-    "M${x + 0.9f} ${y - 2.75f}A2.9 2.9 0 1 0 ${x + 2.75f} ${y + 1.05f}A2.25 2.25 0 0 1 ${x + 0.9f} ${y - 2.75f}Z"
+/** A crescent moon centered near (0, 0): a disc with a bite out of its upper right, parsed once. */
+private val MOON_PATH: Path by lazy {
+    PathParser().parsePathString("M0.9 -2.75A2.9 2.9 0 1 0 2.75 1.05A2.25 2.25 0 0 1 0.9 -2.75Z").toPath()
+}
 
-/** A small four-pointed sparkle centered on ([x], [y]). */
-private fun sparklePath(x: Float, y: Float): String =
-    "M$x ${y - 1.3f}Q${x + 0.2f} ${y - 0.2f} ${x + 1.3f} ${y}Q${x + 0.2f} ${y + 0.2f} $x ${y + 1.3f}" +
-        "Q${x - 0.2f} ${y + 0.2f} ${x - 1.3f} ${y}Q${x - 0.2f} ${y - 0.2f} $x ${y - 1.3f}Z"
+/** A small four-pointed sparkle centered on (0, 0), parsed once. */
+private val SPARKLE_PATH: Path by lazy {
+    PathParser().parsePathString(
+        "M0 -1.3Q0.2 -0.2 1.3 0Q0.2 0.2 0 1.3Q-0.2 0.2 -1.3 0Q-0.2 -0.2 0 -1.3Z"
+    ).toPath()
+}
 
-private fun DrawScope.drawGlyph(path: String, color: Color, unit: Float, inset: Offset) {
-    val shape = PathParser().parsePathString(path).toPath()
-    translate(left = inset.x, top = inset.y) {
-        scale(unit, unit, pivot = Offset.Zero) { drawPath(shape, color) }
+private fun DrawScope.drawGlyph(path: Path, x: Float, y: Float, color: Color, unit: Float, inset: Offset) {
+    translate(left = inset.x + x * unit, top = inset.y + y * unit) {
+        scale(unit, unit, pivot = Offset.Zero) { drawPath(path, color) }
     }
 }
 
@@ -157,11 +161,19 @@ private fun DrawScope.drawGlyph(path: String, color: Color, unit: Float, inset: 
  */
 @Composable
 internal fun MoonPhaseIcon(age: Double, southern: Boolean, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val radius = size.minDimension / 2f * 0.84f
-        drawCircle(color.copy(alpha = 0.3f), radius, center)
-        scale(if (southern) -1f else 1f, 1f, pivot = center) { drawPath(moonLitPath(center, radius, age), color) }
-    }
+    Spacer(
+        modifier.drawWithCache {
+            val radius = size.minDimension / 2f * 0.84f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val lit = moonLitPath(center, radius, age)
+            val dimColor = color.copy(alpha = 0.3f)
+            val flip = if (southern) -1f else 1f
+            onDrawBehind {
+                drawCircle(dimColor, radius, center)
+                scale(flip, 1f, pivot = center) { drawPath(lit, color) }
+            }
+        }
+    )
 }
 
 /** The lit part of a moon of [radius] at [center], [age] through its cycle. */

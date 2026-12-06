@@ -150,13 +150,28 @@ internal class SiteFetcher(
                     declared != null -> LimitedInputStream(input, declared)
                     else -> input
                 }
+                var inflater: Inflater? = null
+                var decoded: InputStream? = null
                 body = when (headers["content-encoding"]?.trim()?.lowercase(Locale.ROOT)) {
                     null, "", "identity" -> body
-                    "gzip", "x-gzip" -> GZIPInputStream(body)
-                    "deflate" -> InflaterInputStream(body, Inflater())
+                    "gzip", "x-gzip" -> GZIPInputStream(body).also { decoded = it }
+                    "deflate" -> Inflater().let { inf ->
+                        inflater = inf
+                        try {
+                            InflaterInputStream(body, inf).also { decoded = it }
+                        } catch (t: Throwable) {
+                            inf.end()
+                            throw t
+                        }
+                    }
                     else -> return Exchange.Done(SiteFetch.Unreachable)
                 }
-                val (bytes, complete) = readBody(body, kind, deadline) ?: return null
+                val (bytes, complete) = try {
+                    readBody(body, kind, deadline) ?: return null
+                } finally {
+                    runCatching { decoded?.close() }
+                    inflater?.end()
+                }
                 if (kind == Kind.IMAGE && !complete) return Exchange.Done(SiteFetch.Unreachable)
                 return Exchange.Done(SiteFetch.Ok(address, headers, bytes, complete))
             }
@@ -250,12 +265,17 @@ internal class SiteFetcher(
         return out.toString(Charsets.ISO_8859_1.name()).removeSuffix("\r")
     }
 
+    /** Exposes the backing array so [readBody] scans newly arrived bytes without copying the whole buffer each chunk. */
+    private class DirectBytes : ByteArrayOutputStream() {
+        fun buffer(): ByteArray = buf
+    }
+
     /**
      * The body, at most [Kind.maxBytes] bytes, and whether it was read to its end. A page stops early at `</head>` (its
      * end counted as complete): the reader wants only the header. Null when the deadline passed first.
      */
     private fun readBody(input: InputStream, kind: Kind, deadline: Long): Pair<ByteArray, Boolean>? {
-        val out = ByteArrayOutputStream()
+        val out = DirectBytes()
         val buffer = ByteArray(8 * 1024)
         var scanned = 0
         while (true) {
@@ -273,10 +293,10 @@ internal class SiteFetcher(
             if (read < 0) return out.toByteArray() to true
             out.write(buffer, 0, read)
             if (kind == Kind.PAGE) {
-                val bytes = out.toByteArray()
-                val end = indexOfHeadEnd(bytes, (scanned - HEAD_END.size).coerceAtLeast(0))
-                if (end >= 0) return bytes.copyOf(end) to true
-                scanned = bytes.size
+                val size = out.size()
+                val end = indexOfHeadEnd(out.buffer(), (scanned - HEAD_END.size).coerceAtLeast(0), size)
+                if (end >= 0) return out.buffer().copyOf(end) to true
+                scanned = size
             }
         }
     }
@@ -411,9 +431,9 @@ internal class SiteFetcher(
         /** Host lookups, which can't be interrupted, run here so a fetch can stop waiting for one. Daemon threads, ended while idle. */
         private val LOOKUPS = Executors.newCachedThreadPool { task -> Thread(task, "SiteLookup").apply { isDaemon = true } }
 
-        /** Where `</head` starts in [bytes] (any case), searching from [from]; -1 when it isn't there. */
-        internal fun indexOfHeadEnd(bytes: ByteArray, from: Int): Int {
-            outer@ for (i in from..bytes.size - HEAD_END.size) {
+        /** Where `</head` starts in [bytes] (any case) within `[from, to)`, searching from [from]; -1 when it isn't there. */
+        internal fun indexOfHeadEnd(bytes: ByteArray, from: Int, to: Int = bytes.size): Int {
+            outer@ for (i in from..to - HEAD_END.size) {
                 for (j in HEAD_END.indices) {
                     val b = bytes[i + j].toInt()
                     val lower = if (b in 'A'.code..'Z'.code) b + 32 else b

@@ -143,7 +143,7 @@ private fun AppOpeningSurface(opening: AppOpening, onProgress: (Float) -> Unit, 
         // The app covers the overlay (which then stops) or it never came up: then the overlay comes back. One that
         // didn't open at all (turned off or removed) has nothing to wait for.
         val left = if (!opened) null else withTimeoutOrNull(APP_OPENING_HANDOFF_TIMEOUT_MS) {
-            snapshotFlow { lifecycleOwner.lifecycle.currentState }.first { !it.isAtLeast(Lifecycle.State.RESUMED) }
+            lifecycleOwner.lifecycle.currentStateFlow.first { !it.isAtLeast(Lifecycle.State.RESUMED) }
         }
         if (left == null) {
             fade.animateTo(0f, tween(200))
@@ -233,10 +233,20 @@ internal fun lerpRect(a: Rect, b: Rect, t: Float) = Rect(
  */
 internal fun DrawScope.drawSplashIcon(look: SplashLook, center: Offset, scale: Float, alpha: Float) {
     val size = look.iconSizePx * scale
+    if (size <= 0f) return
+    val left = floor(center.x - size / 2f)
+    val top = floor(center.y - size / 2f)
     drawIntoCanvas { canvas ->
         val native = canvas.nativeCanvas
-        val layer = native.saveLayerAlpha(null, (alpha * 255).toInt().coerceIn(0, 255))
-        native.translate(floor(center.x - size / 2f), floor(center.y - size / 2f))
+        // Bound the offscreen layer to the icon's rect (+1px AA margin) instead of allocating a full-screen buffer.
+        val layer = native.saveLayerAlpha(
+            left - 1f,
+            top - 1f,
+            left + size + 1f,
+            top + size + 1f,
+            (alpha * 255).toInt().coerceIn(0, 255)
+        )
+        native.translate(left, top)
         native.scale(scale, scale)
         look.paint(native)
         native.restoreToCount(layer)

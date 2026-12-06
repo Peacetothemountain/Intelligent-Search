@@ -69,22 +69,31 @@ class SelectedTextSearchActivity : Activity() {
         /** The longest query handed to the overlay, as for every other way of opening it with text. */
         const val MAX_QUERY_LENGTH = 512
 
+        /** Android 18 / 37.2+ text selection "Look Up" action ([Intent.ACTION_LOOK_UP_TEXT]). */
+        const val ACTION_LOOK_UP_TEXT = "android.intent.action.LOOK_UP_TEXT"
+
         /** Joiners change how the letters or emoji around them are drawn, so they are kept. */
         private const val ZERO_WIDTH_NON_JOINER = 0x200C
         private const val ZERO_WIDTH_JOINER = 0x200D
 
         /**
-         * The query in a selection or share [intent]: "" when it carries no usable text, null when it is not a
-         * plain-text PROCESS_TEXT or SEND at all. Only that action's own text extra is read, and only as text, so a
-         * shared file (a stream) reads as "".
+         * The query in a selection, lookup or share [intent]: "" when it carries no usable text, null when it is not a
+         * plain-text PROCESS_TEXT, LOOK_UP_TEXT or SEND at all. Only that action's own text extra is read, and only as
+         * text, so a shared file (a stream) reads as "".
          */
         fun queryFrom(intent: Intent?): String? {
-            val extra = when (intent?.action) {
+            val action = intent?.action ?: return null
+            val extra = when (action) {
                 Intent.ACTION_PROCESS_TEXT -> Intent.EXTRA_PROCESS_TEXT
-                Intent.ACTION_SEND -> Intent.EXTRA_TEXT
+                Intent.ACTION_SEND, ACTION_LOOK_UP_TEXT -> Intent.EXTRA_TEXT
                 else -> return null
             }
-            if (!isPlainText(intent.type)) return null
+            val typeOk = if (action == ACTION_LOOK_UP_TEXT) {
+                intent.type == null || isPlainText(intent.type)
+            } else {
+                isPlainText(intent.type)
+            }
+            if (!typeOk) return null
             // A value of another type reads as null; a bundle that can't be unparcelled throws, and counts as empty.
             val raw = try {
                 intent.getCharSequenceExtra(extra)

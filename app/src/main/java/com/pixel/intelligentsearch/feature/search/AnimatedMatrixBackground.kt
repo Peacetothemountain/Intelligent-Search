@@ -182,6 +182,35 @@ fun AnimatedMatrixBackground(modifier: Modifier = Modifier, isPaused: Boolean = 
     val shaderBrush = remember(runtimeShader) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runtimeShader?.let { ShaderBrush(it) } else null
     }
+    val useShader = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null && shaderBrush != null
+    val sparkleSizePx = if (isDark) darkSparkleSizePx else lightSparkleSizePx
+    val fallbackSprite = remember(useShader, sparkleSizePx) {
+        if (useShader) {
+            null
+        } else {
+            val spriteDimension = (sparkleSizePx * 2.5f).toInt().coerceAtLeast(16)
+            val spriteBitmap = createBitmap(spriteDimension, spriteDimension, Bitmap.Config.ARGB_8888)
+            val spriteCanvas = Canvas(spriteBitmap)
+            val spriteHalf = spriteDimension / 2f
+
+            val spritePath = AndroidPath().apply {
+                val s = sparkleSizePx
+                moveTo(spriteHalf, spriteHalf - s)
+                quadTo(spriteHalf, spriteHalf, spriteHalf + s, spriteHalf)
+                quadTo(spriteHalf, spriteHalf, spriteHalf, spriteHalf + s)
+                quadTo(spriteHalf, spriteHalf, spriteHalf - s, spriteHalf)
+                quadTo(spriteHalf, spriteHalf, spriteHalf, spriteHalf - s)
+                close()
+            }
+
+            val spritePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                style = Paint.Style.FILL
+            }
+            spriteCanvas.drawPath(spritePath, spritePaint)
+            spriteBitmap
+        }
+    }
 
     Spacer(modifier = modifier.fillMaxSize().drawWithCache {
         val width = size.width
@@ -248,33 +277,15 @@ fun AnimatedMatrixBackground(modifier: Modifier = Modifier, isPaused: Boolean = 
             }
             val totalRecordedPoints = ptr
 
-            val spriteDimension = (sparkleSize * 2.5f).toInt().coerceAtLeast(16)
-            val spriteBitmap = createBitmap(spriteDimension, spriteDimension, Bitmap.Config.ARGB_8888)
-            val spriteCanvas = Canvas(spriteBitmap)
-            val spriteHalf = spriteDimension / 2f
-
-            val spritePath = AndroidPath().apply {
-                val s = sparkleSize
-                moveTo(spriteHalf, spriteHalf - s)
-                quadTo(spriteHalf, spriteHalf, spriteHalf + s, spriteHalf)
-                quadTo(spriteHalf, spriteHalf, spriteHalf, spriteHalf + s)
-                quadTo(spriteHalf, spriteHalf, spriteHalf - s, spriteHalf)
-                quadTo(spriteHalf, spriteHalf, spriteHalf, spriteHalf - s)
-                close()
-            }
-
-            val spritePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.WHITE
-                style = Paint.Style.FILL
-            }
-            spriteCanvas.drawPath(spritePath, spritePaint)
+            val spriteBitmap = fallbackSprite
+            val spriteHalf = (spriteBitmap?.width ?: 0) / 2f
 
             val blitPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             var lastBlitColor = 0
             var cachedColorFilter: android.graphics.PorterDuffColorFilter? = null
 
             onDrawBehind {
-                if (isPaused) {
+                if (isPaused || spriteBitmap == null) {
                     return@onDrawBehind
                 }
 

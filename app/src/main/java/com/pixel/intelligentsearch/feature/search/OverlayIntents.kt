@@ -32,8 +32,12 @@ internal fun isMediaStoreUri(uri: Uri): Boolean =
  * the index holds), so the app can open it without any storage permission of its own.
  */
 internal fun buildOpenFileIntent(uri: String, mimeType: String, choice: OpenWithChoice): Intent {
+    val parsed = uri.toUri()
     val view = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri.toUri(), mimeType)
+        setDataAndType(parsed, mimeType)
+        if (parsed.scheme == android.content.ContentResolver.SCHEME_CONTENT) {
+            clipData = android.content.ClipData.newRawUri("", parsed)
+        }
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     return when (choice) {
@@ -45,7 +49,13 @@ internal fun buildOpenFileIntent(uri: String, mimeType: String, choice: OpenWith
 
 /** The system's "Open with" sheet for [view]; the sheet passes the read grant on to the app picked. */
 internal fun openWithChooser(view: Intent): Intent =
-    Intent.createChooser(Intent(view).setPackage(null), null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    Intent.createChooser(Intent(view).setPackage(null), null).apply {
+        val uri = view.data
+        if (uri != null && uri.scheme == android.content.ContentResolver.SCHEME_CONTENT) {
+            clipData = android.content.ClipData.newRawUri("", uri)
+        }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
 
 /**
  * The intent to open [file] with the app chosen for its type under Open Files With ([SettingsManager.FILES_OPEN_WITH]

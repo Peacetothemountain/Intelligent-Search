@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 import java.text.DateFormat
@@ -33,6 +34,21 @@ internal object ClipboardLens {
 
     /** Whether the clip [description] describes was marked sensitive (password managers do): never shown or searched. */
     fun isSensitive(description: ClipDescription?): Boolean = description?.extras?.getBoolean(IS_SENSITIVE, false) == true
+
+    /**
+     * On Android 17 QPR2 / Android 18+, returns the originating device name when [description] arrived via Universal
+     * Clipboard from another device (or `"Another Device"` when unnamed); null for local clips or older releases.
+     */
+    fun remoteDeviceName(description: ClipDescription?): String? {
+        if (description == null) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
+            Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.CINNAMON_BUN_2
+        ) return null
+        return runCatching {
+            if (!description.isRemoteClipboard) return null
+            description.sourceDeviceName?.trim()?.takeIf { it.isNotEmpty() } ?: "Another Device"
+        }.getOrNull()
+    }
 
     /** Whether the clip [description] describes is an image that may be offered (not marked sensitive). */
     fun isImage(description: ClipDescription?): Boolean =
@@ -76,9 +92,14 @@ internal object ClipboardLens {
      */
     fun suggestionFor(context: Context, description: ClipDescription?): DirectAction? {
         if (description == null || !isImage(description) || !available(context)) return null
-        val copied = description.timestamp.takeIf { it > 0L }
-            ?.let { "Image Copied at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))}" }
-            ?: "Copied Image"
+        val remoteDevice = remoteDeviceName(description)
+        val copied = if (remoteDevice != null) {
+            "Image from $remoteDevice"
+        } else {
+            description.timestamp.takeIf { it > 0L }
+                ?.let { "Image Copied at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))}" }
+                ?: "Copied Image"
+        }
         return DirectAction(TITLE, copied, ICON_TYPE, null)
     }
 

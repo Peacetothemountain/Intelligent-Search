@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Alarm
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Cake
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Event
@@ -118,11 +118,13 @@ internal fun rememberGlanceNow(periodMs: Long, enabled: Boolean = true): Long {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     return produceState(clock.now(), clock, periodMs, enabled, lifecycle) {
         value = clock.now()
-        if (!clock.ticks || !enabled) return@produceState
+        if (!clock.ticks) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            value = clock.now()
+            if (!enabled) return@repeatOnLifecycle
             while (true) {
+                delay((periodMs - clock.now() % periodMs).coerceAtLeast(1L))
                 value = clock.now()
-                delay(periodMs - clock.now() % periodMs)
             }
         }
     }.value
@@ -191,7 +193,7 @@ internal fun rememberGlanceItems(hiddenApps: Set<String>, active: Boolean): List
             source.snapshots(toggles, hiddenApps).collect { value = it }
         }
     }
-    val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS, enabled = snapshot.alarm != null)
+    val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS, enabled = snapshot.alarm != null || snapshot.events.isNotEmpty())
     val items = remember(snapshot, toggles, now) { glanceItems(snapshot, toggles, now) }
     // Once, a week in and after enough use: one line asking for a rating, ahead of the rest.
     val askForRating = rememberRatingAskDue() && toggles.enabled

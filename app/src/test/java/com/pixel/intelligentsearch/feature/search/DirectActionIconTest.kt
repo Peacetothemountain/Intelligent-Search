@@ -1,6 +1,6 @@
 package com.pixel.intelligentsearch.feature.search
 
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.Alarm
 import com.pixel.intelligentsearch.core.ui.icons.filled.ContentPaste
 import com.pixel.intelligentsearch.core.ui.icons.filled.Directions

@@ -275,7 +275,8 @@
             android:exported="false" />
 
         <!-- The search bar's Voice Nebula shortcut: a see-through layer over the home screen where Google's recognizer listens
-             behind the voice nebula, then Google's search opens. Gone from Recents and gone once left. -->
+             behind the voice nebula, then Google's search opens. Gone from Recents; omits noHistory so a first-time
+             microphone permission prompt can return to it instead of finishing it immediately. -->
         <activity
             android:name="com.pixel.intelligentsearch.feature.widget.VoiceNebulaActivity"
             android:theme="@style/Theme.IntelligentSearch.Overlay.WidgetLaunch"
@@ -283,7 +284,6 @@
             android:launchMode="singleTask"
             android:taskAffinity="com.pixel.intelligentsearch.voicesearch"
             android:excludeFromRecents="true"
-            android:noHistory="true"
             android:exported="false" />
 
         <!-- The "Search" widget action icon's floating Material You Gemini pill overlay anchored at the bottom of the screen. -->
@@ -297,9 +297,9 @@
             android:excludeFromRecents="true"
             android:exported="false" />
 
-        <!-- "Intelligent Search" in other apps' text selection menu and share sheet. Shows no window: it hands the
-             cleaned text to the overlay and finishes. Always on: start-up re-enables it where an older version's
-             Search from Selected Text switch turned it off. -->
+        <!-- "Intelligent Search" in other apps' text selection menu (PROCESS_TEXT, Android 18 LOOK_UP_TEXT) and
+             share sheet. Shows no window: it hands the cleaned text to the overlay and finishes. Always on: start-up
+             re-enables it where an older version's Search from Selected Text switch turned it off. -->
         <activity
             android:name="com.pixel.intelligentsearch.feature.search.SelectedTextSearchActivity"
             android:enabled="true"
@@ -318,6 +318,11 @@
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.LOOK_UP_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
@@ -502,6 +507,10 @@
             <property
                 android:name="android.app.appfunctions.v2"
                 android:value="intelligent_search_app_functions.xml" />
+            <!-- Android 18 / 37.2+: opt into native per-app user control settings for AppFunctions. -->
+            <property
+                android:name="android.app.appfunctions.PROPERTY_SUPPORTS_APP_FUNCTION_USER_CONTROL"
+                android:value="true" />
             <intent-filter>
                 <action android:name="android.app.appfunctions.AppFunctionService" />
             </intent-filter>
@@ -525,6 +534,28 @@
             android:authorities="com.pixel.intelligentsearch.globalsearch"
             android:permission="android.permission.GLOBAL_SEARCH"
             android:exported="true" />
+
+        <!-- Remove unused ProcessLifecycleInitializer and Android <12 EmojiCompatInitializer from cold-start
+             InitializationProvider (minSdk=31 uses system emoji natively), keeping ProfileInstallerInitializer. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+
+        <!-- Room never calls enableMultiInstanceInvalidation(); strip the unused service from the merged manifest. -->
+        <service
+            android:name="androidx.room.MultiInstanceInvalidationService"
+            tools:node="remove" />
 
     </application>
 </manifest>

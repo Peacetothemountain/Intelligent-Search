@@ -8,6 +8,8 @@ import android.view.View
 import android.window.SplashScreen
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -99,6 +101,7 @@ internal object LaunchIconKeys {
 internal fun launchIconTag(key: String) = "launch_icon_$key"
 
 /** The overlay's app icons that are on screen, so an app can open out of the one it was opened from. */
+@Stable
 internal class LaunchIcons {
     private val icons = HashMap<String, LaunchIconNode>()
 
@@ -117,7 +120,13 @@ internal class LaunchIcons {
 }
 
 /** An app icon for a row or pill to mark: the overlay's [LaunchIcons] and the icon's key there. */
-class LaunchIconTarget internal constructor(internal val icons: LaunchIcons, internal val key: String)
+@Immutable
+class LaunchIconTarget internal constructor(internal val icons: LaunchIcons, internal val key: String) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is LaunchIconTarget && icons === other.icons && key == other.key)
+
+    override fun hashCode(): Int = 31 * System.identityHashCode(icons) + key.hashCode()
+}
 
 /** Marks this element as the icon under [key] in [icons]: an app opened from it opens out of these bounds. */
 internal fun Modifier.launchIcon(icons: LaunchIcons, key: String): Modifier =

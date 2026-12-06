@@ -157,7 +157,8 @@ internal fun createThemedActionIconBitmap(
  * themed drawing (the caller tints the plain icon instead). The mic and the lens are the search overlay's own mic and
  * lens, part for part in its colours, though the mic is centred and has no sparkle: only the overlay's mic has one.
  * The others take the mic's three tiers. Cached by what it's drawn from,
- * so a redraw with nothing changed skips the palette maths; [kind] keeps the shortcut and circle button drawings apart.
+ * so a redraw with nothing changed skips the palette maths; identical shortcut and circle button icons share a single
+ * cached bitmap while the music note keys on its stroke width.
  */
 private fun renderThemedIcon(
     context: Context,
@@ -176,7 +177,8 @@ private fun renderThemedIcon(
     val metrics = context.resources.displayMetrics
     val densityDpi = metrics.densityDpi
     val sizePx = (24 * metrics.density).toInt().coerceAtLeast(48)
-    val cacheKey = "${kind}_${resId}_${accents}_${isPillLight}_${musicStroke}_${sizePx}_${densityDpi}"
+    val strokeKey = if (resId == R.drawable.ic_music) musicStroke else 0f
+    val cacheKey = "icon_${resId}_${accents}_${isPillLight}_${strokeKey}_${sizePx}_${densityDpi}"
     bitmapCache.get(cacheKey)?.let { return it }
 
     return try {

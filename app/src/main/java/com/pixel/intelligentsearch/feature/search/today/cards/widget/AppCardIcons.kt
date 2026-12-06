@@ -29,6 +29,11 @@ internal const val NEUTRAL_ACCENT = 0xFF8A8F98.toInt()
 /** A few recent app cards' icons, so a page of cards doesn't draw the same icon again on every open. */
 private val icons = LruCache<String, ImageBitmap>(24)
 
+/** Releases cached Discover app-card icons when UI is hidden or memory is tight. */
+internal fun clearAppCardIconCache() {
+    icons.evictAll()
+}
+
 /** [packageName]'s icon, about [ICON_DP] across, drawn off the main thread; null when the app is gone. */
 internal suspend fun appCardIcon(context: Context, packageName: String): ImageBitmap? {
     icons.get(packageName)?.let { return it }

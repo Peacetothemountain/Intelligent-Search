@@ -6,8 +6,15 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.edit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Keeps the speech engine's start and stop tones quieter where the app can't stop them: only when the engine opens the
@@ -28,30 +35,54 @@ import androidx.core.content.edit
 internal class QuietEarcons(context: Context, private val main: Handler) {
     private val app = context.applicationContext
     private val audio = app.getSystemService(AudioManager::class.java)
-    private var muted = false
     private val giveBack = Runnable { restore() }
 
     /** A tone may play now: quiet the channel, and give it back [HOLD_MS] after the last such moment. */
     fun hold() {
         main.removeCallbacks(giveBack)
         val manager = audio
-        if (!muted && manager != null && !manager.isStreamMute(CHANNEL)) {
-            // A phone that ties notifications to the ringer may refuse this without Do Not Disturb access: the tone
-            // then plays, as it always has.
-            muted = runCatching { manager.adjustStreamVolume(CHANNEL, AudioManager.ADJUST_MUTE, 0) }.isSuccess
-            if (muted) note(app, true)
+        val now = SystemClock.uptimeMillis()
+        pruneExpired(now)
+        if (ownsMute && manager != null && !manager.isStreamMute(CHANNEL)) {
+            // Something outside the app already unmuted the channel; clear stale ownership.
+            ownsMute = false
+            holders.clear()
+            heldUntil = 0L
         }
-        if (muted) heldUntil = SystemClock.uptimeMillis() + HOLD_MS
-        main.postDelayed(giveBack, HOLD_MS)
+        if (!ownsMute && manager != null && !manager.isStreamMute(CHANNEL)) {
+            // A phone that ties notifications to the ringer may refuse this without Do Not Disturb access: verify
+            // the stream actually muted before recording ownership so silent refusal doesn't leave a stale flag.
+            val mutedNow = runCatching {
+                manager.adjustStreamVolume(CHANNEL, AudioManager.ADJUST_MUTE, 0)
+                manager.isStreamMute(CHANNEL)
+            }.getOrDefault(false)
+            if (mutedNow) {
+                ownsMute = true
+                note(app, true)
+            }
+        }
+        if (ownsMute) {
+            holders[this] = now + HOLD_MS
+            recomputeHeldUntil()
+            main.postDelayed(giveBack, HOLD_MS)
+        }
     }
 
-    /** Gives the channel back now. */
+    /** Gives the channel back now once no other overlapping instance is still holding a mute. */
     fun restore() {
         main.removeCallbacks(giveBack)
-        if (!muted) return
-        muted = false
+        val now = SystemClock.uptimeMillis()
+        val removed = holders.remove(this) != null
+        pruneExpired(now)
+        if (!removed && !(ownsMute && holders.isEmpty())) return
+        if (holders.isNotEmpty()) {
+            recomputeHeldUntil()
+            return
+        }
+        if (!ownsMute) return
+        ownsMute = false
         heldUntil = 0L
-        unmute(app)
+        unmute(app, forceClear = false)
     }
 
     /** Gives the channel back when a screen of the app shows and an earlier unmute didn't take. */
@@ -59,8 +90,35 @@ internal class QuietEarcons(context: Context, private val main: Handler) {
         override fun onActivityResumed(activity: Activity) {
             // While a recognizer has just muted it for a tone, the mute is meant to be on. A time, not a count, so a
             // recognizer whose give-back never ran can't keep the channel muted for good.
-            if (SystemClock.uptimeMillis() < heldUntil || !wasLeftMuted(activity)) return
-            unmute(activity)
+            if (SystemClock.uptimeMillis() < heldUntil) return
+            val appContext = activity.applicationContext ?: activity
+            if (everMutedInProcess.get()) {
+                if (!leftMutedInMemory) return
+                holders.clear()
+                ownsMute = false
+                heldUntil = 0L
+                // The app is visibly resumed now: clear KEY_MUTED after attempting unmute so Vibrate/Silent/DND
+                // (where isStreamMute stays true) doesn't loop forever on every resume.
+                unmute(activity, forceClear = true)
+                return
+            }
+            // Normal resumes never touch device-protected SharedPreferences on the Main Thread: run a single
+            // async crash-recovery check per process/application instance to restore a channel left muted by a
+            // prior crashed process.
+            if (crashRecoveryCheckedApp?.get() === appContext) return
+            crashRecoveryCheckedApp = WeakReference(appContext)
+            recoveryScope.launch {
+                val leftMuted = runCatching { wasLeftMuted(appContext) }.getOrDefault(false)
+                if (leftMuted) {
+                    Handler(Looper.getMainLooper()).post {
+                        if (SystemClock.uptimeMillis() < heldUntil || ownsMute) return@post
+                        holders.clear()
+                        ownsMute = false
+                        heldUntil = 0L
+                        unmute(appContext, forceClear = true)
+                    }
+                }
+            }
         }
 
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
@@ -78,19 +136,52 @@ internal class QuietEarcons(context: Context, private val main: Handler) {
         private const val STORE = "quiet_earcons"
         private const val KEY_MUTED = "notification_channel_muted"
 
+        private val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        /** True once this process has ever muted [CHANNEL], avoiding disk XML reads on normal Activity resumes. */
+        private val everMutedInProcess = AtomicBoolean(false)
+        /** In-memory mirror of [KEY_MUTED] once this process has muted [CHANNEL]. */
+        @Volatile
+        private var leftMutedInMemory = false
+        /** The application instance for which the one-time async crash-recovery check has already been dispatched. */
+        private var crashRecoveryCheckedApp: WeakReference<Context>? = null
+
+        /** Active holders' mute deadlines (uptime ms); shared across overlapping Dictation & VoiceNebulaActivity instances. */
+        private val holders = HashMap<QuietEarcons, Long>()
+        /** Whether this process currently owns an active mute on [CHANNEL]. */
+        private var ownsMute = false
         /** Until when a recognizer in this process means the channel to be muted (uptime); 0 when none does. */
         private var heldUntil = 0L
 
-        /** Unmutes the channel and forgets the mute once Android shows it took. */
-        private fun unmute(context: Context) {
+        private fun pruneExpired(now: Long) {
+            val iter = holders.entries.iterator()
+            while (iter.hasNext()) {
+                if (iter.next().value <= now) iter.remove()
+            }
+            recomputeHeldUntil()
+        }
+
+        private fun recomputeHeldUntil() {
+            heldUntil = holders.values.maxOrNull() ?: 0L
+        }
+
+        /**
+         * Unmutes the channel and forgets the mute once Android shows it took, when [forceClear] is set (foreground
+         * recovery), or when the phone isn't in normal ringer mode (Vibrate/Silent keeps the stream muted).
+         */
+        private fun unmute(context: Context, forceClear: Boolean = false) {
             val manager = context.getSystemService(AudioManager::class.java) ?: return
             runCatching { manager.adjustStreamVolume(CHANNEL, AudioManager.ADJUST_UNMUTE, 0) }
-            if (!manager.isStreamMute(CHANNEL)) note(context, false)
+            val nonNormalRinger = runCatching { manager.ringerMode != AudioManager.RINGER_MODE_NORMAL }.getOrDefault(false)
+            if (forceClear || !manager.isStreamMute(CHANNEL) || nonNormalRinger) {
+                note(context, false)
+            }
         }
 
         private fun wasLeftMuted(context: Context): Boolean = store(context).getBoolean(KEY_MUTED, false)
 
         private fun note(context: Context, muted: Boolean) {
+            leftMutedInMemory = muted
+            if (muted) everMutedInProcess.set(true)
             store(context).edit { putBoolean(KEY_MUTED, muted) }
         }
 

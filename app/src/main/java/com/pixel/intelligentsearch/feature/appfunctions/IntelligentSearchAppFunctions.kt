@@ -1,8 +1,10 @@
 package com.pixel.intelligentsearch.feature.appfunctions
 
 import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.get
 import android.Manifest
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import androidx.annotation.RequiresApi
 import androidx.appfunctions.AppFunctionDeclaration
@@ -12,9 +14,9 @@ import androidx.appfunctions.AppFunctionServiceEntryPoint
 import com.pixel.intelligentsearch.core.data.IntelligentSearchSettings
 import com.pixel.intelligentsearch.core.data.SystemDataProvider
 import com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine
-import com.pixel.intelligentsearch.di.appEntryPoint
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** An installed app that matched a search. */
 @AppFunctionSerializable(isDescribedByKDoc = true)
@@ -55,14 +57,12 @@ data class CalculationResult(
 )
 abstract class IntelligentSearchAppFunctions : AppFunctionService() {
 
-    /** The user's settings; null when they can't be read, so each function fails closed instead of exposing hidden apps. */
-    private suspend fun currentSettings(): IntelligentSearchSettings? = try {
-        applicationContext.appEntryPoint.settingsManager()
-            .settingsFlow
-            .first()
+    /** Reads only the requested setting keys directly from SharedPreferences, failing closed on error. */
+    private inline fun <T> readSettingOrNull(reader: (SharedPreferences) -> T): T? = try {
+        reader(SettingsManager.storedPrefs(applicationContext))
     } catch (e: CancellationException) {
         throw e
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         null
     }
 
@@ -76,9 +76,19 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
      * @return The matching apps, best matches first.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun searchApps(query: String, limit: Int): List<AppSearchResult> {
-        if (!androidx.core.os.UserManagerCompat.isUserUnlocked(applicationContext)) return emptyList()
-        return appSearchResults(currentSettings(), query, limit) { SystemDataProvider.getAllApps(applicationContext) }
+    suspend fun searchApps(query: String, limit: Int): List<AppSearchResult> = withContext(Dispatchers.IO) {
+        if (!androidx.core.os.UserManagerCompat.isUserUnlocked(applicationContext)) return@withContext emptyList()
+        val needle = query.trim().take(128)
+        if (needle.isEmpty()) return@withContext emptyList()
+        val appSearchConfig = readSettingOrNull { prefs ->
+            if (!prefs[SettingsManager.SEARCH_APPS]) null else prefs[SettingsManager.HIDDEN_APPS]
+        } ?: return@withContext emptyList()
+        appSearchResults(
+            searchApps = true,
+            hiddenApps = appSearchConfig,
+            query = needle,
+            limit = limit
+        ) { SystemDataProvider.getAllAppMetadata(applicationContext) }
     }
 
     /**
@@ -92,21 +102,21 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
      * @return The matching contacts.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun searchContacts(query: String, limit: Int): List<ContactSearchResult> {
-        if (!androidx.core.os.UserManagerCompat.isUserUnlocked(applicationContext)) return emptyList()
+    suspend fun searchContacts(query: String, limit: Int): List<ContactSearchResult> = withContext(Dispatchers.IO) {
+        if (!androidx.core.os.UserManagerCompat.isUserUnlocked(applicationContext)) return@withContext emptyList()
         val needle = query.trim().take(128)
-        if (needle.isEmpty()) return emptyList()
-        // Respect the in-app contact search switch; fail closed if settings can't be read.
-        if (currentSettings()?.searchContacts != true) return emptyList()
+        if (needle.isEmpty()) return@withContext emptyList()
+        // Respect the in-app contact search switch and explicit opt-in; fail closed if settings can't be read.
         // The library doesn't expose the calling agent, so its own READ_CONTACTS can't be checked; require
         // the user's explicit opt-in instead.
-        if (!applicationContext.appEntryPoint.settingsManager()[SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS]) {
-            return emptyList()
+        val allowed = readSettingOrNull { prefs ->
+            prefs[SettingsManager.SEARCH_CONTACTS] && prefs[SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS]
         }
+        if (allowed != true) return@withContext emptyList()
         if (applicationContext.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            return emptyList()
+            return@withContext emptyList()
         }
-        return contactSearchResults(applicationContext, needle, limit)
+        contactSearchResults(applicationContext, needle, limit)
     }
 
     /**
@@ -118,7 +128,11 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
      * @return The answer, or null if the expression can't be evaluated.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun calculate(expression: String): CalculationResult? = calculation(currentSettings(), expression)
+    suspend fun calculate(expression: String): CalculationResult? = withContext(Dispatchers.Default) {
+        val enabled = readSettingOrNull { it[SettingsManager.SEARCH_CALCULATOR] } ?: return@withContext null
+        if (!enabled) return@withContext null
+        evaluateCalculation(expression)
+    }
 }
 
 /**
@@ -132,19 +146,34 @@ internal suspend fun appSearchResults(
     limit: Int,
     allApps: suspend () -> List<com.pixel.intelligentsearch.core.data.AppItem>
 ): List<AppSearchResult> {
-    val needle = query.trim().take(128)
-    if (needle.isEmpty()) return emptyList()
     if (settings == null || !settings.searchApps) return emptyList()
-    val hidden = settings.hiddenApps
+    return appSearchResults(
+        searchApps = true,
+        hiddenApps = settings.hiddenApps,
+        query = query,
+        limit = limit,
+        allApps = allApps
+    )
+}
+
+private suspend fun appSearchResults(
+    searchApps: Boolean,
+    hiddenApps: Set<String>,
+    query: String,
+    limit: Int,
+    allApps: suspend () -> List<com.pixel.intelligentsearch.core.data.AppItem>
+): List<AppSearchResult> {
+    val needle = query.trim().take(128)
+    if (needle.isEmpty() || !searchApps) return emptyList()
     return allApps()
         .asSequence()
-        .filter { it.packageName !in hidden && !it.isPrivateProfile }
+        .filter { it.packageName !in hiddenApps && !it.isPrivateProfile }
         .filter { it.name.contains(needle, ignoreCase = true) }
         .distinctBy { it.packageName }
         .sortedWith(
             compareByDescending<com.pixel.intelligentsearch.core.data.AppItem> {
                 it.name.startsWith(needle, ignoreCase = true)
-            }.thenBy { it.name.lowercase() }
+            }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
         )
         .take(limit.coerceIn(1, 20))
         .map { AppSearchResult(name = it.name, packageName = it.packageName) }
@@ -157,6 +186,10 @@ internal suspend fun appSearchResults(
  */
 internal fun calculation(settings: IntelligentSearchSettings?, expression: String): CalculationResult? {
     if (settings?.searchCalculator != true) return null
+    return evaluateCalculation(expression)
+}
+
+private fun evaluateCalculation(expression: String): CalculationResult? {
     val input = expression.trim().take(256)
     val text = when (val result = MathematicalExpressionEngine.evaluate(input) ?: return null) {
         is MathematicalExpressionEngine.MathEvaluationResult.Computation -> result.formattedResult

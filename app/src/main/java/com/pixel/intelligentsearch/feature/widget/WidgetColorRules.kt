@@ -96,7 +96,7 @@ internal object WidgetColorRules {
         val background = if (isMaterialDesign && settings.lockBlack) lockedPill(settings, theme) else seed
         val backgroundTone = Hct.fromInt(background).tone
         // Material's rule picks the side; every tone below stays on it.
-        val darkIcons = iconsGoDark(background)
+        val darkIcons = MaterialYouPaletteHelper.foregroundTone(backgroundTone, ACCENT_CONTRAST) < backgroundTone
         fun toneFor(ratio: Double) =
             MaterialYouPaletteHelper.keepContrast(if (darkIcons) 100.0 else 0.0, backgroundTone, darkIcons, ratio)
         val hue = settings.hue.toDouble()
@@ -201,15 +201,26 @@ internal object WidgetColorRules {
         theme: DynamicThemeDetector.ResolvedWidgetColors
     ): WidgetElementColors {
         val c = settings.elementColors
-        fun drawn(color: Int) = iconColor(color, isMaterialDesign, locksDark(settings, theme), isPillLight)
-        fun slot(color: Int) = drawn(if (settings.syncColors) c.gIcon else color)
+        val lockedDark = locksDark(settings, theme)
+        fun drawn(color: Int) = iconColor(color, isMaterialDesign, lockedDark, isPillLight)
+        val gDrawn = drawn(c.gIcon)
+        if (settings.syncColors) {
+            return WidgetElementColors(
+                gIcon = gDrawn,
+                mic = gDrawn,
+                shortcut1 = gDrawn,
+                shortcut2 = gDrawn,
+                shortcut3 = gDrawn,
+                action = gDrawn
+            )
+        }
         return WidgetElementColors(
-            gIcon = drawn(c.gIcon),
-            mic = slot(c.mic),
-            shortcut1 = slot(c.shortcut1),
-            shortcut2 = slot(c.shortcut2),
-            shortcut3 = slot(c.shortcut3),
-            action = slot(c.action)
+            gIcon = gDrawn,
+            mic = drawn(c.mic),
+            shortcut1 = drawn(c.shortcut1),
+            shortcut2 = drawn(c.shortcut2),
+            shortcut3 = drawn(c.shortcut3),
+            action = drawn(c.action)
         )
     }
 

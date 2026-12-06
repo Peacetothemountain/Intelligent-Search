@@ -15,7 +15,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,8 @@ import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens
 import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.feature.settings.TextButton
 import com.pixel.intelligentsearch.feature.settings.expressiveRowClickable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -63,17 +66,38 @@ internal fun WeatherLocationDialog(
     var results by remember { mutableStateOf<List<GeoPlace>?>(null) }
     var searching by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    val searchState = remember { WeatherSearchState() }
+
+    LaunchedEffect(name) {
+        failed = false
+    }
 
     fun search() {
         val currentName = nameState.text.toString()
-        if (currentName.isBlank() || searching) return
+        if (currentName.isBlank()) return
+        searchState.job?.cancel()
+        val generation = ++searchState.generation
         searching = true
         failed = false
-        scope.launch {
-            val found = engine.findPlaces(currentName)
-            failed = found == null
-            results = found
-            searching = false
+        searchState.job = scope.launch {
+            try {
+                val found = engine.findPlaces(currentName)
+                if (searchState.generation == generation) {
+                    failed = found == null
+                    results = found
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (searchState.generation == generation) {
+                    failed = true
+                    results = null
+                }
+            } finally {
+                if (searchState.generation == generation) {
+                    searching = false
+                }
+            }
         }
     }
 
@@ -137,4 +161,9 @@ internal fun WeatherLocationDialog(
             }
         }
     )
+}
+
+private class WeatherSearchState {
+    var job: Job? = null
+    var generation: Int = 0
 }

@@ -24,6 +24,7 @@ import android.os.RemoteException
  */
 class WidgetReaderService : Service() {
     private var core: WidgetReaderCore? = null
+    @Volatile
     private var reply: Messenger? = null
 
     private val incoming = Messenger(Handler(Looper.getMainLooper()) { msg -> handle(msg); true })

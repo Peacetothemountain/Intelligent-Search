@@ -38,12 +38,19 @@ internal fun OverlayQuickAppPanel(s: OverlayScope) {
 
     if (settingsState.quickSearchHorizontal) {
         // Keyed on plain scope values (not snapshot state), so it follows recent apps and settings as they change.
-        val pillPackages = remember(settingsState.contextAwareQuickApps, settingsState.searchPills, settingsState.shortcutResultsCount, uiState.recentApps) {
+        val pillPackages = remember(
+            settingsState.contextAwareQuickApps,
+            settingsState.searchPills,
+            settingsState.shortcutResultsCount,
+            settingsState.hiddenApps,
+            uiState.recentApps
+        ) {
             quickPanelApps(
                 settingsState.contextAwareQuickApps,
                 settingsState.searchPills,
                 uiState.recentApps.map { it.packageName },
-                settingsState.shortcutResultsCount
+                settingsState.shortcutResultsCount,
+                settingsState.hiddenApps
             )
         }
         // Names the overlay already has for its apps, so most pills never ask PackageManager for one. A package with
@@ -74,20 +81,25 @@ internal fun OverlayQuickAppPanel(s: OverlayScope) {
                             appLabel = if (packageName in severalIcons) ::launchScreenName else ::getAppName,
                             launchIcon = LaunchIconTarget(launchIcons, iconKey)
                         ) {
-                            if (uiState.query.isNotEmpty()) viewModel.addSearchHistory(uiState.query)
-
                             val searchStr = uiState.query
                             if (searchStr.isEmpty()) {
                                 performLaunch(packageName, null, null, LaunchSource.tap(iconKey))
                             } else {
                                 val intent = quickAppSearchIntent(context, packageName, searchStr)
                                 if (intent != null) {
+                                    viewModel.addSearchHistory(searchStr)
                                     // The app opens on the query out of its pill's icon, as when it is just opened.
                                     openApp(packageName, null, null, LaunchSource.tap(iconKey)) { launch ->
                                         launch.sourceBounds?.let { intent.sourceBounds = it }
                                         intent.addFlags(launch.intentFlags)
                                         launchSafeIntent(context, intent, launch.options)
                                     }
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        couldNotOpenAppMessage(knownNames[packageName]),
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             }
                         }
@@ -101,9 +113,15 @@ internal fun OverlayQuickAppPanel(s: OverlayScope) {
  * Quick Launch apps ([chosenApps], comma separated) in their order. Either way at most [maxApps], the Max Quick Panel
  * Apps setting; past six the pills shrink to fit, and the row scrolls for the rest.
  */
-internal fun quickPanelApps(contextAware: Boolean, chosenApps: String, recentApps: List<String>, maxApps: Int): List<String> {
+internal fun quickPanelApps(
+    contextAware: Boolean,
+    chosenApps: String,
+    recentApps: List<String>,
+    maxApps: Int,
+    hiddenApps: Set<String> = emptySet()
+): List<String> {
     val apps = if (contextAware) recentApps else chosenApps.split(",").map { it.trim() }.filter { it.isNotBlank() }
-    return apps.distinct().take(maxApps)
+    return apps.asSequence().filter { it !in hiddenApps }.distinct().take(maxApps).toList()
 }
 
 /** The name of the screen [packageName] opens to, for a package with several icons; its app's name failing that. */

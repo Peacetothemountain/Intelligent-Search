@@ -172,10 +172,29 @@ private fun noAssistantChosen(context: Context): Boolean = runCatching {
     android.provider.Settings.Secure.getString(context.contentResolver, "assistant") == ""
 }.getOrDefault(false)
 
+private class CachedLaunchAssistMethod(
+    val ownerClass: Class<*>,
+    val method: java.lang.reflect.Method?
+)
+
+@Volatile
+private var cachedLaunchAssistMethod: CachedLaunchAssistMethod? = null
+
 /** SearchManager's hidden launchAssist(Bundle), or null where Android doesn't offer it. */
-private fun launchAssistMethod(searchManager: android.app.SearchManager?): java.lang.reflect.Method? = runCatching {
-    searchManager?.javaClass?.methods?.find { it.name == "launchAssist" && it.parameterTypes.size == 1 }
-}.getOrNull()
+private fun launchAssistMethod(searchManager: android.app.SearchManager?): java.lang.reflect.Method? {
+    if (searchManager == null) return null
+    val cls = searchManager.javaClass
+    cachedLaunchAssistMethod?.let { if (it.ownerClass === cls) return it.method }
+    val resolved = runCatching {
+        cls.methods.find {
+            it.name == "launchAssist" &&
+                it.parameterTypes.size == 1 &&
+                it.parameterTypes[0] == android.os.Bundle::class.java
+        }
+    }.getOrNull()
+    cachedLaunchAssistMethod = CachedLaunchAssistMethod(cls, resolved)
+    return resolved
+}
 
 /**
  * This app's own voice search when that is where [launchGeminiCornerOverlay] would open the assistant (this app is the
@@ -317,17 +336,24 @@ fun getShortcutIntent(context: Context, shortcut: String): Intent {
  * search their [topic] through Tor Browser instead, as the bar's web searches do, so nothing goes around Tor; without
  * Tor Browser they open its Play Store page. Null when Tor isn't the engine.
  */
-internal fun torTopicSearch(context: Context, topic: String): Intent? {
-    val prefs = com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+internal fun torTopicSearch(
+    context: Context,
+    topic: String,
+    prefs: android.content.SharedPreferences = com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+): Intent? {
     if (!com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)) return null
-    return when (val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.torSearch(context, topic)) {
+    return torSearchOrInstallIntent(context, topic)
+}
+
+/** Opens [topic] in Tor Browser, or offers Tor Browser's Play Store page when it isn't installed. */
+internal fun torSearchOrInstallIntent(context: Context, topic: String): Intent =
+    when (val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.torSearch(context, topic)) {
         is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open -> launch.intent
         else -> Intent(
             Intent.ACTION_VIEW,
             "market://details?id=${com.pixel.intelligentsearch.core.security.SafeWebLaunch.TOR_BROWSER_PACKAGES.first()}".toUri()
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-}
 
 /**
  * With Tor as the search engine, routes a web shortcut's [url] through Tor Browser only (or its Play Store page

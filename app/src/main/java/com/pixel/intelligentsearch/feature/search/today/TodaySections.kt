@@ -31,7 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
@@ -291,14 +291,22 @@ internal fun DeliveryTile(delivery: TodayDelivery, modifier: Modifier) {
         val current = delivery.step - 1
         Canvas(Modifier.fillMaxWidth().height(14.dp)) {
             val r = 5.dp.toPx()
-            val y = size.height / 2
-            val xs = (0..2).map { r + it * (size.width - 2 * r) / 2f }
+            val y = size.height / 2f
+            val span = (size.width - 2f * r) / 2f
+            val x0 = r
+            val x1 = r + span
+            val x2 = r + 2f * span
             val beat = if (pulse != null) pulse() else 0f
-            for (i in 0 until 2) drawLine(if (i < current) on else off, Offset(xs[i], y), Offset(xs[i + 1], y), strokeWidth = 3.dp.toPx())
-            xs.forEachIndexed { i, x ->
-                if (i == current && beat > 0f) drawCircle(on.copy(alpha = 0.5f * (1 - beat)), r + 9.dp.toPx() * beat, Offset(x, y))
-                drawCircle(if (i <= current) on else off, r, Offset(x, y))
-            }
+            val lineWidth = 3.dp.toPx()
+            drawLine(if (0 < current) on else off, Offset(x0, y), Offset(x1, y), strokeWidth = lineWidth)
+            drawLine(if (1 < current) on else off, Offset(x1, y), Offset(x2, y), strokeWidth = lineWidth)
+            val pulseRadius = r + 9.dp.toPx() * beat
+            if (current == 0 && beat > 0f) drawCircle(on.copy(alpha = 0.5f * (1f - beat)), pulseRadius, Offset(x0, y))
+            drawCircle(if (0 <= current) on else off, r, Offset(x0, y))
+            if (current == 1 && beat > 0f) drawCircle(on.copy(alpha = 0.5f * (1f - beat)), pulseRadius, Offset(x1, y))
+            drawCircle(if (1 <= current) on else off, r, Offset(x1, y))
+            if (current == 2 && beat > 0f) drawCircle(on.copy(alpha = 0.5f * (1f - beat)), pulseRadius, Offset(x2, y))
+            drawCircle(if (2 <= current) on else off, r, Offset(x2, y))
         }
         // The headline already names the step; read here, the three names would sound like three steps done.
         Box(Modifier.fillMaxWidth().padding(top = 4.dp).clearAndSetSemantics {}) {
@@ -392,7 +400,10 @@ private fun rememberDrawIn(
     val animate by rememberAnimationsEnabled()
     val shown = remember { Animatable(if (animate) 0f else 1f) }
     LaunchedEffect(start, animate) {
-        if (animate && start) shown.animateTo(1f, tween(durationMs, delayMillis = delayMs, easing = easing))
+        when {
+            !animate -> shown.snapTo(1f)
+            start -> shown.animateTo(1f, tween(durationMs, delayMillis = delayMs, easing = easing))
+        }
     }
     return remember(shown) { { shown.value } }
 }
@@ -428,7 +439,7 @@ internal fun WeatherAhead(report: WeatherReport) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
-    val is24 = android.text.format.DateFormat.is24HourFormat(context)
+    val is24 = rememberIs24HourFormat()
     var seen by remember { mutableStateOf(false) }
     val drawIn = rememberDrawIn(delayMs = 250, durationMs = 1300, start = seen)
     // The fill under the line fades in on its own while the line is still drawing, as in the approved design.
@@ -449,12 +460,16 @@ internal fun WeatherAhead(report: WeatherReport) {
     val hours = report.hours
     // The page is the phone's day, so its hours read on the phone's clock, as sunset and the events do
     val zone = java.time.ZoneId.systemDefault()
-    val temps = hours.map { it.temperature }
+    val firstHourFmt = remember(is24, locale) { DateTimeFormatter.ofPattern(if (is24) "HH" else "h a", locale) }
+    val nextHourFmt = remember(is24, locale) { if (is24) firstHourFmt else DateTimeFormatter.ofPattern("h", locale) }
+    val spokenHourFmt = remember(is24, locale) { DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h a", locale) }
+    val temps = remember(hours) { hours.map { it.temperature } }
     val lo = (temps.minOrNull() ?: 0.0) - 2
     val hi = (temps.maxOrNull() ?: 0.0) + 2
-    val labels = hours.mapIndexed { i, h ->
-        val pattern = if (is24) "HH" else if (i == 0) "h a" else "h"
-        h.time.withZoneSameInstant(zone).format(DateTimeFormatter.ofPattern(pattern, locale))
+    val labels = remember(hours, zone, firstHourFmt, nextHourFmt) {
+        hours.mapIndexed { i, h ->
+            h.time.withZoneSameInstant(zone).format(if (i == 0) firstHourFmt else nextHourFmt)
+        }
     }
     // Laid out once per set of hours: the floating line redraws every frame, and the measurer keeps only a few
     // layouts, fewer than a forecast's labels, so measuring while drawing laid every label out again each frame.
@@ -492,7 +507,7 @@ internal fun WeatherAhead(report: WeatherReport) {
                 // TalkBack hears each hour in full and its chance of rain or snow, which the bars show only by height.
                 .semantics {
                     contentDescription = hours.joinToString { hour ->
-                        val time = hour.time.withZoneSameInstant(zone).format(DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h a", locale))
+                        val time = hour.time.withZoneSameInstant(zone).format(spokenHourFmt)
                         val chance = hour.precipitation?.takeIf { it > 0 }?.let { percent ->
                             val kind = if (WeatherCodes.kind(hour.code) == WeatherCodes.Kind.SNOW) "snow" else "rain"
                             ", $percent% chance of $kind"
@@ -963,6 +978,158 @@ internal fun LeftOff(searches: List<String>, onSearch: (String) -> Unit) {
 }
 
 /**
+ * Owns one [android.speech.tts.TextToSpeech] instance for [WordOfTheDay] under a lock with explicit ready/disposed
+ * state, so the utterance listener is always registered before the engine is ready and concurrent init, failure, or
+ * disposal never leaks an engine or a stuck speaking state.
+ */
+private class WordSpeaker(
+    private val appContext: Context,
+    private val onSpeakingChange: (Boolean) -> Unit
+) {
+    private val lock = Any()
+    private var engine: android.speech.tts.TextToSpeech? = null
+    private var initializing = false
+    private var ready = false
+    private var disposed = false
+    private var pendingWord: String? = null
+    private var utteranceId: String? = null
+    private var seq = 0L
+
+    fun speak(text: String) {
+        val toSpeak: android.speech.tts.TextToSpeech?
+        var shouldInit = false
+        synchronized(lock) {
+            if (disposed) return
+            pendingWord = text
+            if (ready && engine != null) {
+                toSpeak = engine
+            } else {
+                toSpeak = null
+                if (engine == null && !initializing) {
+                    initializing = true
+                    shouldInit = true
+                }
+            }
+        }
+        if (toSpeak != null) {
+            say(toSpeak, text)
+            return
+        }
+        if (!shouldInit) return
+        // Construct outside the lock: Android may invoke onInit synchronously inside the constructor.
+        var created: android.speech.tts.TextToSpeech? = null
+        var earlyStatus: Int? = null
+        val tts = try {
+            android.speech.tts.TextToSpeech(appContext) { status ->
+                val target = synchronized(lock) {
+                    val current = created
+                    if (current == null) earlyStatus = status
+                    current
+                }
+                if (target != null) onInit(target, status)
+            }
+        } catch (_: Throwable) {
+            synchronized(lock) {
+                initializing = false
+                pendingWord = null
+                onSpeakingChange(false)
+            }
+            return
+        }
+        val (shutdownNow, deferredStatus) = synchronized(lock) {
+            created = tts
+            if (disposed) {
+                initializing = false
+                true to null
+            } else {
+                engine = tts
+                false to earlyStatus
+            }
+        }
+        if (shutdownNow) {
+            runCatching { tts.shutdown() }
+            return
+        }
+        if (deferredStatus != null) onInit(tts, deferredStatus)
+    }
+
+    private fun onInit(tts: android.speech.tts.TextToSpeech, status: Int) {
+        val wordToSpeak: String?
+        var shouldShutdown = false
+        synchronized(lock) {
+            if (disposed || engine !== tts) {
+                initializing = false
+                shouldShutdown = true
+                wordToSpeak = null
+            } else if (status != android.speech.tts.TextToSpeech.SUCCESS) {
+                engine = null
+                initializing = false
+                ready = false
+                pendingWord = null
+                utteranceId = null
+                onSpeakingChange(false)
+                shouldShutdown = true
+                wordToSpeak = null
+            } else {
+                tts.language = java.util.Locale.US
+                tts.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) = finish(id)
+                    override fun onError(id: String?, errorCode: Int) = finish(id)
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String?) = finish(id)
+                    override fun onStop(id: String?, interrupted: Boolean) = finish(id)
+                })
+                initializing = false
+                ready = true
+                wordToSpeak = pendingWord
+            }
+        }
+        if (shouldShutdown) {
+            runCatching { tts.shutdown() }
+            return
+        }
+        if (wordToSpeak != null) say(tts, wordToSpeak)
+    }
+
+    private fun say(tts: android.speech.tts.TextToSpeech, text: String) {
+        val id = synchronized(lock) {
+            if (disposed || !ready || engine !== tts) return
+            "word-${++seq}".also {
+                utteranceId = it
+                onSpeakingChange(true)
+            }
+        }
+        val result = runCatching {
+            tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id)
+        }.getOrDefault(android.speech.tts.TextToSpeech.ERROR)
+        if (result != android.speech.tts.TextToSpeech.SUCCESS) finish(id)
+    }
+
+    private fun finish(id: String?) {
+        synchronized(lock) {
+            if (id != null && id == utteranceId) {
+                utteranceId = null
+                onSpeakingChange(false)
+            }
+        }
+    }
+
+    fun dispose() {
+        val toShutdown = synchronized(lock) {
+            disposed = true
+            initializing = false
+            ready = false
+            pendingWord = null
+            utteranceId = null
+            onSpeakingChange(false)
+            engine.also { engine = null }
+        }
+        toShutdown?.let { runCatching { it.shutdown() } }
+    }
+}
+
+/**
  * Today's word, what kind of word it is and what it means, on the page's own card color with the word in the accent
  * color. Hear it says it aloud (Android's text to speech), Look it up searches its definition, and a tap anywhere else
  * on the card makes the letters hop.
@@ -971,17 +1138,11 @@ internal fun LeftOff(searches: List<String>, onSearch: (String) -> Unit) {
 internal fun WordOfTheDay(word: TodayWord, onSearch: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    var speech by remember { mutableStateOf<android.speech.tts.TextToSpeech?>(null) }
+    val animate by rememberAnimationsEnabled()
     var speaking by remember { mutableStateOf(false) }
     var hops by remember { mutableIntStateOf(0) }
-    DisposableEffect(Unit) { onDispose { speech?.shutdown() } }
-    // The ring turns only while the engine has the word: a speak it refuses never calls back to stop it.
-    fun say(tts: android.speech.tts.TextToSpeech) {
-        speaking = true
-        if (tts.speak(word.word, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "word") != android.speech.tts.TextToSpeech.SUCCESS) {
-            speaking = false
-        }
-    }
+    val speaker = remember(context) { WordSpeaker(context.applicationContext) { speaking = it } }
+    DisposableEffect(speaker) { onDispose { speaker.dispose() } }
     Column(
         Modifier
             .fillMaxWidth()
@@ -1018,7 +1179,7 @@ internal fun WordOfTheDay(word: TodayWord, onSearch: (String) -> Unit) {
                 }
             }
             // Read only where the ring is drawn, so it redraws the ring and never rebuilds the card.
-            val ripple: LoopReader? = if (speaking) rememberLoop(1_000) else null
+            val ripple: LoopReader? = if (animate && speaking) rememberLoop(1_000) else null
             val ring = scheme.primary
             Box(
                 Modifier
@@ -1030,36 +1191,7 @@ internal fun WordOfTheDay(word: TodayWord, onSearch: (String) -> Unit) {
                         }
                     }
                     .bouncyClickable(shape = CircleShape) {
-                        val ready = speech
-                        if (ready != null) {
-                            say(ready)
-                        } else {
-                            // A failed start can call back inside the constructor, before `made` is set: keep only an
-                            // engine that started, so the next tap tries again.
-                            var made: android.speech.tts.TextToSpeech? = null
-                            var failed = false
-                            made = android.speech.tts.TextToSpeech(context.applicationContext) { status ->
-                                val tts = made
-                                if (status != android.speech.tts.TextToSpeech.SUCCESS) {
-                                    failed = true
-                                    if (tts != null) {
-                                        tts.shutdown()
-                                        if (speech === tts) speech = null
-                                    }
-                                    return@TextToSpeech
-                                }
-                                if (tts == null) return@TextToSpeech
-                                tts.language = java.util.Locale.US
-                                tts.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-                                    override fun onStart(utteranceId: String?) {}
-                                    override fun onDone(utteranceId: String?) { speaking = false }
-                                    @Deprecated("Deprecated in Java")
-                                    override fun onError(utteranceId: String?) { speaking = false }
-                                })
-                                say(tts)
-                            }
-                            if (failed) made.shutdown() else speech = made
-                        }
+                        speaker.speak(word.word)
                         hops++
                     }
                     .semantics { contentDescription = "Hear it" },
@@ -1190,8 +1322,12 @@ private fun CountUp(days: Int, shown: () -> Float, modifier: Modifier = Modifier
 internal fun Tomorrow(date: LocalDate, alarmAt: Long?, weather: WeatherReport?, firstEvent: CalendarEvent?) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val locale = LocalConfiguration.current.locales[0]
-    val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
+    val config = LocalConfiguration.current
+    val locale = config.locales[0]
+    val is24 = rememberIs24HourFormat()
+    val timeFormat = remember(context, config, is24) { android.text.format.DateFormat.getTimeFormat(context) }
+    val dateFormatter = remember(locale) { DateTimeFormatter.ofPattern("EEEE, MMMM d", locale) }
+    val dateText = remember(date, dateFormatter) { date.format(dateFormatter) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -1201,7 +1337,7 @@ internal fun Tomorrow(date: LocalDate, alarmAt: Long?, weather: WeatherReport?, 
     ) {
         CardLabel(Icons.Outlined.CalendarMonth, "Tomorrow")
         Text(
-            date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale)),
+            dateText,
             style = MaterialTheme.typography.titleLarge,
             color = scheme.onSurface,
             modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)

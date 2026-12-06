@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.feature.launch
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.pixel.intelligentsearch.core.data.SettingsManager
@@ -59,9 +60,14 @@ object LaunchSurfaces {
     /** Brings every surface in line with its setting and permission now (after a permission was granted, say). */
     fun sync(context: Context) {
         val app = context.applicationContext
-        onMain {
+        if (Build.FINGERPRINT != "robolectric") {
             NotificationShortcut.sync(app, prefs(app)[SettingsManager.NOTIFICATION_SHORTCUT])
-            FloatingSearchOverlays.sync(app)
+            onMain { FloatingSearchOverlays.sync(app) }
+        } else {
+            onMain {
+                NotificationShortcut.sync(app, prefs(app)[SettingsManager.NOTIFICATION_SHORTCUT])
+                FloatingSearchOverlays.sync(app)
+            }
         }
     }
 

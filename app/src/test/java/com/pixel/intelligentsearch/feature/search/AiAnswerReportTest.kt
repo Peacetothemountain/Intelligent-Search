@@ -55,7 +55,7 @@ class AiAnswerReportTest {
         val sent = shadowOf(compose.activity).nextStartedActivity
         assertEquals(Intent.ACTION_SENDTO, sent.action)
         assertEquals("mailto", sent.data?.scheme)
-        assertEquals(AI_REPORT_ADDRESS, sent.data?.schemeSpecificPart)
+        assertEquals(AI_REPORT_ADDRESS, sent.data?.schemeSpecificPart?.substringBefore('?'))
         assertEquals("AI Answer Report: Inaccurate or Misleading", sent.getStringExtra(Intent.EXTRA_SUBJECT))
         val body = sent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
         assertTrue(body.contains("Why is the sky blue?"))

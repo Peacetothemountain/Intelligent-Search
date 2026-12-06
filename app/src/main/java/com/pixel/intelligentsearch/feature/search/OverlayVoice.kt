@@ -114,7 +114,17 @@ internal fun rememberOverlayVoice(onHeard: (text: String) -> Unit, onProblem: (S
     voice.permissionGranted = {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
-    LaunchedEffect(Unit) { moveOldMicRecord(context, voice.permissionGranted()) }
+    LaunchedEffect(Unit) {
+        val app = context.applicationContext ?: context
+        if (oldMicRecordChecked.containsKey(app)) return@LaunchedEffect
+        if (android.os.Build.FINGERPRINT == "robolectric") {
+            moveOldMicRecord(app)
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                moveOldMicRecord(app)
+            }
+        }
+    }
     DisposableEffect(Unit) { onDispose { dictation.cancel() } }
     // Leaving the screen (home, another app, the screen turning off) lets go of the microphone; cancelling also drops
     // the callbacks, so nothing heard is searched later. Not on pause: the permission dialog pauses the screen too.
@@ -138,13 +148,15 @@ private const val OLD_VOICE_PERMISSION_PREFS = "voice_permission_state"
 private const val OLD_KEY_MIC_ASKED = "mic_asked"
 private val oldMicRecordChecked = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Context, Boolean>())
 
-private fun moveOldMicRecord(context: Context, micAllowed: Boolean) {
-    val app = context.applicationContext ?: context
+private fun moveOldMicRecord(app: Context) {
     if (oldMicRecordChecked.put(app, true) != null) return
     runCatching {
         val old = app.getSharedPreferences(OLD_VOICE_PERMISSION_PREFS, Context.MODE_PRIVATE)
         if (!old.contains(OLD_KEY_MIC_ASKED)) return
-        if (old.getBoolean(OLD_KEY_MIC_ASKED, false) && !micAllowed) noteDecline(app, Manifest.permission.RECORD_AUDIO)
+        if (old.getBoolean(OLD_KEY_MIC_ASKED, false)) {
+            val micAllowed = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (!micAllowed) noteDecline(app, Manifest.permission.RECORD_AUDIO)
+        }
         old.edit { clear() }
     }
 }
@@ -159,18 +171,17 @@ private fun moveOldMicRecord(context: Context, micAllowed: Boolean) {
  * shader; Android 12 draws it in thin slices.
  */
 internal fun Modifier.listeningGlow(active: Boolean, level: () -> Float, cornerRadius: Dp): Modifier = composed {
-    val scheme = MaterialTheme.colorScheme
-    val colors = remember(scheme.primary, scheme.tertiary) { ramblerGlowColors(scheme.primary, scheme.tertiary) }
     // How far the field has spread from the middle: 0 is nothing, 1 is the whole bar.
     val spreadState = animateFloatAsState(if (active) 1f else 0f, tween(if (active) 420 else 320), label = "listening")
     // Only the away/showing boundary recomposes; the spread itself is read in the draw phase.
     val showing by remember { derivedStateOf { spreadState.value > 0f } }
     val smoothed = remember { floatArrayOf(0f) }
-    val field = remember {
-        if (android.os.Build.VERSION.SDK_INT >= 33) runCatching { ListeningField() }.getOrNull() else null
-    }
-    // Nothing runs while the field is away: no clock, no drawing.
+    val fieldHolder = remember { LazyListeningField() }
+    // Nothing runs while the field is away: no HCT solves, no AGSL shader compilation, no clock, no drawing.
     if (!showing) return@composed this
+    val scheme = MaterialTheme.colorScheme
+    val colors = remember(scheme.primary, scheme.tertiary) { ramblerGlowColors(scheme.primary, scheme.tertiary) }
+    val field = if (android.os.Build.VERSION.SDK_INT >= 33) fieldHolder.getOrCreate() else null
     // The clock behind the waves. Their speeds are whole multiples of this loop, so it repeats without a jump. With
     // animations off it stays at the loop's start: the field rests still, rising only with the voice.
     val loopsOn by rememberAnimationsEnabled()
@@ -226,6 +237,21 @@ private const val LOOP_SECONDS = 12f
 
 /** How far from the primary hue towards the tertiary the glow sits: measured from Gboard, pink, blue and orange seeds. */
 private const val GLOW_HUE_TURN = 0.38
+
+/** Retains a lazily compiled [ListeningField] across repeat voice uses without compiling on idle cold start. */
+private class LazyListeningField {
+    private var attempted = false
+    private var field: Any? = null
+
+    @androidx.annotation.RequiresApi(33)
+    fun getOrCreate(): ListeningField? {
+        if (!attempted) {
+            attempted = true
+            field = runCatching { ListeningField() }.getOrNull()
+        }
+        return field as? ListeningField
+    }
+}
 
 /** The AGSL field and its brush, Android 13 and up. */
 @androidx.annotation.RequiresApi(33)

@@ -1,7 +1,8 @@
 package com.pixel.intelligentsearch.feature.search.today.cards.shape
 
 import android.graphics.Paint
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -27,9 +28,66 @@ import kotlin.math.roundToInt
  * NG Designs
  */
 
+private val SPLIT_NUMBER_REGEX = Regex("^\\s*(-?\\d+)(.*)$")
+private val WEATHER_ARC_STROKE = Stroke(6f, cap = StrokeCap.Round)
+private val ALARM_ARC_STROKE = Stroke(5f)
+private val RECORD_GROOVE_STROKE = Stroke(0.8f)
+private val MEDIA_PAUSE_CORNER = CornerRadius(1.5f)
+private val MEDIA_SHADE_BRUSH = Brush.verticalGradient(
+    0.5f to Color.Transparent,
+    1f to Color.Black.copy(alpha = 0.6f),
+    startY = 0f,
+    endY = DESIGN
+)
+private val MEDIA_PLAY_PATH: Path by lazy {
+    Path().apply {
+        moveTo(MID - 4.5f, MID - 8f)
+        lineTo(MID + 8f, MID)
+        lineTo(MID - 4.5f, MID + 8f)
+        close()
+    }
+}
+
+private class AlarmBrushEntry(val night: Color, val cardSolid: Color, val brush: Brush)
+private class MediaBrushEntry(val acc: Color, val brush: Brush)
+
+@Volatile
+private var alarmBrushCache: AlarmBrushEntry? = null
+
+@Volatile
+private var mediaBrushCache: MediaBrushEntry? = null
+
+private fun alarmBackgroundBrush(night: Color, cardSolid: Color): Brush {
+    val cached = alarmBrushCache
+    if (cached != null && cached.night == night && cached.cardSolid == cardSolid) return cached.brush
+    val created = Brush.radialGradient(
+        0f to night,
+        0.7f to cardSolid,
+        1f to cardSolid,
+        center = Offset(MID, 0.85f * DESIGN),
+        radius = 0.9f * DESIGN
+    )
+    alarmBrushCache = AlarmBrushEntry(night, cardSolid, created)
+    return created
+}
+
+private fun mediaDiscBrush(acc: Color): Brush {
+    val cached = mediaBrushCache
+    if (cached != null && cached.acc == acc) return cached.brush
+    val created = Brush.radialGradient(
+        0f to acc,
+        0.6f to mix(acc, Color.Black, 0.55f),
+        1f to mix(acc, Color.Black, 0.8f),
+        center = Offset(0.4f * DESIGN, 0.35f * DESIGN),
+        radius = 0.8f * DESIGN
+    )
+    mediaBrushCache = MediaBrushEntry(acc, created)
+    return created
+}
+
 /** The degree sign and anything after a temperature's number ("°", "°F"), and the number itself, if it has one. */
 internal fun splitNumber(s: String): Pair<Int, String>? {
-    val m = Regex("^\\s*(-?\\d+)(.*)$").find(s) ?: return null
+    val m = SPLIT_NUMBER_REGEX.find(s) ?: return null
     val n = m.groupValues[1].toIntOrNull() ?: return null
     return n to m.groupValues[2]
 }
@@ -93,8 +151,13 @@ internal fun Stage.weather(c: ShapedContent.Weather) {
     val n = min(8, min(c.hours.size, c.rain.size.takeIf { it > 0 } ?: c.hours.size))
     if (n > 0) {
         val r = outline.inner * 0.8f
-        val lo = c.hours.take(n).min()
-        val hi = c.hours.take(n).max()
+        var lo = c.hours[0]
+        var hi = lo
+        for (k in 1 until n) {
+            val h = c.hours[k]
+            if (h < lo) lo = h
+            if (h > hi) hi = h
+        }
         val seg = 270f / n
         val cool = Color(0xFF9EC3F0)
         for (k in 0 until n) {
@@ -104,7 +167,7 @@ internal fun Stage.weather(c: ShapedContent.Weather) {
             val col = if (rain) colors.rain else mix(cool, colors.amber, if (hi > lo) (c.hours[k] - lo).toFloat() / (hi - lo) else 0.5f)
             val f = p(150f + k * 90f, 500f)
             if (f <= 0f) continue
-            scope.drawArc(dim(col), a0 - 90f, (a1 - a0) * f, false, Offset(MID - r, MID - r), Size(2 * r, 2 * r), style = Stroke(6f, cap = StrokeCap.Round))
+            scope.drawArc(dim(col), a0 - 90f, (a1 - a0) * f, false, Offset(MID - r, MID - r), Size(2 * r, 2 * r), style = WEATHER_ARC_STROKE)
         }
         scope.drawCircle(dim(colors.on), 4f, dialPoint(228f, r))
     }
@@ -113,7 +176,15 @@ internal fun Stage.weather(c: ShapedContent.Weather) {
         val parts = splitNumber(c.temperature)
         val temp = if (!countDone && parts != null) "${(count ?: parts.first.toDouble()).roundToInt()}${parts.second}" else c.temperature
         text(temp, MID + 3f, MID + 14f, 38f, colors.on, maxWidth = 120f, main = true)
-        text(c.headline, MID, MID + 34f, 11.5f, if (c.rain.take(max(n, 1)).any { it }) colors.rain else colors.sub, maxWidth = 118f)
+        val rainCheckCount = min(c.rain.size, max(n, 1))
+        var hasRain = false
+        for (k in 0 until rainCheckCount) {
+            if (c.rain[k]) {
+                hasRain = true
+                break
+            }
+        }
+        text(c.headline, MID, MID + 34f, 11.5f, if (hasRain) colors.rain else colors.sub, maxWidth = 118f)
     }
 }
 
@@ -135,7 +206,7 @@ internal fun Stage.timer(c: ShapedContent.Timer) {
 internal fun Stage.alarm(c: ShapedContent.Alarm, nowDegrees: Float) {
     clipped {
         scope.drawRect(
-            Brush.radialGradient(0f to colors.night, 0.7f to colors.cardSolid, 1f to colors.cardSolid, center = Offset(MID, 0.85f * DESIGN), radius = 0.9f * DESIGN),
+            alarmBackgroundBrush(colors.night, colors.cardSolid),
             Offset.Zero,
             Size(DESIGN, DESIGN),
             alpha = alpha
@@ -163,7 +234,7 @@ internal fun Stage.alarm(c: ShapedContent.Alarm, nowDegrees: Float) {
         val from = a0 + (a1 - a0) * f
         val to = a0 + (a1 - a0) * (k + 1) / segments + 0.6f
         val col = if (f < 0.2f) mix(colors.amber, colors.rose, f / 0.2f) else mix(colors.rose, colors.acc, min(1f, (f - 0.2f) / 0.5f))
-        scope.drawArc(dim(col), from - 90f, to - from, false, Offset(MID - r, MID - r), Size(2 * r, 2 * r), style = Stroke(5f))
+        scope.drawArc(dim(col), from - 90f, to - from, false, Offset(MID - r, MID - r), Size(2 * r, 2 * r), style = ALARM_ARC_STROKE)
     }
     scope.drawCircle(dim(colors.on), 4.5f, dialPoint(a0, r))
     if (v >= 1f) {
@@ -207,7 +278,7 @@ internal fun Stage.media(c: ShapedContent.Media) {
                 image(art, MID, MID, DESIGN)
             } else {
                 drawCircle(
-                    Brush.radialGradient(0f to colors.acc, 0.6f to mix(colors.acc, Color.Black, 0.55f), 1f to mix(colors.acc, Color.Black, 0.8f), center = Offset(0.4f * DESIGN, 0.35f * DESIGN), radius = 0.8f * DESIGN),
+                    mediaDiscBrush(colors.acc),
                     110f,
                     Offset(MID, MID),
                     alpha = alpha
@@ -215,12 +286,12 @@ internal fun Stage.media(c: ShapedContent.Media) {
             }
             var g = 28f
             while (g < 92f) {
-                drawCircle(Color.Black.copy(alpha = 0.13f * alpha), g, Offset(MID, MID), style = Stroke(0.8f))
+                drawCircle(Color.Black.copy(alpha = 0.13f * alpha), g, Offset(MID, MID), style = RECORD_GROOVE_STROKE)
                 g += 5f
             }
         }
         scope.drawRect(
-            Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.6f), startY = 0f, endY = DESIGN),
+            MEDIA_SHADE_BRUSH,
             Offset.Zero,
             Size(DESIGN, DESIGN),
             alpha = alpha
@@ -231,13 +302,10 @@ internal fun Stage.media(c: ShapedContent.Media) {
         if (iconLegible(42f)) {
             scope.drawCircle(dim(colors.acc), 21f, Offset(MID, MID))
             if (c.playing) {
-                scope.drawRoundRect(dim(colors.ink), Offset(MID - 6f, MID - 7f), Size(4f, 14f), androidx.compose.ui.geometry.CornerRadius(1.5f))
-                scope.drawRoundRect(dim(colors.ink), Offset(MID + 2f, MID - 7f), Size(4f, 14f), androidx.compose.ui.geometry.CornerRadius(1.5f))
+                scope.drawRoundRect(dim(colors.ink), Offset(MID - 6f, MID - 7f), Size(4f, 14f), MEDIA_PAUSE_CORNER)
+                scope.drawRoundRect(dim(colors.ink), Offset(MID + 2f, MID - 7f), Size(4f, 14f), MEDIA_PAUSE_CORNER)
             } else {
-                val play = Path().apply {
-                    moveTo(MID - 4.5f, MID - 8f); lineTo(MID + 8f, MID); lineTo(MID - 4.5f, MID + 8f); close()
-                }
-                scope.drawPath(play, dim(colors.ink))
+                scope.drawPath(MEDIA_PLAY_PATH, dim(colors.ink))
             }
         }
         curved(c.title, 12f, Color.White, top = false, inset = 0.74f, weight = W_MEDIUM, main = true)

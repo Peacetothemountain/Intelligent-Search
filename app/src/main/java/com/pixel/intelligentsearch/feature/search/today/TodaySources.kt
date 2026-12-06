@@ -163,7 +163,7 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
         )
         val charging = state == BatteryReadings.ChargeState.Charging
         val toFull = if (charging) {
-            app.getSystemService(BatteryManager::class.java)?.computeChargeTimeRemaining()?.takeIf { it > 0 }?.let { it / 60_000L }
+            app.getSystemService(BatteryManager::class.java)?.computeChargeTimeRemaining()?.takeIf { it > 0 }?.let { (it + 59_999L) / 60_000L }
         } else null
         val saver = app.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
         val percent = level * 100 / scale

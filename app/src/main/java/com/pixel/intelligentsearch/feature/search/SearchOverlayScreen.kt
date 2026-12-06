@@ -71,7 +71,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import com.pixel.intelligentsearch.core.ui.WindowFramePacing
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
 import com.pixel.intelligentsearch.core.ui.progressiveEdgeBlur
-import com.pixel.intelligentsearch.core.ui.ProgressiveBlurDirection
 import androidx.compose.ui.draw.drawWithContent
 
 import kotlinx.coroutines.delay
@@ -108,7 +107,9 @@ fun SearchOverlayScreen(
     val webWeight by rememberSetting(SettingsManager.SEARCH_WEIGHT_WEB)
     val contactWeight by rememberSetting(SettingsManager.SEARCH_WEIGHT_CONTACTS)
     val fileWeight by rememberSetting(SettingsManager.SEARCH_WEIGHT_FILES)
-    val suggestionsEnabled by rememberSetting(SettingsManager.SEARCH_WEB_SUGGESTIONS)
+    val rawSuggestionsEnabled by rememberSetting(SettingsManager.SEARCH_WEB_SUGGESTIONS)
+    val suggestionsEnabled = settingsState.searchWeb && rawSuggestionsEnabled &&
+        com.pixel.intelligentsearch.core.security.NetworkPolicy.engineSuggests(settingsState.searchEngine)
     val customEngineName by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_NAME)
     val searchProviderName = remember(settingsState.searchEngine, settingsState.customSearchEngineUrl, customEngineName) {
         searchProviderName(settingsState.searchEngine, settingsState.customSearchEngineUrl, customEngineName)
@@ -137,11 +138,9 @@ fun SearchOverlayScreen(
         // a value that is still the ViewModel's current query (an external change such as a clear,
         // bang chip or voice result) may replace what the user typed.
         if (uiState.query != textFieldValue.text && uiState.query == viewModel.uiState.value.query) {
-            val safeStart = textFieldValue.selection.start.coerceIn(0, uiState.query.length)
-            val safeEnd = textFieldValue.selection.end.coerceIn(0, uiState.query.length)
             textFieldValue = androidx.compose.ui.text.input.TextFieldValue(
                 text = uiState.query,
-                selection = androidx.compose.ui.text.TextRange(safeStart, safeEnd)
+                selection = androidx.compose.ui.text.TextRange(uiState.query.length)
             )
         }
     }
@@ -176,6 +175,7 @@ fun SearchOverlayScreen(
     // one piece (its contents skip their own entrance and exit motion).
     val backExitProgress = remember { Animatable(0f) }
     var exitingByBack by remember { mutableStateOf(false) }
+    val backExit = remember { BackExitController() }
     var predictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
     val sensoryEngine = rememberTactileSonicEngine()
@@ -285,15 +285,19 @@ fun SearchOverlayScreen(
         } else {
             val act = context.findActivity()
             WindowFramePacing.setHighRefreshRateCategory(act)
-            sensoryEngine.overlayDismiss(view)
-            val currentVel = overlayProgressAnim.velocity
-            overlayProgressAnim.animateTo(
-                targetValue = 0f,
-                initialVelocity = currentVel,
-                animationSpec = ExpressiveMotionTokens.Spatial.ExpressiveDefault()
-            )
-            viewModel.onQueryChanged("")
-            finishWithoutTransition(act)
+            try {
+                sensoryEngine.overlayDismiss(view)
+                val currentVel = overlayProgressAnim.velocity
+                overlayProgressAnim.animateTo(
+                    targetValue = 0f,
+                    initialVelocity = currentVel,
+                    animationSpec = ExpressiveMotionTokens.Spatial.ExpressiveDefault()
+                )
+                viewModel.onQueryChanged("")
+                finishWithoutTransition(act)
+            } finally {
+                WindowFramePacing.restoreDefaultRefreshRate(act)
+            }
         }
     }
     
@@ -319,23 +323,6 @@ fun SearchOverlayScreen(
     LaunchedEffect(showTutorial) {
         if (showTutorial) {
             keyboardController?.hide()
-        }
-    }
-
-    val closeOverlay = {
-        hasStartedTyping = false
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-        val act = context.findActivity()
-        if (act != null) {
-            androidx.core.view.WindowCompat.getInsetsController(act.window, act.window.decorView)
-                .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
-        }
-        if (transitionState.targetState) {
-            transitionState.targetState = false
-        } else {
-            viewModel.onQueryChanged("")
-            finishWithoutTransition(act)
         }
     }
 
@@ -371,10 +358,12 @@ fun SearchOverlayScreen(
         } else null
         if (torBangAddress != null) {
             // A Tor user's search never reaches a normal browser or another app: the bang's address opens in Tor Browser.
-            viewModel.addSearchHistory(searchQuery)
-            viewModel.onQueryChanged("")
             when (val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, torBangAddress, settingsState.searchEngine)) {
-                is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open -> launchSafeIntent(context, launch.intent)
+                is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open -> {
+                    viewModel.addSearchHistory(searchQuery)
+                    viewModel.onQueryChanged("")
+                    if (!launchSafeIntent(context, launch.intent)) showTorInstallPopup = true
+                }
                 else -> showTorInstallPopup = true
             }
             return@launchWebSearch
@@ -425,9 +414,9 @@ fun SearchOverlayScreen(
     var spokenQuery by remember { mutableStateOf<String?>(null) }
     val voice = rememberOverlayVoice(
         onHeard = onHeard@{ text ->
-            // Nothing was said: listening just ends, without a message, and the keyboard may come back.
+            // Nothing was said: listening just ends, without a message, and the keyboard follows Show Keyboard When Search Opens.
             if (text.isBlank()) {
-                ui.isKeyboardDismissedByUser = false
+                ui.isKeyboardDismissedByUser = !keyboardUpOnOpen(prefs)
                 return@onHeard
             }
             ui.textFieldValue = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
@@ -437,10 +426,28 @@ fun SearchOverlayScreen(
         },
         onProblem = { message ->
             android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
-            // Voice is over without words, so the keyboard may come back.
-            ui.isKeyboardDismissedByUser = false
+            // Voice is over without words, so the keyboard follows Show Keyboard When Search Opens.
+            ui.isKeyboardDismissedByUser = !keyboardUpOnOpen(prefs)
         },
     )
+
+    val closeOverlay = {
+        if (voice.active) voice.stop()
+        hasStartedTyping = false
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        val act = context.findActivity()
+        if (act != null) {
+            androidx.core.view.WindowCompat.getInsetsController(act.window, act.window.decorView)
+                .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+        }
+        if (transitionState.targetState) {
+            transitionState.targetState = false
+        } else {
+            viewModel.onQueryChanged("")
+            finishWithoutTransition(act)
+        }
+    }
     // A new search opened onto this screen while it waited behind a page opened from the Discover Overlay starts on
     // the search, as a fresh one would.
     val freshOpens by viewModel.freshOpens.collectAsStateWithLifecycle()
@@ -520,9 +527,14 @@ fun SearchOverlayScreen(
                     }
                 }
                 
+                backExit.generation.incrementAndGet()
+                backExit.job?.cancel()
+                backExit.job = null
+                exitingByBack = false
                 transitionState.targetState = true
                 coroutineScope.launch {
                     predictiveBackProgress.snapTo(0f)
+                    backExitProgress.snapTo(0f)
                     // The first resume belongs to the entrance animation; later ones (back from an app) are instant.
                     if (hasEntered) overlayProgressAnim.snapTo(1f)
                 }
@@ -550,6 +562,7 @@ fun SearchOverlayScreen(
     val backSwipes = remember { java.util.concurrent.atomic.AtomicInteger() }
     PredictiveBackHandler(enabled = !showTutorial) { progressFlow ->
         val swipe = backSwipes.incrementAndGet()
+        var committed = false
         try {
             val act = context.findActivity()
             com.pixel.intelligentsearch.core.ui.WindowFramePacing.setHighRefreshRateCategory(act)
@@ -565,25 +578,41 @@ fun SearchOverlayScreen(
                     animationSpec = ExpressiveMotionTokens.morphSpring()
                 )
             } else {
+                if (voice.active) voice.stop()
                 keyboardController?.hide()
                 hasStartedTyping = false
                 sensoryEngine.hapticEngine.performPredictiveBackHaptic(view)
                 viewModel.onQueryChanged("")
                 textFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
+                val exitGen = backExit.generation.incrementAndGet()
+                committed = true
                 exitingByBack = true
                 val exitSpec = androidx.compose.animation.core.tween<Float>(BACK_EXIT_MS, easing = EmphasizedAccelerate)
                 // The scrim and backdrop fade with the panel, which shrinks and slides out from where it was let go.
-                coroutineScope.launch { overlayProgressAnim.animateTo(0f, exitSpec) }
-                backExitProgress.animateTo(1f, exitSpec)
-                goToHomeScreen()
+                backExit.job?.cancel()
+                val job = coroutineScope.launch {
+                    val fadeJob = launch { overlayProgressAnim.animateTo(0f, exitSpec) }
+                    try {
+                        backExitProgress.animateTo(1f, exitSpec)
+                    } finally {
+                        fadeJob.cancel()
+                    }
+                    if (backExit.generation.get() == exitGen) {
+                        goToHomeScreen()
+                    }
+                }
+                backExit.job = job
+                job.join()
             }
         } catch (_: java.util.concurrent.CancellationException) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                sensoryEngine.hapticEngine.performPredictiveBackCancelHaptic(view)
-                predictiveBackProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = ExpressiveMotionTokens.morphSpring()
-                )
+            if (!committed) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    sensoryEngine.hapticEngine.performPredictiveBackCancelHaptic(view)
+                    predictiveBackProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = ExpressiveMotionTokens.morphSpring()
+                    )
+                }
             }
         } finally {
             // A swipe started while this one sprang back is already running at the high rate; resetting here
@@ -772,13 +801,50 @@ fun SearchOverlayScreen(
     val glanceItems = rememberGlanceItems(settingsState.hiddenApps, active = uiState.query.isEmpty())
     // A search limited to one kind of result ("@jo") lists no notifications.
     val notificationHits = rememberNotificationHits(if (uiState.scoped == null) uiState.query else "", settingsState.hiddenApps)
-    val sections = OverlayScope(
+    val submitQueryAction: (String, Boolean) -> Unit = { query, fromVoice -> coroutineScope.launch { submitWhenSettled(query, fromVoice) } }
+    val sections = remember(viewModel, prefs, ui, focusRequester, voice, searchResultsListState, launchIcons, hasCalculatorApp) {
+        OverlayScope(
+            onOpenSettings = onOpenSettings,
+            viewModel = viewModel,
+            uiState = uiState,
+            settingsState = settingsState,
+            prefs = prefs,
+            ui = ui,
+            showTutorial = showTutorial,
+            searchProviderName = searchProviderName,
+            appWeight = appWeight,
+            webWeight = webWeight,
+            contactWeight = contactWeight,
+            fileWeight = fileWeight,
+            suggestionsEnabled = suggestionsEnabled,
+            focusRequester = focusRequester,
+            voice = voice,
+            listState = searchResultsListState,
+            performLaunch = performLaunch,
+            performAppLaunch = performAppLaunch,
+            launchIcons = launchIcons,
+            openApp = openApp,
+            closeOverlay = closeOverlay,
+            launchWebSearch = launchWebSearch,
+            openWebAddress = openWebAddress,
+            submitQuery = submitQueryAction,
+            visibleApps = visibleApps,
+            bestMatch = bestMatch,
+            bestMatchText = bestMatchText,
+            filteredContacts = filteredContacts,
+            contactActionTargets = contactActionTargets,
+            hasCalculatorApp = hasCalculatorApp,
+            filteredApps = filteredApps,
+            filteredFiles = filteredFiles,
+            distinctRecents = distinctRecents,
+            glanceItems = glanceItems,
+            notificationHits = notificationHits
+        )
+    }
+    sections.update(
         onOpenSettings = onOpenSettings,
-        viewModel = viewModel,
         uiState = uiState,
         settingsState = settingsState,
-        prefs = prefs,
-        ui = ui,
         showTutorial = showTutorial,
         searchProviderName = searchProviderName,
         appWeight = appWeight,
@@ -786,38 +852,30 @@ fun SearchOverlayScreen(
         contactWeight = contactWeight,
         fileWeight = fileWeight,
         suggestionsEnabled = suggestionsEnabled,
-        focusRequester = focusRequester,
-        voice = voice,
-        listState = searchResultsListState,
         performLaunch = performLaunch,
         performAppLaunch = performAppLaunch,
-        launchIcons = launchIcons,
         openApp = openApp,
         closeOverlay = closeOverlay,
         launchWebSearch = launchWebSearch,
         openWebAddress = openWebAddress,
-        submitQuery = { query, fromVoice -> coroutineScope.launch { submitWhenSettled(query, fromVoice) } },
+        submitQuery = submitQueryAction,
         visibleApps = visibleApps,
         bestMatch = bestMatch,
         bestMatchText = bestMatchText,
         filteredContacts = filteredContacts,
         contactActionTargets = contactActionTargets,
-        hasCalculatorApp = hasCalculatorApp,
         filteredApps = filteredApps,
         filteredFiles = filteredFiles,
         distinctRecents = distinctRecents,
         glanceItems = glanceItems,
         notificationHits = notificationHits
     )
-    val searchBarContent = @Composable { OverlaySearchBar(sections) }
-
-
-    val quickAppPanelContent = @Composable { OverlayQuickAppPanel(sections) }
-
-
-    val searchResultsContent = @Composable { OverlaySearchResults(sections) }
+    val searchBarContent = remember(sections) { @Composable { OverlaySearchBar(sections) } }
+    val quickAppPanelContent = remember(sections) { @Composable { OverlayQuickAppPanel(sections) } }
+    val searchResultsContent = remember(sections) { @Composable { OverlaySearchResults(sections) } }
 
     val maxDragDistance = with(density) { 400.dp.toPx() } // Approx swipe distance
+    val canDragDismiss by rememberUpdatedState(!showTutorial && !ui.todayOpen)
 
     // The overlay blurs and dims behind an app growing out of its icon, as the home screen does behind a launch.
     val openingBlurPx = with(density) { 28.dp.toPx() }
@@ -832,13 +890,14 @@ fun SearchOverlayScreen(
                 } else null
             }
             .recordLaunchOrigin(launchOrigin)
-            .pointerInput(Unit) {
+            .pointerInput(density) {
                 val act = context.findActivity()
                 // Single conflated channel avoids allocating a new coroutine + Job on every 120-240 Hz touch move.
                 val dragSnaps = kotlinx.coroutines.channels.Channel<Float>(kotlinx.coroutines.channels.Channel.CONFLATED)
                 var snapRunner: kotlinx.coroutines.Job? = null
                 var settleJob: kotlinx.coroutines.Job? = null
                 var dragSeq = 0
+                var dragActive = false
                 // Where the pull has the panel now, followed both ways: changing their mind, the user pushes it back.
                 var dragProgress = 1f
                 // Whether this gesture has pulled the panel down at all; until it has, it leaves the panel alone.
@@ -874,6 +933,11 @@ fun SearchOverlayScreen(
                 }
                 detectVerticalDragGestures(
                     onDragStart = {
+                        if (!canDragDismiss) {
+                            dragActive = false
+                            return@detectVerticalDragGestures
+                        }
+                        dragActive = true
                         dragSeq++
                         settleJob?.cancel()
                         settleJob = null
@@ -884,6 +948,8 @@ fun SearchOverlayScreen(
                         velocityTracker.resetTracking()
                     },
                     onDragEnd = {
+                        if (!dragActive) return@detectVerticalDragGestures
+                        dragActive = false
                         val mySeq = dragSeq
                         val commitThreshold = 0.75f
                         val still = android.os.SystemClock.uptimeMillis() - lastMoveAt > STILL_BEFORE_RELEASE_MS
@@ -944,6 +1010,8 @@ fun SearchOverlayScreen(
                         }
                     },
                     onDragCancel = {
+                        if (!dragActive) return@detectVerticalDragGestures
+                        dragActive = false
                         val mySeq = dragSeq
                         settleJob = coroutineScope.launch {
                             try {
@@ -963,10 +1031,11 @@ fun SearchOverlayScreen(
                         }
                     },
                     onVerticalDrag = { change, dragAmount ->
+                        if (!dragActive || !canDragDismiss) return@detectVerticalDragGestures
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                         lastMoveAt = change.uptimeMillis
-                        // Down pulls the panel away; up moves it back, once it has been pulled at all.
-                        if (dragAmount > 0 || pulled) {
+                        // Down pulls the panel away; up moves it back once pulled, or catches a closing panel.
+                        if (dragAmount > 0 || pulled || (dragAmount < 0 && dragProgress < 0.99f)) {
                             pulled = true
                             change.consume()
                             com.pixel.intelligentsearch.core.ui.WindowFramePacing.setContentVelocity(view, dragAmount * 60f)
@@ -1001,6 +1070,7 @@ fun SearchOverlayScreen(
         val scrimAlphaFactor = if (isShowWallpaper) {
             overlayScrimAlpha(settingsState.backgroundTransparency, settingsState.backgroundBlur, blurAvailable)
         } else 1.0f
+        val scrimCache = remember { ScrimBrushCache() }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1009,15 +1079,7 @@ fun SearchOverlayScreen(
                     val backProg = predictiveBackProgress.value.coerceIn(0f, 1f)
                     val scrimProgress = p * (1f - backProg * 0.5f)
                     val baseAlpha = if (isShowWallpaper) scrimAlphaFactor * scrimProgress else scrimProgress
-                    drawRect(
-                        brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                            colors = listOf(
-                                scrimColor.copy(alpha = (baseAlpha * 1.05f).coerceIn(0f, 1f)),
-                                scrimColor.copy(alpha = baseAlpha),
-                                scrimColor.copy(alpha = (baseAlpha * 0.95f).coerceIn(0f, 1f))
-                            )
-                        )
-                    )
+                    drawRect(brush = scrimCache.brushFor(scrimColor, baseAlpha))
                 }
         )
 
@@ -1065,6 +1127,7 @@ fun SearchOverlayScreen(
             // landscape gave it 360 dp, which showed only the end of a query).
             val listPaneWidth = (windowWidthDp * 0.42f).coerceIn(440.dp, 520.dp)
             val defaultShellShape = remember { RoundedCornerShape(24.dp) }
+            val backShellShapeCache = remember { PredictiveBackShellShapeCache() }
 
             Box(
                 modifier = Modifier
@@ -1101,7 +1164,7 @@ fun SearchOverlayScreen(
                         // offscreen picture it took a new full-panel buffer each frame (over 100 MB of them, kept for
                         // seconds). Each drawing takes the fade itself then; predictive back keeps the one picture.
                         compositingStrategy = if (backProg == 0f && exit == 0f) CompositingStrategy.ModulateAlpha else CompositingStrategy.Auto
-                        shape = if (backProg == 0f) defaultShellShape else RoundedCornerShape(shellCornerRadius)
+                        shape = if (backProg == 0f) defaultShellShape else backShellShapeCache.shapeFor(shellCornerRadius)
                         clip = true
                     }
                     .then(
@@ -1175,25 +1238,13 @@ fun SearchOverlayScreen(
                                 compositingStrategy = CompositingStrategy.ModulateAlpha
                                 translationY = -(1f - a) * contentOffsetPx
                             }
-                                // Android 18 progressive blur: only dissolves words as they are scrolled by under the bottom search pill
-                                .then(
-                                    if (searchResultsListState.canScrollForward) {
-                                        Modifier.progressiveEdgeBlur(
-                                            edge = ProgressiveBlurDirection.BottomToTop,
-                                            edgeHeight = 18.dp,
-                                            maxBlur = 10.dp
-                                        )
-                                    } else Modifier
-                                )
-                                // And as they leave at the top, where the panel's edge would cut them off flat.
-                                .then(
-                                    if (searchResultsListState.canScrollBackward) {
-                                        Modifier.progressiveEdgeBlur(
-                                            edge = ProgressiveBlurDirection.TopToBottom,
-                                            edgeHeight = 18.dp,
-                                            maxBlur = 10.dp
-                                        )
-                                    } else Modifier
+                                // Android 18 progressive blur: dissolves words as they scroll under the bottom search pill
+                                // and as they leave at the top, evaluated in draw without nesting two LazyColumn passes.
+                                .progressiveEdgeBlur(
+                                    topEnabled = { searchResultsListState.canScrollBackward },
+                                    bottomEnabled = { searchResultsListState.canScrollForward },
+                                    edgeHeight = 18.dp,
+                                    maxBlur = 10.dp
                                 )
                             ) {
                                 searchResultsContent()
@@ -1319,3 +1370,47 @@ fun SearchOverlayScreen(
 
 /** A finger still this long (ms) before it lifts lets the panel go with no speed: a release, not a fling. */
 private const val STILL_BEFORE_RELEASE_MS = 40L
+
+/** Tracks an in-flight predictive-back exit so resuming the overlay cancels it before `goToHomeScreen` runs. */
+private class BackExitController {
+    var job: kotlinx.coroutines.Job? = null
+    val generation = java.util.concurrent.atomic.AtomicInteger()
+}
+
+/** Caches the overlay backdrop's vertical gradient brush across redraws while [color] and [baseAlpha] are unchanged. */
+private class ScrimBrushCache {
+    private var lastColor: Color = Color.Unspecified
+    private var lastAlpha: Float = Float.NaN
+    private var brush: androidx.compose.ui.graphics.Brush? = null
+
+    fun brushFor(color: Color, baseAlpha: Float): androidx.compose.ui.graphics.Brush {
+        val cached = brush
+        if (cached != null && color == lastColor && baseAlpha == lastAlpha) return cached
+        return androidx.compose.ui.graphics.Brush.verticalGradient(
+            colors = listOf(
+                color.copy(alpha = (baseAlpha * 1.05f).coerceIn(0f, 1f)),
+                color.copy(alpha = baseAlpha),
+                color.copy(alpha = (baseAlpha * 0.95f).coerceIn(0f, 1f))
+            )
+        ).also {
+            lastColor = color
+            lastAlpha = baseAlpha
+            brush = it
+        }
+    }
+}
+
+/** Caches the predictive-back panel [RoundedCornerShape] while its animated corner radius is unchanged (e.g. exit). */
+private class PredictiveBackShellShapeCache {
+    private var lastRadius = androidx.compose.ui.unit.Dp.Unspecified
+    private var shape: RoundedCornerShape? = null
+
+    fun shapeFor(radius: androidx.compose.ui.unit.Dp): RoundedCornerShape {
+        val cached = shape
+        if (cached != null && radius == lastRadius) return cached
+        return RoundedCornerShape(radius).also {
+            lastRadius = radius
+            shape = it
+        }
+    }
+}

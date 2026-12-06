@@ -18,12 +18,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
 import com.pixel.intelligentsearch.feature.settings.reorderKeys
 import androidx.compose.foundation.background
@@ -41,7 +43,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -531,21 +533,29 @@ private fun MovableControls(controls: List<QuickControl>, onChange: (List<QuickC
     // The order while one is held, the others making way; otherwise the user's choices as they are.
     var held by remember { mutableStateOf(controls) }
     val order = if (dragging != null) held else controls
+    val rtl by rememberUpdatedState(LocalLayoutDirection.current == LayoutDirection.Rtl)
+    var layoutWidth by remember { mutableIntStateOf(0) }
     var cell by remember { mutableStateOf(IntSize.Zero) }
     var finger by remember { mutableStateOf(Offset.Zero) }
     var grip by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
-    val gapX = with(density) { TILE_GAP.toPx() }
-    val gapY = with(density) { SHEET_ROW_GAP.toPx() }
+    val gapX = with(density) { TILE_GAP.roundToPx().toFloat() }
+    val gapY = with(density) { SHEET_ROW_GAP.roundToPx().toFloat() }
 
-    fun origin(index: Int) = Offset(
-        (index % SHEET_COLUMNS) * (cell.width + gapX),
-        (index / SHEET_COLUMNS) * (cell.height + gapY)
-    )
+    fun origin(index: Int): Offset {
+        val x = (index % SHEET_COLUMNS) * (cell.width + gapX)
+        return Offset(
+            if (rtl) (layoutWidth - cell.width - x).coerceAtLeast(0f) else x,
+            (index / SHEET_COLUMNS) * (cell.height + gapY)
+        )
+    }
 
     fun indexAt(p: Offset): Int {
-        val column = (p.x / (cell.width + gapX)).toInt().coerceIn(0, SHEET_COLUMNS - 1)
-        val row = (p.y / (cell.height + gapY)).toInt().coerceAtLeast(0)
+        val stepX = (cell.width + gapX).coerceAtLeast(1f)
+        val stepY = (cell.height + gapY).coerceAtLeast(1f)
+        val fromStart = if (rtl) layoutWidth - p.x else p.x
+        val column = (fromStart / stepX).toInt().coerceIn(0, SHEET_COLUMNS - 1)
+        val row = (p.y / stepY).toInt().coerceAtLeast(0)
         return (row * SHEET_COLUMNS + column).coerceIn(0, held.lastIndex)
     }
 
@@ -590,7 +600,7 @@ private fun MovableControls(controls: List<QuickControl>, onChange: (List<QuickC
                                         haptic()
                                         held = current
                                         grip = at
-                                        finger = origin(held.indexOf(control)) + at
+                                        finger = origin(held.indexOf(control).coerceAtLeast(0)) + at
                                         dragging = control
                                     },
                                     onDrag = { pointer, amount ->
@@ -639,14 +649,15 @@ private fun MovableControls(controls: List<QuickControl>, onChange: (List<QuickC
         val width = constraints.maxWidth
         val gap = TILE_GAP.roundToPx()
         val rowGap = SHEET_ROW_GAP.roundToPx()
-        val tileWidth = (width - gap * (SHEET_COLUMNS - 1)) / SHEET_COLUMNS
+        val tileWidth = ((width - gap * (SHEET_COLUMNS - 1)) / SHEET_COLUMNS).coerceAtLeast(0)
         val placeables = measurables.map { it.measure(Constraints.fixedWidth(tileWidth)) }
         val tileHeight = placeables.maxOfOrNull { it.height } ?: 0
+        if (layoutWidth != width) layoutWidth = width
         if (cell != IntSize(tileWidth, tileHeight)) cell = IntSize(tileWidth, tileHeight)
         val rows = (placeables.size + SHEET_COLUMNS - 1) / SHEET_COLUMNS
         layout(width, rows * tileHeight + (rows - 1).coerceAtLeast(0) * rowGap) {
             placeables.forEachIndexed { i, placeable ->
-                placeable.place((i % SHEET_COLUMNS) * (tileWidth + gap), (i / SHEET_COLUMNS) * (tileHeight + rowGap))
+                placeable.placeRelative((i % SHEET_COLUMNS) * (tileWidth + gap), (i / SHEET_COLUMNS) * (tileHeight + rowGap))
             }
         }
     }

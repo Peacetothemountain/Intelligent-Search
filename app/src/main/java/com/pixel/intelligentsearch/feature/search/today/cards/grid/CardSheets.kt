@@ -61,7 +61,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.feature.settings.Button
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -708,12 +708,14 @@ private fun previewBitmap(context: android.content.Context, info: AppWidgetProvi
     drawable.toBitmap((w * k).toInt().coerceAtLeast(1), (h * k).toInt().coerceAtLeast(1)).asImageBitmap()
 }.getOrNull()
 
-/** Whether [text] is a web address rather than an app's name: no spaces, and a dot with something after it. */
+/** Whether [text] is a web address rather than an app's name: no spaces, and a dot with a TLD in the host. */
 private fun looksLikeSite(text: String): Boolean {
     if (text.isEmpty() || text.any { it.isWhitespace() }) return false
     if (text.startsWith("http://", ignoreCase = true) || text.startsWith("https://", ignoreCase = true)) return true
-    val dot = text.lastIndexOf('.')
-    return dot > 0 && text.length - dot - 1 >= 2 && text.substring(dot + 1).all { it.isLetter() || it == '/' }
+    val hostEnd = text.indexOfFirst { it == '/' || it == '?' || it == '#' }.let { if (it < 0) text.length else it }
+    val host = text.substring(0, hostEnd).substringBefore(':').trimEnd('.')
+    val dot = host.lastIndexOf('.')
+    return dot > 0 && host.length - dot - 1 >= 2 && host.substring(dot + 1).all { it.isLetter() }
 }
 
 /** The icon for one of the page's own parts, as its card's label has it. */

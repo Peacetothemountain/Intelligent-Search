@@ -47,8 +47,8 @@ internal object WidgetPaletteWatch {
     }
 
     /** A palette setting changed: redraws the widgets if the colors did, then watches again (a watch fires once). */
-    fun changed(context: Context) {
-        (context.applicationContext as? App)?.redrawWidgetsIfPaletteChanged()
+    suspend fun changed(context: Context) {
+        (context.applicationContext as? App)?.redrawWidgetsIfPaletteChangedSuspend()
         // Replacing it from inside the run that is redrawing ends that run; its work is already done.
         sync(context, keepExisting = false)
     }

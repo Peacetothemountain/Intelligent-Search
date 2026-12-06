@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.util.Log
+import com.pixel.intelligentsearch.BuildConfig
 
 /**
  * Intelligent Voice Interaction Service.
@@ -22,12 +23,13 @@ class IntelligentVoiceInteractionService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
 
-        val isCurrentActiveAssistant = isActiveService(
-            this,
-            ComponentName(this, IntelligentVoiceInteractionService::class.java)
-        )
-
-        Log.d(TAG, "Intelligent Voice Interaction Service ready. isActiveAssistant=$isCurrentActiveAssistant")
+        if (BuildConfig.DEBUG) {
+            val isCurrentActiveAssistant = isActiveService(
+                this,
+                ComponentName(this, IntelligentVoiceInteractionService::class.java)
+            )
+            Log.d(TAG, "Intelligent Voice Interaction Service ready. isActiveAssistant=$isCurrentActiveAssistant")
+        }
 
         // The session never consumes the foreground app's AssistStructure or screenshot, so opt out of
         // both. This removes two cross-process captures from every invocation (lower launch latency) and

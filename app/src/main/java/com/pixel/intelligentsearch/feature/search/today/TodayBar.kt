@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import com.pixel.intelligentsearch.feature.settings.IconButton
@@ -33,7 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
@@ -52,6 +54,7 @@ import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import kotlinx.coroutines.delay
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.EditIcons
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.geometry.CornerRadius
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
 import com.pixel.intelligentsearch.feature.settings.drawSearchPill
@@ -93,9 +96,6 @@ internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: 
     val view = LocalView.current
     val animate by rememberAnimationsEnabled()
     // The bar is there as the page opens; only its going down to Back and Settings is animated.
-    val reveal = remember { Animatable(1f) }
-    val fade = remember { Animatable(1f) }
-    val flash = remember { Animatable(0f) }
     val shrink = remember { Animatable(0f) }
     val landing = remember { Animatable(0f) }
     // Whether the full bar still takes a tap: read here, the shrink would rebuild the bar on every frame of it.
@@ -122,26 +122,31 @@ internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: 
     ) {
         val fullPx = with(density) { maxWidth.toPx() }
         val compactPx = with(density) { BAR_COMPACT_WIDTH.toPx() }
-        // How far the pill reaches from its start (the left), as it shrinks.
+        // How far the pill reaches from its start (the left in LTR, the right in RTL), as it shrinks.
         fun edge(s: Float) = fullPx - s * (fullPx - compactPx)
         Box(
             Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    val s = shrink.value
-                    when {
-                        s <= 0f -> drawSearchPill(size, reveal.value, fade.value, flash.value, body, light, mirrored = false)
-                        s < 1f -> {
-                            // The compact pill firming up as the edge comes back to it.
-                            drawRoundRect(
-                                body,
-                                size = Size(compactPx, size.height),
-                                cornerRadius = CornerRadius(size.height / 2f),
-                                alpha = smoothStep(0.6f, 1f, s)
-                            )
-                            drawSearchPill(size, edge(s) / fullPx, 1f, 0f, body, light, mirrored = true)
+                    val rtl = layoutDirection == LayoutDirection.Rtl
+                    withTransform({
+                        if (rtl) scale(-1f, 1f, pivot = Offset(size.width / 2f, size.height / 2f))
+                    }) {
+                        val s = shrink.value
+                        when {
+                            s <= 0f -> drawSearchPill(size, 1f, 1f, 0f, body, light, mirrored = false)
+                            s < 1f -> {
+                                // The compact pill firming up as the edge comes back to it.
+                                drawRoundRect(
+                                    body,
+                                    size = Size(compactPx, size.height),
+                                    cornerRadius = CornerRadius(size.height / 2f),
+                                    alpha = smoothStep(0.6f, 1f, s)
+                                )
+                                if (fullPx > 0f) drawSearchPill(size, edge(s) / fullPx, 1f, 0f, body, light, mirrored = true)
+                            }
+                            else -> drawSearchPill(Size(compactPx, size.height), 1f, 1f, landing.value, body, light, mirrored = true)
                         }
-                        else -> drawSearchPill(Size(compactPx, size.height), 1f, 1f, landing.value, body, light, mirrored = true)
                     }
                 }
                 .then(
@@ -155,7 +160,6 @@ internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: 
                     } else Modifier
                 )
         )
-        val formed = { fade.value * smoothStep(0.82f, 1f, reveal.value) }
         IconButton(
             onClick = onBack,
             shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
@@ -163,7 +167,6 @@ internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: 
                 .align(Alignment.CenterStart)
                 .padding(start = BAR_BUTTON_INSET)
                 .size(BAR_BUTTON)
-                .graphicsLayer { alpha = formed() }
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Search", tint = onPill)
         }
@@ -177,7 +180,7 @@ internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: 
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = BAR_BUTTON_INSET + BAR_BUTTON + 4.dp)
-                .graphicsLayer { alpha = formed() * (1f - smoothStep(0f, 0.35f, shrink.value)) }
+                .graphicsLayer { alpha = 1f - smoothStep(0f, 0.35f, shrink.value) }
                 // The back button beside it has the same name; read here too, and after the bar shrinks, it would be said twice.
                 .clearAndSetSemantics {}
         )
@@ -187,12 +190,11 @@ internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: 
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .offset {
-                    // At the pill's right end, riding its edge as it shrinks.
+                    // At the pill's far end, riding its edge as it shrinks.
                     val x = edge(shrink.value) - (BAR_BUTTON_INSET + BAR_BUTTON).toPx()
                     IntOffset(x.roundToInt(), 0)
                 }
                 .size(BAR_BUTTON)
-                .graphicsLayer { alpha = formed() }
         ) {
             Icon(painterResource(R.drawable.ic_three_bars), contentDescription = "Discover settings", tint = onPill)
         }
@@ -213,12 +215,16 @@ internal fun EditButton(visible: Boolean, onClick: () -> Unit, modifier: Modifie
         delay(BAR_SHRINK_DELAY_MS + if (animate) SEARCH_MILLIS / 2 else 0)
         ready = true
     }
-    val shown by animateFloatAsState(
-        if (visible && ready) 1f else 0f,
+    val targetVisible = visible && ready
+    val shownState = animateFloatAsState(
+        if (targetVisible) 1f else 0f,
         if (animate) spring(dampingRatio = 0.7f, stiffness = 500f) else snap(),
         label = "edit button"
     )
-    if (shown <= 0f && !(visible && ready)) return
+    val mounted by remember(targetVisible, shownState) {
+        derivedStateOf { shownState.value > 0f || targetVisible }
+    }
+    if (!mounted) return
     Box(
         modifier.padding(end = PILL_SIDE, bottom = PILL_MARGIN).height(PILL_HEIGHT),
         contentAlignment = Alignment.Center
@@ -227,6 +233,7 @@ internal fun EditButton(visible: Boolean, onClick: () -> Unit, modifier: Modifie
             Modifier
                 .size(56.dp)
                 .graphicsLayer {
+                    val shown = shownState.value
                     alpha = shown.coerceIn(0f, 1f)
                     val s = 0.7f + 0.3f * shown
                     scaleX = s

@@ -23,10 +23,12 @@ import com.pixel.intelligentsearch.core.theme.SearchIconColors
 import com.pixel.intelligentsearch.core.data.*
 
 /** The four colours the search screen's icons are drawn in, following the widget icon theme and Material You. */
-internal class SearchIconPalette(val rim: Color, val top: Color, val handle: Color, val sparkle: Color, val mic: MicPalette)
+@Immutable
+internal data class SearchIconPalette(val rim: Color, val top: Color, val handle: Color, val sparkle: Color, val mic: MicPalette)
 
 /** The mic's colours: Material You's three accent tiers ([SearchIconColors]), which the widget's mic is drawn in too. */
-internal class MicPalette(val capsule: Color, val stem: Color, val leftCradle: Color, val rightCradle: Color)
+@Immutable
+internal data class MicPalette(val capsule: Color, val stem: Color, val leftCradle: Color, val rightCradle: Color)
 
 /**
  * The search bar's icons as path data in a 24-unit square: the lens with its sparkle, and Gboard Rambler's sparkle
@@ -104,6 +106,32 @@ internal fun rememberSearchIconPalette(): SearchIconPalette {
     }
 }
 
+/** Parsed vector paths and strokes shared across all lens and mic icon draws (zero per-draw allocations). */
+private object ParsedSearchIconPaths {
+    private fun parse(data: String): androidx.compose.ui.graphics.Path =
+        androidx.compose.ui.graphics.vector.PathParser().parsePathString(data).toPath()
+
+    val lensRim by lazy(LazyThreadSafetyMode.PUBLICATION) { parse(SearchIconPaths.LENS_RIM) }
+    val lensTop by lazy(LazyThreadSafetyMode.PUBLICATION) { parse(SearchIconPaths.LENS_TOP) }
+    val lensHandle by lazy(LazyThreadSafetyMode.PUBLICATION) { parse(SearchIconPaths.LENS_HANDLE) }
+    val lensSparkle by lazy(LazyThreadSafetyMode.PUBLICATION) { parse(SearchIconPaths.LENS_SPARKLE) }
+
+    val micCapsule by lazy(LazyThreadSafetyMode.PUBLICATION) { parse(SearchIconPaths.MIC_CAPSULE) }
+    val micStem by lazy(LazyThreadSafetyMode.PUBLICATION) { parse(SearchIconPaths.MIC_STEM) }
+    val micLeftCradle by lazy(LazyThreadSafetyMode.PUBLICATION) { parse(SearchIconPaths.MIC_LEFT_CRADLE) }
+    val micRightCradle by lazy(LazyThreadSafetyMode.PUBLICATION) { parse(SearchIconPaths.MIC_RIGHT_CRADLE) }
+    val micSparkle by lazy(LazyThreadSafetyMode.PUBLICATION) { parse(SearchIconPaths.MIC_SPARKLE) }
+
+    val lensRimStroke = androidx.compose.ui.graphics.drawscope.Stroke(
+        width = SearchIconPaths.LENS_RIM_WIDTH,
+        cap = androidx.compose.ui.graphics.StrokeCap.Round
+    )
+    val lensHandleStroke = androidx.compose.ui.graphics.drawscope.Stroke(
+        width = SearchIconPaths.LENS_HANDLE_WIDTH,
+        cap = androidx.compose.ui.graphics.StrokeCap.Round
+    )
+}
+
 @Composable
 fun SearchOverlayLensIcon(
     modifier: Modifier = Modifier
@@ -112,23 +140,29 @@ fun SearchOverlayLensIcon(
     SearchLensDrawing(palette.rim, palette.top, palette.handle, palette.sparkle, modifier)
 }
 
+@Composable
+internal fun SearchOverlayLensIcon(
+    palette: SearchIconPalette,
+    modifier: Modifier = Modifier
+) {
+    SearchLensDrawing(palette.rim, palette.top, palette.handle, palette.sparkle, modifier)
+}
+
 /** The search bar's lens with its sparkle: the rim, the top of the rim, the handle and the sparkle in the colours given. */
 @Composable
 internal fun SearchLensDrawing(rim: Color, top: Color, handle: Color, sparkle: Color, modifier: Modifier = Modifier) {
-    val parser = remember { androidx.compose.ui.graphics.vector.PathParser() }
-    val rimPath = remember { parser.parsePathString(SearchIconPaths.LENS_RIM).toPath() }
-    val topPath = remember { parser.parsePathString(SearchIconPaths.LENS_TOP).toPath() }
-    val handlePath = remember { parser.parsePathString(SearchIconPaths.LENS_HANDLE).toPath() }
-    val sparklePath = remember { parser.parsePathString(SearchIconPaths.LENS_SPARKLE).toPath() }
+    val rimPath = ParsedSearchIconPaths.lensRim
+    val topPath = ParsedSearchIconPaths.lensTop
+    val handlePath = ParsedSearchIconPaths.lensHandle
+    val sparklePath = ParsedSearchIconPaths.lensSparkle
 
     androidx.compose.foundation.Canvas(modifier = modifier) {
         val scaleX = size.width / 24f
         val scaleY = size.height / 24f
-        val round = androidx.compose.ui.graphics.StrokeCap.Round
         scale(scaleX, scaleY, pivot = androidx.compose.ui.geometry.Offset.Zero) {
-            drawPath(path = rimPath, color = rim, style = androidx.compose.ui.graphics.drawscope.Stroke(width = SearchIconPaths.LENS_RIM_WIDTH, cap = round))
-            drawPath(path = topPath, color = top, style = androidx.compose.ui.graphics.drawscope.Stroke(width = SearchIconPaths.LENS_RIM_WIDTH, cap = round))
-            drawPath(path = handlePath, color = handle, style = androidx.compose.ui.graphics.drawscope.Stroke(width = SearchIconPaths.LENS_HANDLE_WIDTH, cap = round))
+            drawPath(path = rimPath, color = rim, style = ParsedSearchIconPaths.lensRimStroke)
+            drawPath(path = topPath, color = top, style = ParsedSearchIconPaths.lensRimStroke)
+            drawPath(path = handlePath, color = handle, style = ParsedSearchIconPaths.lensHandleStroke)
             drawPath(path = sparklePath, color = sparkle)
         }
     }
@@ -145,6 +179,11 @@ fun SearchOverlayMicIcon(modifier: Modifier = Modifier) {
     SparkleMicDrawing(palette.capsule, palette.stem, palette.leftCradle, palette.rightCradle, sparkle = palette.capsule, modifier = modifier)
 }
 
+@Composable
+internal fun SearchOverlayMicIcon(palette: MicPalette, modifier: Modifier = Modifier) {
+    SparkleMicDrawing(palette.capsule, palette.stem, palette.leftCradle, palette.rightCradle, sparkle = palette.capsule, modifier = modifier)
+}
+
 /** Gboard Rambler's sparkle mic in the colours given: the mic a little left of centre, the sparkle at its top right. */
 @Composable
 internal fun SparkleMicDrawing(
@@ -155,12 +194,11 @@ internal fun SparkleMicDrawing(
     sparkle: Color,
     modifier: Modifier = Modifier
 ) {
-    val parser = remember { androidx.compose.ui.graphics.vector.PathParser() }
-    val capsulePath = remember { parser.parsePathString(SearchIconPaths.MIC_CAPSULE).toPath() }
-    val stemPath = remember { parser.parsePathString(SearchIconPaths.MIC_STEM).toPath() }
-    val leftCradlePath = remember { parser.parsePathString(SearchIconPaths.MIC_LEFT_CRADLE).toPath() }
-    val rightCradlePath = remember { parser.parsePathString(SearchIconPaths.MIC_RIGHT_CRADLE).toPath() }
-    val sparklePath = remember { parser.parsePathString(SearchIconPaths.MIC_SPARKLE).toPath() }
+    val capsulePath = ParsedSearchIconPaths.micCapsule
+    val stemPath = ParsedSearchIconPaths.micStem
+    val leftCradlePath = ParsedSearchIconPaths.micLeftCradle
+    val rightCradlePath = ParsedSearchIconPaths.micRightCradle
+    val sparklePath = ParsedSearchIconPaths.micSparkle
     androidx.compose.foundation.Canvas(modifier = modifier) {
         scale(size.width / 24f, size.height / 24f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
             // The mic sits a little left of centre to leave the sparkle room, as on Rambler's key.

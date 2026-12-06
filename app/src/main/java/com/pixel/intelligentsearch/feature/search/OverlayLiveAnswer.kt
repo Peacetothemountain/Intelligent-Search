@@ -17,6 +17,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -57,6 +59,8 @@ internal fun ownWellbeingIntent(context: Context): Intent =
 @Composable
 internal fun OverlayLiveAnswer(s: OverlayScope, answer: LiveAnswer) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     when (answer) {
         is LiveAnswer.Definition -> DefinitionOneBox(
             entry = answer.entry,
@@ -66,7 +70,11 @@ internal fun OverlayLiveAnswer(s: OverlayScope, answer: LiveAnswer) {
         is LiveAnswer.WeatherNeedsLocation -> WeatherLocationPrompt(s)
         is LiveAnswer.Translation -> TranslationOneBox(
             answer = answer,
-            onOpenGoogleTranslate = { openInGoogleTranslate(context, s, answer.text, answer.source, answer.target) }
+            onOpenGoogleTranslate = {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                openInGoogleTranslate(context, s, answer.text, answer.source, answer.target)
+            }
         )
         is LiveAnswer.ScreenTime -> ScreenTimePrompt(s, answer)
     }
@@ -86,12 +94,16 @@ internal fun openInGoogleTranslate(context: android.content.Context, s: OverlayS
 @Composable
 private fun WeatherAnswer(s: OverlayScope, answer: LiveAnswer.Weather) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var choosing by remember { mutableStateOf(false) }
     WeatherOneBox(
         report = answer.report,
         onChangeLocation = if (answer.here) ({ choosing = true }) else null,
         onOpenWeather = {
             s.ui.hasStartedTyping = false
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
             val app = GoogleApps.weatherIntent(context)
             if (app == null || !launchSafeIntent(context, app)) s.launchWebSearch(answer.query)
         }
@@ -142,6 +154,8 @@ private fun WeatherLocationChooser(s: OverlayScope, onDone: () -> Unit) {
 @Composable
 private fun ScreenTimePrompt(s: OverlayScope, answer: LiveAnswer.ScreenTime) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var showRationale by remember { mutableStateOf(false) }
     val needsAccess by rememberUpdatedState(answer.report == null)
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -158,6 +172,8 @@ private fun ScreenTimePrompt(s: OverlayScope, answer: LiveAnswer.ScreenTime) {
         onAllowUsageAccess = { showRationale = true },
         onOpenDetails = {
             s.ui.hasStartedTyping = false
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
             s.onOpenSettings(WELLBEING_PAGE)
         }
     )
@@ -171,6 +187,8 @@ private fun ScreenTimePrompt(s: OverlayScope, answer: LiveAnswer.ScreenTime) {
             onConfirm = {
                 showRationale = false
                 s.ui.hasStartedTyping = false
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
                 // Back from Android's page comes back here, with the search, to show the answer.
                 openSettingsPageToGrant(
                     context,

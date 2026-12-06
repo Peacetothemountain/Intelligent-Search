@@ -37,7 +37,7 @@ import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.CardMode
 import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayout
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -425,7 +425,7 @@ internal class DiscoverEditState(
         if (card.pinch != null || card.grip != null) return
         val width = card.rect.width
         val raw = finger.x - card.grab.x
-        val snapped = snapLeft(raw.roundToInt(), width.roundToInt(), page, othersThan(card.id), px(SNAP_DP).roundToInt())
+        val snapped = snapLeft(raw.roundToInt(), width.roundToInt(), page, slots, card.id, px(SNAP_DP).roundToInt())
         val left = snapped.value.toFloat().coerceIn(0f, max(0f, page - width))
         val top = finger.y - card.grab.y
         lined(card, snapped.guides)
@@ -460,7 +460,6 @@ internal class DiscoverEditState(
         val least = min(leastWidth(spec), start.rect.width)
         val floor = leastHeight(spec)
         val reach = px(SNAP_DP).roundToInt()
-        val others = othersThan(card.id)
         val page = page.toFloat()
         var width: Float
         var height: Float
@@ -499,10 +498,10 @@ internal class DiscoverEditState(
                 atFloor(card, start.rect.height * sy < floor)
             }
         }
-        width = snapWidth(width.roundToInt(), page.roundToInt(), others, reach, least.roundToInt()).toFloat().coerceAtMost(page)
+        width = snapWidth(width.roundToInt(), page.roundToInt(), slots, card.id, reach, least.roundToInt()).toFloat().coerceAtMost(page)
         if (spec.mode == CardMode.SHAPED) height = width
         val centerX = start.rect.center.x + middle.x
-        val snapped = snapLeft((centerX - width / 2f).roundToInt(), width.roundToInt(), page.roundToInt(), others, reach)
+        val snapped = snapLeft((centerX - width / 2f).roundToInt(), width.roundToInt(), page.roundToInt(), slots, card.id, reach)
         val left = snapped.value.toFloat().coerceIn(0f, max(0f, page - width))
         val top = if (spec.mode == CardMode.NATURAL) start.rect.top + middle.y else start.rect.center.y + middle.y - height / 2f
         lined(card, snapped.guides)
@@ -539,7 +538,11 @@ internal class DiscoverEditState(
         val least = min(leastWidth(spec), start.rect.width)
         val floor = leastHeight(spec)
         val corner = start.grip == Grip.CORNER
-        val wanted = if (corner) start.rect.width + d.x else start.rect.width
+        val wanted = when {
+            spec.mode == CardMode.SHAPED -> start.rect.width + (d.x + d.y) / 2f
+            corner -> start.rect.width + d.x
+            else -> start.rect.width
+        }
         var width = wanted.coerceIn(least.coerceAtMost(page - left), page - left)
         var height: Float
         when (spec.mode) {
@@ -559,7 +562,6 @@ internal class DiscoverEditState(
                 offerShapes(card, spec, corner && width < start.rect.width * SHRINK_OFFERS)
             }
             CardMode.SHAPED -> {
-                width = (start.rect.width + (d.x + d.y) / 2f).coerceIn(least.coerceAtMost(page - left), page - left)
                 height = width
             }
             CardMode.BOX -> {
@@ -571,7 +573,7 @@ internal class DiscoverEditState(
         atLeast(card, wanted < least, EditHaptic.REJECT)
         if (corner && spec.mode != CardMode.SHAPED) {
             val reach = px(SNAP_DP).roundToInt()
-            width = snapWidth(width.roundToInt(), page.roundToInt(), othersThan(card.id), reach, least.roundToInt(), most = (page - left).roundToInt()).toFloat()
+            width = snapWidth(width.roundToInt(), page.roundToInt(), slots, card.id, reach, least.roundToInt(), most = (page - left).roundToInt()).toFloat()
         }
         if (spec.mode == CardMode.SHAPED) height = width
         card.rect = Rect(left, start.rect.top, left + width, start.rect.top + height)
@@ -651,8 +653,6 @@ internal class DiscoverEditState(
         card.rect = card.rect.translate(0f, by)
         card.pinch?.let { card.pinch = PinchStart(it.rect.translate(0f, by), it.across, it.down, it.distance, it.middle + Offset(0f, by)) }
     }
-
-    private fun othersThan(id: String): List<IntRect> = slots.filterKeys { it != id }.values.toList()
 
     // ---------------------------------------------------------------------------------------------------------------
     // Edits

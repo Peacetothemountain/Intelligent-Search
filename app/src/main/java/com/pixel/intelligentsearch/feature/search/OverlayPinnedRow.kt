@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.InsertDriveFile
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Person
 import androidx.compose.material3.Icon
@@ -144,7 +144,7 @@ private fun PinnedTile(
 ) {
     Column(
         modifier = modifier
-            .width(80.dp)
+            .width(appTileWidth())
             .semantics(mergeDescendants = true) { contentDescription = spokenLabel }
             .moreOptions(onLongClick)
             .bouncyClickable(onLongClick = onLongClick, onClick = onClick)
@@ -157,7 +157,7 @@ private fun PinnedTile(
             text = label,
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
+            maxLines = appTileLines(),
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )

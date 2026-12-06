@@ -4,7 +4,6 @@ import android.app.Activity
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -13,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
@@ -28,10 +28,12 @@ import com.pixel.intelligentsearch.core.system.WaitsForPermissionGrant
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import com.pixel.intelligentsearch.core.util.findActivity
 import com.pixel.intelligentsearch.feature.search.today.cards.WidgetChoice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /*
  * Adding an app card, and setting one up again. Both open other apps' pages (Android's "allow to create widgets"
@@ -57,32 +59,42 @@ private const val REQUEST_HOST_SETUP = 0x15D1
 @Composable
 internal fun rememberWidgetAdder(
     onAdded: (widgetId: Int, provider: String) -> Unit,
-    onFailed: (message: String) -> Unit
+    onFailed: (message: String) -> Unit,
+    onSetupLaunched: () -> Unit = {}
 ): (WidgetChoice) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val added = rememberUpdatedState(onAdded)
     val failed = rememberUpdatedState(onFailed)
+    val setupLaunched = rememberUpdatedState(onSetupLaunched)
     val pendingId = rememberSaveable { mutableIntStateOf(0) }
     val pendingProvider = rememberSaveable { mutableStateOf<String?>(null) }
-    val flow = remember(context) { AdderFlow(context, scope, added, failed, pendingId, pendingProvider) }
+    val flow = remember(context) { AdderFlow(context, scope, added, failed, setupLaunched, pendingId, pendingProvider) }
     flow.bindLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         flow.onBound(it.resultCode == Activity.RESULT_OK)
     }
     flow.configureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         flow.onConfigured(it.resultCode == Activity.RESULT_OK)
     }
+    DisposableEffect(flow) {
+        onDispose {
+            // Keep pendingId across configuration-change recreations so the recreated screen finishes it; otherwise release it.
+            if (context.findActivity()?.isChangingConfigurations != true) flow.abandon()
+        }
+    }
     return flow::add
 }
 
 /**
  * Runs a SETUP card's widget setup page again; when it is finished, the card stops waiting and is read again. A widget
- * with no setup page asks for setup in its app, so its app opens instead.
+ * with no setup page asks for setup in its app, so its app opens instead. [onLaunched] is called when setup opens
+ * without an activity result callback (in-app launch or host-started configure), so the page can refresh on resume.
  */
 @Composable
-internal fun rememberWidgetSetup(): (widgetId: Int) -> Unit {
+internal fun rememberWidgetSetup(onLaunched: () -> Unit = {}): (widgetId: Int) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val launched = rememberUpdatedState(onLaunched)
     val pending = rememberSaveable { mutableIntStateOf(0) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = pending.intValue
@@ -103,12 +115,12 @@ internal fun rememberWidgetSetup(): (widgetId: Int) -> Unit {
                     info == null -> cards.refresh(listOf(widgetId)) // the app is gone; the card offers to remove itself
                     configure == null -> withContext(Dispatchers.IO) {
                         context.packageManager.getLaunchIntentForPackage(info.provider.packageName)
-                    }?.let { launchSafeIntent(context, it) }
+                    }?.let { if (launchSafeIntent(context, it)) launched.value() }
                     else -> {
                         pending.intValue = widgetId
                         if (!launchWaiting(context, launcher, configureIntent(widgetId, configure))) {
                             pending.intValue = 0
-                            startForHost(context, cards.host, widgetId)
+                            if (startForHost(context, cards.host, widgetId)) launched.value()
                         }
                     }
                 }
@@ -123,6 +135,7 @@ private class AdderFlow(
     private val scope: CoroutineScope,
     private val added: State<(Int, String) -> Unit>,
     private val failed: State<(String) -> Unit>,
+    private val setupLaunched: State<() -> Unit>,
     private val pendingId: MutableIntState,
     private val pendingProvider: MutableState<String?>
 ) {
@@ -143,40 +156,79 @@ private class AdderFlow(
         if (busy || pendingId.intValue != 0) return
         busy = true
         scope.launch {
-            val id = withContext(Dispatchers.IO) { runCatching { cards.allocateForAdd() }.getOrNull() }
-            if (id == null) {
-                busy = false
-                failed.value(CANT_ADD)
-                return@launch
+            val allocated = AtomicInteger(0)
+            try {
+                val id = withContext(Dispatchers.IO) {
+                    runCatching { cards.allocateForAdd() }.getOrNull()?.also { allocated.set(it) }
+                }
+                if (id == null) {
+                    busy = false
+                    failed.value(CANT_ADD)
+                    return@launch
+                }
+                pendingId.intValue = id
+                pendingProvider.value = choice.provider.flattenToString()
+                val bound = withContext(Dispatchers.IO) {
+                    runCatching { manager.bindAppWidgetIdIfAllowed(id, choice.provider) }.getOrDefault(false)
+                }
+                if (bound) {
+                    configureOrFinish(id)
+                    return@launch
+                }
+                // Android's own question: may this app create widgets (and read what they show)?
+                val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, choice.provider)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, Process.myUserHandle())
+                if (!launchWaiting(context, bindLauncher, ask)) fail(id, CANT_ADD)
+            } catch (e: CancellationException) {
+                val leak = pendingId.intValue.takeIf { it != 0 } ?: allocated.get()
+                if (leak != 0) {
+                    clear()
+                    cards.remove(leak)
+                } else {
+                    busy = false
+                }
+                throw e
             }
-            pendingId.intValue = id
-            pendingProvider.value = choice.provider.flattenToString()
-            val bound = withContext(Dispatchers.IO) {
-                runCatching { manager.bindAppWidgetIdIfAllowed(id, choice.provider) }.getOrDefault(false)
-            }
-            if (bound) {
-                configureOrFinish(id)
-                return@launch
-            }
-            // Android's own question: may this app create widgets (and read what they show)?
-            val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, choice.provider)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, Process.myUserHandle())
-            if (!launchWaiting(context, bindLauncher, ask)) fail(id, CANT_ADD)
         }
     }
 
     fun onBound(ok: Boolean) {
         val id = pendingId.intValue
         if (id == 0) return
-        if (ok) scope.launch { configureOrFinish(id) } else fail(id, BIND_REFUSED)
+        if (ok) {
+            scope.launch {
+                try {
+                    configureOrFinish(id)
+                } catch (e: CancellationException) {
+                    if (pendingId.intValue == id) {
+                        clear()
+                        cards.remove(id)
+                    }
+                    throw e
+                }
+            }
+        } else {
+            fail(id, BIND_REFUSED)
+        }
     }
 
     fun onConfigured(ok: Boolean) {
         val id = pendingId.intValue
         if (id == 0) return
         if (ok) finish(id, needsSetup = false) else fail(id, SETUP_CANCELED)
+    }
+
+    /** Releases an uncompleted pending widget when the host screen is disposed without recreation. */
+    fun abandon() {
+        val id = pendingId.intValue
+        if (id != 0) {
+            clear()
+            cards.remove(id)
+        } else {
+            busy = false
+        }
     }
 
     /** Runs the widget's setup page when it has one it needs, else finishes the add. */
@@ -195,7 +247,12 @@ private class AdderFlow(
         if (launchWaiting(context, configureLauncher, configureIntent(id, configure))) return
         // The setup page isn't open to other apps: Android opens it for the host instead but doesn't say how it ended,
         // so the card waits for setup until the widget shows real values.
-        if (startForHost(context, cards.host, id)) finish(id, needsSetup = true) else fail(id, CANT_ADD)
+        if (startForHost(context, cards.host, id)) {
+            setupLaunched.value()
+            finish(id, needsSetup = true)
+        } else {
+            fail(id, CANT_ADD)
+        }
     }
 
     private fun finish(id: Int, needsSetup: Boolean) {
@@ -247,10 +304,7 @@ private fun startForHost(context: Context, host: AppWidgetHost, widgetId: Int): 
     return try {
         host.startAppWidgetConfigureActivityForResult(activity, widgetId, 0, REQUEST_HOST_SETUP, null)
         true
-    } catch (_: ActivityNotFoundException) {
-        screen?.waitWhileGranting(false)
-        false
-    } catch (_: SecurityException) {
+    } catch (_: Exception) {
         screen?.waitWhileGranting(false)
         false
     }

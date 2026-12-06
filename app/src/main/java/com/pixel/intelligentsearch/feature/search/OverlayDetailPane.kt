@@ -9,6 +9,7 @@ import com.pixel.intelligentsearch.core.ui.AppIconImage
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,7 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.ArrowForward
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.InsertDriveFile
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.ManageSearch
@@ -55,6 +56,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -205,13 +208,25 @@ private fun DetailEmpty() {
 @Composable
 private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
     val context = LocalContext.current
-    val open = { openNavTarget(context, s, target) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val hideKeyboard = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+    val open = {
+        val staysInSearch = target is NavTarget.AskAi || target is NavTarget.RemoveFileTypeFilter ||
+            target is NavTarget.RemoveScope || target is NavTarget.Correction ||
+            (target as? NavTarget.Answer)?.action.let { it is AnswerAction.Copy || it is AnswerAction.RetryAi }
+        if (!staysInSearch) hideKeyboard()
+        openNavTarget(context, s, target)
+    }
     when (target) {
         is NavTarget.Result -> when (val item = target.item) {
             is AppItem -> {
-                val otherProfile = item.userHandle != null && item.userHandle != android.os.Process.myUserHandle()
+                val otherProfile = item.isOtherProfile()
                 DetailAppIcon(item, s.settingsState.activeIconPack, otherProfile, Modifier.launchIcon(s.launchIcons, LaunchIconKeys.DETAIL))
-                DetailTitle(item.name, if (otherProfile) "Work App" else "App")
+                DetailTitle(item.name, item.profileKindLabel())
                 val configuration = LocalConfiguration.current
                 val splitScreen = splitScreenOffered(isInMultiWindow(context), configuration.smallestScreenWidthDp, otherProfile)
                 DetailActions {
@@ -222,10 +237,18 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                     }
                     DetailAction("App Info", Icons.Outlined.Info) {
                         s.ui.hasStartedTyping = false
+                        hideKeyboard()
                         openAppInfo(context, item)
                     }
                     if (splitScreen) DetailAction("Open in Split Screen", Icons.Outlined.VerticalSplit) {
-                        splitScreenIntent(context, item)?.let { launchSafeIntent(context, it) }
+                        val intent = splitScreenIntent(context, item)
+                        if (intent == null || !launchSafeIntent(context, intent)) {
+                            Toast.makeText(context, "Couldn't open ${item.name} in split screen.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            s.ui.hasStartedTyping = false
+                            hideKeyboard()
+                            s.viewModel.recordOpened(item)
+                        }
                     }
                 }
             }
@@ -238,14 +261,18 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                 DetailActions {
                     DetailAction("Open Contact", Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
                         s.ui.hasStartedTyping = false
+                        hideKeyboard()
                         s.viewModel.recordOpened(item)
-                        launchSafeIntent(context, ContactActions.openIntent(item, directCall = false))
+                        if (!launchSafeIntent(context, ContactActions.openIntent(item, directCall = false))) {
+                            Toast.makeText(context, "Couldn't open ${item.name.ifBlank { item.phoneNumber }}.", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
                 if (actions.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     ContactActionChips(actions, s.settingsState.activeIconPack) {
                         s.ui.hasStartedTyping = false
+                        hideKeyboard()
                         s.viewModel.recordOpened(item)
                     }
                 }
@@ -257,13 +284,17 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                     DetailAction("Open", Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open)
                     DetailAction("Share", Icons.Outlined.Share) {
                         s.ui.hasStartedTyping = false
-                        launchSafeIntent(context, shareFileIntent(item))
+                        hideKeyboard()
+                        s.viewModel.recordOpened(item)
+                        if (!launchSafeIntent(context, shareFileIntent(item))) {
+                            Toast.makeText(context, "Couldn't share ${item.name}.", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
             is AndroidSettingResult -> {
                 val app = item.app
-                if (app != null) DetailAppIcon(app, s.settingsState.activeIconPack, otherProfile = false)
+                if (app != null) DetailAppIcon(app, s.settingsState.activeIconPack, otherProfile = app.isOtherProfile())
                 else DetailSymbol(androidSettingIcon(item.iconType))
                 DetailTitle(item.title, item.subtitle.ifBlank { null })
                 DetailActions { DetailAction("Open Settings", Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
@@ -411,7 +442,11 @@ internal fun shareFileIntent(file: FileItem): Intent {
         clipData = android.content.ClipData.newRawUri(file.name, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    return Intent.createChooser(send, file.name).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    // Attach explicit ClipData on the chooser too so Android 18's removal of implicit URI grants keeps read access intact.
+    return Intent.createChooser(send, file.name).apply {
+        clipData = android.content.ClipData.newRawUri(file.name, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
 }
 
 /** Whether this window shares the screen with another app. */

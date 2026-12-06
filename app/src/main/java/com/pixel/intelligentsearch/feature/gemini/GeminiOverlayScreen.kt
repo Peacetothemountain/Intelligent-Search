@@ -83,7 +83,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -195,7 +195,6 @@ data class GeminiAttachment(
  * - Clean bare speaking-mouth icon (`GeminiLiveIcon`) on `VoiceBar` with zero circle behind it
  * - Exact `38dp`-radius `+` attachment sheet with modal scrim dim & `98dp` `42%`-squircle tiles
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GeminiOverlayScreen(
     mode: GeminiOverlayMode,
@@ -236,6 +235,111 @@ internal fun GeminiOverlayScreen(
     holdOpening: Boolean = false,
     onOpeningSqueeze: () -> Unit = {}
 ) {
+    val modeState = rememberUpdatedState(mode)
+    val baseModeState = rememberUpdatedState(baseMode)
+    val isListeningState = rememberUpdatedState(isListening)
+    val isSpeechActiveState = rememberUpdatedState(isSpeechActive)
+    val liveTranscriptState = rememberUpdatedState(liveTranscript)
+    val promptTextState = rememberUpdatedState(promptText)
+    val attachmentState = rememberUpdatedState(attachment)
+    val answerStateHolder = rememberUpdatedState(answerState)
+    val statusMessageState = rememberUpdatedState(statusMessage)
+    val closingState = rememberUpdatedState(closing)
+    val rippleTriggerState = rememberUpdatedState(rippleTrigger)
+    val isAskBarExpandedState = rememberUpdatedState(isAskBarExpanded)
+    val autoFocusAskBarState = rememberUpdatedState(autoFocusAskBar)
+
+    GeminiOverlayScreen(
+        modeProvider = remember { { modeState.value } },
+        isListeningProvider = remember { { isListeningState.value } },
+        voiceLevel = voiceLevel,
+        liveTranscriptProvider = remember { { liveTranscriptState.value } },
+        promptTextProvider = remember { { promptTextState.value } },
+        attachmentProvider = remember { { attachmentState.value } },
+        answerStateProvider = remember { { answerStateHolder.value } },
+        statusMessageProvider = remember { { statusMessageState.value } },
+        closingProvider = remember { { closingState.value } },
+        rippleTriggerProvider = remember { { rippleTriggerState.value } },
+        onPromptChange = onPromptChange,
+        onSubmitPrompt = onSubmitPrompt,
+        onOpenAskBar = onOpenAskBar,
+        onOpenAttachSheet = onOpenAttachSheet,
+        onCloseAttachSheet = onCloseAttachSheet,
+        onToggleMic = onToggleMic,
+        onPickPhoto = onPickPhoto,
+        onOpenCamera = onOpenCamera,
+        onPickFile = onPickFile,
+        onOpenDrive = onOpenDrive,
+        onOpenMap = onOpenMap,
+        onSelectTool = onSelectTool,
+        onClearAttachment = onClearAttachment,
+        onShareScreen = onShareScreen,
+        onOpenGeminiLive = onOpenGeminiLive,
+        onCopyAnswer = onCopyAnswer,
+        onContinueInGemini = onContinueInGemini,
+        onDismiss = onDismiss,
+        baseModeProvider = remember { { baseModeState.value } },
+        isSpeechActiveProvider = remember { { isSpeechActiveState.value } },
+        isAskBarExpandedProvider = remember { { isAskBarExpandedState.value } },
+        onExpandAskBar = onExpandAskBar,
+        onImeDismissedEmpty = onImeDismissedEmpty,
+        autoFocusAskBarProvider = remember { { autoFocusAskBarState.value } },
+        previewBurst = previewBurst,
+        holdOpening = holdOpening,
+        onOpeningSqueeze = onOpeningSqueeze
+    )
+}
+
+/**
+ * State-deferred overload of [GeminiOverlayScreen] that reads high-frequency dictation, prompt,
+ * attachment, and streaming AI answer state only in the leaf composables that display them,
+ * preventing keystrokes, partial voice words, speech-activity blips, and streaming tokens from
+ * recomposing the theme, scrims, opening wave, or pill chrome.
+ */
+@Composable
+internal fun GeminiOverlayScreen(
+    modeProvider: () -> GeminiOverlayMode,
+    isListeningProvider: () -> Boolean,
+    voiceLevel: () -> Float,
+    liveTranscriptProvider: () -> String,
+    promptTextProvider: () -> String,
+    attachmentProvider: () -> GeminiAttachment?,
+    answerStateProvider: () -> AiAnswerState?,
+    statusMessageProvider: () -> String?,
+    closingProvider: () -> Boolean,
+    rippleTriggerProvider: () -> Int,
+    onPromptChange: (String) -> Unit,
+    onSubmitPrompt: () -> Unit,
+    onOpenAskBar: () -> Unit,
+    onOpenAttachSheet: () -> Unit,
+    onCloseAttachSheet: () -> Unit,
+    onToggleMic: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onOpenCamera: () -> Unit,
+    onPickFile: () -> Unit,
+    onOpenDrive: () -> Unit,
+    onOpenMap: () -> Unit,
+    onSelectTool: (String) -> Unit,
+    onClearAttachment: () -> Unit,
+    onShareScreen: () -> Unit,
+    onOpenGeminiLive: () -> Unit = onShareScreen,
+    onCopyAnswer: (String) -> Unit,
+    onContinueInGemini: (String) -> Unit,
+    onDismiss: () -> Unit,
+    baseModeProvider: () -> GeminiOverlayMode? = { null },
+    isSpeechActiveProvider: () -> Boolean = { false },
+    isAskBarExpandedProvider: () -> Boolean = { true },
+    onExpandAskBar: () -> Unit = {},
+    onImeDismissedEmpty: () -> Unit = {},
+    autoFocusAskBarProvider: () -> Boolean = { true },
+    previewBurst: Pair<Float, Float>? = null,
+    holdOpening: Boolean = false,
+    onOpeningSqueeze: () -> Unit = {}
+) {
+    val mode = modeProvider()
+    val baseMode = baseModeProvider()
+    val closing = closingProvider()
+    val rippleTrigger = rippleTriggerProvider()
     val scheme = MaterialTheme.colorScheme
     val palette = remember(scheme) { geminiOverlayPalette(scheme) }
     val animationsEnabled by rememberAnimationsEnabled()
@@ -249,23 +353,15 @@ internal fun GeminiOverlayScreen(
     }
 
     // Collapse expanded empty AskBar smoothly if user hides the keyboard via IME Back/chevron.
-    val imeVisible = WindowInsets.isImeVisible
-    var prevImeVisible by remember { mutableStateOf(imeVisible) }
-    val latestOnImeDismissedEmpty by rememberUpdatedState(onImeDismissedEmpty)
-    LaunchedEffect(imeVisible, mode, isAskBarExpanded, promptText, attachment, answerState, statusMessage) {
-        val justHid = prevImeVisible && !imeVisible
-        prevImeVisible = imeVisible
-        if (justHid &&
-            mode == GeminiOverlayMode.AskBar &&
-            isAskBarExpanded &&
-            promptText.isEmpty() &&
-            attachment == null &&
-            answerState == null &&
-            statusMessage.isNullOrBlank()
-        ) {
-            latestOnImeDismissedEmpty()
-        }
-    }
+    AskBarImeAutoCollapse(
+        modeProvider = modeProvider,
+        isAskBarExpandedProvider = isAskBarExpandedProvider,
+        promptTextProvider = promptTextProvider,
+        attachmentProvider = attachmentProvider,
+        answerStateProvider = answerStateProvider,
+        statusMessageProvider = statusMessageProvider,
+        onImeDismissedEmpty = onImeDismissedEmpty
+    )
 
     // Center-out staggered opening clocks (`0..295ms`), synchronized with the unified 1250ms opening wave.
     val scrimAppear = remember { Animatable(if (animationsEnabled || holdOpening) 0f else 1f) }
@@ -428,29 +524,39 @@ internal fun GeminiOverlayScreen(
         label = "gemini_bar_scrim"
     )
 
+    val showOpeningWave by remember(previewBurst) {
+        derivedStateOf { previewBurst != null || burstProgress.value < 0.998f }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .semantics { paneTitle = overlayPaneTitle }
-            .drawBehind {
-                val sheetAlpha = sheetScrimAlphaState.value
-                if (sheetAlpha > 0.001f) {
-                    drawRect(Color.Black.copy(alpha = sheetAlpha))
-                }
-                val barAlpha = (scrimAppear.value * barScrimAlphaState.value).coerceIn(0f, 1f)
-                if (barAlpha > 0.001f) {
-                    val topY = size.height * 0.90f
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.60f to palette.scrimBottom.copy(alpha = palette.scrimBottom.alpha * 0.45f * barAlpha),
-                            1.0f to palette.scrimBottom.copy(alpha = palette.scrimBottom.alpha * barAlpha),
-                            startY = topY,
-                            endY = size.height
-                        ),
-                        topLeft = Offset(0f, topY),
-                        size = Size(size.width, size.height - topY)
-                    )
+            .drawWithCache {
+                val topY = size.height * 0.90f
+                val scrimTopLeft = Offset(0f, topY)
+                val scrimSize = Size(size.width, size.height - topY)
+                val barScrimBrush = Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.60f to palette.scrimBottom.copy(alpha = palette.scrimBottom.alpha * 0.45f),
+                    1.0f to palette.scrimBottom,
+                    startY = topY,
+                    endY = size.height
+                )
+                onDrawBehind {
+                    val sheetAlpha = sheetScrimAlphaState.value
+                    if (sheetAlpha > 0.001f) {
+                        drawRect(Color.Black.copy(alpha = sheetAlpha))
+                    }
+                    val barAlpha = (scrimAppear.value * barScrimAlphaState.value).coerceIn(0f, 1f)
+                    if (barAlpha > 0.001f) {
+                        drawRect(
+                            brush = barScrimBrush,
+                            topLeft = scrimTopLeft,
+                            size = scrimSize,
+                            alpha = barAlpha
+                        )
+                    }
                 }
             }
             .pointerInput(mode) {
@@ -462,35 +568,33 @@ internal fun GeminiOverlayScreen(
             }
     ) {
         // Full-screen conformal hardware-bezel opening aurora + curved-row bottom sparkle matrix.
-        // Kept mounted so tapping '+' or dismissing mid-wave fades gracefully via visibilityAlpha!
-        GeminiOpeningEdgeWave(
-            palette = palette,
-            burstProgress = { burstProgress.value },
-            burstStrength = { burstStrength.value },
-            visibilityAlpha = { layerAAlphaState.value * scrimAppear.value.coerceIn(0f, 1f) },
-            allowPreview = previewBurst != null
-        )
+        // Kept mounted while active so tapping '+' or dismissing mid-wave fades gracefully via visibilityAlpha,
+        // and unmounted once the opening wave finishes (>= 0.998f) to free the full-screen draw node.
+        if (showOpeningWave) {
+            GeminiOpeningEdgeWave(
+                palette = palette,
+                burstProgress = { burstProgress.value },
+                burstStrength = { burstStrength.value },
+                visibilityAlpha = { layerAAlphaState.value * scrimAppear.value.coerceIn(0f, 1f) },
+                allowPreview = previewBurst != null
+            )
+        }
 
-        // Full-size overlay container (must stay fillMaxSize so its offscreen alpha layer never clips the
-        // 264dp star field, 92dp orb, or bar shadow to a sharp horizontal rectangle during fade-in/out!).
+        // Full-size overlay container without a redundant outer alpha layer: Layer A combines
+        // scrimAppear * layerAAlphaState into a single graphicsLayer so at most 1 offscreen buffer is allocated.
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    alpha = scrimAppear.value.coerceIn(0f, 1f)
-                    clip = false
-                },
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.BottomCenter
         ) {
             // Layer A: Floating Pill <-> Unified Morphing Voice/Ask Bar.
-            // Kept fillMaxSize so layerAAlpha's offscreen buffer never clips the overflowing star halo!
+            // Kept fillMaxSize so its single combined alpha layer never clips the overflowing star halo!
             val latestOnCloseSheet by rememberUpdatedState(onCloseAttachSheet)
             Box(
                 contentAlignment = Alignment.BottomCenter,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = layerAAlphaState.value
+                        alpha = (scrimAppear.value * layerAAlphaState.value).coerceIn(0f, 1f)
                         clip = false
                     }
                     .then(
@@ -552,8 +656,11 @@ internal fun GeminiOverlayScreen(
                 }
                 val pillMounted by remember { derivedStateOf { pillToBarMorph.value < 0.45f } }
                 val barMounted by remember { derivedStateOf { pillToBarMorph.value > 0.01f } }
-                val barReadyForIme by remember(animationsEnabled) {
+                val barReadyForImeState = remember(animationsEnabled) {
                     derivedStateOf { !animationsEnabled || pillToBarMorph.value >= 0.72f }
+                }
+                val resolvedAutoFocusAskBarProvider = remember(autoFocusAskBarProvider, barReadyForImeState) {
+                    { autoFocusAskBarProvider() && barReadyForImeState.value }
                 }
 
                 Box(contentAlignment = Alignment.BottomCenter) {
@@ -631,18 +738,18 @@ internal fun GeminiOverlayScreen(
                         ) {
                             UnifiedGeminiInputBar(
                                 isVoiceMode = resolvedBaseMode == GeminiOverlayMode.VoiceBar,
-                                isAskBarExpanded = isAskBarExpanded,
+                                isAskBarExpandedProvider = isAskBarExpandedProvider,
                                 isSheetOpen = sheetOpen,
                                 palette = palette,
-                                isListening = isListening,
-                                isSpeechActive = isSpeechActive,
+                                isListeningProvider = isListeningProvider,
+                                isSpeechActiveProvider = isSpeechActiveProvider,
                                 voiceLevel = voiceLevel,
-                                liveTranscript = liveTranscript,
-                                promptText = promptText,
-                                attachment = attachment,
-                                answerState = answerState,
-                                statusMessage = statusMessage,
-                                autoFocusAskBar = autoFocusAskBar && barReadyForIme,
+                                liveTranscriptProvider = liveTranscriptProvider,
+                                promptTextProvider = promptTextProvider,
+                                attachmentProvider = attachmentProvider,
+                                answerStateProvider = answerStateProvider,
+                                statusMessageProvider = statusMessageProvider,
+                                autoFocusAskBarProvider = resolvedAutoFocusAskBarProvider,
                                 onPromptChange = onPromptChange,
                                 onSubmitPrompt = onSubmitPrompt,
                                 onExpandAskBar = onExpandAskBar,
@@ -666,6 +773,10 @@ internal fun GeminiOverlayScreen(
             // Layer B: Extended '+' bottom sheet sliding cleanly UP over the fading bar (`nat_plus_over_settings.png`).
             AnimatedVisibility(
                 visible = sheetOpen,
+                modifier = Modifier.graphicsLayer {
+                    alpha = scrimAppear.value.coerceIn(0f, 1f)
+                    clip = false
+                },
                 enter = if (!animationsEnabled) {
                     fadeIn(tween(0))
                 } else {
@@ -698,6 +809,36 @@ internal fun GeminiOverlayScreen(
                     }
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AskBarImeAutoCollapse(
+    modeProvider: () -> GeminiOverlayMode,
+    isAskBarExpandedProvider: () -> Boolean,
+    promptTextProvider: () -> String,
+    attachmentProvider: () -> GeminiAttachment?,
+    answerStateProvider: () -> AiAnswerState?,
+    statusMessageProvider: () -> String?,
+    onImeDismissedEmpty: () -> Unit
+) {
+    val imeVisible = WindowInsets.isImeVisible
+    var prevImeVisible by remember { mutableStateOf(imeVisible) }
+    val latestOnImeDismissedEmpty by rememberUpdatedState(onImeDismissedEmpty)
+    LaunchedEffect(imeVisible) {
+        val justHid = prevImeVisible && !imeVisible
+        prevImeVisible = imeVisible
+        if (justHid &&
+            modeProvider() == GeminiOverlayMode.AskBar &&
+            isAskBarExpandedProvider() &&
+            promptTextProvider().isEmpty() &&
+            attachmentProvider() == null &&
+            answerStateProvider() == null &&
+            statusMessageProvider().isNullOrBlank()
+        ) {
+            latestOnImeDismissedEmpty()
         }
     }
 }

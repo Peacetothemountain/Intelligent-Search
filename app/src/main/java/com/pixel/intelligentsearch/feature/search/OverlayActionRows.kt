@@ -8,6 +8,7 @@ import com.pixel.intelligentsearch.core.ui.AnswerCard
 import androidx.compose.foundation.background
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -33,7 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.ArrowForward
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.OpenInNew
 import com.pixel.intelligentsearch.core.ui.icons.filled.AutoAwesome
@@ -265,6 +266,9 @@ internal fun AiAnswerCard(
 /** How far a bullet's wrapped lines hang in: the width of "•  " in the answer's text, so they line up under its words. */
 private val BULLET_HANG = 0.94.em
 
+/** ATX Markdown heading prefix: 1 to 6 `#` characters followed by whitespace or end of line. */
+private val HEADING_PREFIX = Regex("^#{1,6}(\\s+|$)")
+
 /**
  * The little Markdown answers use, drawn rather than shown as symbols: **bold**, `code`, "#" headings (bold) and
  * "-" or "*" bullet points (•). Anything else is plain text.
@@ -276,10 +280,11 @@ internal fun markdownLite(text: String, codeBackground: androidx.compose.ui.grap
         var heading = false
         var bullet = false
         val trimmed = line.trimStart()
+        val headingMatch = HEADING_PREFIX.find(trimmed)
         when {
-            trimmed.startsWith("#") -> {
+            headingMatch != null -> {
                 heading = true
-                line = trimmed.trimStart('#').trimStart()
+                line = trimmed.substring(headingMatch.range.last + 1)
             }
             isBullet(trimmed) -> {
                 bullet = true
@@ -344,17 +349,18 @@ internal enum class AiReportReason(val label: String) {
  * The email that reports [answer]: to the developer, naming the provider, [model] and [reason], with the question and
  * the answer, for the user to read over and send from their email app.
  */
-internal fun aiAnswerReportIntent(answer: AiAnswerState.Answer, model: String, reason: AiReportReason): Intent =
-    Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", AI_REPORT_ADDRESS, null))
+internal fun aiAnswerReportIntent(answer: AiAnswerState.Answer, model: String, reason: AiReportReason): Intent {
+    val subject = "AI Answer Report: ${reason.label}"
+    val body = "Reason: ${reason.label}\n" +
+        "Provider: ${answer.provider.displayName} ($model)\n\n" +
+        "Question:\n${answer.question}\n\n" +
+        "Answer:\n${answer.text.take(4_000)}\n"
+    val mailto = "mailto:$AI_REPORT_ADDRESS?subject=${Uri.encode(subject)}&body=${Uri.encode(body)}".toUri()
+    return Intent(Intent.ACTION_SENDTO, mailto)
         .putExtra(Intent.EXTRA_EMAIL, arrayOf(AI_REPORT_ADDRESS))
-        .putExtra(Intent.EXTRA_SUBJECT, "AI Answer Report: ${reason.label}")
-        .putExtra(
-            Intent.EXTRA_TEXT,
-            "Reason: ${reason.label}\n" +
-                "Provider: ${answer.provider.displayName} ($model)\n\n" +
-                "Question:\n${answer.question}\n\n" +
-                "Answer:\n${answer.text.take(4_000)}\n"
-        )
+        .putExtra(Intent.EXTRA_SUBJECT, subject)
+        .putExtra(Intent.EXTRA_TEXT, body)
+}
 
 /** Asks why an AI answer is being reported; [onReport] gets the reason. */
 @Composable

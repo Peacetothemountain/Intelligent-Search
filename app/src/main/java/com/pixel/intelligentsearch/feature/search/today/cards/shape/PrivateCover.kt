@@ -2,7 +2,7 @@ package com.pixel.intelligentsearch.feature.search.today.cards.shape
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -10,9 +10,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.Layout
@@ -44,17 +44,28 @@ internal fun PrivateCover(shape: Shape, modifier: Modifier) {
     Box(
         modifier
             .clip(shape)
-            .drawBehind {
-                drawRect(colors.cover)
+            .drawWithCache {
+                val cover = colors.cover
                 val line = colors.on.copy(alpha = 0.07f)
                 val stripe = 2.dp.toPx()
                 val gap = 8.dp.toPx()
                 val reach = hypot(size.width, size.height)
-                rotate(45f) {
-                    var x = center.x - reach
-                    while (x < center.x + reach) {
-                        drawRect(line, Offset(x, center.y - reach), Size(stripe, reach * 2f))
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val top = cy - reach
+                val bottom = cy + reach
+                val stripes = Path().apply {
+                    var x = cx - reach
+                    val end = cx + reach
+                    while (x < end) {
+                        addRect(Rect(x, top, x + stripe, bottom))
                         x += gap
+                    }
+                }
+                onDrawBehind {
+                    drawRect(cover)
+                    rotate(45f) {
+                        drawPath(stripes, line)
                     }
                 }
             }

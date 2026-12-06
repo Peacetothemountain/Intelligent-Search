@@ -17,6 +17,9 @@ import android.speech.RecognitionSupportCallback
 import android.speech.SpeechRecognizer
 import android.util.Log
 import androidx.annotation.RequiresApi
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
+import java.util.Collections
 
 private const val TAG = "IntelligentRecognition"
 
@@ -38,6 +41,8 @@ class IntelligentRecognitionService : RecognitionService() {
     private var stopped = false
     /** The recognizer a model download was asked of; it binds asynchronously, so it lives until the service ends. */
     private var downloadDelegate: SpeechRecognizer? = null
+    /** In-flight recognizers serving [onCheckRecognitionSupport]; cleaned up on callback or [onDestroy]. */
+    private val supportDelegates = Collections.synchronizedSet(mutableSetOf<SpeechRecognizer>())
 
     override fun onStartListening(recognizerIntent: Intent, listener: Callback) {
         destroyDelegate()
@@ -52,9 +57,17 @@ class IntelligentRecognitionService : RecognitionService() {
         val onDevice = delegateOnDevice
         // The on-device engine has only the languages downloaded to it; the phone's other engine, which was the
         // default recognizer before Intelligent Search, gets one try at the rest.
-        recognizer.setRecognitionListener(RecognitionRelay(CallbackSink(listener)) {
-            onDevice && !stopped && delegate === recognizer && listenElsewhere(context, recognizerIntent, listener)
-        })
+        recognizer.setRecognitionListener(
+            RecognitionRelay(
+                sink = CallbackSink(listener),
+                retryElsewhere = {
+                    onDevice && !stopped && delegate === recognizer && listenElsewhere(context, recognizerIntent, listener)
+                },
+                onTerminal = {
+                    if (delegate === recognizer) destroyDelegate()
+                }
+            )
+        )
         try {
             recognizer.startListening(recognizerIntent)
         } catch (e: Exception) {
@@ -86,17 +99,29 @@ class IntelligentRecognitionService : RecognitionService() {
             relay { supportCallback.onError(SpeechRecognizer.ERROR_CLIENT) }
             return
         }
-        recognizer.checkRecognitionSupport(recognizerIntent, mainExecutor, object : RecognitionSupportCallback {
-            override fun onSupportResult(recognitionSupport: RecognitionSupport) {
-                relay { supportCallback.onSupportResult(recognitionSupport) }
-                recognizer.destroy()
+        supportDelegates.add(recognizer)
+        fun releaseSupport() {
+            if (supportDelegates.remove(recognizer)) {
+                runCatching { recognizer.destroy() }
             }
+        }
+        try {
+            recognizer.checkRecognitionSupport(recognizerIntent, mainExecutor, object : RecognitionSupportCallback {
+                override fun onSupportResult(recognitionSupport: RecognitionSupport) {
+                    relay { supportCallback.onSupportResult(recognitionSupport) }
+                    releaseSupport()
+                }
 
-            override fun onError(error: Int) {
-                relay { supportCallback.onError(error) }
-                recognizer.destroy()
-            }
-        })
+                override fun onError(error: Int) {
+                    relay { supportCallback.onError(error) }
+                    releaseSupport()
+                }
+            })
+        } catch (e: Exception) {
+            Log.w(TAG, "Recognition support check failed", e)
+            releaseSupport()
+            relay { supportCallback.onError(SpeechRecognizer.ERROR_CLIENT) }
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -113,6 +138,10 @@ class IntelligentRecognitionService : RecognitionService() {
     }
 
     override fun onDestroy() {
+        val pendingSupport = synchronized(supportDelegates) {
+            supportDelegates.toList().also { supportDelegates.clear() }
+        }
+        for (r in pendingSupport) runCatching { r.destroy() }
         runCatching { downloadDelegate?.destroy() }
         downloadDelegate = null
         destroyDelegate()
@@ -130,7 +159,9 @@ class IntelligentRecognitionService : RecognitionService() {
         this
     }
 
-    /** The on-device recognizer, else another app's recognition service; never the default one. */
+    private fun torActive(): Boolean = NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))
+
+    /** The on-device recognizer, else another app's recognition service (when Tor isn't active); never the default one. */
     private fun createDelegate(context: Context): SpeechRecognizer? {
         delegateOnDevice = false
         try {
@@ -140,10 +171,13 @@ class IntelligentRecognitionService : RecognitionService() {
         } catch (e: Exception) {
             Log.w(TAG, "On-device recognizer unavailable", e)
         }
+        // While Tor is the search engine, never fall back to a cloud/third-party recognition service.
+        if (torActive()) return null
         val other = otherRecognitionService(this) ?: return null
         return try {
             SpeechRecognizer.createSpeechRecognizer(context, other)
         } catch (e: Exception) {
+            invalidateOtherRecognitionServiceCache()
             Log.w(TAG, "Could not bind recognition service $other", e)
             null
         }
@@ -151,18 +185,27 @@ class IntelligentRecognitionService : RecognitionService() {
 
     /**
      * Starts [intent] again on another app's recognition service, attributed as the first try was; false (and the
-     * caller gets the first engine's error) when there is none or it fails to start. Its own errors are passed on.
+     * caller gets the first engine's error) when Tor is active, there is none, or it fails to start. Its own errors are passed on.
      */
     private fun listenElsewhere(context: Context, intent: Intent, listener: Callback): Boolean {
+        if (torActive()) return false
         val other = otherRecognitionService(this) ?: return false
         destroyDelegate()
         return try {
             val recognizer = SpeechRecognizer.createSpeechRecognizer(context, other)
             delegate = recognizer
-            recognizer.setRecognitionListener(RecognitionRelay(CallbackSink(listener)))
+            recognizer.setRecognitionListener(
+                RecognitionRelay(
+                    sink = CallbackSink(listener),
+                    onTerminal = {
+                        if (delegate === recognizer) destroyDelegate()
+                    }
+                )
+            )
             recognizer.startListening(intent)
             true
         } catch (e: Exception) {
+            invalidateOtherRecognitionServiceCache()
             Log.w(TAG, "Could not retry with recognition service $other", e)
             destroyDelegate()
             false
@@ -179,12 +222,34 @@ class IntelligentRecognitionService : RecognitionService() {
     }
 }
 
+private class RecognitionDelegateCacheEntry(
+    val appContextRef: java.lang.ref.WeakReference<Context>,
+    val component: ComponentName?,
+    val timestampMs: Long
+)
+
+private const val RECOGNITION_DELEGATE_CACHE_TTL_MS = 60_000L
+
+@Volatile
+private var cachedRecognitionDelegate: RecognitionDelegateCacheEntry? = null
+
+internal fun invalidateOtherRecognitionServiceCache() {
+    cachedRecognitionDelegate = null
+}
+
 /**
  * The phone's own recognition service other than Intelligent Search's (Google's, on most phones), chosen by
  * [chooseRecognitionDelegate]; null when there is none. Dictation falls back to it rather than to the default
  * recognizer, which may be Intelligent Search's own service forwarding to the very engine that just failed.
  */
 internal fun otherRecognitionService(context: Context): ComponentName? {
+    val appCtx = context.applicationContext ?: context
+    val now = android.os.SystemClock.elapsedRealtime()
+    cachedRecognitionDelegate?.let { entry ->
+        if (entry.appContextRef.get() === appCtx && (now - entry.timestampMs) in 0..RECOGNITION_DELEGATE_CACHE_TTL_MS) {
+            return entry.component
+        }
+    }
     val intent = Intent(RecognitionService.SERVICE_INTERFACE)
     val pm = context.packageManager
     val services = runCatching {
@@ -195,7 +260,13 @@ internal fun otherRecognitionService(context: Context): ComponentName? {
             pm.queryIntentServices(intent, 0)
         }
     }.getOrDefault(emptyList())
-    return chooseRecognitionDelegate(services.mapNotNull { it.serviceInfo }, context.packageName)
+    val resolved = chooseRecognitionDelegate(services.mapNotNull { it.serviceInfo }, context.packageName)
+    cachedRecognitionDelegate = RecognitionDelegateCacheEntry(
+        appContextRef = java.lang.ref.WeakReference(appCtx),
+        component = resolved,
+        timestampMs = android.os.SystemClock.elapsedRealtime()
+    )
+    return resolved
 }
 
 /** Google's recognizers, most preferred first. They count only when they came with the phone (see [isSystem]). */
@@ -255,7 +326,8 @@ internal interface RecognitionSink {
  */
 internal class RecognitionRelay(
     private val sink: RecognitionSink,
-    private val retryElsewhere: (() -> Boolean)? = null
+    private val retryElsewhere: (() -> Boolean)? = null,
+    private val onTerminal: (() -> Unit)? = null
 ) : RecognitionListener {
     /** Whether any words have reached the caller; after that an error is always passed on. */
     private var heard = false
@@ -269,11 +341,19 @@ internal class RecognitionRelay(
         val noLanguage = error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
         if (noLanguage && !heard && retryElsewhere?.invoke() == true) return
         relay { sink.error(error) }
+        onTerminal?.invoke()
     }
-    override fun onResults(results: Bundle?) { heard = true; relay { sink.results(results ?: Bundle()) } }
+    override fun onResults(results: Bundle?) {
+        heard = true
+        relay { sink.results(results ?: Bundle()) }
+        onTerminal?.invoke()
+    }
     override fun onPartialResults(partialResults: Bundle?) { heard = true; relay { partialResults?.let { sink.partialResults(it) } } }
     override fun onSegmentResults(segmentResults: Bundle) { heard = true; relay { sink.segmentResults(segmentResults) } }
-    override fun onEndOfSegmentedSession() = relay { sink.endOfSegmentedSession() }
+    override fun onEndOfSegmentedSession() {
+        relay { sink.endOfSegmentedSession() }
+        onTerminal?.invoke()
+    }
     override fun onLanguageDetection(results: Bundle) = relay { sink.languageDetection(results) }
     override fun onEvent(eventType: Int, params: Bundle?) = Unit
 }

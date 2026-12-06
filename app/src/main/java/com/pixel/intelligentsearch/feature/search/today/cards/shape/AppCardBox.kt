@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -180,6 +180,7 @@ private fun AppBody(data: AppCardData, model: SnapModel, accent: Color, start: B
                 Text(detail, style = smallStyle(), color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp, bottom = 5.dp))
             }
             val first = WeekFields.of(locale).firstDayOfWeek
+            val onAccent = inkOnAccent(accent)
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 for (i in 0 until 7) {
                     val day = first.plus(i.toLong())
@@ -191,7 +192,7 @@ private fun AppBody(data: AppCardData, model: SnapModel, accent: Color, start: B
                         Text(
                             day.getDisplayName(TextStyle.NARROW, locale),
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = if (today) FontWeight.Bold else FontWeight.Normal),
-                            color = if (today) Color(0xFF1B1C21) else colors.sub
+                            color = if (today) onAccent else colors.sub
                         )
                     }
                 }

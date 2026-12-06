@@ -29,8 +29,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.Directions
 import com.pixel.intelligentsearch.core.ui.icons.rounded.Pause
 import com.pixel.intelligentsearch.core.ui.icons.rounded.PlayArrow
@@ -69,6 +70,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
@@ -175,7 +177,9 @@ internal fun TodayChip(
 internal fun UpNextCard(event: CalendarEvent, now: Long, trip: TodayTrip?, askLocation: (() -> Unit)?) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val time = remember(event.beginMillis) {
+    val config = LocalConfiguration.current
+    val is24 = rememberIs24HourFormat()
+    val time = remember(event.beginMillis, config, is24) {
         android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(event.beginMillis))
     }
     Column(
@@ -270,7 +274,11 @@ internal fun UpNextCard(event: CalendarEvent, now: Long, trip: TodayTrip?, askLo
 private fun LeaveBy(trip: TodayTrip, now: Long) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val time = remember(trip.leaveAt) { android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(trip.leaveAt)) }
+    val config = LocalConfiguration.current
+    val is24 = rememberIs24HourFormat()
+    val time = remember(trip.leaveAt, config, is24) {
+        android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(trip.leaveAt))
+    }
     val window = 60 * 60_000L
     val target = ((now - (trip.leaveAt - window)).toFloat() / window).coerceIn(0f, 1f)
     val animate by rememberAnimationsEnabled()
@@ -339,20 +347,18 @@ private fun PillButton(label: String, icon: ImageVector, filled: Boolean, onClic
 internal fun RestOfDay(calendar: List<CalendarEvent>, now: Long, sunset: Long?) {
     // The next three of the day's events (the count says how many there are), with sunset among them as a warm pin
     // when it is still ahead: four labels at most, which fit two above the line and two below.
-    val events = (calendar.take(3) + listOfNotNull(sunset?.let { CalendarEvent(SUNSET, "", -1L, it) })).sortedBy { it.beginMillis }
+    val events = remember(calendar, sunset) {
+        (calendar.take(3) + listOfNotNull(sunset?.let { CalendarEvent(SUNSET, "", -1L, it) })).sortedBy { it.beginMillis }
+    }
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val animate by rememberAnimationsEnabled()
-    val shown by animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = if (animate) tween(1000, delayMillis = 200, easing = EmphasizedDecelerate) else snap(),
-        label = "rest of day"
-    )
+    val config = LocalConfiguration.current
+    val is24 = rememberIs24HourFormat()
     // From a little before now to a little after the last event.
     val start = now - 20 * 60_000L
-    val end = maxOf(events.last().beginMillis + 45 * 60_000L, now + 3 * 3_600_000L)
+    val end = maxOf((events.lastOrNull()?.beginMillis ?: now) + 45 * 60_000L, now + 3 * 3_600_000L)
     fun at(ms: Long) = ((ms - start).toFloat() / (end - start)).coerceIn(0.03f, 0.97f)
-    val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
+    val timeFormat = remember(context, config, is24) { android.text.format.DateFormat.getTimeFormat(context) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -375,39 +381,41 @@ internal fun RestOfDay(calendar: List<CalendarEvent>, now: Long, sunset: Long?) 
                 val y = 44.dp.toPx()
                 val stroke = 4.dp.toPx()
                 drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(fill, Offset(0f, y), Offset(size.width * nowAt * shown, y), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(fill, Offset(0f, y), Offset(size.width * nowAt, y), strokeWidth = stroke, cap = StrokeCap.Round)
                 for (event in events) {
                     val x = size.width * at(event.beginMillis)
                     drawCircle(pinFill, 5.dp.toPx(), Offset(x, y))
                     drawCircle(if (event.eventId == -1L) warm else pin, 5.dp.toPx() - 1.25.dp.toPx(), Offset(x, y), style = Stroke(2.5.dp.toPx()))
                 }
-                drawCircle(fill.copy(alpha = 0.25f), 12.dp.toPx(), Offset(size.width * nowAt * shown, y))
-                drawCircle(fill, 8.dp.toPx(), Offset(size.width * nowAt * shown, y))
+                drawCircle(fill.copy(alpha = 0.25f), 12.dp.toPx(), Offset(size.width * nowAt, y))
+                drawCircle(fill, 8.dp.toPx(), Offset(size.width * nowAt, y))
             }
             // Each label takes the row across from the one before it, or the other row when that one has no room left;
             // a label with no room in either keeps only its pin, so no two labels ever cover each other.
             val labelWidth = 96.dp
-            var aboveEnd = (-1).dp
-            var belowEnd = (-1).dp
-            var preferAbove = true
-            events.forEachIndexed { i, event ->
-                val x = (width * at(event.beginMillis) - labelWidth / 2).coerceIn(0.dp, width - labelWidth)
-                val above = when {
-                    x >= (if (preferAbove) aboveEnd else belowEnd) -> preferAbove
-                    x >= (if (preferAbove) belowEnd else aboveEnd) -> !preferAbove
-                    else -> return@forEachIndexed
-                }
-                if (above) aboveEnd = x + labelWidth else belowEnd = x + labelWidth
-                preferAbove = !above
-                Column(
-                    Modifier
-                        .width(labelWidth)
-                        .offset(x = x, y = if (above) 0.dp else 54.dp)
-                        .graphicsLayer { alpha = ((shown - 0.3f - i * 0.08f) / 0.4f).coerceIn(0f, 1f) },
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(event.title, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    Text(timeFormat.format(java.util.Date(event.beginMillis)), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+            if (width >= labelWidth) {
+                val maxX = (width - labelWidth).coerceAtLeast(0.dp)
+                var aboveEnd = (-1).dp
+                var belowEnd = (-1).dp
+                var preferAbove = true
+                events.forEach { event ->
+                    val x = (width * at(event.beginMillis) - labelWidth / 2).coerceIn(0.dp, maxX)
+                    val above = when {
+                        x >= (if (preferAbove) aboveEnd else belowEnd) -> preferAbove
+                        x >= (if (preferAbove) belowEnd else aboveEnd) -> !preferAbove
+                        else -> return@forEach
+                    }
+                    if (above) aboveEnd = x + labelWidth else belowEnd = x + labelWidth
+                    preferAbove = !above
+                    Column(
+                        Modifier
+                            .width(labelWidth)
+                            .offset(x = x, y = if (above) 0.dp else 54.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(event.title, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        Text(timeFormat.format(java.util.Date(event.beginMillis)), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -488,7 +496,9 @@ private fun TimerTile(timer: GlanceTimer, modifier: Modifier) {
 private fun AlarmTile(alarm: GlanceItem.Alarm, now: Long, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val time = remember(alarm.alarm.triggerAt) {
+    val config = LocalConfiguration.current
+    val is24 = rememberIs24HourFormat()
+    val time = remember(alarm.alarm.triggerAt, config, is24) {
         android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(alarm.alarm.triggerAt))
     }
     Tile(Icons.Outlined.Alarm, "Alarm", onClick = { openGlanceItem(context, alarm) }, modifier = modifier) {
@@ -503,11 +513,19 @@ internal fun NowPlaying(media: GlanceMedia) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val animate by rememberAnimationsEnabled()
-    val corner by animateDpAsState(
+    val cornerState = animateDpAsState(
         if (media.isPlaying) 22.dp else 14.dp,
         if (animate) spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium) else snap(),
         label = "play button shape"
     )
+    val playShape = remember(cornerState) {
+        RoundedCornerShape(
+            object : CornerSize {
+                override fun toPx(shapeSize: Size, density: Density): Float =
+                    with(density) { cornerState.value.toPx().coerceAtLeast(0f) }
+            }
+        )
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -545,9 +563,9 @@ internal fun NowPlaying(media: GlanceMedia) {
             Box(
                 Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(corner))
+                    .clip(playShape)
                     .background(scheme.primary)
-                    .bouncyClickable(shape = RoundedCornerShape(corner)) {
+                    .bouncyClickable(shape = playShape) {
                         if (media.isPlaying) media.controls.pause() else media.controls.play()
                     }
                     .semantics { contentDescription = if (media.isPlaying) "Pause" else "Play" },

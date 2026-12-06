@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.Insets
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.os.Bundle
@@ -64,6 +65,9 @@ object FloatingSearchOverlays {
     internal const val BUTTON_SIZE_DP = 56
     private const val BUTTON_MARGIN_DP = 8
 
+    private fun safeAreaInsetTypes(): Int =
+        WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+
     // The window lives as long as the process and holds only the application context (and the window context made
     // from it), so nothing shorter-lived can leak through these.
     @SuppressLint("StaticFieldLeak")
@@ -92,13 +96,23 @@ object FloatingSearchOverlays {
     fun sync(context: Context) {
         val app = context.applicationContext
         val prefs = LaunchSurfaces.prefs(app)
-        val allowed = canDraw(app)
-        val wantButton = allowed && prefs[SettingsManager.FLOATING_SEARCH_BUTTON]
+        // Check the stored toggle before Settings.canDrawOverlays so cold startup skips AppOps IPC when off.
+        val wantButton = prefs[SettingsManager.FLOATING_SEARCH_BUTTON] && canDraw(app)
         try {
             if (wantButton) installHooks(app)
             when {
                 !wantButton -> removeButton()
-                button == null -> button = ButtonWindow(windowContext(app)).also { it.follow(prefs); it.add() }
+                button == null -> {
+                    val window = ButtonWindow(windowContext(app))
+                    try {
+                        window.follow(prefs)
+                        window.add()
+                        button = window
+                    } catch (e: RuntimeException) {
+                        window.remove()
+                        throw e
+                    }
+                }
                 else -> button?.follow(prefs)
             }
         } catch (e: RuntimeException) {
@@ -112,7 +126,9 @@ object FloatingSearchOverlays {
         button?.remove()
         button = null
         hiddenUntilUnlock = false
-        hooks?.stopListeningForUnlock()
+        hooks?.uninstall()
+        hooks = null
+        searchScreens = 0
     }
 
     private fun windowContext(app: Context): Context {
@@ -144,21 +160,42 @@ object FloatingSearchOverlays {
     // ---- What the button follows: search screens, rotation and the unlock ----
 
     /**
-     * Installed once per process the first time the button is wanted, and kept: counting search screens has to start
-     * before one opens, so it can't wait for the button to be switched on.
+     * Installed while the floating button is enabled, and torn down in [removeButton] so disabling the feature leaves
+     * zero registered [ComponentCallbacks], [Application.ActivityLifecycleCallbacks], or unlock receivers behind.
      */
     private fun installHooks(app: Context) {
         if (hooks?.app === app) return
+        hooks?.uninstall()
         searchScreens = 0
         hooks = Hooks(app).also { it.install() }
     }
 
     private class Hooks(val app: Context) : Application.ActivityLifecycleCallbacks, ComponentCallbacks {
         private var unlockReceiver: BroadcastReceiver? = null
+        private var activityCallbacksRegistered = false
+        private var componentCallbacksRegistered = false
 
         fun install() {
-            (app as? Application)?.registerActivityLifecycleCallbacks(this)
-            app.registerComponentCallbacks(this)
+            if (!activityCallbacksRegistered) {
+                (app as? Application)?.registerActivityLifecycleCallbacks(this)
+                activityCallbacksRegistered = app is Application
+            }
+            if (!componentCallbacksRegistered) {
+                app.registerComponentCallbacks(this)
+                componentCallbacksRegistered = true
+            }
+        }
+
+        fun uninstall() {
+            stopListeningForUnlock()
+            if (componentCallbacksRegistered) {
+                runCatching { app.unregisterComponentCallbacks(this) }
+                componentCallbacksRegistered = false
+            }
+            if (activityCallbacksRegistered) {
+                runCatching { (app as? Application)?.unregisterActivityLifecycleCallbacks(this) }
+                activityCallbacksRegistered = false
+            }
         }
 
         fun listenForUnlock() {
@@ -232,26 +269,57 @@ object FloatingSearchOverlays {
     }
 
     /** The screen minus the status bar, navigation bar and cutouts. */
-    private fun safeArea(wm: WindowManager): SafeArea {
+    private fun computeSafeArea(wm: WindowManager): Pair<SafeArea, Insets> {
         val metrics = wm.currentWindowMetrics
         val bounds = metrics.bounds
-        val insets = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        return SafeArea(bounds.left + insets.left, bounds.top + insets.top, bounds.right - insets.right, bounds.bottom - insets.bottom)
+        val insets = metrics.windowInsets.getInsetsIgnoringVisibility(safeAreaInsetTypes())
+        return SafeArea(bounds.left + insets.left, bounds.top + insets.top, bounds.right - insets.right, bounds.bottom - insets.bottom) to insets
     }
 
-    /** An overlay window: attached, transparent and untouchable while hidden, laid out from the settings. */
+    /** An overlay window: attached, gone and untouchable while hidden, laid out from the settings. */
     private abstract class OverlayWindow(val context: Context) {
         val wm: WindowManager = context.getSystemService(WindowManager::class.java)
         val params = overlayParams()
-        val density = context.resources.displayMetrics.density
+        val density: Float get() = context.resources.displayMetrics.density
         abstract val view: View
         var attached = false
         /** A full-screen app (status bar hidden) is showing. */
         var fullScreen = false
 
+        private var cachedSafeArea: SafeArea? = null
+        private var lastSafeAreaInsets: Insets? = null
+
+        // Last LayoutParams state sent to WindowManager so drag/spring tail/visibility no-ops skip Binder IPC.
+        private var lastX = Int.MIN_VALUE
+        private var lastY = Int.MIN_VALUE
+        private var lastWidth = Int.MIN_VALUE
+        private var lastHeight = Int.MIN_VALUE
+        private var lastAlpha = Float.NaN
+        private var lastFlags = 0
+
         open val hidden: Boolean get() = fullScreen || searchScreens > 0
 
         fun dp(value: Int): Int = (value * density).roundToInt()
+
+        protected fun refreshSafeArea(): SafeArea {
+            val (area, insets) = computeSafeArea(wm)
+            cachedSafeArea = area
+            lastSafeAreaInsets = insets
+            return area
+        }
+
+        protected fun currentSafeArea(): SafeArea = cachedSafeArea ?: refreshSafeArea()
+
+        protected open fun onVisibilityChanged(visible: Boolean) = Unit
+
+        private fun snapshotAppliedParams() {
+            lastX = params.x
+            lastY = params.y
+            lastWidth = params.width
+            lastHeight = params.height
+            lastAlpha = params.alpha
+            lastFlags = params.flags
+        }
 
         open fun add() {
             view.setOnApplyWindowInsetsListener { v, insets ->
@@ -260,33 +328,59 @@ object FloatingSearchOverlays {
                     fullScreen = nowFullScreen
                     applyVisibility()
                 }
+                val barInsets = insets.getInsetsIgnoringVisibility(safeAreaInsetTypes())
+                if (barInsets != lastSafeAreaInsets) {
+                    refreshSafeArea()
+                }
                 v.onApplyWindowInsets(insets)
             }
             place()
             applyVisibility(update = false)
             wm.addView(view, params)
             attached = true
+            snapshotAppliedParams()
         }
 
         open fun remove() {
             if (attached) runCatching { wm.removeViewImmediate(view) }
             attached = false
+            lastAlpha = Float.NaN
+            cachedSafeArea = null
+            lastSafeAreaInsets = null
         }
 
         abstract fun place()
 
         fun update() {
-            if (attached) runCatching { wm.updateViewLayout(view, params) }
+            if (!attached) return
+            if (params.x == lastX &&
+                params.y == lastY &&
+                params.width == lastWidth &&
+                params.height == lastHeight &&
+                params.alpha == lastAlpha &&
+                params.flags == lastFlags
+            ) return
+            if (runCatching { wm.updateViewLayout(view, params) }.isSuccess) {
+                snapshotAppliedParams()
+            }
         }
 
         fun applyVisibility(update: Boolean = true) {
             val show = !hidden
-            // Fully transparent and untouchable while hidden, so Android lets taps through to the app below.
+            // Fully transparent, GONE and untouchable while hidden, so HWUI releases rendering work and Android lets
+            // taps pass through to the app below.
             params.alpha = if (show) 1f else 0f
             params.flags = if (show) {
                 params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             } else {
                 params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            val targetVisibility = if (show) View.VISIBLE else View.GONE
+            if (view.visibility != targetVisibility) {
+                view.visibility = targetVisibility
+            }
+            if (attached) {
+                onVisibilityChanged(show)
             }
             if (update) update()
         }
@@ -297,8 +391,8 @@ object FloatingSearchOverlays {
         override val view = FloatingSearchButtonView(context, this)
         private val scope = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)
         private var snap: Job? = null
-        private val size = dp(BUTTON_SIZE_DP)
-        private val margin = dp(BUTTON_MARGIN_DP)
+        private val size: Int get() = dp(BUTTON_SIZE_DP)
+        private val margin: Int get() = dp(BUTTON_MARGIN_DP)
         private var edge = ScreenEdge.RIGHT
         private var position = 0
 
@@ -317,7 +411,11 @@ object FloatingSearchOverlays {
             view.addView(compose)
             lifecycle.attachTo(view)
             super.add()
-            lifecycle.resume()
+            lifecycle.setActive(!hidden)
+        }
+
+        override fun onVisibilityChanged(visible: Boolean) {
+            lifecycle.setActive(visible)
         }
 
         override fun remove() {
@@ -334,33 +432,39 @@ object FloatingSearchOverlays {
             if (storedEdge == edge && storedPosition == position && attached) return
             edge = storedEdge
             position = storedPosition
-            place()
-            update()
+            if (attached) place()
         }
 
         override fun place() {
-            val area = safeArea(wm)
+            val area = refreshSafeArea()
             snap?.cancel()
-            params.x = FloatingButtonGeometry.restingX(edge, size, area, margin)
-            params.y = FloatingButtonGeometry.yFor(position, size, area)
+            val buttonSize = size
+            params.width = buttonSize
+            params.height = buttonSize
+            params.x = FloatingButtonGeometry.restingX(edge, buttonSize, area, margin)
+            params.y = FloatingButtonGeometry.yFor(position, buttonSize, area)
             update()
         }
 
-        override fun position(): Pair<Int, Int> = params.x to params.y
+        override fun posX(): Int = params.x
+
+        override fun posY(): Int = params.y
 
         override fun dragTo(x: Int, y: Int) {
             snap?.cancel()
-            val area = safeArea(wm)
-            params.x = FloatingButtonGeometry.clampX(x, size, area)
-            params.y = FloatingButtonGeometry.clampY(y, size, area)
+            val area = currentSafeArea()
+            val buttonSize = size
+            params.x = FloatingButtonGeometry.clampX(x, buttonSize, area)
+            params.y = FloatingButtonGeometry.clampY(y, buttonSize, area)
             update()
         }
 
         override fun release() {
-            val area = safeArea(wm)
-            val (newEdge, target) = FloatingButtonGeometry.snapped(params.x, params.y, size, area, margin)
+            val area = currentSafeArea()
+            val buttonSize = size
+            val (newEdge, target) = FloatingButtonGeometry.snapped(params.x, params.y, buttonSize, area, margin)
             edge = newEdge
-            position = FloatingButtonGeometry.positionOf(target.y, size, area)
+            position = FloatingButtonGeometry.positionOf(target.y, buttonSize, area)
             // Remembered for next time; [follow] sees its own values and leaves the animation alone.
             LaunchSurfaces.prefs(context).edit {
                 put(SettingsManager.FLOATING_BUTTON_EDGE, newEdge.stored)

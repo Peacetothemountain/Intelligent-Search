@@ -18,14 +18,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
 import com.pixel.intelligentsearch.core.ui.DissolveEffectCache
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -73,24 +77,47 @@ internal class SwipeToDismissState(
         private set
     /** Whether the drag is past [threshold], so letting go now dismisses the row. */
     private var pastThreshold = false
+    private var targetOffset = 0f
+    private val dragSnaps = Channel<Float>(Channel.CONFLATED)
+    private var snapJob: Job? = null
+    private var settleJob: Job? = null
 
     /** How far the row is out, as a share of [fadeDistance] (0 at rest, 1 from there on). */
     val dragFraction: Float get() = (kotlin.math.abs(offsetX.value) / fadeDistance).coerceIn(0f, 1f)
 
     internal val dissolveEffect = DissolveEffectCache()
 
+    private fun ensureSnapRunner() {
+        if (snapJob?.isActive == true) return
+        snapJob = scope.launch {
+            for (offset in dragSnaps) {
+                offsetX.snapTo(offset)
+                alpha.snapTo(swipeAlpha(kotlin.math.abs(offset) / fadeDistance, maxDragFade))
+            }
+        }
+    }
+
     fun dismiss() {
+        if (dismissed) return
+        snapJob?.cancel()
+        snapJob = null
+        settleJob?.cancel()
+        settleJob = null
         sensoryEngine.deleteThud(view)
         dismissed = true
     }
 
     internal fun drag(amount: Float) {
-        scope.launch {
-            val newOffset = offsetX.value + amount
-            offsetX.snapTo(newOffset)
-            alpha.snapTo(swipeAlpha(kotlin.math.abs(newOffset) / fadeDistance, maxDragFade))
-            crossThreshold(kotlin.math.abs(newOffset) > threshold)
+        if (dismissed) return
+        if (settleJob?.isActive == true) {
+            settleJob?.cancel()
+            settleJob = null
+            targetOffset = offsetX.value
         }
+        targetOffset += amount
+        crossThreshold(kotlin.math.abs(targetOffset) > threshold)
+        ensureSnapRunner()
+        dragSnaps.trySend(targetOffset)
     }
 
     /** Plays the back gesture's commit or cancel haptic when the drag crosses [threshold] one way or the other. */
@@ -102,10 +129,14 @@ internal class SwipeToDismissState(
     }
 
     internal fun release() {
-        if (kotlin.math.abs(offsetX.value) > threshold) {
+        if (dismissed) return
+        val finalOffset = targetOffset
+        snapJob?.cancel()
+        snapJob = null
+        if (kotlin.math.abs(finalOffset) > threshold) {
             // The commit haptic played as the drag crossed the threshold.
             crossThreshold(true)
-            direction = if (offsetX.value >= 0f) 1f else -1f
+            direction = if (finalOffset >= 0f) 1f else -1f
             dismissed = true
         } else {
             settleBack()
@@ -113,8 +144,13 @@ internal class SwipeToDismissState(
     }
 
     internal fun settleBack() {
+        if (dismissed) return
+        targetOffset = 0f
+        snapJob?.cancel()
+        snapJob = null
         crossThreshold(false)
-        scope.launch {
+        settleJob?.cancel()
+        settleJob = scope.launch {
             launch { offsetX.animateTo(0f, ExpressiveMotionTokens.bouncySpring()) }
             launch { alpha.animateTo(1f, ExpressiveMotionTokens.gentleSpring()) }
         }
@@ -125,19 +161,25 @@ internal class SwipeToDismissState(
 internal fun rememberSwipeToDismiss(
     sensoryEngine: TactileSonicEngine,
     view: View,
-    threshold: Float = 130f,
-    fadeDistance: Float = 600f,
+    threshold: Dp = 112.dp,
+    fadeDistance: Dp = 480.dp,
     maxDragFade: Float = 0.6f,
     onDismissed: () -> Unit
 ): SwipeToDismissState {
     val scope = rememberCoroutineScope()
-    val state = remember { SwipeToDismissState(scope, sensoryEngine, view, threshold, fadeDistance, maxDragFade) }
+    val density = LocalDensity.current
+    val thresholdPx = with(density) { threshold.toPx() }
+    val fadeDistancePx = with(density) { fadeDistance.toPx() }.coerceAtLeast(1f)
+    val flyOffPx = with(density) { 600.dp.toPx() }
+    val state = remember(scope, sensoryEngine, view, thresholdPx, fadeDistancePx, maxDragFade) {
+        SwipeToDismissState(scope, sensoryEngine, view, thresholdPx, fadeDistancePx, maxDragFade)
+    }
     val currentOnDismissed by rememberUpdatedState(onDismissed)
-    LaunchedEffect(state.dismissed) {
+    LaunchedEffect(state, state.dismissed) {
         if (state.dismissed) {
             launch {
                 state.offsetX.animateTo(
-                    targetValue = state.direction * 1500f,
+                    targetValue = state.direction * flyOffPx,
                     animationSpec = ExpressiveMotionTokens.bouncySpring()
                 )
             }
@@ -171,7 +213,7 @@ internal fun Modifier.swipeOffset(state: SwipeToDismissState): Modifier = graphi
 /** The horizontal drag that dismisses the row, and the matching TalkBack action. */
 internal fun Modifier.swipeToDismiss(state: SwipeToDismissState, key: Any?): Modifier = this
     .semantics { customActions = listOf(CustomAccessibilityAction("Dismiss") { state.dismiss(); true }) }
-    .pointerInput(key) {
+    .pointerInput(state, key) {
         detectHorizontalDragGestures(
             onHorizontalDrag = { change, dragAmount ->
                 change.consume()

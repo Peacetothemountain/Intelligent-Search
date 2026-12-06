@@ -35,10 +35,27 @@ internal class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner {
     }
 
     fun resume() {
-        registry.currentState = Lifecycle.State.RESUMED
+        if (registry.currentState != Lifecycle.State.DESTROYED) {
+            registry.currentState = Lifecycle.State.RESUMED
+        }
+    }
+
+    /** Stops the composition's frame/lifecycle subscriptions while the overlay window is hidden. */
+    fun pause() {
+        if (registry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            registry.currentState = Lifecycle.State.CREATED
+        }
+    }
+
+    fun setActive(active: Boolean) {
+        if (active) resume() else pause()
     }
 
     fun destroy() {
-        if (registry.currentState != Lifecycle.State.INITIALIZED) registry.currentState = Lifecycle.State.DESTROYED
+        if (registry.currentState != Lifecycle.State.INITIALIZED &&
+            registry.currentState != Lifecycle.State.DESTROYED
+        ) {
+            registry.currentState = Lifecycle.State.DESTROYED
+        }
     }
 }

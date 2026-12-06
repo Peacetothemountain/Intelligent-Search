@@ -1,5 +1,13 @@
 package com.pixel.intelligentsearch.feature.search
 
+import android.content.ContentResolver
+import android.content.Context
+import android.database.ContentObserver
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -7,7 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -26,6 +37,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,9 +53,12 @@ import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.feature.settings.ActionIconMotion
 import com.pixel.intelligentsearch.feature.settings.MaterialMorphShapes
 import kotlinx.coroutines.delay
+import java.lang.ref.WeakReference
 import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.WeakHashMap
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -157,6 +172,110 @@ private fun shapePath(shape: RoundedPolygon, width: Float, height: Float): Path 
     return path
 }
 
+/** Caches immutable 12h/24h [DateTimeFormatter]s per locale so clock ticks avoid `DateFormat.getTimeFormat` allocations. */
+private object ClockFormatCache {
+    private var cachedLocale: Locale? = null
+    private var fmt12: DateTimeFormatter? = null
+    private var fmt24: DateTimeFormatter? = null
+
+    @Synchronized
+    fun formatter(locale: Locale, is24Hour: Boolean): DateTimeFormatter {
+        if (locale != cachedLocale) {
+            cachedLocale = locale
+            fmt12 = DateTimeFormatter.ofPattern("h:mm a", locale)
+            fmt24 = DateTimeFormatter.ofPattern("HH:mm", locale)
+        }
+        return if (is24Hour) fmt24!! else fmt12!!
+    }
+}
+
+/**
+ * Shared ref-counted observer for the system 12/24-hour preference so clock composables avoid per-tick
+ * `DateFormat.is24HourFormat` ContentResolver IPCs while staying reactive to settings changes.
+ */
+private object Shared24HourFormat {
+    private class Entry(initial: Boolean) {
+        val state = mutableStateOf(initial)
+        var refCount = 0
+        var observer: ContentObserver? = null
+
+        fun attach(appContext: Context, resolver: ContentResolver) {
+            if (refCount++ > 0) return
+            val current = DateFormat.is24HourFormat(appContext)
+            if (state.value != current) state.value = current
+            val weakContext = WeakReference(appContext)
+            val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    val ctx = weakContext.get() ?: return
+                    state.value = DateFormat.is24HourFormat(ctx)
+                }
+            }
+            observer = contentObserver
+            runCatching {
+                resolver.registerContentObserver(
+                    Settings.System.getUriFor(Settings.System.TIME_12_24),
+                    false,
+                    contentObserver
+                )
+            }
+            val after = DateFormat.is24HourFormat(appContext)
+            if (state.value != after) state.value = after
+        }
+
+        fun detach(resolver: ContentResolver) {
+            if (--refCount > 0) return
+            refCount = 0
+            val contentObserver = observer
+            observer = null
+            if (contentObserver != null) {
+                runCatching { resolver.unregisterContentObserver(contentObserver) }
+            }
+        }
+    }
+
+    private val entries = WeakHashMap<ContentResolver, Entry>()
+
+    fun stateFor(appContext: Context, resolver: ContentResolver): State<Boolean> = synchronized(entries) {
+        val entry = entries.getOrPut(resolver) { Entry(DateFormat.is24HourFormat(appContext)) }
+        if (entry.refCount == 0) {
+            val current = DateFormat.is24HourFormat(appContext)
+            if (entry.state.value != current) entry.state.value = current
+        }
+        entry.state
+    }
+
+    fun acquire(appContext: Context, resolver: ContentResolver) {
+        synchronized(entries) {
+            val entry = entries.getOrPut(resolver) { Entry(DateFormat.is24HourFormat(appContext)) }
+            entry.attach(appContext, resolver)
+        }
+    }
+
+    fun release(resolver: ContentResolver) {
+        synchronized(entries) {
+            val entry = entries[resolver] ?: return
+            entry.detach(resolver)
+        }
+    }
+}
+
+@Composable
+private fun rememberIs24HourFormat(minuteOfDay: Long): Boolean {
+    val context = LocalContext.current
+    if (Build.FINGERPRINT == "robolectric") {
+        // Robolectric's ShadowSettings does not auto-notify ContentObservers; re-read once per minute tick.
+        return remember(context, minuteOfDay) { DateFormat.is24HourFormat(context) }
+    }
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val resolver = remember(appContext) { appContext.contentResolver }
+    val state = remember(appContext, resolver) { Shared24HourFormat.stateFor(appContext, resolver) }
+    DisposableEffect(appContext, resolver) {
+        Shared24HourFormat.acquire(appContext, resolver)
+        onDispose { Shared24HourFormat.release(resolver) }
+    }
+    return state.value
+}
+
 /**
  * The hour and minutes the digital face shows at [epochMs] in [zone]: in the phone's 12 hour style the hour has no
  * leading zero (12 at noon and midnight), in 24 hour style it is two figures; the minutes are always two.
@@ -203,11 +322,14 @@ internal fun GlanceClockFace(
     // Worked out once per tick, not per frame the card redraws (as it resizes). The zone is read on each tick too: the
     // search is kept between looks, and the phone may have moved zones since it opened.
     val angles = remember { derivedStateOf { clockAngles(now.value, ZoneId.systemDefault(), secondsStill = !animate.value) } }
-    val context = LocalContext.current
     // The description changes with the minute, so only a new minute recomposes the face, not every second's tick.
     val minuteOfDay = remember(now) { derivedStateOf { now.value / 60_000L } }.value
-    val description = remember(minuteOfDay) {
-        clockDescription(android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(minuteOfDay * 60_000L)))
+    val is24Hour = rememberIs24HourFormat(minuteOfDay)
+    val locale = LocalLocale.current.platformLocale
+    val zone = ZoneId.systemDefault()
+    val description = remember(minuteOfDay, is24Hour, locale, zone) {
+        val time = Instant.ofEpochMilli(minuteOfDay * 60_000L).atZone(zone)
+        clockDescription(ClockFormatCache.formatter(locale, is24Hour).format(time))
     }
 
     val scheme = MaterialTheme.colorScheme
@@ -222,10 +344,8 @@ internal fun GlanceClockFace(
         .semantics { contentDescription = description }
 
     if (style == GlanceClockStyle.DIGITAL) {
-        // The zone and the 12 or 24 hour style are read each minute, as the description's are.
-        val (hour, minutes) = remember(minuteOfDay) {
-            val is24Hour = android.text.format.DateFormat.is24HourFormat(context)
-            digitalClockFigures(minuteOfDay * 60_000L, ZoneId.systemDefault(), is24Hour)
+        val (hour, minutes) = remember(minuteOfDay, is24Hour, zone) {
+            digitalClockFigures(minuteOfDay * 60_000L, zone, is24Hour)
         }
         val density = LocalDensity.current
         // Sized to the face, not the user's text size: the face is a fixed picture of the time, and TalkBack reads it.

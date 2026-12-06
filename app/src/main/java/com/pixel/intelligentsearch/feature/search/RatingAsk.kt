@@ -7,7 +7,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
 import androidx.core.net.toUri
@@ -15,6 +15,8 @@ import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.put
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The one time the app asks for a rating: a line in At a Glance, once the app has been installed a week and something
@@ -38,12 +40,16 @@ internal object RatingAsk {
      * the settings, so counting an open doesn't wake everything that follows the settings, and it isn't backed up.
      */
     fun opens(context: Context): Int =
-        context.getSharedPreferences(COUNT_FILE, Context.MODE_PRIVATE).getInt(COUNT_KEY, 0)
+        context.getSharedPreferences(COUNT_FILE, Context.MODE_PRIVATE).getInt(COUNT_KEY, 0).also { cachedOpens = it }
 
     /** Counts one open from search; only the number, never what was opened. */
     fun countOpen(context: Context) {
         val opens = opens(context)
-        if (opens < OPENS) context.getSharedPreferences(COUNT_FILE, Context.MODE_PRIVATE).edit { putInt(COUNT_KEY, opens + 1) }
+        if (opens < OPENS) {
+            val next = opens + 1
+            cachedOpens = next
+            context.getSharedPreferences(COUNT_FILE, Context.MODE_PRIVATE).edit { putInt(COUNT_KEY, next) }
+        }
     }
 
     private const val COUNT_FILE = "rating_count"
@@ -51,6 +57,13 @@ internal object RatingAsk {
 
     @Volatile
     private var cachedFirstInstallMs: Long = -1L
+
+    @Volatile
+    private var cachedOpens: Int = -1
+
+    internal fun peekFirstInstallMs(): Long = cachedFirstInstallMs
+
+    internal fun peekOpens(): Int = cachedOpens
 
     /** When this app was first installed, or 0 when the phone won't say. */
     fun firstInstallMs(context: Context): Long {
@@ -112,11 +125,22 @@ internal object RatingAsk {
 /** Whether At a Glance shows the rating line now; it follows the answer and the count as they change. */
 @Composable
 internal fun rememberRatingAskDue(): Boolean {
-    val context = LocalContext.current
     val done by rememberSetting(SettingsManager.RATING_ASK_DONE)
-    // Read as At a Glance opens: the count only matters once a session, not as it changes.
-    val opens = remember(context) { RatingAsk.opens(context) }
     val tutorialDone by rememberSetting(SettingsManager.TUTORIAL_COMPLETED)
-    val installed = remember(context) { RatingAsk.firstInstallMs(context) }
+    if (done || !tutorialDone) return false
+    val context = LocalContext.current
+    val cachedInstalled = RatingAsk.peekFirstInstallMs()
+    val cachedOpens = RatingAsk.peekOpens()
+    // Read firstInstallTime and the open counter off-Main (and reuse the process-wide cache once resolved).
+    val loaded by produceState(
+        initialValue = if (cachedInstalled > 0L && cachedOpens >= 0) cachedInstalled to cachedOpens else null,
+        key1 = context
+    ) {
+        val appContext = context.applicationContext ?: context
+        value = withContext(Dispatchers.IO) {
+            RatingAsk.firstInstallMs(appContext) to RatingAsk.opens(appContext)
+        }
+    }
+    val (installed, opens) = loaded ?: return false
     return RatingAsk.due(installed, System.currentTimeMillis(), opens, done, tutorialDone)
 }

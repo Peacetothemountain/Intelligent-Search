@@ -6,8 +6,13 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
 import com.pixel.intelligentsearch.core.ui.uniqueItems
+
+/** Hoisted spring specs shared across every [ResultRowBox] so closing-up rows don't allocate per row. */
+private val RESULT_ROW_PLACEMENT_SPEC = ExpressiveMotionTokens.Spatial.ExpressiveDefault<IntOffset>()
+private val RESULT_ROW_FADE_OUT_SPEC = ExpressiveMotionTokens.Effects.FastSpatial<Float>()
 
 /**
  * Whether the results list's rows are closing up after the user took one away (swiped it off, removed it, pinned or
@@ -31,8 +36,8 @@ internal fun LazyItemScope.ResultRowBox(content: @Composable () -> Unit) {
     Box(
         Modifier.animateItem(
             fadeInSpec = null,
-            placementSpec = if (closingUp) ExpressiveMotionTokens.Spatial.ExpressiveDefault() else null,
-            fadeOutSpec = if (closingUp) ExpressiveMotionTokens.Effects.FastSpatial() else null
+            placementSpec = if (closingUp) RESULT_ROW_PLACEMENT_SPEC else null,
+            fadeOutSpec = if (closingUp) RESULT_ROW_FADE_OUT_SPEC else null
         )
     ) { content() }
 }

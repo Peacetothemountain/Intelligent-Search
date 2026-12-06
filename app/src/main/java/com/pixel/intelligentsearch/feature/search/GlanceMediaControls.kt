@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.rounded.Pause
 import com.pixel.intelligentsearch.core.ui.icons.rounded.PlayArrow
 import com.pixel.intelligentsearch.core.ui.icons.rounded.SkipNext
@@ -26,8 +26,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -37,6 +40,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -100,7 +104,7 @@ internal fun seekFractionAt(x: Float, start: Float, end: Float, rtl: Boolean): F
  * held still otherwise and with a still [GlanceClock] (screenshot tests).
  */
 @Composable
-private fun rememberElapsedNow(periodMs: Long, enabled: Boolean): Long {
+private fun rememberElapsedNow(periodMs: Long, enabled: Boolean): State<Long> {
     val clock = LocalGlanceClock.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     return produceState(clock.elapsed(), clock, periodMs, enabled, lifecycle) {
@@ -112,7 +116,7 @@ private fun rememberElapsedNow(periodMs: Long, enabled: Boolean): Long {
                 delay(periodMs)
             }
         }
-    }.value
+    }
 }
 
 /**
@@ -152,34 +156,60 @@ internal fun SquigglySeekBar(
     val animate by rememberAnimationsEnabled()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val moving = playing && progress.speed != 0f
-    val nowElapsed = rememberElapsedNow(if (animate) 250L else 1_000L, enabled = moving)
-    val live = MediaSessionAccess.livePositionMs(progress, nowElapsed)
+    // Kept as State<Long> read inside Canvas draw and derivedStateOf so ticks never recompose SquigglySeekBar.
+    val nowElapsedState = rememberElapsedNow(if (animate) 250L else 1_000L, enabled = moving)
     // Where a drag has the thumb, and where it was let go until the player reports the new position.
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     var heldFraction by remember(progress) { mutableStateOf<Float?>(null) }
-    val fraction = (dragFraction ?: heldFraction ?: (live.toFloat() / progress.durationMs)).coerceIn(0f, 1f)
-    val shownMs = (fraction * progress.durationMs).toLong()
+    var heldSeq by remember(progress) { mutableIntStateOf(0) }
+    LaunchedEffect(heldFraction, heldSeq) {
+        if (heldFraction != null) {
+            delay(1_500L)
+            heldFraction = null
+        }
+    }
+    val currentProgress by rememberUpdatedState(progress)
+    fun currentFraction(): Float {
+        val p = currentProgress
+        val live = MediaSessionAccess.livePositionMs(p, nowElapsedState.value)
+        return (dragFraction ?: heldFraction ?: (live.toFloat() / p.durationMs)).coerceIn(0f, 1f)
+    }
+    // Derive displayed elapsed/remaining whole seconds so time labels recompose at most 1x/sec instead of 4x/sec.
+    val shownTimesState = remember(progress, nowElapsedState) {
+        derivedStateOf {
+            val live = MediaSessionAccess.livePositionMs(progress, nowElapsedState.value)
+            val frac = (dragFraction ?: heldFraction ?: (live.toFloat() / progress.durationMs)).coerceIn(0f, 1f)
+            val shownMs = (frac * progress.durationMs).toLong()
+            val elapsedSec = shownMs.coerceAtLeast(0L) / 1000L
+            val remainingSec = (progress.durationMs - shownMs).coerceAtLeast(0L) / 1000L
+            elapsedSec to remainingSec
+        }
+    }
     // Read where it is called, so the gesture handlers always seek with this composition's track and callback.
     val seek by rememberUpdatedState<(Float) -> Unit> { f ->
         heldFraction = f
+        heldSeq++
         onSeek((f * progress.durationMs).toLong())
     }
 
-    val amplitude by animateFloatAsState(
+    val amplitudeState = animateFloatAsState(
         targetValue = if (playing) 1f else 0f,
         animationSpec = if (animate) spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow) else snap(),
         label = "wave amplitude"
     )
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     // The wave's phase, read only while drawing, so its flow redraws the bar without recomposing it.
     val phase = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(moving, animate) {
+    LaunchedEffect(moving, animate, lifecycle) {
         if (!moving || !animate) return@LaunchedEffect
-        val startPhase = phase.floatValue
-        val startNanos = withFrameNanos { it }
-        while (true) {
-            withFrameNanos { t ->
-                val seconds = (t - startNanos) / 1_000_000_000f
-                phase.floatValue = (startPhase + seconds / WAVE_PERIOD_S * 2f * PI.toFloat()) % (2f * PI.toFloat())
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val startPhase = phase.floatValue
+            val startNanos = withFrameNanos { it }
+            while (true) {
+                withFrameNanos { t ->
+                    val seconds = (t - startNanos) / 1_000_000_000f
+                    phase.floatValue = (startPhase + seconds / WAVE_PERIOD_S * 2f * PI.toFloat()) % (2f * PI.toFloat())
+                }
             }
         }
     }
@@ -189,7 +219,6 @@ internal fun SquigglySeekBar(
     val path = remember { Path() }
     val played = scheme.primary
     val remaining = scheme.outline
-    val timeText = "${mediaTimeLabel(shownMs)} of ${mediaTimeLabel(progress.durationMs)}"
 
     Column(modifier.fillMaxWidth()) {
         Canvas(
@@ -199,8 +228,10 @@ internal fun SquigglySeekBar(
                 .testTag(GLANCE_SEEK_BAR_TAG)
                 .semantics {
                     contentDescription = "Playback Position"
-                    stateDescription = timeText
-                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    val frac = currentFraction()
+                    val shownMs = (frac * currentProgress.durationMs).toLong()
+                    stateDescription = "${mediaTimeLabel(shownMs)} of ${mediaTimeLabel(currentProgress.durationMs)}"
+                    progressBarRangeInfo = ProgressBarRangeInfo(frac, 0f..1f)
                     if (progress.canSeek) setProgress { target -> seek(target.coerceIn(0f, 1f)); true }
                 }
                 .then(
@@ -230,9 +261,9 @@ internal fun SquigglySeekBar(
             val start = inset
             val end = size.width - inset
             val cy = size.height / 2f
-            val thumbX = start + (end - start) * fraction
+            val thumbX = start + (end - start) * currentFraction()
             val waveLength = WAVE_LENGTH.toPx()
-            val swing = WAVE_AMPLITUDE.toPx() * amplitude
+            val swing = WAVE_AMPLITUDE.toPx() * amplitudeState.value
             val shift = phase.floatValue
             // Drawn left to right, mirrored for right-to-left languages, as Android's media seek bar is.
             scale(scaleX = if (rtl) -1f else 1f, scaleY = 1f) {
@@ -249,10 +280,20 @@ internal fun SquigglySeekBar(
                 drawCircle(played, radius = 6.dp.toPx(), center = Offset(thumbX, cy))
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(mediaTimeLabel(shownMs), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-            Text("-" + mediaTimeLabel(progress.durationMs - shownMs), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-        }
+        SeekBarTimeRow(shownTimesState, scheme.onSurfaceVariant)
+    }
+}
+
+/** Elapsed and remaining playback labels; isolated so only these two Texts recompose once per second. */
+@Composable
+private fun SeekBarTimeRow(
+    shownTimes: State<Pair<Long, Long>>,
+    color: Color
+) {
+    val (elapsedSec, remainingSec) = shownTimes.value
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(mediaTimeLabel(elapsedSec * 1000L), style = MaterialTheme.typography.labelSmall, color = color)
+        Text("-" + mediaTimeLabel(remainingSec * 1000L), style = MaterialTheme.typography.labelSmall, color = color)
     }
 }
 

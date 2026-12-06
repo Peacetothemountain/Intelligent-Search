@@ -27,13 +27,26 @@ internal class SpeechGate {
     private var hangoverChunks = 0
     private var unhintedActiveChunks = 0
 
+    var lastActive: Boolean = false
+        private set
+    var lastLevel: Float = 0f
+        private set
+
     fun update(voiceBandDbfs: Float, zcr: Int, engineSpeechHint: Boolean): Reading {
+        updateInPlace(voiceBandDbfs, zcr, engineSpeechHint)
+        return if (!lastActive) INACTIVE_READING else Reading(active = true, level = lastLevel)
+    }
+
+    /** Updates [lastActive] and [lastLevel] without allocating a [Reading] wrapper per 20 ms frame. */
+    fun updateInPlace(voiceBandDbfs: Float, zcr: Int, engineSpeechHint: Boolean) {
         val idx = chunkIndex++
         val dbfs = voiceBandDbfs.coerceIn(-80f, 0f)
 
         // 1. Discard initial 40 ms mic-open bias transient & finger-tap thump.
         if (idx < WARMUP_DISCARD_CHUNKS) {
-            return Reading(active = false, level = 0f)
+            lastActive = false
+            lastLevel = 0f
+            return
         }
 
         // 2. Calibrate ambient room noise floor during 40..140 ms (5 chunks = 100 ms).
@@ -47,7 +60,9 @@ internal class SpeechGate {
                 }
                 calibrated = true
             }
-            return Reading(active = false, level = 0f)
+            lastActive = false
+            lastLevel = 0f
+            return
         }
 
         val snrDb = dbfs - floorDbfs
@@ -102,16 +117,22 @@ internal class SpeechGate {
             }
         }
 
-        if (!active) return Reading(active = false, level = 0f)
+        if (!active) {
+            lastActive = false
+            lastLevel = 0f
+            return
+        }
 
         // Continuous syllable amplitude above sustain knee: drops to 0f immediately during silent gaps
         // inside the 140 ms hangover so bars collapse crisply back to resting circular dots.
         val snrNorm = ((effectiveSnr - LEVEL_KNEE_SNR_DB) / LEVEL_SPAN_DB).coerceIn(0f, 1f)
         val level = if (snrNorm <= 0f) 0f else snrNorm.pow(0.82f)
-        return Reading(active = true, level = level)
+        lastActive = true
+        lastLevel = level
     }
 
     companion object {
+        private val INACTIVE_READING = Reading(active = false, level = 0f)
         const val WARMUP_DISCARD_CHUNKS = 2
         const val CALIBRATION_END_CHUNK = 7
         const val CALIBRATION_SPEECH_DBFS = -28f

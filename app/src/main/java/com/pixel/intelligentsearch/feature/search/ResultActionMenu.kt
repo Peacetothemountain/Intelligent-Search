@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.PushPin
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Delete
 import com.pixel.intelligentsearch.core.ui.icons.outlined.HistoryToggleOff
@@ -43,9 +43,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -158,7 +162,7 @@ internal fun splitScreenIntent(context: Context, app: AppItem): Intent? {
     return intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
-private fun AppItem.isOtherProfile(): Boolean = userHandle != null && userHandle != android.os.Process.myUserHandle()
+internal fun AppItem.isOtherProfile(): Boolean = userHandle != null && userHandle != android.os.Process.myUserHandle()
 
 /**
  * Whether the user can uninstall [app] from its App Info page: not a system app (an updated one only drops its
@@ -181,9 +185,13 @@ internal fun openAppInfo(context: Context, app: AppItem) {
     val opened = if (app.isOtherProfile()) {
         try {
             val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-            val activity = app.activityName
-            if (launcherApps != null && activity != null) {
-                launcherApps.startAppDetailsActivity(ComponentName(app.packageName, activity), app.userHandle, null, null)
+            val user = app.userHandle
+            val component = if (launcherApps != null && user != null) {
+                app.activityName?.let { ComponentName(app.packageName, it) }
+                    ?: launcherApps.getActivityList(app.packageName, user).firstOrNull()?.componentName
+            } else null
+            if (launcherApps != null && component != null && user != null) {
+                launcherApps.startAppDetailsActivity(component, user, null, null)
                 true
             } else false
         } catch (e: RuntimeException) {
@@ -293,6 +301,8 @@ internal fun ResultMenuBox(
 private fun ResultActionMenu(s: OverlayScope, target: ResultMenuTarget, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val app = (target as? ResultMenuTarget.App)?.app
     val splitScreen = app != null && splitScreenOffered(
         inMultiWindow = context.findActivity()?.isInMultiWindowMode == true,
@@ -324,19 +334,31 @@ private fun ResultActionMenu(s: OverlayScope, target: ResultMenuTarget, onDismis
                 activeIconPack = s.settingsState.activeIconPack,
                 onCommand = { command ->
                     onDismiss()
-                    runCommand(context, s, target, command)
+                    runCommand(context, s, target, command, focusManager, keyboardController)
                 },
                 onContactAction = { action ->
                     onDismiss()
                     s.ui.hasStartedTyping = false
-                    launchSafeIntent(context, Intent(action.intent))
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    (target as? ResultMenuTarget.Contact)?.contact?.let(s.viewModel::recordOpened)
+                    if (!launchSafeIntent(context, Intent(action.intent))) {
+                        Toast.makeText(context, "Couldn't open ${action.contentDescription}.", Toast.LENGTH_SHORT).show()
+                    }
                 }
             )
         }
     }
 }
 
-private fun runCommand(context: Context, s: OverlayScope, target: ResultMenuTarget, command: ResultCommand) {
+private fun runCommand(
+    context: Context,
+    s: OverlayScope,
+    target: ResultMenuTarget,
+    command: ResultCommand,
+    focusManager: FocusManager,
+    keyboardController: SoftwareKeyboardController?
+) {
     val key = target.key
     val app = (target as? ResultMenuTarget.App)?.app
     when (command) {
@@ -345,6 +367,8 @@ private fun runCommand(context: Context, s: OverlayScope, target: ResultMenuTarg
         }
         ResultCommand.APP_INFO, ResultCommand.UNINSTALL -> if (app != null) {
             s.ui.hasStartedTyping = false
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
             openAppInfo(context, app)
         }
         ResultCommand.HIDE -> if (app != null) {
@@ -356,6 +380,9 @@ private fun runCommand(context: Context, s: OverlayScope, target: ResultMenuTarg
                 Toast.makeText(context, "Couldn't open ${app.name} in split screen.", Toast.LENGTH_SHORT).show()
             } else {
                 s.ui.hasStartedTyping = false
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                s.viewModel.recordOpened(app)
             }
         }
         ResultCommand.REMOVE_FROM_HISTORY -> (target as? ResultMenuTarget.History)?.let { history ->

@@ -125,7 +125,7 @@ class AppJobService : JobService() {
             }
             if (running.remove(params.jobId, coroutineContext[Job])) jobFinished(params, false)
         }
-        running[params.jobId] = work
+        running.put(params.jobId, work)?.cancel()
         work.start()
         return true
     }

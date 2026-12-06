@@ -116,26 +116,87 @@ internal class Snapped(val value: Int, val guides: List<Int>)
 internal fun snapLeft(left: Int, width: Int, page: Int, others: Collection<IntRect>, reach: Int): Snapped {
     var best = left
     var bestDistance = reach + 1
-    var guides = emptyList<Int>()
-    fun consider(candidate: Int, guide: List<Int>) {
-        if (candidate < 0 || candidate + width > page) return
-        val d = abs(candidate - left)
-        if (d < bestDistance) {
-            best = candidate
-            bestDistance = d
-            guides = guide
+    var bestGuide = 0
+    if (width <= page) {
+        val d0 = abs(left)
+        if (d0 < bestDistance) { best = 0; bestDistance = d0; bestGuide = 0 }
+        val rightEdge = page - width
+        val d1 = abs(rightEdge - left)
+        if (d1 < bestDistance) { best = rightEdge; bestDistance = d1; bestGuide = page }
+        val mid = (page - width) / 2
+        if (mid >= 0 && mid + width <= page) {
+            val d2 = abs(mid - left)
+            if (d2 < bestDistance) { best = mid; bestDistance = d2; bestGuide = page / 2 }
         }
     }
-    consider(0, listOf(0))
-    consider(page - width, listOf(page))
-    consider((page - width) / 2, listOf(page / 2))
     for (rect in others) {
-        consider(rect.left, listOf(rect.left))
-        consider(rect.right, listOf(rect.right))
-        consider(rect.left - width, listOf(rect.left))
-        consider(rect.right - width, listOf(rect.right))
+        val rl = rect.left
+        if (rl >= 0 && rl + width <= page) {
+            val d = abs(rl - left)
+            if (d < bestDistance) { best = rl; bestDistance = d; bestGuide = rl }
+        }
+        val rr = rect.right
+        if (rr >= 0 && rr + width <= page) {
+            val d = abs(rr - left)
+            if (d < bestDistance) { best = rr; bestDistance = d; bestGuide = rr }
+        }
+        val rlw = rl - width
+        if (rlw >= 0 && rlw + width <= page) {
+            val d = abs(rlw - left)
+            if (d < bestDistance) { best = rlw; bestDistance = d; bestGuide = rl }
+        }
+        val rrw = rr - width
+        if (rrw >= 0 && rrw + width <= page) {
+            val d = abs(rrw - left)
+            if (d < bestDistance) { best = rrw; bestDistance = d; bestGuide = rr }
+        }
     }
-    return if (bestDistance <= reach) Snapped(best, guides) else Snapped(left, emptyList())
+    return if (bestDistance <= reach) Snapped(best, listOf(bestGuide)) else Snapped(left, emptyList())
+}
+
+/**
+ * Same as [snapLeft], iterating [slots] directly and skipping [excludeId] to avoid allocating a filtered list on every drag frame.
+ */
+internal fun snapLeft(left: Int, width: Int, page: Int, slots: Map<String, IntRect>, excludeId: String, reach: Int): Snapped {
+    var best = left
+    var bestDistance = reach + 1
+    var bestGuide = 0
+    if (width <= page) {
+        val d0 = abs(left)
+        if (d0 < bestDistance) { best = 0; bestDistance = d0; bestGuide = 0 }
+        val rightEdge = page - width
+        val d1 = abs(rightEdge - left)
+        if (d1 < bestDistance) { best = rightEdge; bestDistance = d1; bestGuide = page }
+        val mid = (page - width) / 2
+        if (mid >= 0 && mid + width <= page) {
+            val d2 = abs(mid - left)
+            if (d2 < bestDistance) { best = mid; bestDistance = d2; bestGuide = page / 2 }
+        }
+    }
+    for ((key, rect) in slots) {
+        if (key == excludeId) continue
+        val rl = rect.left
+        if (rl >= 0 && rl + width <= page) {
+            val d = abs(rl - left)
+            if (d < bestDistance) { best = rl; bestDistance = d; bestGuide = rl }
+        }
+        val rr = rect.right
+        if (rr >= 0 && rr + width <= page) {
+            val d = abs(rr - left)
+            if (d < bestDistance) { best = rr; bestDistance = d; bestGuide = rr }
+        }
+        val rlw = rl - width
+        if (rlw >= 0 && rlw + width <= page) {
+            val d = abs(rlw - left)
+            if (d < bestDistance) { best = rlw; bestDistance = d; bestGuide = rl }
+        }
+        val rrw = rr - width
+        if (rrw >= 0 && rrw + width <= page) {
+            val d = abs(rrw - left)
+            if (d < bestDistance) { best = rrw; bestDistance = d; bestGuide = rr }
+        }
+    }
+    return if (bestDistance <= reach) Snapped(best, listOf(bestGuide)) else Snapped(left, emptyList())
 }
 
 /**
@@ -145,8 +206,59 @@ internal fun snapLeft(left: Int, width: Int, page: Int, others: Collection<IntRe
 internal fun snapWidth(width: Int, page: Int, others: Collection<IntRect>, reach: Int, least: Int, most: Int = page): Int {
     var best = width
     var bestDistance = reach + 1
-    val candidates = listOf(page, page / 2, page / 3, page * 2 / 3, page / 4, page * 3 / 4) + others.map { it.width }
-    for (candidate in candidates) {
+    for (i in 0..5) {
+        val candidate = when (i) {
+            0 -> page
+            1 -> page / 2
+            2 -> page / 3
+            3 -> page * 2 / 3
+            4 -> page / 4
+            else -> page * 3 / 4
+        }
+        if (candidate < least || candidate > most) continue
+        val d = abs(candidate - width)
+        if (d < bestDistance) {
+            best = candidate
+            bestDistance = d
+        }
+    }
+    for (rect in others) {
+        val candidate = rect.width
+        if (candidate < least || candidate > most) continue
+        val d = abs(candidate - width)
+        if (d < bestDistance) {
+            best = candidate
+            bestDistance = d
+        }
+    }
+    return if (bestDistance <= reach) best else width
+}
+
+/**
+ * Same as [snapWidth], iterating [slots] directly and skipping [excludeId] to avoid allocating temporary lists while dragging.
+ */
+internal fun snapWidth(width: Int, page: Int, slots: Map<String, IntRect>, excludeId: String, reach: Int, least: Int, most: Int = page): Int {
+    var best = width
+    var bestDistance = reach + 1
+    for (i in 0..5) {
+        val candidate = when (i) {
+            0 -> page
+            1 -> page / 2
+            2 -> page / 3
+            3 -> page * 2 / 3
+            4 -> page / 4
+            else -> page * 3 / 4
+        }
+        if (candidate < least || candidate > most) continue
+        val d = abs(candidate - width)
+        if (d < bestDistance) {
+            best = candidate
+            bestDistance = d
+        }
+    }
+    for ((key, rect) in slots) {
+        if (key == excludeId) continue
+        val candidate = rect.width
         if (candidate < least || candidate > most) continue
         val d = abs(candidate - width)
         if (d < bestDistance) {

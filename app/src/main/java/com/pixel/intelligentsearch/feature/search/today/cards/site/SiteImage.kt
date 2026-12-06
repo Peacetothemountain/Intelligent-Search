@@ -2,7 +2,6 @@ package com.pixel.intelligentsearch.feature.search.today.cards.site
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.core.graphics.get
 import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
@@ -60,13 +59,28 @@ internal fun encodeSiteImage(bitmap: Bitmap): ByteArray? {
 
 /** The dominant saturated color of [bitmap] ([dominantAccent] over a small sample of its pixels), or null. */
 internal fun imageAccent(bitmap: Bitmap): Int? {
-    val step = max(1, max(bitmap.width, bitmap.height) / 64)
-    val columns = (bitmap.width + step - 1) / step
-    val rows = (bitmap.height + step - 1) / step
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width <= 0 || height <= 0) return null
+    val all = IntArray(width * height)
+    bitmap.getPixels(all, 0, width, 0, 0, width, height)
+    val step = max(1, max(width, height) / 64)
+    if (step == 1) return dominantAccent(all)
+    val columns = (width + step - 1) / step
+    val rows = (height + step - 1) / step
     val pixels = IntArray(columns * rows)
     var k = 0
-    for (y in 0 until bitmap.height step step) for (x in 0 until bitmap.width step step) pixels[k++] = bitmap[x, y]
-    return dominantAccent(pixels.copyOf(k))
+    var y = 0
+    while (y < height) {
+        val rowOffset = y * width
+        var x = 0
+        while (x < width) {
+            pixels[k++] = all[rowOffset + x]
+            x += step
+        }
+        y += step
+    }
+    return dominantAccent(if (k == pixels.size) pixels else pixels.copyOf(k))
 }
 
 private const val HUE_BINS = 24

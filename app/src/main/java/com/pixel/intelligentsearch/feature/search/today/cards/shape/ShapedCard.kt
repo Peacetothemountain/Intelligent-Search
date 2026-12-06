@@ -23,7 +23,6 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -34,6 +33,7 @@ import com.pixel.intelligentsearch.core.util.Durations
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardState
 import com.pixel.intelligentsearch.feature.search.today.cards.ShapedContent
 import com.pixel.intelligentsearch.feature.search.today.cards.SnapLayout
+import com.pixel.intelligentsearch.feature.search.today.rememberIs24HourFormat
 import kotlinx.coroutines.delay
 import java.time.DayOfWeek
 import java.time.LocalTime
@@ -112,12 +112,17 @@ internal fun ShapedCard(
     val minIcon = with(density) { 9.dp.toPx() }
     val textScale = shapedTextScale(density.fontScale)
 
+    val trackVisibility = wantsAmbient(content) || !onScreen
     Box(
-        modifier.onGloballyPositioned {
-            val bounds = it.boundsInWindow()
-            val shown = bounds.width > 0f && bounds.height > 0f
-            if (shown != onScreen) onScreen = shown
-        }
+        modifier.then(
+            if (trackVisibility) {
+                Modifier.onGloballyPositioned {
+                    val bounds = it.boundsInWindow()
+                    val shown = bounds.width > 0f && bounds.height > 0f
+                    if (shown != onScreen) onScreen = shown
+                }
+            } else Modifier
+        )
     ) {
         Spacer(
             Modifier
@@ -274,14 +279,14 @@ private fun rememberCountUp(content: ShapedContent, animate: Boolean, canStart: 
  */
 @Composable
 internal fun rememberClockText(enabled: Boolean): String {
-    val context = LocalContext.current
+    val is24 = rememberIs24HourFormat()
     val locale = LocalConfiguration.current.locales[0]
-    val clock by produceState("", enabled, locale) {
+    val clock by produceState("", enabled, locale, is24) {
         if (!enabled) {
             value = ""
             return@produceState
         }
-        val pattern = if (android.text.format.DateFormat.is24HourFormat(context)) "H:mm" else "h:mm"
+        val pattern = if (is24) "H:mm" else "h:mm"
         val format = java.time.format.DateTimeFormatter.ofPattern(pattern, locale)
         while (true) {
             val now = LocalTime.now()

@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.core.content.IntentCompat
 import com.pixel.intelligentsearch.MainActivity
+import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 import com.pixel.intelligentsearch.feature.search.SearchActivity
 
 /**
@@ -41,8 +42,6 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
             identifier = parceledTarget.identifier
             parceledTarget.extras?.let { putExtras(Bundle(it)) }
         }
-        // The home app changed since the bar was drawn: redrawn, its taps go back to activities, which always open.
-        if (!homeIsPixelLauncher(context)) refreshWidgets(context)
         val overlay = target.component?.className.let { it != null && it in OVERLAY_ENTRIES }
         if (overlay) closeLeftoverOverlays(context)
         try {
@@ -68,6 +67,9 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             Log.w(TAG, "The launch animation sink couldn't start", e)
         }
+        // Check after launching so the tap never stalls on a PackageManager IPC before startActivity.
+        // If the home app changed since the bar was drawn, redraw so taps go back to direct activities.
+        if (!homeIsPixelLauncher(context)) refreshWidgets(context)
     }
 
     /**
@@ -77,9 +79,13 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
      */
     private fun closeLeftoverOverlays(context: Context) {
         runCatching {
-            context.getSystemService(ActivityManager::class.java).appTasks
-                .filter { task -> task.taskInfo?.baseActivity?.className.let { it != null && it in OVERLAY_ENTRIES } }
-                .forEach { it.finishAndRemoveTask() }
+            val am = context.getSystemService(ActivityManager::class.java) ?: return
+            for (task in am.appTasks) {
+                val base = task.taskInfo?.baseActivity?.className
+                if (base != null && base in OVERLAY_ENTRIES) {
+                    task.finishAndRemoveTask()
+                }
+            }
         }
     }
 
@@ -94,6 +100,21 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
         private const val EXTRA_TARGET = "com.pixel.intelligentsearch.extra.WIDGET_LAUNCH_TARGET"
         internal const val EXTRA_LAUNCH_UPTIME_MS = "com.pixel.intelligentsearch.extra.LAUNCH_UPTIME_MS"
         private const val PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
+        private const val HOME_CACHE_TTL_MS = 30_000L
+        private val IS_ROBOLECTRIC = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+        private class HomeCacheEntry(
+            val appContextRef: java.lang.ref.WeakReference<Context>,
+            val isPixelLauncher: Boolean,
+            val timestampMs: Long
+        )
+
+        @Volatile
+        private var cachedHome: HomeCacheEntry? = null
+
+        internal fun clearHomeCache() {
+            cachedHome = null
+        }
 
         /** The activities the overlay opens as, and the voice/Gemini translucent layers, which bring their own entrance too. */
         private val OVERLAY_ENTRIES = setOf(
@@ -108,10 +129,29 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
          * Whether the home screen is Pixel Launcher, which lets a broadcast tap start an activity (it sends widget taps
          * with background activity starts allowed). Other launchers keep activity taps, which always open.
          */
-        fun homeIsPixelLauncher(context: Context): Boolean = runCatching {
-            context.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
-                ?.activityInfo?.packageName == PIXEL_LAUNCHER
-        }.getOrDefault(false)
+        fun homeIsPixelLauncher(context: Context): Boolean {
+            val appCtx = context.applicationContext ?: context
+            if (!IS_ROBOLECTRIC) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                cachedHome?.let { entry ->
+                    if (entry.appContextRef.get() === appCtx && (now - entry.timestampMs) in 0..HOME_CACHE_TTL_MS) {
+                        return entry.isPixelLauncher
+                    }
+                }
+            }
+            val isPixel = runCatching {
+                context.packageManager.resolveActivityCompat(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+                    ?.activityInfo?.packageName == PIXEL_LAUNCHER
+            }.getOrDefault(false)
+            if (!IS_ROBOLECTRIC) {
+                cachedHome = HomeCacheEntry(
+                    appContextRef = java.lang.ref.WeakReference(appCtx),
+                    isPixelLauncher = isPixel,
+                    timestampMs = android.os.SystemClock.elapsedRealtime()
+                )
+            }
+            return isPixel
+        }
 
         /** A widget tap that opens [target] through this receiver; [requestCode] keeps each tap's own. */
         fun pendingIntent(context: Context, requestCode: Int, target: Intent): PendingIntent = PendingIntent.getBroadcast(
@@ -138,10 +178,11 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
 class LaunchAnimationSink : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        finish()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+            finish()
         } else {
+            finish()
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
         }

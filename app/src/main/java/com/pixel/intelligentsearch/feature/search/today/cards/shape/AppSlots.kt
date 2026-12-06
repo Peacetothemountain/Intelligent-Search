@@ -1,7 +1,7 @@
 package com.pixel.intelligentsearch.feature.search.today.cards.shape
 
 import android.graphics.Paint
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.luminance
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Tune
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardState
 import com.pixel.intelligentsearch.feature.search.today.cards.ShapedContent
@@ -64,8 +65,15 @@ internal fun snapNumber(m: SnapModel, v: Double, format: NumberFormat?): String 
 /** Whether a change reads as a fall ("-0.46%", or with a true minus sign). */
 internal fun isFall(change: String): Boolean = change.trimStart().let { it.startsWith("-") || it.startsWith("−") }
 
-/** "Updated 2 hr ago", "Updated yesterday", or "Updated just now". */
-internal fun updatedNote(ago: String): String = if (ago == "Now") "Updated just now" else "Updated ${ago.replaceFirstChar { it.lowercase() }}"
+/** "Updated 2 hr ago", "Updated yesterday", "Updated just now", or "Not updated" before a first read. */
+internal fun updatedNote(ago: String): String = when {
+    ago.isEmpty() -> "Not updated"
+    ago == "Now" -> "Updated just now"
+    else -> "Updated ${ago.replaceFirstChar { it.lowercase() }}"
+}
+
+/** Contrasting ink over [accent]: light on dark accents, dark on light accents. */
+internal fun inkOnAccent(accent: Color): Color = if (accent.luminance() < 0.21f) Color.White else Color(0xFF1B1C21)
 
 /** An app card in any shape, in any of its states. */
 internal fun Stage.app(c: ShapedContent.App, x: CardExtras) {
@@ -200,13 +208,14 @@ private fun Stage.lobeRows(rows: List<SnapRow>) {
 private fun Stage.week(x: CardExtras, accent: Color) {
     if (x.weekLetters.size != 7) return
     val showLetters = legible(9f)
+    val onAccent = inkOnAccent(accent)
     for (i in 0 until 7) {
         val slot = if (rtl) 6 - i else i
         val cx = MID - 42f + slot * 14f
         if (i == x.today) scope.drawCircle(dim(accent), 6.5f, Offset(cx, MID + 30f))
         if (showLetters) {
             text(
-                x.weekLetters[i], cx, MID + 33.3f, 9f, if (i == x.today) Color(0xFF1B1C21) else colors.sub,
+                x.weekLetters[i], cx, MID + 33.3f, 9f, if (i == x.today) onAccent else colors.sub,
                 weight = if (i == x.today) W_BOLD else W_REGULAR, maxWidth = 14f
             )
         }
@@ -304,7 +313,8 @@ internal fun Stage.site(c: ShapedContent.Site, x: CardExtras) {
         )
     }
     val outer = alpha
-    alpha = outer * (if (d.failed) 0.78f else 1f) * p(80f, 500f)
+    val dimmed = if (d.failed) 0.78f else 1f
+    alpha = outer * dimmed * p(80f, 500f)
     content {
         val letter = d.domain.removePrefix("www.").firstOrNull()?.uppercase(x.locale).orEmpty()
         if (letter.isNotEmpty() && iconLegible(26f)) {
@@ -314,7 +324,11 @@ internal fun Stage.site(c: ShapedContent.Site, x: CardExtras) {
         val title = lines(d.title.ifBlank { d.domain }, 14f, 124f, 2, W_MEDIUM)
         title.forEachIndexed { i, line -> text(line, MID, MID + 8f + i * 16f, 14f, colors.on, weight = W_MEDIUM, maxWidth = 124f, main = true) }
         if (d.failed) {
+            // The stale note isn't dimmed with what it kept, so it stays readable.
+            val was = alpha
+            alpha = was / dimmed
             curved(updatedNote(x.ago), 10.5f, colors.warn, top = false, inset = 0.74f, spacing = 0.6f)
+            alpha = was
         } else {
             curved(d.domain, 10.5f, colors.sub, top = false, inset = 0.74f, spacing = 0.6f)
         }

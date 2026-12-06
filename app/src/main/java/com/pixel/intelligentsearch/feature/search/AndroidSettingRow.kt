@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.VolumeUp
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.Icon
@@ -156,11 +156,14 @@ internal fun openAndroidSetting(context: Context, result: AndroidSettingResult) 
     val app = result.app
     val user = app?.userHandle
     val opened = if (app != null && user != null && user != android.os.Process.myUserHandle()) {
-        val activity = app.activityName
         val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? android.content.pm.LauncherApps
         try {
-            if (activity != null && launcherApps != null) {
-                launcherApps.startAppDetailsActivity(ComponentName(app.packageName, activity), user, null, null)
+            val component = if (launcherApps != null) {
+                app.activityName?.let { ComponentName(app.packageName, it) }
+                    ?: launcherApps.getActivityList(app.packageName, user).firstOrNull()?.componentName
+            } else null
+            if (component != null && launcherApps != null) {
+                launcherApps.startAppDetailsActivity(component, user, null, null)
                 true
             } else false
         } catch (e: RuntimeException) {

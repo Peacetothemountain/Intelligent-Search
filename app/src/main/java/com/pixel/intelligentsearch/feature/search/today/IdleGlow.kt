@@ -5,7 +5,7 @@ import android.graphics.SweepGradient
 import android.os.Build
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.background
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.Event
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -247,6 +247,7 @@ private fun IdleLight(time: LoopReader, seed: Float, outline: (() -> CardOutline
             painter.prepare(this, colors)
             val path = Path()
             var lastOutline: CardOutline? = null
+            var lastVersion = -1
             if (outline == null) {
                 val corner = IDLE_CORNER.toPx()
                 path.addRoundRect(androidx.compose.ui.geometry.RoundRect(androidx.compose.ui.geometry.Rect(Offset.Zero, size), androidx.compose.ui.geometry.CornerRadius(corner)))
@@ -259,10 +260,11 @@ private fun IdleLight(time: LoopReader, seed: Float, outline: (() -> CardOutline
                     val side = min(size.width, size.height)
                     if (side <= 0f) return@onDrawBehind
                     val current = outline()
-                    if (current !== lastOutline) {
-                        path.reset()
+                    if (current !== lastOutline || current.version != lastVersion) {
+                        path.rewind()
                         current.addTo(path, side, (size.width - side) / 2f, (size.height - side) / 2f)
                         lastOutline = current
+                        lastVersion = current.version
                     }
                     painter.draw(this, path, t, seed, colors)
                 }

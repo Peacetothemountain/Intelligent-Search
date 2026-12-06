@@ -1,9 +1,12 @@
 package com.pixel.intelligentsearch
 
 import android.content.Context
+import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.answers.LiveAnswerEngine
 import com.pixel.intelligentsearch.core.backup.AutoBackup
 import com.pixel.intelligentsearch.core.currency.CurrencyRateRepository
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.feature.launch.LaunchSurfaces
 import com.pixel.intelligentsearch.feature.search.SelectedTextSearchActivity
 import com.pixel.intelligentsearch.feature.widget.WidgetDoodles
@@ -14,11 +17,20 @@ import com.pixel.intelligentsearch.feature.widget.WidgetDoodles
  */
 internal object StartupSync {
 
+    private const val KEY_UPGRADE_CLEANUP_VERSION = "startup_upgrade_cleanup_version_code"
+    private const val KEY_LAST_ANSWER_CACHE_PRUNE_MS = "last_answer_cache_prune_ms"
+    private const val ANSWER_CACHE_PRUNE_INTERVAL_MS = 6L * 60 * 60 * 1000
+
     suspend fun afterUnlock(context: Context, currencyRates: CurrencyRateRepository, instantAnswers: LiveAnswerEngine) {
-        // Component states are kept by Android, outside the app's data; turn the selection entry back on where an
-        // older version's switch turned it off.
-        SelectedTextSearchActivity.ensureEnabled(context)
-        AppJobs.removeWorkManagerLeftovers(context)
+        val maintenance = context.getSharedPreferences(App.MAINTENANCE_PREFS, Context.MODE_PRIVATE)
+        // One-time per install/upgrade legacy cleanups rather than repeating on every cold start.
+        if (maintenance.getInt(KEY_UPGRADE_CLEANUP_VERSION, -1) != BuildConfig.VERSION_CODE) {
+            // Component states are kept by Android, outside the app's data; turn the selection entry back on where an
+            // older version's switch turned it off.
+            SelectedTextSearchActivity.ensureEnabled(context)
+            AppJobs.removeWorkManagerLeftovers(context)
+            maintenance.edit { putInt(KEY_UPGRADE_CLEANUP_VERSION, BuildConfig.VERSION_CODE) }
+        }
         // A force stop cancels every scheduled job, so each start arranges again the ones the settings call for.
         AutoBackup.syncSchedule(context)
         // Redraw the widgets when the day's doodle next changes (a doodle day starts or ends at midnight). One already
@@ -29,8 +41,17 @@ internal object StartupSync {
         currencyRates.syncSchedule()
         // Wellbeing's daily catch-up, while it has a summary to keep.
         com.pixel.intelligentsearch.core.wellbeing.WellbeingCatchUp.syncSchedule(context)
-        // Saved definitions and forecasts: none for a feature that is off, and none past their lifetime.
-        instantAnswers.syncCaches()
+        // Saved definitions and forecasts: clear immediately when turned off, and throttle expiry pruning to 6h when kept.
+        val settingsPrefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        val kept = NetworkPolicy.webAnswersKept(settingsPrefs)
+        val now = System.currentTimeMillis()
+        val lastPrune = maintenance.getLong(KEY_LAST_ANSWER_CACHE_PRUNE_MS, 0L)
+        if (!kept || lastPrune <= 0L || now < lastPrune || now - lastPrune >= ANSWER_CACHE_PRUNE_INTERVAL_MS) {
+            instantAnswers.syncCaches()
+            if (kept) {
+                maintenance.edit { putLong(KEY_LAST_ANSWER_CACHE_PRUNE_MS, now) }
+            }
+        }
         // Launch Portal's Notification Shortcut and floating button, when on and allowed. This start also runs
         // after a reboot (the boot receiver starts the process) and brings back a notification the user swiped away.
         LaunchSurfaces.start(context)

@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Notifications
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -23,7 +23,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -78,13 +77,24 @@ internal fun rememberNotificationHits(query: String, hiddenApps: Set<String>): L
     LaunchedEffect(index, enabled) {
         withContext(Dispatchers.Default) { NotificationAccess.syncIndex(context.applicationContext, index) }
     }
-    val entries by index.entries.collectAsState()
-    return produceState(emptyList(), query, entries, enabled, hiddenApps) {
-        value = if (!enabled || query.isBlank()) emptyList() else withContext(Dispatchers.Default) {
-            NotificationIndex.search(entries.filterNot { it.packageName in hiddenApps }, query)
+    // Only subscribe to live notification arrivals while notification search is active and a query is typed,
+    // so incoming notifications never recompose SearchOverlayScreen when the overlay sits idle.
+    val active = enabled && query.isNotBlank()
+    return produceState(emptyList(), query, index, active, hiddenApps) {
+        if (!active) {
+            value = emptyList()
+            return@produceState
+        }
+        index.entries.collect { entries ->
+            value = withContext(Dispatchers.Default) {
+                NotificationIndex.search(entries.filterNot { it.packageName in hiddenApps }, query)
+            }
         }
     }.value
 }
+
+/** Bucket size for notification row timestamps (Durations.ago has 1-minute precision, so 15 s keeps rows skippable). */
+private const val NOTIFICATION_NOW_BUCKET_MS = 15_000L
 
 /** The Notifications section of a search's results. [onOpened] runs as a result opens. */
 internal fun LazyListScope.notificationResultItems(
@@ -94,6 +104,7 @@ internal fun LazyListScope.notificationResultItems(
     onOpened: () -> Unit
 ) {
     if (hits.isEmpty()) return
+    val nowBucket = (System.currentTimeMillis() / NOTIFICATION_NOW_BUCKET_MS) * NOTIFICATION_NOW_BUCKET_MS
     resultRow(key = "notifications_divider", contentType = "divider") {
         HorizontalDivider(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
@@ -105,7 +116,7 @@ internal fun LazyListScope.notificationResultItems(
     resultRows(hits, key = { "notification_${it.key}" }, contentType = { "notification" }) { entry ->
         NotificationResultRow(
             entry,
-            now = System.currentTimeMillis(),
+            now = nowBucket,
             iconPack = iconPack,
             onOpened = onOpened,
             modifier = highlight(entry)

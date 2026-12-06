@@ -28,4 +28,19 @@ class OverlayBaselineProfileGenerator {
         pressHome()
         browseSettings()
     }
+
+    /**
+     * Non-startup hot journeys across the rest of the app (Discover / Today cards, Settings main page scrolling,
+     * Gallery and Wellbeing tabs, and secondary overlays) compiled into `baseline-prof.txt` while keeping
+     * `startup-prof.txt` focused strictly on the cold-start Search Overlay DEX layout.
+     */
+    @Test
+    fun fullAppBaselineProfile() = rule.collect(packageName = TARGET_PACKAGE, includeInStartupProfile = false) {
+        pressHome()
+        browseDiscover()
+        pressHome()
+        browseSettingsTabs()
+        pressHome()
+        exerciseSecondaryOverlays()
+    }
 }

@@ -8,7 +8,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
@@ -295,7 +295,8 @@ internal fun WidgetAppearanceTab(
                         }
                     }
                     if (isMaterialYou && localActionIcon != "None") {
-                        list.add(CustomElementTarget("action", "Action: $localActionIcon", localCustomActionColor))
+                        val normalizedAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
+                        list.add(CustomElementTarget("action", "Action: $normalizedAction", localCustomActionColor))
                     }
                     if (list.isEmpty()) {
                         if (!localKeepSystemG) {
@@ -425,14 +426,15 @@ internal fun WidgetAppearanceTab(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
+                val normalizedAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
                 val (activeColor, activeLabel) = when {
                     localCustomSyncColors -> Pair(localCustomGIconColor, "All Icons")
                     activeCustomColorTarget == "g_icon" -> Pair(localCustomGIconColor, "G Icon")
                     activeCustomColorTarget == "mic" -> Pair(localCustomMicColor, "Voice Search")
-                    activeCustomColorTarget == "shortcut1" -> Pair(localCustomShortcut1Color, localShortcut1)
-                    activeCustomColorTarget == "shortcut2" -> Pair(localCustomShortcut2Color, localShortcut2)
-                    activeCustomColorTarget == "shortcut3" -> Pair(localCustomShortcut3Color, localShortcut3)
-                    activeCustomColorTarget == "action" -> Pair(localCustomActionColor, "Action: $localActionIcon")
+                    activeCustomColorTarget == "shortcut1" -> Pair(localCustomShortcut1Color, shortcutDisplayName(localShortcut1))
+                    activeCustomColorTarget == "shortcut2" -> Pair(localCustomShortcut2Color, shortcutDisplayName(localShortcut2))
+                    activeCustomColorTarget == "shortcut3" -> Pair(localCustomShortcut3Color, shortcutDisplayName(localShortcut3))
+                    activeCustomColorTarget == "action" -> Pair(localCustomActionColor, "Action: $normalizedAction")
                     else -> Pair(localCustomGIconColor, "G Icon")
                 }
 

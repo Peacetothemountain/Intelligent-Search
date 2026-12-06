@@ -28,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -117,7 +118,18 @@ fun <T> ShellSelector(
         label = "shell_selector_enabled_mix"
     )
 
-    LaunchedEffect(selectedIndex) { indicator.moveTo(selectedIndex, animate = animationsOn) }
+    val lastSelected = remember { mutableStateOf(selected) }
+    val lastOptionCount = remember { mutableIntStateOf(options.size) }
+    LaunchedEffect(selectedIndex, options.size, selected) {
+        val resizedWithSameSelection = options.size != lastOptionCount.intValue && selected == lastSelected.value
+        lastSelected.value = selected
+        lastOptionCount.intValue = options.size
+        if (resizedWithSameSelection) {
+            indicator.snapTo(selectedIndex)
+        } else {
+            indicator.moveTo(selectedIndex, animate = animationsOn)
+        }
+    }
 
     fun unselectedShapeFor(index: Int, count: Int): Shape {
         if (!connected || count <= 1) return indicatorShape
@@ -308,6 +320,14 @@ private class ShellIndicatorState(initial: Int) {
     val grow = Animatable(1f)
     val reveal = Animatable(1f)
     val fadeOut = Animatable(0f)
+
+    suspend fun snapTo(index: Int) {
+        previousState.intValue = -1
+        currentState.intValue = index
+        grow.snapTo(1f)
+        reveal.snapTo(1f)
+        fadeOut.snapTo(0f)
+    }
 
     suspend fun moveTo(index: Int, animate: Boolean) {
         if (index == current) return

@@ -385,7 +385,7 @@ fun SettingsRowToggle(
                 .then(
                     Modifier.clickable(
                         interactionSource = interactionSource,
-                        indication = ripple(bounded = true),
+                        indication = remember { ripple(bounded = true) },
                         enabled = enabled,
                         role = rowRole,
                         onClick = toggleAction
@@ -485,7 +485,7 @@ fun SettingsAppRow(
                 .then(if (selected) Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)) else Modifier)
                 .combinedClickable(
                     interactionSource = interactionSource,
-                    indication = ripple(bounded = true),
+                    indication = remember { ripple(bounded = true) },
                     role = Role.Button,
                     hapticFeedbackEnabled = false,
                     onLongClick = onLongClick?.let { longAction ->

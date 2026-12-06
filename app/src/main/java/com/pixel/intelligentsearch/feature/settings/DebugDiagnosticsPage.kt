@@ -21,7 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.*
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.*
@@ -44,6 +44,10 @@ data class ProcessRamEntry(
 
 /** Process-wide so the learned current unit and sign survive reopening the page. */
 private val batteryCurrentReader = BatteryReadings.CurrentReader()
+
+/** Cached installed physical RAM (GB) keyed by app context so diagnostics avoids main-thread ActivityManager IPC. */
+@Volatile
+private var cachedPhysicalRamGb: Pair<java.lang.ref.WeakReference<Context>, Int>? = null
 
 internal data class MemorySnapshot(
     val totalGb: Double,
@@ -168,7 +172,9 @@ internal class DeviceDiagnosticsSampler(context: Context) : DiagnosticsSampler {
             // Also covers the page opening: plug changes made while it was closed were not seen.
             smoothedNetMa = null
             lastChargeState = chargeState
-            batteryCurrentReader.restartSettleWindow()
+            synchronized(batteryCurrentReader) {
+                batteryCurrentReader.restartSettleWindow()
+            }
         }
 
         val h = batteryStatus?.getIntExtra(android.os.BatteryManager.EXTRA_HEALTH, android.os.BatteryManager.BATTERY_HEALTH_UNKNOWN)
@@ -200,9 +206,17 @@ internal class DeviceDiagnosticsSampler(context: Context) : DiagnosticsSampler {
         val nowMs = android.os.SystemClock.elapsedRealtime()
         val rawCurrentNow = try { bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) } catch (_: Throwable) { null } ?: Int.MIN_VALUE
         val rawCurrentAvg = try { bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE) } catch (_: Throwable) { null } ?: Int.MIN_VALUE
-        val netNowMa = batteryCurrentReader.readNow(rawCurrentNow, unplugged, nowMs)
-        val netAvgMa = batteryCurrentReader.convert(rawCurrentAvg)
-        val netForEstimate = if (batteryCurrentReader.isSettled(nowMs) && BatteryReadings.averageAgrees(netNowMa, netAvgMa)) netAvgMa else netNowMa
+        val netNowMa: Float?
+        val netAvgMa: Float?
+        val currentSettled: Boolean
+        val signLocked: Boolean
+        synchronized(batteryCurrentReader) {
+            netNowMa = batteryCurrentReader.readNow(rawCurrentNow, unplugged, nowMs)
+            netAvgMa = batteryCurrentReader.convert(rawCurrentAvg)
+            currentSettled = batteryCurrentReader.isSettled(nowMs)
+            signLocked = batteryCurrentReader.signLocked
+        }
+        val netForEstimate = if (currentSettled && BatteryReadings.averageAgrees(netNowMa, netAvgMa)) netAvgMa else netNowMa
         if (netForEstimate != null) smoothedNetMa = BatteryReadings.smooth(smoothedNetMa, netForEstimate)
         val bWatts = if (bVolt > 0f && netNowMa != null) bVolt * kotlin.math.abs(netNowMa) / 1000f else null
         // Which way the power is going. On battery it can only be going out. Plugged in, the current's sign says
@@ -210,7 +224,7 @@ internal class DeviceDiagnosticsSampler(context: Context) : DiagnosticsSampler {
         val bPowerIn: Boolean? = when {
             netNowMa == null -> null
             unplugged -> false
-            batteryCurrentReader.signLocked -> netNowMa > 0f
+            signLocked -> netNowMa > 0f
             chargeState == BatteryReadings.ChargeState.Charging -> true
             else -> null
         }
@@ -260,7 +274,7 @@ internal class DeviceDiagnosticsSampler(context: Context) : DiagnosticsSampler {
                 val systemMs = try { bm?.computeChargeTimeRemaining() ?: -1L } catch (_: Throwable) { -1L }
                 // Until an unplugged reading has confirmed the vendor's sign, the direction is unproven:
                 // trust the CHARGING status for the estimate and never claim the phone is losing charge.
-                val signKnown = batteryCurrentReader.signLocked
+                val signKnown = signLocked
                 val chargeInMa = if (signKnown) smoothedNetMa else smoothedNetMa?.let { kotlin.math.abs(it) }
                 val minutes = if (systemMs > 0L) (systemMs / 60_000L).toInt().coerceAtLeast(1)
                     else BatteryReadings.minutesUntilFull(chargeMah, bLevel, chargeInMa)
@@ -321,6 +335,7 @@ internal class DeviceDiagnosticsSampler(context: Context) : DiagnosticsSampler {
         val avlGb = figures.availableBytes / 1_000_000_000.0
         val advertised = if (Build.VERSION.SDK_INT >= 34) memInfo.advertisedMem else -1L
         val physGb = DiagnosticsReadings.retailRamGb(advertised, figures.totalBytes)
+        if (physGb > 0) cachedPhysicalRamGb = java.lang.ref.WeakReference(appContext) to physGb
 
         // /proc/meminfo reports KiB; convert to bytes before scaling to decimal units.
         fun kbToGb(kb: Long) = kb * 1024.0 / 1_000_000_000.0
@@ -388,14 +403,10 @@ internal fun BatteryAndMemoryDiagnosticsPage(
     var usedRamPercent by remember { mutableIntStateOf(0) }
     var availableRamGb by remember { mutableStateOf("0.0") }
     var availableRamMb by remember { mutableFloatStateOf(0f) }
-    val initialPhysicalRam = remember(context) {
-        val actMgr = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        val memInfo = android.app.ActivityManager.MemoryInfo()
-        actMgr?.getMemoryInfo(memInfo)
-        val advertised = if (Build.VERSION.SDK_INT >= 34) memInfo.advertisedMem else -1L
-        DiagnosticsReadings.retailRamGb(advertised, memInfo.totalMem)
+    val appContext = context.applicationContext ?: context
+    var physicalRamGb by remember(appContext) {
+        mutableIntStateOf(cachedPhysicalRamGb?.takeIf { it.first.get() === appContext }?.second ?: 0)
     }
-    var physicalRamGb by remember { mutableIntStateOf(initialPhysicalRam) }
     var zRamUsedGb by remember { mutableStateOf("0.0") }
     var zRamTotalGb by remember { mutableStateOf("0.0") }
     var cachedRamGb by remember { mutableStateOf("0.0") }
@@ -447,6 +458,8 @@ internal fun BatteryAndMemoryDiagnosticsPage(
                     lmkThresholdMb = mSnap.thresholdMb
                     topProcesses = mSnap.processes
                     breakdownAvailable = mSnap.breakdownAvailable
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (_: Throwable) {}
 
                 kotlinx.coroutines.withTimeoutOrNull(2500) { wake.receive() }

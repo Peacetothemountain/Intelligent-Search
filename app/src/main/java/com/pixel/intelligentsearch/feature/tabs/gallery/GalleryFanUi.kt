@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -105,6 +106,7 @@ import androidx.compose.ui.unit.isSpecified
  * own, moved on the page by the lens's matrix: nothing is laid out or repainted as the fan turns), and the rivet. */
 
 /** The fan's colors: the page's Material You roles, as the mockup maps them onto paper. */
+@Immutable
 private class FanColors(
     val card: Color, val on: Color, val onVariant: Color, val outline: Color, val shade: Color, val cardShadow: Color,
     val edge: Color, val primary: Color, val dark: Boolean
@@ -200,6 +202,7 @@ internal fun SwatchFan(
         )
     }
     val hintPaints = remember { HintPaints() }
+    val measurer = rememberTextMeasurer(cacheSize = 0)
     val window = LocalWindowInfo.current.containerSize
     // The fan's own width (its column's, plus the bleed on each side), measured as state: a split screen's divider
     // drag resizes the window before the view is laid out at its new size, and the view's width read here then left
@@ -330,7 +333,7 @@ internal fun SwatchFan(
         // Where the fan is narrower than the screen (landscape), the side text may use the room to its right too.
         val sideRoom = ((screenW.value - 360f * k) / 2f).coerceAtLeast(0f).dp
         if (!under) FanCaption(
-            engine, textK, large,
+            engine, textK, large, measurer,
             Modifier
                 .padding(start = (184f * k).dp, top = (24f * k).dp)
                 .layout { m, cs ->
@@ -362,41 +365,40 @@ internal fun SwatchFan(
         // The gesture hint, behind every strip at all times: a strip passing over it covers it. A layer of its own: its
         // light moving redraws nothing else.
         Box(Modifier.fillMaxSize().drawBehind { drawFanHint(engine, hint, unit, hintColors, hintPaints) })
-        for (i in 0 until engine.n) key(i) {
-            StripSlot(engine, i, unit, c, hidden = { actions.isRaisedHidden(i) }) { rec ->
-                // The shadows its edges throw: turned out around the rivet as far as the gap on that side allows.
-                EdgeShadow(left = true, k = k, color = c.cardShadow) { engine.out[i].leftShadow }
-                EdgeShadow(left = false, k = k, color = c.cardShadow) { engine.out[i].rightShadow }
-                StripFace(engine, i, fanLook(stripLookId(i)), phoneDark, k, c, wallRatio, wallColors, rec, hidden = { actions.isRaisedHidden(i) })
-            }
-        }
+        FanStripDeck(engine, unit, k, c, phoneDark, wallRatio, wallColors, actions, measurer)
         // The one rivet everything turns on: a small eyelet at the foot, metal in the theme's primary.
         Box(
             Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    engine.frame.intValue
+                .drawWithCache {
                     val u = unit
-                    val m = engine.out[engine.n - 1].m
-                    val (rx, ry) = M3.ap(m, FanDims.OX, FanDims.OY)
-                    val center = Offset(rx * u, ry * u)
                     val r = 7.5f * u
                     val p = c.primary
-                    drawCircle(c.cardShadow, r + 1.5f * u, center + Offset(0f, 1f * u))
-                    drawCircle(c.outline, r + 0.8f * u, center)
-                    drawCircle(
-                        Brush.radialGradient(
-                            0f to lerp(c.shade, Color.Black, 0.2f), 0.32f to lerp(c.shade, Color.Black, 0.2f),
-                            0.41f to lerp(p, Color.Black, 0.55f), 0.61f to p, 0.8f to lerp(p, Color.White, 0.45f), 1f to lerp(p, Color.Black, 0.3f),
-                            center = center, radius = r
-                        ),
-                        r, center
+                    val darkShade = lerp(c.shade, Color.Black, 0.2f)
+                    val rivetBrush = Brush.radialGradient(
+                        0f to darkShade, 0.32f to darkShade,
+                        0.41f to lerp(p, Color.Black, 0.55f), 0.61f to p,
+                        0.8f to lerp(p, Color.White, 0.45f), 1f to lerp(p, Color.Black, 0.3f),
+                        center = Offset.Zero, radius = r
                     )
+                    val shadowR = r + 1.5f * u
+                    val outlineR = r + 0.8f * u
+                    val shadowDy = 1f * u
+                    onDrawBehind {
+                        engine.frame.intValue
+                        val m = engine.out[engine.n - 1].m
+                        val (rx, ry) = M3.ap(m, FanDims.OX, FanDims.OY)
+                        val cx = rx * u
+                        val cy = ry * u
+                        drawCircle(c.cardShadow, shadowR, Offset(cx, cy + shadowDy))
+                        drawCircle(c.outline, outlineR, Offset(cx, cy))
+                        translate(cx, cy) { drawCircle(rivetBrush, r, Offset.Zero) }
+                    }
                 }
         )
     }
     if (under) FanCaption(
-        engine, textK, large,
+        engine, textK, large, measurer,
         Modifier
             .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp)
             // A tap opens the look, as the fan's own "Open preview" does for TalkBack: no node of its own here.
@@ -411,7 +413,7 @@ internal fun SwatchFan(
  * through the deck. TalkBack hears the fan's own node instead ("n of 40").
  */
 @Composable
-private fun FanCaption(engine: FanEngine, ts: Float, large: Boolean, modifier: Modifier) {
+private fun FanCaption(engine: FanEngine, ts: Float, large: Boolean, measurer: TextMeasurer, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val id = stripLookId(engine.top)
     val look = fanLook(id)
@@ -446,7 +448,6 @@ private fun FanCaption(engine: FanEngine, ts: Float, large: Boolean, modifier: M
         val descStyle = MaterialTheme.typography.bodyMedium.copy(
             fontSize = max(13.5f, 12.5f * ts).sp, lineHeight = (max(13.5f, 12.5f * ts) * 1.38f).sp, lineBreak = LineBreak.Paragraph
         )
-        val measurer = rememberTextMeasurer(cacheSize = 0)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wpx = constraints.maxWidth
             val lines = remember(wpx, descStyle) {
@@ -471,6 +472,42 @@ private fun FanCaption(engine: FanEngine, ts: Float, large: Boolean, modifier: M
                     drawRoundRect(fill, size = Size(size.width * f, size.height), cornerRadius = cr)
                 }
         )
+    }
+}
+
+/**
+ * Mounts only the strips within the fan's visible window ([FanEngine.near], plus the always-visible top-of-deck strip
+ * and any currently raised strip), preserving exact ascending Z-order while avoiding offscreen [GraphicsLayer] and
+ * [EdgeShadow] allocations for strips rotated completely out of view. Isolated in its own composable scope so shifting
+ * [FanEngine.near] does not recompose the surrounding [SwatchFan] chrome.
+ */
+@Composable
+private fun FanStripDeck(
+    engine: FanEngine,
+    unit: Float,
+    k: Float,
+    c: FanColors,
+    phoneDark: Boolean,
+    wallRatio: Float,
+    wallColors: List<Color>,
+    actions: FanActions,
+    measurer: TextMeasurer
+) {
+    val near = engine.near
+    val last = engine.n - 1
+    val raised = engine.raised
+    for (i in 0 until engine.n) {
+        if (i in near || i == last || i == raised) {
+            key(i) {
+                val hidden = remember(actions, i) { { actions.isRaisedHidden(i) } }
+                StripSlot(engine, i, unit, c, hidden = hidden) { rec ->
+                    // The shadows its edges throw: turned out around the rivet as far as the gap on that side allows.
+                    EdgeShadow(left = true, k = k, color = c.cardShadow, engine = engine, i = i) { engine.out[i].leftShadow }
+                    EdgeShadow(left = false, k = k, color = c.cardShadow, engine = engine, i = i) { engine.out[i].rightShadow }
+                    StripFace(engine, i, fanLook(stripLookId(i)), phoneDark, k, c, wallRatio, wallColors, rec, measurer, hidden = hidden)
+                }
+            }
+        }
     }
 }
 
@@ -533,7 +570,7 @@ private fun StripSlot(engine: FanEngine, i: Int, unit: Float, c: FanColors, hidd
 @Composable
 private fun StripFace(
     engine: FanEngine, i: Int, look: Look, phoneDark: Boolean, k: Float, c: FanColors, wallRatio: Float, wallColors: List<Color>,
-    rec: GraphicsLayer, hidden: () -> Boolean
+    rec: GraphicsLayer, measurer: TextMeasurer, hidden: () -> Boolean
 ) {
     val density = LocalDensity.current
     val u = k * density.density
@@ -566,9 +603,7 @@ private fun StripFace(
         wp != null && contrast(sw[0].copy(alpha = sw[0].alpha * shown), Color(wp.base)) < 1.2f
     }
     val barCorner = remember(look) { BarShape.of(look.heroStyle, look.hero == Design.MATERIAL).outerRadius.toFloat() }
-    val nameShown = engine.nameAlpha[i].floatValue
     val family = MaterialTheme.typography.bodyMedium.fontFamily
-    val measurer = rememberTextMeasurer(cacheSize = 0)
     fun sp(v: Float) = with(density) { (v * k).dp.toSp() }
     // Its name, shrunk a little to fit the paper below the picture when it is long (never under 7.2).
     val nameSize = remember(look.name, k, family) {
@@ -647,13 +682,18 @@ private fun StripFace(
             }
         }
         // Small print up the left side: its name, ending at the picture, and its three colors beside it. On the spread
-        // the strip over it hides all but a few letters, so the name isn't printed there.
-        if (nameShown > 0f) Box(Modifier.offset((7f * k).dp, (165f * k).dp).size((13f * k).dp, (96f * k).dp), contentAlignment = Alignment.Center) {
+        // the strip over it hides all but a few letters, so alpha is driven in the draw phase without recomposing StripFace.
+        Box(Modifier.offset((7f * k).dp, (165f * k).dp).size((13f * k).dp, (96f * k).dp), contentAlignment = Alignment.Center) {
             Text(
                 look.name.uppercase(), maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, textAlign = TextAlign.End,
-                color = c.on.copy(alpha = c.on.alpha * nameShown),
+                color = c.on,
                 style = TextStyle(fontSize = sp(nameSize), fontWeight = FontWeight.SemiBold, letterSpacing = sp(0.8f * nameSize / 8.5f), lineHeight = sp(13f), fontFamily = family),
-                modifier = Modifier.requiredWidth((96f * k).dp).rotate(-90f)
+                modifier = Modifier
+                    .requiredWidth((96f * k).dp)
+                    .graphicsLayer {
+                        rotationZ = -90f
+                        alpha = engine.nameAlpha[i].floatValue
+                    }
             )
         }
         Column(Modifier.offset((24f * k).dp, (167f * k).dp), verticalArrangement = Arrangement.spacedBy((3f * k).dp)) {
@@ -693,18 +733,30 @@ private fun StripFace(
  * the rivet, nothing at the rivet, widest at the tip. Drawn once; only turned.
  */
 @Composable
-private fun EdgeShadow(left: Boolean, k: Float, color: Color, angle: () -> Float) {
+private fun EdgeShadow(
+    left: Boolean,
+    k: Float,
+    color: Color,
+    engine: FanEngine,
+    i: Int,
+    angle: () -> Float
+) {
     val bw = 28f
     val x = if (left) 0f else FanDims.SW - bw
     val originX = (FanDims.OX - x) / bw
+    val o = engine.out[i]
     Box(
         Modifier
             .offset((x * k).dp, (20f * k).dp)
             .size((bw * k).dp, (232f * k).dp)
             .graphicsLayer {
+                engine.frame.intValue
+                val a = angle()
+                val shown = o.seen && a > 0f && color.alpha > 0f
+                alpha = if (shown) 1f else 0f
+                compositingStrategy = if (shown) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                 transformOrigin = TransformOrigin(originX, 1f)
-                rotationZ = if (left) -angle() else angle()
-                compositingStrategy = CompositingStrategy.Offscreen
+                rotationZ = if (left) -a else a
             }
             .drawWithCache {
                 val wpx = size.width
@@ -713,8 +765,10 @@ private fun EdgeShadow(left: Boolean, k: Float, color: Color, angle: () -> Float
                 else Brush.horizontalGradient(0f to color, 1f - edge to color, 1f to Color.Transparent, startX = 0f, endX = wpx)
                 val fade = Brush.verticalGradient(0f to Color.Transparent, (16f / 232f) to Color.Black, 1f to Color.Black)
                 onDrawBehind {
-                    drawRect(across)
-                    drawRect(fade, blendMode = BlendMode.DstIn)
+                    if (color.alpha > 0f) {
+                        drawRect(across)
+                        drawRect(fade, blendMode = BlendMode.DstIn)
+                    }
                 }
             }
     )

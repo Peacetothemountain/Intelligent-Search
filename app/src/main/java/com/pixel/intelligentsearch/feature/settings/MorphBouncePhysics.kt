@@ -437,14 +437,18 @@ internal class MorphBouncePhysics(
      * every frame under a card that is opening never recalibrates; remembered per width and size, as it is the same
      * every time.
      */
-    private fun calibrate() {
+    private fun calibrate(shouldCancel: () -> Boolean = { false }): Boolean {
         val raw = radii[min(1, radii.size - 1)].coerceAtMost(height * MAX_RADIUS_SHARE).coerceAtLeast(1e-3f)
         val step = ln(SIZE_STEP)
         val r = exp((ln(raw) / step).roundToInt() * step)
         val key = "$width,$nodes,$r"
-        if (key == calibratedFor) return
-        calibratedFor = key
-        calibrated[key]?.let { tension = it.first; damping = it.second; return }
+        if (key == calibratedFor) return true
+        calibrated[key]?.let {
+            calibratedFor = key
+            tension = it.first
+            damping = it.second
+            return true
+        }
         val target = REFERENCE_SINK * 2f * r
         val v0 = sqrt(2f * GRAVITY * floor)
         val one = ArrayList<Body>(1)
@@ -473,6 +477,7 @@ internal class MorphBouncePhysics(
             var lo = 1e2
             var hi = 1e8
             repeat(20) {
+                if (shouldCancel()) return false
                 tension = sqrt(lo * hi)
                 if (run().first > target) lo = tension else hi = tension
             }
@@ -480,12 +485,35 @@ internal class MorphBouncePhysics(
             var dLo = 0.0
             var dHi = 400.0
             repeat(16) {
+                if (shouldCancel()) return false
                 damping = (dLo + dHi) / 2
                 if (run().second > REFERENCE_REBOUND) dLo = damping else dHi = damping
             }
             damping = (dLo + dHi) / 2
         }
+        calibratedFor = key
         calibrated[key] = tension to damping
+        return true
+    }
+
+    private fun calibrateOnly(
+        widthMetres: Float,
+        heightMetres: Float,
+        radiiMetres: List<Float>,
+        shouldCancel: () -> Boolean
+    ) {
+        if (widthMetres <= 0f || heightMetres <= 0f || radiiMetres.isEmpty()) return
+        width = widthMetres
+        height = heightMetres
+        radii = radiiMetres
+        val largest = radii.max().coerceAtMost(height * MAX_RADIUS_SHARE)
+        floorDepth = FLOOR_DEPTH_SHARE * 2f * largest
+        floor = height - floorDepth
+        nodes = max(MIN_SHEET_NODES, kotlin.math.ceil(width / radii.min().coerceAtLeast(1e-3f)).toInt())
+        nodeSpacing = width / nodes
+        nodeMass = lineDensity * nodeSpacing
+        allocateScratch(nodes)
+        calibrate(shouldCancel)
     }
 
     /**
@@ -498,10 +526,12 @@ internal class MorphBouncePhysics(
         accumulator += frameSeconds.coerceIn(0f, MAX_FRAME).toDouble()
         while (accumulator >= STEP_SECONDS - STEP_TOLERANCE) {
             accumulator -= STEP_SECONDS
-            // A planned drop enters on exactly the step it was forecast from.
-            while (pending.isNotEmpty() && pending[0].step <= stepCount) {
-                val p = pending.removeAt(0)
-                if (p.step == stepCount) bodies += Body(p.body.id, p.body.radius, p.body.mass).also { it.copyFrom(p.body) }
+            // A planned drop enters on exactly the step it was forecast from; hold off while leaveCheck is running.
+            if (leaveCheck == null) {
+                while (pending.isNotEmpty() && pending[0].step <= stepCount) {
+                    val p = pending.removeAt(0)
+                    if (p.step == stepCount) bodies += Body(p.body.id, p.body.radius, p.body.mass).also { it.copyFrom(p.body) }
+                }
             }
             plan?.let { if (it.step <= stepCount) abandonPlan() }
             if (checkLeavingAt in 1..stepCount) {
@@ -511,10 +541,11 @@ internal class MorphBouncePhysics(
                     while (iter.hasNext()) iter.next()
                 } else {
                     plan = null
+                    pending.clear()
                     leaveCheck = startLeaveCheck()
                 }
             }
-            if (autoSpawn && leaveCheck == null) startPlans()
+            if (autoSpawn && leaveCheck == null && checkLeavingAt == 0) startPlans()
             stepScene(bodies, sheet, listener)
             floorEffects(STEP)
             var i = bodies.size - 1
@@ -1377,11 +1408,17 @@ internal class MorphBouncePhysics(
         }
 
         /** Warms [calibrated] off the main thread for this geometry; safe to call on Dispatchers.Default. */
-        fun precalibrate(widthMetres: Float, heightMetres: Float, radiiMetres: List<Float>, outlines: List<FloatArray>) {
+        fun precalibrate(
+            widthMetres: Float,
+            heightMetres: Float,
+            radiiMetres: List<Float>,
+            outlines: List<FloatArray>,
+            shouldCancel: () -> Boolean = { false }
+        ) {
             val key = calibrationKey(widthMetres, heightMetres, radiiMetres) ?: return
-            if (calibrated.containsKey(key)) return
+            if (calibrated.containsKey(key) || shouldCancel()) return
             MorphBouncePhysics(outlines = outlines, autoSpawn = false, planBudgetNanos = 0L)
-                .resize(widthMetres, heightMetres, radiiMetres)
+                .calibrateOnly(widthMetres, heightMetres, radiiMetres, shouldCancel)
         }
 
         /** How much of its landing speed the hard ground under the rubber gives back to a shape of [density]. */

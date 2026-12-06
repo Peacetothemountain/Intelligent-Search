@@ -57,6 +57,13 @@ internal object GalleryDisk {
         prefs.edit { put(SettingsManager.GALLERY_LOOKS, json) }
     }
 
+    /** Whether what is stored was written by a newer schema version than this build understands. */
+    fun isNewerVersion(prefs: SharedPreferences): Boolean = runCatching {
+        val raw = prefs[SettingsManager.GALLERY_LOOKS]
+        if (raw.isBlank()) return false
+        JSONObject(raw).optInt("version", 0) > VERSION
+    }.getOrDefault(false)
+
     /**
      * What is stored, or null when nothing is or none of it can be read (another format, a newer version's). Each look
      * is read on its own, so one that can't be read (a built-in look or a value a newer version added) costs only that
@@ -76,7 +83,7 @@ internal object GalleryDisk {
             current = o.optJSONObject("current")?.look(),
             before = o.optJSONObject("before")?.look(),
             saved = saved,
-            seq = o.optInt("seq", 2),
+            seq = o.optInt("seq", 2).coerceAtLeast(0),
             row = o.optInt("row", 5).coerceIn(0, 5),
             hero = o.optString("heroWeek").ifEmpty { null }?.let { w -> o.optString("hero").ifEmpty { null }?.let { w to it } },
             undoTo = o.optJSONObject("undoTo")?.look(),
@@ -102,9 +109,15 @@ internal object GalleryDisk {
         fun int(k: String) = if (has(k)) getInt(k) else null
         return StyleSpec(
             subtheme = optString("subtheme").ifEmpty { null }, gIcon = optString("gIcon").ifEmpty { null },
-            hue = int("hue"), saturation = int("saturation"), lightness = int("lightness"), colorOpacity = int("colorOpacity"),
-            transparency = int("transparency"), outline = int("outline"), corner = int("corner"),
-            lockBlack = if (has("lockBlack")) getBoolean("lockBlack") else null, lockedPill = int("lockedPill")
+            hue = int("hue")?.coerceIn(0, 360),
+            saturation = int("saturation")?.coerceIn(0, 100),
+            lightness = int("lightness")?.coerceIn(0, 100),
+            colorOpacity = int("colorOpacity")?.coerceIn(0, 100),
+            transparency = int("transparency")?.coerceIn(0, 100),
+            outline = int("outline")?.coerceIn(0, 12),
+            corner = int("corner")?.coerceIn(0, 40),
+            lockBlack = if (has("lockBlack")) getBoolean("lockBlack") else null,
+            lockedPill = int("lockedPill")?.let { it or 0xFF000000.toInt() }
         )
     }
 
@@ -137,8 +150,11 @@ internal object GalleryDisk {
             tags = getJSONArray("tags").let { a -> List(a.length()) { a.getString(it) }.toSet() },
             system = getJSONObject("system").toStyle(), material = getJSONObject("material").toStyle(),
             search = SearchLook(
-                theme = ThemeChoice.valueOf(q.getString("theme")), wallpaper = q.getBoolean("wallpaper"), blur = q.getInt("blur"),
-                transparency = q.getInt("transparency"), pillOpacity = q.getInt("pillOpacity"), stars = q.getBoolean("stars"),
+                theme = ThemeChoice.valueOf(q.getString("theme")), wallpaper = q.getBoolean("wallpaper"),
+                blur = q.getInt("blur").coerceIn(0, 100),
+                transparency = q.getInt("transparency").coerceIn(0, 100),
+                pillOpacity = q.getInt("pillOpacity").coerceIn(0, 100),
+                stars = q.getBoolean("stars"),
                 clock = q.optString("clock").ifEmpty { null },
                 appTheme = q.optString("appTheme").ifEmpty { null }
             ),

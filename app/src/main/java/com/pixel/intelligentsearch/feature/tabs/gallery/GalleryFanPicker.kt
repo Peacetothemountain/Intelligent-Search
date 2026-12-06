@@ -205,7 +205,9 @@ internal fun NumberPicker(pick: Pop.Picker, phoneDark: Boolean, onClose: () -> U
         val gap = with(density) { 8.dp.roundToPx() }
         val up = pick.anchor.bottom + gap + card.height > h - with(density) { 96.dp.roundToPx() } && pick.anchor.top - gap - card.height > 0
         val x = gutter.coerceAtMost((w - card.width - gutter).coerceAtLeast(0))
-        val y = (if (up) pick.anchor.top - gap - card.height else pick.anchor.bottom + gap).roundToInt()
+        val maxY = (h - card.height - gutter).coerceAtLeast(0)
+        val minY = gutter.coerceAtMost(maxY)
+        val y = (if (up) pick.anchor.top - gap - card.height else pick.anchor.bottom + gap).roundToInt().coerceIn(minY, maxY)
         val grow = remember { Animatable(0f) }
         LaunchedEffect(Unit) { grow.animateTo(1f, Springs.spatial()) }
         val cardWidth = min(304f, with(density) { w.toDp().value } - GalleryGutter.value * 2f).dp

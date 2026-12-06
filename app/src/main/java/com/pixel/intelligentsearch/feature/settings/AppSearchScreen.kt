@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Spellcheck
 import com.pixel.intelligentsearch.core.ui.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
@@ -94,6 +94,21 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
             SettingsSectionHeader("Quick Panel Apps")
             val maxQuickPanelApps by rememberSetting(SettingsManager.SHORTCUT_RESULTS_COUNT)
             val pillProfiles = remember(prefs) { SearchPillProfiles(prefs) }
+            // Keep the trim check and saved trim consistent with SearchPillsScreen by ignoring uninstalled defaults.
+            fun removedByMax(newMax: Int): List<String> =
+                if (prefs[SettingsManager.CONTEXT_AWARE_QUICK_APPS]) emptyList()
+                else withoutMissingDefaults(context, pillProfiles.pills()).drop(newMax.coerceAtLeast(0))
+            fun applyMax(newMax: Int) {
+                if (!prefs[SettingsManager.CONTEXT_AWARE_QUICK_APPS]) {
+                    val raw = pillProfiles.pills()
+                    val visible = withoutMissingDefaults(context, raw)
+                    val trimmed = visible.take(newMax.coerceAtLeast(0))
+                    if (trimmed.size < visible.size || (visible.size < raw.size && raw.size > newMax.coerceAtLeast(0))) {
+                        pillProfiles.setPills(trimmed)
+                    }
+                }
+                pillProfiles.setMaxQuickPanelApps(newMax)
+            }
             // The slider moves freely; the max is set when the user lets go. A max below the apps chosen under
             // Application Search removes the extra apps from the bottom up, so it asks first unless told not to.
             var sliderMax by remember(maxQuickPanelApps) { mutableIntStateOf(maxQuickPanelApps) }
@@ -101,21 +116,21 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
             fun requestMax(newMax: Int) {
                 sliderMax = newMax
                 if (newMax == maxQuickPanelApps) return
-                if (pillProfiles.appsRemovedByMax(newMax).isEmpty() || prefs[SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED]) {
-                    pillProfiles.setMaxQuickPanelApps(newMax)
+                if (removedByMax(newMax).isEmpty() || prefs[SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED]) {
+                    applyMax(newMax)
                 } else {
                     pendingMax = newMax
                 }
             }
             pendingMax?.let { newMax ->
-                val removed = remember(newMax) { pillProfiles.appsRemovedByMax(newMax).map { appLabel(context, it) } }
-                WarningCard(
+                val removed = remember(newMax) { removedByMax(newMax).map { appLabel(context, it) } }
+                if (removed.isNotEmpty()) WarningCard(
                     title = "Remove Apps from the Quick App Panel?",
                     message = quickPanelTrimMessage(newMax, removed),
                     acceptLabel = "Remove",
                     onAccept = {
                         pendingMax = null
-                        pillProfiles.setMaxQuickPanelApps(newMax)
+                        applyMax(newMax)
                     },
                     onDiscard = {
                         pendingMax = null
@@ -124,7 +139,7 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                     onDontShowAgain = {
                         prefs.edit { put(SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED, true) }
                         pendingMax = null
-                        pillProfiles.setMaxQuickPanelApps(newMax)
+                        applyMax(newMax)
                     },
                     onDismissRequest = {
                         pendingMax = null

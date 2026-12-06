@@ -11,7 +11,7 @@ import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
@@ -20,12 +20,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawModifierNode
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +52,9 @@ private fun seedTrack(hue: Float, saturation: Float, lightnesses: List<Float>): 
 /** The space between two of the editor's color sliders, below the room the slider leaves under its track. */
 internal val SLIDER_ROW_GAP = 4.dp
 
+private val TRACK_SHAPE = RoundedCornerShape(8.dp)
+private val LIGHTNESS_STOPS = listOf(0f, 25f, 50f, 75f, 100f)
+
 /**
  * The Transparency slider's track, left to right as the slider runs from 0 to 100: the bar's background as it is
  * drawn at Transparency 0 ([color], at the custom color's opacity for the Custom subtheme), fading to nothing. The
@@ -65,17 +72,63 @@ internal fun colorOpacityTrack(color: Color): List<Color> = listOf(color.copy(al
  * A small grey and white checkerboard behind a track that fades out, so how see-through each point is shows on its own.
  */
 private fun Modifier.checkerboard(light: Color, dark: Color): Modifier =
-    drawBehind {
-        val side = 4.dp.toPx()
-        drawRect(light)
-        val columns = kotlin.math.ceil(size.width / side).toInt()
-        val rows = kotlin.math.ceil(size.height / side).toInt()
-        for (column in 0 until columns) for (row in 0 until rows) {
-            if ((column + row) % 2 == 0) {
-                drawRect(dark, topLeft = Offset(column * side, row * side), size = Size(side, side))
+    this then CheckerboardElement(light, dark)
+
+private data class CheckerboardElement(
+    val light: Color,
+    val dark: Color
+) : ModifierNodeElement<CheckerboardNode>() {
+    override fun create(): CheckerboardNode = CheckerboardNode(light, dark)
+
+    override fun update(node: CheckerboardNode) {
+        node.update(light, dark)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "checkerboard"
+        properties["light"] = light
+        properties["dark"] = dark
+    }
+}
+
+private class CheckerboardNode(
+    private var light: Color,
+    private var dark: Color
+) : DelegatingNode() {
+    private val drawNode: CacheDrawModifierNode = delegate(
+        CacheDrawModifierNode {
+            if (size.width <= 0f || size.height <= 0f) {
+                return@CacheDrawModifierNode onDrawBehind {}
+            }
+            val side = 4.dp.toPx()
+            val columns = kotlin.math.ceil(size.width / side).toInt()
+            val rows = kotlin.math.ceil(size.height / side).toInt()
+            val squares = Path().apply {
+                for (column in 0 until columns) {
+                    val left = column * side
+                    for (row in 0 until rows) {
+                        if ((column + row) % 2 == 0) {
+                            val top = row * side
+                            addRect(Rect(left, top, left + side, top + side))
+                        }
+                    }
+                }
+            }
+            onDrawBehind {
+                drawRect(light)
+                drawPath(squares, dark)
             }
         }
+    )
+
+    fun update(light: Color, dark: Color) {
+        if (this.light != light || this.dark != dark) {
+            this.light = light
+            this.dark = dark
+            drawNode.invalidateDrawCache()
+        }
     }
+}
 
 /**
  * One of the widget editor's color sliders: an icon, the [label] and [valueText] above, and the slider over an 8dp
@@ -94,8 +147,7 @@ internal fun GradientSliderRow(
     valueRange: ClosedFloatingPointRange<Float>,
     checkerboard: Boolean = false
 ) {
-    val trackShape = RoundedCornerShape(8.dp)
-    val trackBrush = androidx.compose.ui.graphics.Brush.horizontalGradient(colors = gradient)
+    val trackBrush = remember(gradient) { Brush.horizontalGradient(colors = gradient) }
     val track = Modifier.fillMaxWidth().height(8.dp)
     val checkerLight = MaterialTheme.colorScheme.surfaceContainerHighest
     val checkerDark = MaterialTheme.colorScheme.outlineVariant
@@ -120,9 +172,9 @@ internal fun GradientSliderRow(
             Box(modifier = Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = if (checkerboard) {
-                        track.clip(trackShape).checkerboard(checkerLight, checkerDark).background(trackBrush)
+                        track.clip(TRACK_SHAPE).checkerboard(checkerLight, checkerDark).background(trackBrush)
                     } else {
-                        track.background(brush = trackBrush, shape = trackShape)
+                        track.background(brush = trackBrush, shape = TRACK_SHAPE)
                     }
                 )
                 Android17Slider(
@@ -185,6 +237,18 @@ private fun SearchBarPalette(
     var localTransparency by fields::transparency
     var showHexInput by ui::showHexInput
     var tempHexInput by ui::tempHexInput
+    val clampedLightness = localLightness.coerceIn(15f, 85f)
+    val saturationGradient = remember(localHue, clampedLightness) {
+        listOf(
+            Color(MaterialYouPaletteHelper.seedColor(localHue, 0f, clampedLightness)),
+            Color(MaterialYouPaletteHelper.seedColor(localHue, 100f, clampedLightness))
+        )
+    }
+    val lightnessGradient = remember(localHue, localSaturation) {
+        seedTrack(localHue, localSaturation, LIGHTNESS_STOPS)
+    }
+    val opacityGradient = remember(dynamicCustomColor) { colorOpacityTrack(dynamicCustomColor) }
+    val transparencyGradient = remember(barBackground) { transparencyTrack(barBackground) }
     SettingsCard(lit = false, title = "Search Bar Color Palette") {
         Column(modifier = Modifier.padding(16.dp)) {
             // 1. Hue Slider
@@ -209,9 +273,7 @@ private fun SearchBarPalette(
                 label = "Saturation",
                 valueText = "${localSaturation.toInt()}%",
                 // Grey to the most colorful at this lightness (kept off black and white, where no hue shows).
-                gradient = listOf(0f, 100f).map {
-                    Color(MaterialYouPaletteHelper.seedColor(localHue, it, localLightness.coerceIn(15f, 85f)))
-                },
+                gradient = saturationGradient,
                 value = localSaturation,
                 onValueChange = {
                     localSubtheme = "Custom"
@@ -228,7 +290,7 @@ private fun SearchBarPalette(
                 label = "Lightness",
                 valueText = "${localLightness.toInt()}%",
                 // Black through the color to white.
-                gradient = seedTrack(localHue, localSaturation, listOf(0f, 25f, 50f, 75f, 100f)),
+                gradient = lightnessGradient,
                 value = localLightness,
                 onValueChange = {
                     localSubtheme = "Custom"
@@ -244,7 +306,7 @@ private fun SearchBarPalette(
                 icon = Symbols.Filled.Contrast,
                 label = "Color Opacity",
                 valueText = "${localColorOpacity.toInt()}%",
-                gradient = colorOpacityTrack(dynamicCustomColor),
+                gradient = opacityGradient,
                 value = localColorOpacity,
                 onValueChange = {
                     localSubtheme = "Custom"
@@ -261,7 +323,7 @@ private fun SearchBarPalette(
                 icon = Symbols.Filled.Opacity,
                 label = "Transparency",
                 valueText = "${localTransparency.toInt()}%",
-                gradient = transparencyTrack(barBackground),
+                gradient = transparencyGradient,
                 value = localTransparency,
                 onValueChange = { localTransparency = it },
                 valueRange = 0f..100f,
@@ -358,6 +420,17 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
 
                 Spacer(modifier = Modifier.height(SLIDER_ROW_GAP + 4.dp))
 
+                val clampedPillLightness = sliders.lightness.coerceIn(15f, 85f)
+                val pillSaturationGradient = remember(sliders.hue, clampedPillLightness) {
+                    listOf(
+                        Color(MaterialYouPaletteHelper.seedColor(sliders.hue, 0f, clampedPillLightness)),
+                        Color(MaterialYouPaletteHelper.seedColor(sliders.hue, 100f, clampedPillLightness))
+                    )
+                }
+                val pillLightnessGradient = remember(sliders.hue, sliders.saturation) {
+                    seedTrack(sliders.hue, sliders.saturation, LIGHTNESS_STOPS)
+                }
+
                 GradientSliderRow(
                     icon = Symbols.Filled.Palette,
                     label = "Hue",
@@ -372,9 +445,7 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
                     icon = Symbols.Filled.WaterDrop,
                     label = "Saturation",
                     valueText = "${sliders.saturation.toInt()}%",
-                    gradient = listOf(0f, 100f).map {
-                        Color(MaterialYouPaletteHelper.seedColor(sliders.hue, it, sliders.lightness.coerceIn(15f, 85f)))
-                    },
+                    gradient = pillSaturationGradient,
                     value = sliders.saturation,
                     onValueChange = { pick(sliders.copy(saturation = it.toInt().toFloat())) },
                     valueRange = 0f..100f
@@ -384,7 +455,7 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
                     icon = Symbols.Outlined.BrightnessMedium,
                     label = "Lightness",
                     valueText = "${sliders.lightness.toInt()}%",
-                    gradient = seedTrack(sliders.hue, sliders.saturation, listOf(0f, 25f, 50f, 75f, 100f)),
+                    gradient = pillLightnessGradient,
                     value = sliders.lightness,
                     onValueChange = { pick(sliders.copy(lightness = it.toInt().toFloat())) },
                     valueRange = 0f..100f

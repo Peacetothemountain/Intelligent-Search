@@ -1,20 +1,10 @@
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
-import androidx.core.graphics.drawable.toDrawable
 import com.pixel.intelligentsearch.feature.tabs.ui.*
-import android.app.Activity
 import android.app.WallpaperManager
-import android.content.Context
-import android.content.ContextWrapper
-import android.graphics.drawable.Drawable
 import android.view.Window
-import android.view.WindowManager
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -35,9 +25,9 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.MaterialTheme
-import com.pixel.intelligentsearch.feature.tabs.ui.findActivity
 
 /**
  * What the windows in the page show: each look on the wallpaper made for it (drawn by the app), Android's real
@@ -78,17 +68,7 @@ internal val LocalGalleryWallpaperColors = staticCompositionLocalOf<List<Color>?
  */
 @Composable
 internal fun ShowWallpaperBehindWindow(enabled: Boolean) {
-    val context = LocalContext.current
-    DisposableEffect(enabled, context) {
-        val window = context.findActivity()?.window
-        if (!enabled || window == null) return@DisposableEffect onDispose { }
-        val oldBackground: Drawable? = window.decorView.background
-        window.setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
-        onDispose {
-            setWindowBlur(window, 0)
-            window.setBackgroundDrawable(oldBackground)
-        }
-    }
+    com.pixel.intelligentsearch.feature.tabs.WallpaperBehindWindow(enabled)
 }
 
 /** The window's background blur (the real search page's way of blurring the wallpaper). Only once the window has content. */
@@ -97,31 +77,66 @@ internal fun setWindowBlur(window: Window?, radius: Int) {
     runCatching { window.setBackgroundBlurRadius(radius.coerceAtLeast(0)) }
 }
 
-/** The wallpaper's three colors (WallpaperManager.getWallpaperColors needs no permission); the phone's palette without. */
+/** The system wallpaper's colors and dark-icon hint, read in one WallpaperManager IPC. */
+internal class SystemWallpaperInfo(val colors: List<Color>, val wantsDarkIcons: Boolean)
+
+internal val LocalSystemWallpaperInfo = staticCompositionLocalOf<SystemWallpaperInfo?> { null }
+
+/** Reads the system wallpaper's colors and dark-icon hint once per configuration/theme. */
 @Composable
-internal fun rememberWallpaperColors(): List<Color> {
-    LocalGalleryWallpaperColors.current?.let { return it }
+internal fun rememberSystemWallpaperInfo(): SystemWallpaperInfo {
+    val overrideColors = LocalGalleryWallpaperColors.current
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val scheme = MaterialTheme.colorScheme
-    return remember(context, scheme) {
-        val wc = runCatching { WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM) }.getOrNull()
-        if (wc != null) {
+    return remember(overrideColors, context, configuration, scheme) {
+        val wc = if (overrideColors != null) null else runCatching {
+            WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+        }.getOrNull()
+        val colors = overrideColors ?: if (wc != null) {
             val p = Color(wc.primaryColor.toArgb())
             val s = wc.secondaryColor?.let { Color(it.toArgb()) } ?: lerp(p, Color.White, 0.3f)
             val t = wc.tertiaryColor?.let { Color(it.toArgb()) } ?: lerp(p, Color.Black, 0.4f)
             listOf(p, s, t)
         } else listOf(scheme.primaryContainer, scheme.tertiaryContainer, scheme.surfaceContainerLowest)
+        val wantsDark = wc != null && (wc.colorHints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
+        SystemWallpaperInfo(colors, wantsDark)
     }
+}
+
+/** The wallpaper's three colors (WallpaperManager.getWallpaperColors needs no permission); the phone's palette without. */
+@Composable
+internal fun rememberWallpaperColors(): List<Color> {
+    LocalGalleryWallpaperColors.current?.let { return it }
+    LocalSystemWallpaperInfo.current?.let { return it.colors }
+    return rememberSystemWallpaperInfo().colors
 }
 
 /** Whether dark status bar icons suit the wallpaper (its colors say dark text reads on it). */
 @Composable
 internal fun rememberWallpaperWantsDarkIcons(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        val wc = runCatching { WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM) }.getOrNull()
-        wc != null && (wc.colorHints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
-    }
+    LocalSystemWallpaperInfo.current?.let { return it.wantsDarkIcons }
+    return rememberSystemWallpaperInfo().wantsDarkIcons
+}
+
+private class MeshPool(val cx: Float, val cy: Float, val rx: Float, val ry: Float, val brush: Brush)
+
+private fun meshPools(colors: List<Color>): List<MeshPool> {
+    val (p, s, t) = colors
+    fun pool(cx: Float, cy: Float, rx: Float, ry: Float, c: Color) = MeshPool(
+        cx, cy, rx, ry,
+        Brush.radialGradient(
+            0f to c, 0.35f to c.copy(alpha = 0.85f), 0.7f to c.copy(alpha = 0.35f), 1f to c.copy(alpha = 0f),
+            center = Offset(cx, cy), radius = rx * 1.35f
+        )
+    )
+    return listOf(
+        pool(300f, 150f, 190f, 170f, p),
+        pool(30f, 330f, 170f, 150f, lerp(p, t, 0.45f)),
+        pool(240f, 470f, 180f, 140f, s),
+        pool(70f, 600f, 190f, 130f, p),
+        pool(300f, 700f, 160f, 90f, lerp(t, p, 0.3f))
+    )
 }
 
 /**
@@ -130,7 +145,27 @@ internal fun rememberWallpaperWantsDarkIcons(): Boolean {
  */
 @Composable
 internal fun WallMesh(colors: List<Color>, modifier: Modifier = Modifier) {
-    Canvas(modifier) { drawWallMesh(colors, size) }
+    Spacer(
+        modifier.drawWithCache {
+            val base = colors[2]
+            val pools = meshPools(colors)
+            val k = maxOf(size.width / 340f, size.height / 720f)
+            val dx = (size.width - 340f * k) / 2f
+            val dy = (size.height - 720f * k) / 2f
+            onDrawBehind {
+                drawRect(base, size = size)
+                translate(dx, dy) {
+                    scale(k, k, pivot = Offset.Zero) {
+                        for (pool in pools) {
+                            scale(1f, pool.ry / pool.rx, pivot = Offset(pool.cx, pool.cy)) {
+                                drawCircle(pool.brush, radius = pool.rx * 1.35f, center = Offset(pool.cx, pool.cy))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    )
 }
 
 /** The mesh over a screen of [screen] size, at the screen's origin; [blendMode] DstOver draws it behind what is there. */

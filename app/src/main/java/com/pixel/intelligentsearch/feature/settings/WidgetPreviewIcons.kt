@@ -172,7 +172,8 @@ fun ComposeThemedShortcutIcon(
     tertiaryColor: androidx.compose.ui.graphics.Color,
     isMaterialTheme: Boolean,
     modifier: Modifier = Modifier,
-    isPillLight: Boolean = false
+    isPillLight: Boolean = false,
+    fallbackTint: androidx.compose.ui.graphics.Color = primaryColor
 ) {
     // The Material G style draws the search overlay's icons in the overlay's colours, from these accents.
     val colors = rememberSearchIconColors(primaryColor, secondaryColor, tertiaryColor, isPillLight)
@@ -228,7 +229,7 @@ fun ComposeThemedShortcutIcon(
         Icon(
             painter = androidx.compose.ui.res.painterResource(id = resId),
             contentDescription = contentDescription,
-            tint = primaryColor,
+            tint = fallbackTint,
             modifier = modifier
         )
     }

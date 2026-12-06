@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.Close
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Security
 import com.pixel.intelligentsearch.core.ui.icons.outlined.VisibilityOff
@@ -40,7 +40,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.backup.AutoBackup
 import com.pixel.intelligentsearch.core.backup.EncryptedBackupEnvelope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -69,6 +72,12 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.OutlinedSecureTextField
 import com.pixel.intelligentsearch.core.ui.secretForAccessibility
 import androidx.compose.runtime.derivedStateOf
+
+private class PendingBackupExport(val uri: Uri, val passphrase: String?)
+
+/** Cached hardware security metadata per application context so Encrypted Backup avoids main-thread IPC on open. */
+@Volatile
+private var cachedBackupHardwareInfo: Pair<java.lang.ref.WeakReference<android.content.Context>, com.pixel.intelligentsearch.core.security.SecurityHardwareInfo>? = null
 
 @Composable
 fun BackupRestoreScreen(
@@ -90,9 +99,21 @@ fun BackupRestoreScreen(
     var exportWantsPassphrase by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var passphraseVisible by remember { mutableStateOf(false) }
     var isPassphraseSavedOnChip by remember { mutableStateOf(false) }
-    val hardwareInfo = remember { com.pixel.intelligentsearch.core.security.HardwareSecurityDetector.detect(context) }
+    val appContext = context.applicationContext ?: context
+    val hardwareInfo by produceState(
+        initialValue = cachedBackupHardwareInfo?.takeIf { it.first.get() === appContext }?.second,
+        key1 = appContext
+    ) {
+        if (value == null) {
+            val detected = withContext(Dispatchers.IO) {
+                com.pixel.intelligentsearch.core.security.HardwareSecurityDetector.detect(appContext)
+            }
+            cachedBackupHardwareInfo = java.lang.ref.WeakReference(appContext) to detected
+            value = detected
+        }
+    }
     // Where this page's keys are kept: the security chip on phones with StrongBox, otherwise the processor's secure area.
-    val keyHolder = hardwareInfo.keyHolderShortName
+    val keyHolder = hardwareInfo?.keyHolderShortName ?: "Hardware Keystore"
     var showNoPassphraseWarningDialog by remember { mutableStateOf(false) }
     // The backup passkey: when set up, every backup opens with it (and with the passphrase too, when one is given).
     val backupPasskey = remember(context) { com.pixel.intelligentsearch.core.backup.BackupPasskey(context.applicationContext) }
@@ -107,6 +128,12 @@ fun BackupRestoreScreen(
     var dialogErrorMessage by remember { mutableStateOf<String?>(null) }
     // A passphrase restore spends seconds deriving the key; meanwhile it shows progress and can't be started again.
     var restoring by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var inspecting by remember { mutableStateOf(false) }
+    var pendingExport by remember { mutableStateOf<PendingBackupExport?>(null) }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var autoBackupRevision by remember { mutableIntStateOf(0) }
     // A backup carries every setting (export reveals them, restore replaces them), so the page always asks for the
     // same unlock as Manage Hidden Apps, even before any app is hidden or a passphrase saved.
     val isScreenUnlocked = rememberProtectedPageUnlock(
@@ -140,9 +167,11 @@ fun BackupRestoreScreen(
             viewModel.importBackup(
                 uri = targetUri,
                 passphrase = targetPass,
-                onSuccess = { count ->
+                onSuccess = { _ ->
                     restoring = false
                     showRestorePassphraseDialog = false
+                    dialogPassphraseField.clearText()
+                    dialogPassphraseVisible = false
                     dialogErrorMessage = null
                     safeShowToast("Settings restored.")
                 },
@@ -165,28 +194,49 @@ fun BackupRestoreScreen(
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
+        val wantsPassphrase = exportWantsPassphrase
+        val chosenPassphrase = exportPassphrase
+        exportPassphrase = null
+        exportWantsPassphrase = false
         android.util.Log.d("BackupRestoreScreen", "exportLauncher callback: uri=$uri, activity=$activity, viewModel=$viewModel")
+        if (uri == null) return@rememberLauncherForActivityResult
         // The picker's grant covers this one write; persisting it would use up Android's 512-grant cap,
         // which also holds the folders and photos chosen for file search.
-        if (uri != null && exportWantsPassphrase && exportPassphrase.isNullOrBlank()) {
+        if (wantsPassphrase && chosenPassphrase.isNullOrBlank()) {
             // The passphrase was lost while the picker was open: remove the empty file and ask again.
-            coroutineScope.launch(Dispatchers.IO) { deleteIfNothingWritten(context, uri) }
+            coroutineScope.launch(Dispatchers.IO) { deleteIfNothingWritten(context.applicationContext, uri) }
             safeShowToast("Type your passphrase again, then export.")
             return@rememberLauncherForActivityResult
         }
-        if (uri != null && activity != null) {
-            if (viewModel == null) {
-                android.util.Log.e("BackupRestoreScreen", "viewModel is NULL in exportLauncher!")
-                safeShowToast("Couldn't export right now. Try again.")
-                return@rememberLauncherForActivityResult
-            }
-            val usedPassphrase = exportPassphrase
-            exportPassphrase = null
+        if (viewModel == null || activity == null) {
+            android.util.Log.e("BackupRestoreScreen", "viewModel or activity is NULL in exportLauncher (activity=$activity, viewModel=$viewModel)!")
+            coroutineScope.launch(Dispatchers.IO) { deleteIfNothingWritten(context.applicationContext, uri) }
+            safeShowToast("Couldn't export right now. Try again.")
+            return@rememberLauncherForActivityResult
+        }
+        pendingExport = PendingBackupExport(uri, chosenPassphrase)
+    }
+
+    LaunchedEffect(isScreenUnlocked, pendingExport) {
+        val request = pendingExport ?: return@LaunchedEffect
+        if (!isScreenUnlocked) return@LaunchedEffect
+        pendingExport = null
+        coroutineScope.launch {
             val appContext = context.applicationContext
+            if (activity == null || viewModel == null) {
+                android.util.Log.e("BackupRestoreScreen", "viewModel or activity is NULL during export!")
+                withContext(NonCancellable + Dispatchers.IO) { deleteIfNothingWritten(appContext, request.uri) }
+                safeShowToast("Couldn't export right now. Try again.")
+                return@launch
+            }
+            if (exporting) return@launch
+            exporting = true
+            val usedPassphrase = request.passphrase
             viewModel.exportBackup(
-                uri = uri,
+                uri = request.uri,
                 passphrase = usedPassphrase,
                 onSuccess = { written ->
+                    exporting = false
                     android.util.Log.d("BackupRestoreScreen", "exportBackup onSuccess callback")
                     // With a passphrase, a passkey this phone can no longer read is left out of the file: what the
                     // export wrote says so ([BackupManager.exportToFile]). Said at once, so leaving the screen while
@@ -204,11 +254,12 @@ fun BackupRestoreScreen(
                 },
                 // The picker made the file before the export ran: don't leave it behind empty. Run with the export,
                 // so it happens even if the screen is gone by then.
-                cleanUp = { deleteIfNothingWritten(appContext, uri) },
-                onError = { err -> safeShowToast(err) }
+                cleanUp = { deleteIfNothingWritten(appContext, request.uri) },
+                onError = { err ->
+                    exporting = false
+                    safeShowToast(err)
+                }
             )
-        } else {
-            android.util.Log.w("BackupRestoreScreen", "exportLauncher: uri or activity was null (uri=$uri, activity=$activity)")
         }
     }
 
@@ -252,71 +303,99 @@ fun BackupRestoreScreen(
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null && activity != null) {
-            coroutineScope.launch {
-                val inspectResult = withContext(Dispatchers.IO) {
+        if (uri != null) {
+            pendingImportUri = uri
+        }
+    }
+
+    LaunchedEffect(isScreenUnlocked, pendingImportUri) {
+        val uri = pendingImportUri ?: return@LaunchedEffect
+        if (!isScreenUnlocked) return@LaunchedEffect
+        pendingImportUri = null
+        coroutineScope.launch {
+            if (activity == null || restoring || inspecting) return@launch
+            inspecting = true
+            val inspectResult = try {
+                withContext(Dispatchers.IO) {
                     viewModel?.inspectBackupEnvelope(uri)
                 }
-                if (inspectResult == null || inspectResult.isFailure) {
-                    val errorMsg = inspectResult?.exceptionOrNull()?.localizedMessage
-                        ?: "That file couldn’t be opened as a backup."
-                    safeShowToast(errorMsg)
-                    return@launch
-                }
+            } finally {
+                inspecting = false
+            }
+            if (inspectResult == null || inspectResult.isFailure) {
+                val errorMsg = inspectResult?.exceptionOrNull()?.localizedMessage
+                    ?: "That file couldn’t be opened as a backup."
+                safeShowToast(errorMsg)
+                return@launch
+            }
 
-                val envelope = inspectResult.getOrNull()
-                pendingEnvelope = envelope
-                val needsPass = envelope?.opensWithPassphrase == true
-                val askForPassphrase = {
-                    pendingRestoreUri = uri
-                    dialogPassphraseField.clearText()
-                    dialogErrorMessage = null
-                    showRestorePassphraseDialog = true
+            val envelope = inspectResult.getOrNull()
+            pendingEnvelope = envelope
+            val needsPass = envelope?.opensWithPassphrase == true
+            val askForPassphrase = {
+                pendingRestoreUri = uri
+                dialogPassphraseField.clearText()
+                dialogPassphraseVisible = false
+                dialogErrorMessage = null
+                showRestorePassphraseDialog = true
+            }
+            val passkeySlot = envelope?.passkeySlot
+            if (passkeySlot != null && passkeySupported) {
+                // Android's passkey sheet, then the screen lock; the passphrase is the way in when that doesn't work.
+                restoring = true
+                val key = try {
+                    backupPasskey.unlock(activity, passkeySlot)
+                } catch (e: com.pixel.intelligentsearch.core.backup.PasskeyException) {
+                    restoring = false
+                    if (!e.cancelled) safeShowToast(e.message ?: "Couldn't use the passkey")
+                    if (needsPass) askForPassphrase()
+                    return@launch
+                } catch (e: Throwable) {
+                    restoring = false
+                    throw e
                 }
-                val passkeySlot = envelope?.passkeySlot
-                if (passkeySlot != null && passkeySupported) {
-                    // Android's passkey sheet, then the screen lock; the passphrase is the way in when that doesn't work.
-                    restoring = true
-                    try {
-                        val key = backupPasskey.unlock(activity, passkeySlot)
-                        viewModel?.importBackupWithPasskeyKey(
-                            uri = uri,
-                            key = key,
-                            onSuccess = {
-                                restoring = false
-                                safeShowToast("Settings restored.")
-                            },
-                            onError = { err ->
-                                restoring = false
-                                safeShowToast(err)
-                            }
-                        ) ?: run { restoring = false }
-                    } catch (e: com.pixel.intelligentsearch.core.backup.PasskeyException) {
+                viewModel?.importBackupWithPasskeyKey(
+                    uri = uri,
+                    key = key,
+                    onSuccess = {
                         restoring = false
-                        if (!e.cancelled) safeShowToast(e.message ?: "Couldn't use the passkey")
+                        safeShowToast("Settings restored.")
+                    },
+                    onError = { err ->
+                        restoring = false
+                        safeShowToast(err)
                         if (needsPass) askForPassphrase()
                     }
-                } else if (passkeySlot != null && !needsPass) {
-                    safeShowToast("This backup opens with a passkey, which needs Android 14 or later.")
-                } else if (needsPass) {
-                    // The typed or saved passphrase, as for an export; if the saved one can't be had, the user types it.
-                    withPassphrase(onUnavailable = askForPassphrase) { chosen ->
-                        if (chosen != null) performRestore(uri, chosen) else askForPassphrase()
-                    }
-                } else {
-                    performRestore(uri, null)
+                ) ?: run { restoring = false }
+            } else if (passkeySlot != null && !needsPass) {
+                safeShowToast("This backup opens with a passkey, which needs Android 14 or later.")
+            } else if (needsPass) {
+                // The typed or saved passphrase, as for an export; if the saved one can't be had, the user types it.
+                withPassphrase(onUnavailable = askForPassphrase) { chosen ->
+                    if (chosen != null) performRestore(uri, chosen) else askForPassphrase()
                 }
+            } else {
+                performRestore(uri, null)
             }
         }
     }
 
+    if (!isScreenUnlocked) return
+
     if (showRestorePassphraseDialog && pendingRestoreUri != null) {
         AlertDialog(
             onDismissRequest = {
-                showRestorePassphraseDialog = false
-                dialogErrorMessage = null
+                if (!restoring) {
+                    showRestorePassphraseDialog = false
+                    dialogPassphraseField.clearText()
+                    dialogPassphraseVisible = false
+                    dialogErrorMessage = null
+                }
             },
-            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(
+                dismissOnBackPress = !restoring,
+                dismissOnClickOutside = !restoring
+            ),
             title = {
                 Text(
                     "Enter Backup Passphrase",
@@ -431,8 +510,11 @@ fun BackupRestoreScreen(
                 TextButton(
                     onClick = {
                         showRestorePassphraseDialog = false
+                        dialogPassphraseField.clearText()
+                        dialogPassphraseVisible = false
                         dialogErrorMessage = null
                     },
+                    enabled = !restoring,
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Text("Cancel", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
@@ -471,11 +553,13 @@ fun BackupRestoreScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        if (exporting) return@Button
                         showNoPassphraseWarningDialog = false
                         exportWantsPassphrase = false
                         exportPassphrase = null
                         exportLauncher.launch("intelligent_search_backup_${System.currentTimeMillis()}.json")
                     },
+                    enabled = !exporting,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
@@ -494,8 +578,6 @@ fun BackupRestoreScreen(
             }
         )
     }
-
-    if (!isScreenUnlocked) return
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -517,7 +599,10 @@ fun BackupRestoreScreen(
                     passkey = backupPasskey,
                     passkeySetUp = passkeySetUp,
                     supported = passkeySupported,
-                    onChanged = { passkeySetUp = it }
+                    onChanged = {
+                        passkeySetUp = it
+                        autoBackupRevision++
+                    }
                 )
                 // Autofill's highlight is drawn over the whole field, so clipping the field to its own pill shape makes
                 // the highlight a pill; the colour is a light, see-through tint of the theme instead of yellow.
@@ -596,61 +681,79 @@ fun BackupRestoreScreen(
                 ) {
                     FilledTonalButton(
                         onClick = {
+                            if (saving) return@FilledTonalButton
                             if (passphraseLongEnough) {
                                 val toSave = passphrase
+                                saving = true
                                 // The chip's key only works shortly after the user has verified themselves; when that
                                 // window has passed (or the page opened without a prompt) the system prompt shows once
                                 // and the save is tried again.
                                 fun save(afterPrompt: Boolean) {
                                     coroutineScope.launch {
-                                        // StrongBox key generation and the commit() are slow; keep them off the main thread.
-                                        val outcome = withContext(Dispatchers.IO) { viewModel?.savePassphraseToSecurityChip(toSave) }
-                                        when {
-                                            outcome == com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager.PassphraseSave.SAVED -> {
-                                                isPassphraseSavedOnChip = true
-                                                // Entered once, then gone: the passphrase lives only on the chip now.
-                                                passphraseField.clearText()
-                                                passphraseVisible = false
-                                                hapticEngine.performPredictiveBackHaptic()
-                                                safeShowToast("Passphrase saved to $keyHolder.")
-                                                // Weekly backups keep the passphrase they were turned on with until told
-                                                // otherwise; moved to this one, they open with what the user now knows.
-                                                // Deriving the key takes seconds, so it runs off the main thread and
-                                                // finishes even if the page is left.
-                                                val rekeyed = withContext(NonCancellable + Dispatchers.IO) {
-                                                    val autoBackup = AutoBackup(context.applicationContext)
-                                                    val folder = autoBackup.folderUri
-                                                    if (autoBackup.isEnabled && autoBackup.usesPassphrase && folder != null) {
-                                                        autoBackup.enable(folder, toSave.toCharArray(), rekeying = true)
-                                                    } else null
+                                        var waitingForAuth = false
+                                        try {
+                                            // StrongBox key generation and the commit() are slow; keep them off the main thread.
+                                            val outcome = withContext(Dispatchers.IO) { viewModel?.savePassphraseToSecurityChip(toSave) }
+                                            when {
+                                                outcome == com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager.PassphraseSave.SAVED -> {
+                                                    isPassphraseSavedOnChip = true
+                                                    // Entered once, then gone: the passphrase lives only on the chip now.
+                                                    passphraseField.clearText()
+                                                    passphraseVisible = false
+                                                    hapticEngine.performPredictiveBackHaptic()
+                                                    safeShowToast("Passphrase saved to $keyHolder.")
+                                                    // Weekly backups keep the passphrase they were turned on with until told
+                                                    // otherwise; moved to this one, they open with what the user now knows.
+                                                    // Deriving the key takes seconds, so it runs off the main thread and
+                                                    // finishes even if the page is left.
+                                                    val rekeyed = withContext(NonCancellable + Dispatchers.IO) {
+                                                        val autoBackup = AutoBackup(context.applicationContext)
+                                                        val folder = autoBackup.folderUri
+                                                        if (autoBackup.isEnabled && autoBackup.usesPassphrase && folder != null) {
+                                                            autoBackup.enable(folder, toSave.toCharArray(), rekeying = true)
+                                                        } else null
+                                                    }
+                                                    if (rekeyed != null) {
+                                                        if (rekeyed) autoBackupRevision++
+                                                        safeShowToast(if (rekeyed) "Weekly backups now use this passphrase." else "Weekly backups still use your earlier passphrase.")
+                                                    }
                                                 }
-                                                if (rekeyed != null) {
-                                                    safeShowToast(if (rekeyed) "Weekly backups now use this passphrase." else "Weekly backups still use your earlier passphrase.")
+                                                outcome == com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager.PassphraseSave.NEEDS_AUTHENTICATION && !afterPrompt -> {
+                                                    val currentActivity = context.findActivity()
+                                                    if (currentActivity == null) {
+                                                        safeShowToast("Couldn’t save the passphrase to $keyHolder.")
+                                                        refreshSavedOnChip()
+                                                    } else {
+                                                        waitingForAuth = true
+                                                        context.appEntryPoint.biometricSearchGate().authenticate(
+                                                            activity = currentActivity,
+                                                            title = "Verify It’s You",
+                                                            subtitle = "To Save the Passphrase to $keyHolder.",
+                                                            onSuccess = { save(afterPrompt = true) },
+                                                            onFailure = {
+                                                                safeShowToast("Verify it’s you to save the passphrase.")
+                                                                coroutineScope.launch {
+                                                                    try {
+                                                                        refreshSavedOnChip()
+                                                                    } finally {
+                                                                        saving = false
+                                                                    }
+                                                                }
+                                                            },
+                                                            faceFirst = true,
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                            outcome == com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager.PassphraseSave.NEEDS_AUTHENTICATION && !afterPrompt -> {
-                                                val activity = context.findActivity()
-                                                if (activity == null) {
+                                                else -> {
                                                     safeShowToast("Couldn’t save the passphrase to $keyHolder.")
                                                     refreshSavedOnChip()
-                                                } else {
-                                                    context.appEntryPoint.biometricSearchGate().authenticate(
-                                                        activity = activity,
-                                                        title = "Verify It’s You",
-                                                        subtitle = "To Save the Passphrase to $keyHolder.",
-                                                        onSuccess = { save(afterPrompt = true) },
-                                                        onFailure = {
-                                                            safeShowToast("Verify it’s you to save the passphrase.")
-                                                            coroutineScope.launch { refreshSavedOnChip() }
-                                                        },
-                                                        faceFirst = true,
-                                                    )
                                                 }
                                             }
-                                            else -> {
-                                                safeShowToast("Couldn’t save the passphrase to $keyHolder.")
-                                                refreshSavedOnChip()
-                                            }
+                                        } catch (e: CancellationException) {
+                                            saving = false
+                                            throw e
+                                        } finally {
+                                            if (!waitingForAuth) saving = false
                                         }
                                     }
                                 }
@@ -661,7 +764,7 @@ fun BackupRestoreScreen(
                         },
                         shape = RoundedCornerShape(percent = 50),
                         modifier = Modifier.weight(1f),
-                        enabled = passphraseLongEnough
+                        enabled = passphraseLongEnough && !saving
                     ) {
                         Icon(
                             imageVector = Symbols.Outlined.Security,
@@ -670,7 +773,7 @@ fun BackupRestoreScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            if (isPassphraseSavedOnChip && passphrase.isBlank()) "Saved to $keyHolder" else "Save to $keyHolder",
+                            if (saving) "Saving…" else if (isPassphraseSavedOnChip && passphrase.isBlank()) "Saved to $keyHolder" else "Save to $keyHolder",
                             fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
@@ -684,6 +787,7 @@ fun BackupRestoreScreen(
                                 isPassphraseSavedOnChip = false
                                 safeShowToast("Passphrase removed from $keyHolder.")
                             },
+                            enabled = !saving,
                             shape = RoundedCornerShape(percent = 50)
                         ) {
                             Text(
@@ -709,8 +813,10 @@ fun BackupRestoreScreen(
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
+                        val info = hardwareInfo
                         Text(
-                            "Secured with ${hardwareInfo.keyHolderName} (${hardwareInfo.deviceDisplayName})",
+                            if (info != null) "Secured with ${info.keyHolderName} (${info.deviceDisplayName})"
+                            else "Secured with Hardware Keystore",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex
@@ -725,6 +831,7 @@ fun BackupRestoreScreen(
                 Spacer(modifier = Modifier.height(4.dp))
                 Button(
                     onClick = {
+                        if (exporting) return@Button
                         withPassphrase(forBackup = true) { chosen ->
                             if (chosen == null && passkeySetUp) {
                                 // The passkey alone opens it on any phone signed in to the password manager.
@@ -743,6 +850,7 @@ fun BackupRestoreScreen(
                             }
                         }
                     },
+                    enabled = !exporting,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -750,7 +858,7 @@ fun BackupRestoreScreen(
                 ) {
                     Icon(Symbols.Filled.FileDownload, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Export Encrypted Backup", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+                    Text(if (exporting) "Exporting…" else "Export Encrypted Backup", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
                 }
             }
 
@@ -760,9 +868,10 @@ fun BackupRestoreScreen(
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedButton(
                     onClick = {
+                        if (restoring || inspecting) return@OutlinedButton
                         importLauncher.launch(arrayOf("application/json", "*/*"))
                     },
-                    enabled = !restoring,
+                    enabled = !restoring && !inspecting,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -776,6 +885,7 @@ fun BackupRestoreScreen(
 
             AutoBackupCard(
                 passkeySetUp = passkeySetUp,
+                externalRevision = autoBackupRevision,
                 obtainPassphrase = { onReady -> withPassphrase(forBackup = true, onReady = onReady) }
             )
         }

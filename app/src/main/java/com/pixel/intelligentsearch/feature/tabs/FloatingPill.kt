@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,6 +42,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import com.pixel.intelligentsearch.feature.tabs.ui.Springs
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -181,7 +183,24 @@ internal fun FloatingPill(
     var dragging by remember { mutableStateOf(false) }
     var nearest by remember { mutableIntStateOf(-1) }
     var settling by remember { mutableStateOf<Job?>(null) }
+    var dragJob by remember { mutableStateOf<Job?>(null) }
+    var liftJob by remember { mutableStateOf<Job?>(null) }
+    var settlingTarget by remember { mutableIntStateOf(-1) }
     val shown: () -> Float = { if (dragging) dragged.value else indicator() }
+
+    LaunchedEffect(selected) {
+        // An external tab change (predictive back, tutorial tour, deep link) takes over from any active drag or settle.
+        if (selected != settlingTarget) {
+            dragJob?.cancel()
+            dragJob = null
+            settling?.cancel()
+            settling = null
+            settlingTarget = -1
+            dragging = false
+            liftJob?.cancel()
+            liftJob = scope.launch { lift.animateTo(0f, Springs.spatial()) }
+        }
+    }
 
     Box(
         modifier
@@ -204,37 +223,53 @@ internal fun FloatingPill(
                         else -> p
                     }
                 }
-                fun chase() {
-                    scope.launch { dragged.animateTo(finger, spring(0.7f, 600f)) }
+                fun startChase() {
+                    dragJob?.cancel()
+                    val wasDragging = dragging
+                    dragJob = scope.launch {
+                        // From wherever the indicator is: mid-slide, or still settling from the last drag.
+                        if (!wasDragging) dragged.snapTo(currentIndicator())
+                        dragging = true
+                        val chaseSpring = spring<Float>(0.7f, 600f)
+                        snapshotFlow { finger }.collectLatest { target ->
+                            dragged.animateTo(target, chaseSpring)
+                        }
+                    }
                 }
                 fun release(open: Boolean) {
+                    dragJob?.cancel()
+                    dragJob = null
+                    settling?.cancel()
                     val target = if (open) finger.roundToInt().coerceIn(0, n - 1) else currentSelected
                     finger = target.toFloat()
                     nearest = target
-                    scope.launch { lift.animateTo(0f, Springs.spatial()) }
+                    settlingTarget = target
+                    liftJob?.cancel()
+                    liftJob = scope.launch { lift.animateTo(0f, Springs.spatial()) }
                     if (open && target != currentSelected) {
                         tick()
                         currentOnSelect(target)
                     }
                     settling = scope.launch {
-                        dragged.animateTo(target.toFloat(), Springs.bouncy())
-                        withTimeoutOrNull(1500) { snapshotFlow { currentIndicator() }.first { abs(it - target) < 0.01f } }
+                        try {
+                            dragged.animateTo(target.toFloat(), Springs.bouncy())
+                            withTimeoutOrNull(1500) { snapshotFlow { currentIndicator() }.first { abs(it - target) < 0.01f } }
+                        } finally {
+                            if (settlingTarget == target) settlingTarget = -1
+                        }
                         dragging = false
                     }
                 }
                 detectHorizontalDragGestures(
                     onDragStart = { o ->
                         settling?.cancel()
+                        settling = null
+                        settlingTarget = -1
                         finger = at(o.x)
                         nearest = finger.roundToInt().coerceIn(0, n - 1)
-                        val wasDragging = dragging
-                        scope.launch {
-                            // From wherever the indicator is: mid-slide, or still settling from the last drag.
-                            if (!wasDragging) dragged.snapTo(currentIndicator())
-                            dragging = true
-                            dragged.animateTo(finger, spring(0.7f, 600f))
-                        }
-                        scope.launch { lift.animateTo(1f, Springs.fast()) }
+                        startChase()
+                        liftJob?.cancel()
+                        liftJob = scope.launch { lift.animateTo(1f, Springs.fast()) }
                     },
                     onDragEnd = { release(open = true) },
                     onDragCancel = { release(open = false) },
@@ -246,7 +281,7 @@ internal fun FloatingPill(
                             nearest = near
                             tick()
                         }
-                        chase()
+                        if (dragJob?.isActive != true) startChase()
                     }
                 )
             }
@@ -327,8 +362,14 @@ internal fun FloatingPill(
                         largeText = largeText,
                         onClick = {
                             // A tap while a drag is settling takes over from it.
+                            dragJob?.cancel()
+                            dragJob = null
                             settling?.cancel()
+                            settling = null
+                            settlingTarget = -1
                             dragging = false
+                            liftJob?.cancel()
+                            liftJob = scope.launch { lift.animateTo(0f, Springs.spatial()) }
                             onSelect(i)
                         }
                     )
@@ -389,12 +430,38 @@ private fun PillTabItem(tab: PillTab, selected: Boolean, lit: Boolean, share: ()
     LaunchedEffect(pressed) { if (pressed) tick() }
     val hoverTint = scheme.onSurface.copy(alpha = 0.08f)
     val weight = if (lit) FontWeight.Bold else FontWeight.Medium
-    // Tinted while drawing, so the colors follow the indicator without recomposing.
-    fun Modifier.tint(on: Color) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            drawRect(lerp(idle, on, share()), blendMode = BlendMode.SrcIn)
+    val currentShare by rememberUpdatedState(share)
+    val shareBucket by remember {
+        derivedStateOf {
+            val f = currentShare()
+            when {
+                f <= 0f -> 0
+                f >= 1f -> 2
+                else -> 1
+            }
         }
+    }
+    val iconTint = when (shareBucket) {
+        0 -> idle
+        2 -> iconOn
+        else -> Color.Black
+    }
+    val labelColor = when (shareBucket) {
+        0 -> idle
+        2 -> labelOn
+        else -> Color.Black
+    }
+    // At rest (0 or 1), pass the solid color directly to avoid persistent offscreen layers;
+    // while animating between tabs (0 < frac < 1), tint in the draw phase without recomposing.
+    fun Modifier.tint(on: Color): Modifier = if (shareBucket == 1) {
+        graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(lerp(idle, on, currentShare()), blendMode = BlendMode.SrcIn)
+            }
+    } else {
+        this
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -419,18 +486,18 @@ private fun PillTabItem(tab: PillTab, selected: Boolean, lit: Boolean, share: ()
         val icon = if (lit) tab.selectedIcon else tab.icon
         if (!largeText) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(24.dp).tint(iconOn))
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp).tint(iconOn))
                 Spacer(Modifier.height(4.dp))
-                Text(tab.label, style = MaterialTheme.typography.labelMedium, fontWeight = weight, color = Color.Black, maxLines = 1, softWrap = false, modifier = Modifier.tint(labelOn))
+                Text(tab.label, style = MaterialTheme.typography.labelMedium, fontWeight = weight, color = labelColor, maxLines = 1, softWrap = false, modifier = Modifier.tint(labelOn))
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(24.dp).tint(iconOn))
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp).tint(iconOn))
                 Text(
                     tab.label,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.Black,
+                    color = labelColor,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier
@@ -440,7 +507,7 @@ private fun PillTabItem(tab: PillTab, selected: Boolean, lit: Boolean, share: ()
                         .layout { m, c ->
                             val p = m.measure(c.copy(minWidth = 0, maxWidth = Constraints.Infinity))
                             val gap = 8.dp.roundToPx()
-                            val w = ((gap + p.width) * share()).roundToInt()
+                            val w = ((gap + p.width) * currentShare()).roundToInt()
                             layout(w, p.height) { p.place(gap, 0) }
                         }
                 )

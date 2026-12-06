@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import androidx.graphics.shapes.RoundedPolygon
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.ceil
@@ -20,16 +21,22 @@ internal object MorphOutlines {
     /** A circle's outline. */
     val circle = FloatArray(POINTS) { 1f }
 
-    private val cache = HashMap<String, FloatArray>()
+    private val cache = ConcurrentHashMap<String, FloatArray>()
 
     /** Returns cached outlines for [names] without computing, or null if any shape still needs sampling. */
-    fun peekSequence(names: List<String>): List<FloatArray>? = synchronized(cache) {
-        if (names.all { it in cache }) names.map { cache.getValue(it) } else null
+    fun peekSequence(names: List<String>): List<FloatArray>? {
+        val result = ArrayList<FloatArray>(names.size)
+        for (name in names) {
+            result += cache[name] ?: return null
+        }
+        return result
     }
 
     /** The outlines of the shapes [names], in that order. */
-    fun forSequence(names: List<String>): List<FloatArray> = synchronized(cache) {
-        names.map { name -> cache.getOrPut(name) { of(MaterialMorphShapes.byName.getValue(name)) } }
+    fun forSequence(names: List<String>): List<FloatArray> = names.map { name ->
+        cache[name] ?: of(MaterialMorphShapes.byName.getValue(name)).let { computed ->
+            cache.putIfAbsent(name, computed) ?: computed
+        }
     }
 
     /** [polygon]'s outline: the outermost reach of its curves in each direction, sampled densely and interpolated. */

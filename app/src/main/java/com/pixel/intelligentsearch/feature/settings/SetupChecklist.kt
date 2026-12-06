@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Contacts
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Notifications
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Search
@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -76,8 +77,15 @@ object SetupChecklist {
     fun doneCount(context: Context, prefs: SharedPreferences): Int = steps(context).count { isDone(context, prefs, it) }
 
     /** Whether Settings still offers "Finish Setting Up": until every step is done or the user says they're done. */
-    fun shouldOffer(context: Context, prefs: SharedPreferences): Boolean =
-        !prefs[SettingsManager.SETUP_CHECKLIST_DISMISSED] && doneCount(context, prefs) < steps(context).size
+    fun shouldOffer(context: Context, prefs: SharedPreferences): Boolean = progressIfOffered(context, prefs) != null
+
+    /** `(done, total)` while "Finish Setting Up" should be offered, computed in a single pass, or null once done/dismissed. */
+    internal fun progressIfOffered(context: Context, prefs: SharedPreferences): Pair<Int, Int>? {
+        if (prefs[SettingsManager.SETUP_CHECKLIST_DISMISSED]) return null
+        val list = steps(context)
+        val done = list.count { isDone(context, prefs, it) }
+        return if (done < list.size) done to list.size else null
+    }
 
     fun dismiss(prefs: SharedPreferences) = prefs.edit { put(SettingsManager.SETUP_CHECKLIST_DISMISSED, true) }
 
@@ -106,7 +114,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
 
     // Android's reason flag as each request starts, so only a decline for good, not a closed prompt, sends the user
     // to Android's settings ([declinedForGood]).
-    var contactsRationaleBefore by remember { mutableStateOf(false) }
+    var contactsRationaleBefore by rememberSaveable { mutableStateOf(false) }
     fun searchContacts() {
         prefs.edit { put(SettingsManager.SEARCH_CONTACTS, true) }
         viewModel?.reindexContacts()
@@ -217,6 +225,10 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
                                     SetupStep.CONTACTS ->
                                         if (isDone) {
                                             onNavigate(Route.ContactSearch)
+                                        } else if (contactsAllowed(context)) {
+                                            forgetDecline(context, Manifest.permission.READ_CONTACTS)
+                                            searchContacts()
+                                            revision++
                                         } else {
                                             contactsRationaleBefore = rationaleShown(context, Manifest.permission.READ_CONTACTS)
                                             contactsLauncher.launch(Manifest.permission.READ_CONTACTS)

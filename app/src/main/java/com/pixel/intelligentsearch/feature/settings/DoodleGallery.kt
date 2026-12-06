@@ -11,16 +11,20 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -33,7 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.CalendarMonth
 import com.pixel.intelligentsearch.core.ui.icons.outlined.ChevronRight
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Close
@@ -54,7 +58,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -156,13 +163,31 @@ internal fun DoodleGallery(
     }
 
     val grid = rememberLazyGridState()
+    var pendingScrollTo by remember { mutableStateOf<Occasion?>(null) }
+    var gridHeaderItems by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(pendingScrollTo, shown, gridHeaderItems) {
+        val target = pendingScrollTo ?: return@LaunchedEffect
+        val index = shown.indexOf(target)
+        if (index >= 0) {
+            pendingScrollTo = null
+            if (grid.layoutInfo.visibleItemsInfo.none { it.key == target.name }) {
+                grid.animateScrollToItem(index + gridHeaderItems)
+            }
+        }
+    }
 
     fun pick(occasion: Occasion) {
         selectedName = occasion.name
         // Bring its card into view when it's off screen (picked by stepping, shuffling or date).
         val index = shown.indexOf(occasion)
-        if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.key == occasion.name }) {
-            scope.launch { grid.animateScrollToItem(index) }
+        if (index >= 0) {
+            pendingScrollTo = null
+            if (grid.layoutInfo.visibleItemsInfo.none { it.key == occasion.name }) {
+                scope.launch { grid.animateScrollToItem(index + gridHeaderItems) }
+            }
+        } else {
+            pendingScrollTo = occasion
         }
         // While the widgets are previewing, they follow the doodle picked here.
         if (previewing != null && previewing != occasion) onPreview(occasion)
@@ -201,7 +226,17 @@ internal fun DoodleGallery(
             )
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        val filters = remember(catalog) {
+            listOf(FILTER_ALL to "All ${Occasion.entries.size}") +
+                listOf(FILTER_SOON to "Coming Up${catalog?.let { c -> " ${c.values.count { it.nextHere != null }}" }.orEmpty()}") +
+                DoodleCatalog.Kind.entries.map { kind ->
+                    kind.name to "${kind.label} ${Occasion.entries.count { DoodleCatalog.kind(it) == kind }}"
+                }
+        }
+        val filterContext = LocalContext.current
+        val filterView = androidx.compose.ui.platform.LocalView.current
+
+        val stageContent: @Composable (Modifier) -> Unit = { stageModifier ->
             DoodleStage(
                 occasion = selected,
                 title = titles.getValue(selected),
@@ -222,12 +257,14 @@ internal fun DoodleGallery(
                 },
                 onPrevious = { step(-1) },
                 onNext = { step(1) },
-                modifier = Modifier.padding(horizontal = 16.dp)
+                modifier = stageModifier
             )
+        }
 
+        val searchFieldContent: @Composable (Modifier) -> Unit = { fieldModifier ->
             OutlinedTextField(
                 state = queryState,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                modifier = fieldModifier,
                 lineLimits = TextFieldLineLimits.SingleLine,
                 placeholder = { Text("Search Doodles, Groups or Countries") },
                 leadingIcon = { Icon(Symbols.Outlined.Search, contentDescription = null) },
@@ -236,16 +273,9 @@ internal fun DoodleGallery(
                 } else null,
                 shape = CircleShape
             )
+        }
 
-            val filters = remember(catalog) {
-                listOf(FILTER_ALL to "All ${Occasion.entries.size}") +
-                    listOf(FILTER_SOON to "Coming Up${catalog?.let { c -> " ${c.values.count { it.nextHere != null }}" }.orEmpty()}") +
-                    DoodleCatalog.Kind.entries.map { kind ->
-                        kind.name to "${kind.label} ${Occasion.entries.count { DoodleCatalog.kind(it) == kind }}"
-                    }
-            }
-            val filterContext = LocalContext.current
-            val filterView = androidx.compose.ui.platform.LocalView.current
+        val filterRowContent: @Composable () -> Unit = {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -264,40 +294,166 @@ internal fun DoodleGallery(
                     }
                 }
             }
+        }
 
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 108.dp),
-                    state = grid,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (shown.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text(
-                                "No Doodles Match.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp)
-                            )
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            val compactHeight = maxHeight < 480.dp
+            val twoPaneLandscape = compactHeight && maxWidth >= 600.dp
+            val scrollsAsOne = compactHeight && !twoPaneLandscape
+            SideEffect { gridHeaderItems = if (scrollsAsOne) 3 else 0 }
+
+            when {
+                twoPaneLandscape -> {
+                    Row(Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier
+                                .weight(0.46f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = 16.dp)
+                        ) {
+                            stageContent(Modifier.padding(start = 16.dp, end = 8.dp))
+                        }
+                        Column(Modifier.weight(0.54f).fillMaxHeight()) {
+                            searchFieldContent(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp))
+                            filterRowContent()
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Adaptive(minSize = 108.dp),
+                                    state = grid,
+                                    contentPadding = PaddingValues(start = 8.dp, end = 16.dp, bottom = 24.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (shown.isEmpty()) {
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            Text(
+                                                "No Doodles Match.",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp)
+                                            )
+                                        }
+                                    }
+                                    items(shown, key = { it.name }) { occasion ->
+                                        DoodleCard(
+                                            occasion = occasion,
+                                            title = titles.getValue(occasion),
+                                            whenText = catalog?.get(occasion)?.let { shortWhen(it, today) },
+                                            selected = occasion == selected,
+                                            onWidgets = occasion == previewing,
+                                            lightPill = lightPill,
+                                            onClick = { pick(occasion) }
+                                        )
+                                    }
+                                }
+                                if (catalog == null) Box(Modifier.size(1.dp).testTag(LOADING_INDICATOR_TAG))
+                            }
                         }
                     }
-                    items(shown, key = { it.name }) { occasion ->
-                        DoodleCard(
-                            occasion = occasion,
-                            title = titles.getValue(occasion),
-                            whenText = catalog?.get(occasion)?.let { shortWhen(it, today) },
-                            selected = occasion == selected,
-                            onWidgets = occasion == previewing,
-                            lightPill = lightPill,
-                            onClick = { pick(occasion) }
-                        )
+                }
+                scrollsAsOne -> {
+                    Box(Modifier.fillMaxSize()) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 108.dp),
+                            state = grid,
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            item(key = "header_stage", span = { GridItemSpan(maxLineSpan) }) {
+                                stageContent(Modifier)
+                            }
+                            item(key = "header_search", span = { GridItemSpan(maxLineSpan) }) {
+                                searchFieldContent(Modifier.fillMaxWidth().padding(top = 2.dp))
+                            }
+                            item(key = "header_filters", span = { GridItemSpan(maxLineSpan) }) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    items(filters, key = { it.first }) { (key, label) ->
+                                        val checked = filter == key
+                                        FilledTonalToggleButton(
+                                            checked = checked,
+                                            onCheckedChange = {
+                                                com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.playButtonTap(filterContext, filterView)
+                                                filter = key
+                                            },
+                                            shapes = ToggleButtonDefaults.shapesFor(ToggleButtonDefaults.MinHeight)
+                                        ) {
+                                            Text(label)
+                                        }
+                                    }
+                                }
+                            }
+                            if (shown.isEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text(
+                                        "No Doodles Match.",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp)
+                                    )
+                                }
+                            }
+                            items(shown, key = { it.name }) { occasion ->
+                                DoodleCard(
+                                    occasion = occasion,
+                                    title = titles.getValue(occasion),
+                                    whenText = catalog?.get(occasion)?.let { shortWhen(it, today) },
+                                    selected = occasion == selected,
+                                    onWidgets = occasion == previewing,
+                                    lightPill = lightPill,
+                                    onClick = { pick(occasion) }
+                                )
+                            }
+                        }
+                        if (catalog == null) Box(Modifier.size(1.dp).testTag(LOADING_INDICATOR_TAG))
                     }
                 }
-                // Screenshot tests wait while this is on screen, until the dates have been worked out.
-                if (catalog == null) Box(Modifier.size(1.dp).testTag(LOADING_INDICATOR_TAG))
+                else -> {
+                    Column(Modifier.fillMaxSize()) {
+                        stageContent(Modifier.padding(horizontal = 16.dp))
+                        searchFieldContent(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp))
+                        filterRowContent()
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 108.dp),
+                                state = grid,
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (shown.isEmpty()) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        Text(
+                                            "No Doodles Match.",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp)
+                                        )
+                                    }
+                                }
+                                items(shown, key = { it.name }) { occasion ->
+                                    DoodleCard(
+                                        occasion = occasion,
+                                        title = titles.getValue(occasion),
+                                        whenText = catalog?.get(occasion)?.let { shortWhen(it, today) },
+                                        selected = occasion == selected,
+                                        onWidgets = occasion == previewing,
+                                        lightPill = lightPill,
+                                        onClick = { pick(occasion) }
+                                    )
+                                }
+                            }
+                            // Screenshot tests wait while this is on screen, until the dates have been worked out.
+                            if (catalog == null) Box(Modifier.size(1.dp).testTag(LOADING_INDICATOR_TAG))
+                        }
+                    }
+                }
             }
         }
     }
@@ -318,7 +474,9 @@ internal fun DoodleGallery(
                     if (doodle != null) {
                         filter = FILTER_ALL
                         queryState.clearText()
-                        pick(doodle)
+                        selectedName = doodle.name
+                        pendingScrollTo = doodle
+                        if (previewing != null && previewing != doodle) onPreview(doodle)
                     } else {
                         scope.launch { snackbar.showSnackbar("No Doodle on ${date.format(LONG_DATE)} Here.") }
                     }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -435,6 +436,7 @@ internal fun FanChips(selected: String, onPick: (String) -> Unit) {
         Modifier
             .fillMaxWidth()
             .bleed(GalleryGutter)
+            .selectableGroup()
             .semantics { contentDescription = "Jump to" }
             .onSizeChanged { rowWidth = it.width }
             .horizontalScroll(scroll)

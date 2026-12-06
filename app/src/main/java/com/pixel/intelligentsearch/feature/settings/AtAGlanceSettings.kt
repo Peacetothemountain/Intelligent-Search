@@ -10,9 +10,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Alarm
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Cake
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Schedule
@@ -287,7 +288,7 @@ internal fun ClockStylePicker(selected: GlanceClockStyle, onSelect: (GlanceClock
         )
         Row(
             modifier = Modifier.fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
         ) {
             CompositionLocalProvider(LocalGlanceClock provides PreviewClock) {
                 for (style in GlanceClockStyle.entries) {
@@ -296,7 +297,8 @@ internal fun ClockStylePicker(selected: GlanceClockStyle, onSelect: (GlanceClock
                     val motion = rememberSelectionMotion(isSelected, ClockFaceMotion.DURATION_MILLIS, taps[style] ?: 0)
                     Column(
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1f, fill = false)
+                            .widthIn(max = 96.dp)
                             .testTag(CLOCK_STYLE_TAG_PREFIX + style.storedValue)
                             .clearAndSetSemantics {
                                 contentDescription = "${style.label} clock"

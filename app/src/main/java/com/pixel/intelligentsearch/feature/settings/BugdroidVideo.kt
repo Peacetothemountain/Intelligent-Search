@@ -13,8 +13,6 @@ import android.view.Surface
 import android.view.TextureView
 import androidx.annotation.RawRes
 import java.util.ArrayDeque
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * Plays one bugdroid clip, silent and looping, into a [TextureView], with the platform's own decoder.
@@ -29,17 +27,18 @@ import java.util.concurrent.TimeUnit
  * new one arrives: the clip's poster is that first frame, so the page shows the poster and the video takes over from
  * it with no jump. A decoder that fails before its first frame is replaced by the next one the device has for the
  * format, so a broken hardware decoder leaves the clip to a software one rather than to the poster. Everything about the decoder runs on one thread of its own; [play], [pause] and [attach] only post
- * to it. Taking a surface away waits for the decoder to let go of it, so a surface is never released while in use.
+ * to it. Taking a surface away stops the decoder and releases the SurfaceTexture on that thread, never blocking the main thread.
  */
 class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
     private val context = context.applicationContext
-    private val thread = HandlerThread("BugdroidVideo").apply { start() }
-    private val handler = Handler(thread.looper)
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
 
     // Owned by the main thread.
     private var view: TextureView? = null
     private var onFrameShown: (() -> Unit)? = null
     private var frameShown = false
+    private var wantedPlaying = false
     private var released = false
 
     // Owned by the decoder thread.
@@ -66,8 +65,12 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
         override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) = start(texture)
         override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
         override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-            stopAndWait()
-            return true
+            val h = handler ?: return true
+            val posted = h.post {
+                stopDecoder()
+                runCatching { texture.release() }
+            }
+            return !posted
         }
         override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
             if (frameShown) return
@@ -76,11 +79,30 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
         }
     }
 
+    private fun ensureHandler(): Handler {
+        handler?.let { return it }
+        val t = HandlerThread("BugdroidVideo").apply { start() }
+        val h = Handler(t.looper)
+        thread = t
+        handler = h
+        if (wantedPlaying) {
+            h.post {
+                if (!playing) {
+                    playing = true
+                    anchorNanos = System.nanoTime()
+                    releaseDueFrames()
+                }
+            }
+        }
+        return h
+    }
+
     /** Shows the clip in [view]; [onFrameShown] runs on the main thread once the view has drawn its first frame. */
     fun attach(view: TextureView, onFrameShown: () -> Unit) {
         this.onFrameShown = onFrameShown
         if (released || this.view === view) return
         this.view?.let { detach(it) }
+        ensureHandler()
         this.view = view
         view.surfaceTextureListener = listener
         view.surfaceTexture?.takeIf { view.isAvailable }?.let { start(it) }
@@ -88,13 +110,36 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
 
     fun detach(view: TextureView) {
         if (this.view !== view) return
-        stopAndWait()
-        view.surfaceTextureListener = null
         this.view = null
+        val h = handler
+        if (h != null && view.isAvailable) {
+            val expectedTexture = view.surfaceTexture
+            h.post { stopDecoder() }
+            // Keep ownership of the SurfaceTexture teardown if the view detaches right after detach(view),
+            // so the SurfaceTexture is released on the decoder thread strictly after stopDecoder().
+            view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, hPx: Int) = Unit
+                override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, hPx: Int) = Unit
+                override fun onSurfaceTextureUpdated(t: SurfaceTexture) = Unit
+                override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
+                    if (t !== expectedTexture) return true
+                    val posted = h.post {
+                        stopDecoder()
+                        runCatching { t.release() }
+                    }
+                    return !posted
+                }
+            }
+        } else {
+            view.surfaceTextureListener = null
+            h?.post { stopDecoder() }
+        }
     }
 
     fun play() {
-        handler.post {
+        if (released) return
+        wantedPlaying = true
+        handler?.post {
             if (playing) return@post
             playing = true
             anchorNanos = System.nanoTime()
@@ -103,7 +148,9 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
     }
 
     fun pause() {
-        handler.post {
+        if (released) return
+        wantedPlaying = false
+        handler?.post {
             if (!playing) return@post
             anchorUs = positionUs()
             playing = false
@@ -115,21 +162,24 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
         if (released) return
         view?.let { detach(it) }
         released = true
-        thread.quitSafely()
-    }
-
-    private fun start(texture: SurfaceTexture) {
-        frameShown = false
-        handler.post {
-            stopDecoder()
-            startDecoder(Surface(texture))
+        val t = thread ?: return
+        val h = handler
+        if (h == null || !h.post {
+                stopDecoder()
+                t.quitSafely()
+            }
+        ) {
+            t.quitSafely()
         }
     }
 
-    /** Stops the decoder and lets go of the surface before returning, waiting at most half a second. */
-    private fun stopAndWait() {
-        val done = CountDownLatch(1)
-        if (handler.post { stopDecoder(); done.countDown() }) done.await(500, TimeUnit.MILLISECONDS)
+    private fun start(texture: SurfaceTexture) {
+        if (released) return
+        frameShown = false
+        ensureHandler().post {
+            stopDecoder()
+            startDecoder(Surface(texture))
+        }
     }
 
     private fun startDecoder(surface: Surface) {
@@ -187,7 +237,7 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
     }
 
     private fun closeCodec() {
-        handler.removeCallbacks(drain)
+        handler?.removeCallbacks(drain)
         readyIndex.clear()
         ready.clear()
         codec?.let { runCatching { it.stop() }; runCatching { it.release() } }
@@ -260,7 +310,8 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
 
     /** Hands each decoded frame to the surface at its time, and waits for the next one's. */
     private fun releaseDueFrames() {
-        handler.removeCallbacks(drain)
+        val h = handler ?: return
+        h.removeCallbacks(drain)
         val codec = codec ?: return
         while (ready.isNotEmpty()) {
             val frameUs = ready.peekFirst()!!
@@ -274,7 +325,7 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
             val early = dueNanos - now
             if (early > HAND_OVER_AHEAD_NANOS) {
                 // Rounded up: rounded down, the last millisecond's wait was 0 and the thread spun until the frame was due.
-                handler.postAtTime(drain, SystemClock.uptimeMillis() + (early - HAND_OVER_AHEAD_NANOS + 999_999L) / 1_000_000L)
+                h.postAtTime(drain, SystemClock.uptimeMillis() + (early - HAND_OVER_AHEAD_NANOS + 999_999L) / 1_000_000L)
                 return
             }
             releaseFrame(codec, maxOf(dueNanos, now))

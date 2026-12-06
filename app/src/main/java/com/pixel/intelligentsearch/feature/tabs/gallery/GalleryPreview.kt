@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.focus.focusProperties
 import com.pixel.intelligentsearch.feature.search.overlayScrimAlpha
 import com.pixel.intelligentsearch.feature.search.overlayScrimColor
@@ -50,6 +51,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +77,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -104,8 +107,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
@@ -216,6 +222,7 @@ internal class FpCard(val look: Look, val seq: Int, clock: MotionClock) {
 }
 
 /** What the preview asks of the page. */
+@Stable
 internal interface PreviewHost {
     val state: GalleryState
     val phoneDark: Boolean
@@ -321,15 +328,15 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     // The pager settles on the look [dir] steps away (or back on this one), carrying the finger's [velocity] (px/s).
     fun go(dir: Int, velocity: Float = 0f) {
         val j = pv.index + dir
+        if (dir == 0 || j !in pv.list.indices) {
+            scope.launch { pv.pageOffset.animateTo(0f, Springs.spatial(), initialVelocity = velocity) }
+            return
+        }
+        // The next look becomes the one shown where it is now (one screen to the side), then springs into place.
+        val at = pv.pageOffset.value + dir * pageWidth
+        pv.index = j
+        pv.applied = false
         scope.launch {
-            if (dir == 0 || j !in pv.list.indices) {
-                pv.pageOffset.animateTo(0f, Springs.spatial(), initialVelocity = velocity)
-                return@launch
-            }
-            // The next look becomes the one shown where it is now (one screen to the side), then springs into place.
-            val at = pv.pageOffset.value + dir * pageWidth
-            pv.index = j
-            pv.applied = false
             pv.pageOffset.snapTo(at)
             pv.pageOffset.animateTo(0f, Springs.spatial(), initialVelocity = velocity)
         }
@@ -411,7 +418,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
             scope.launch {
                 delay(450)
                 close()
-                while (pv.open) delay(16)
+                snapshotFlow { pv.open }.first { !it }
                 host.snack(result.snack)
             }
         }
@@ -423,7 +430,9 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
             events.collect { e -> pv.bounds.snapTo(1f - 0.12f * e.progress) }
             close()
         } catch (e: CancellationException) {
-            pv.bounds.animateTo(1f, Springs.damped())
+            withContext(NonCancellable) {
+                pv.bounds.animateTo(1f, Springs.damped())
+            }
             throw e
         }
     }
@@ -515,16 +524,6 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         if (!dragging) pv.bareShift.animateTo(shift, Springs.spatial())
     }
 
-    // The window: bounds from the card's scene to the screen; corners from the card's to the display's. Fully open it
-    // is the whole screen, square-cornered, so nothing of what is behind the app shows in its corners (the display's
-    // own corners round it), even with a sheet over it.
-    val t = pv.bounds.value
-    val rect = Rect(
-        lerp(pv.from.left, full.left, t), lerp(pv.from.top, full.top, t),
-        lerp(pv.from.right, full.right, t), lerp(pv.from.bottom, full.bottom, t)
-    )
-    val radius = if (t >= 0.999f && !pv.closing) 0f else lerp(pv.fromRadius, screenRadius, t)
-    val windowShape = WindowShape(rect, radius)
     // The looks on the pager now: this one and, while it is moved, the one coming in beside it.
     fun pages(): List<Pair<Look, Float>> {
         val off = pv.pageOffset.value
@@ -534,13 +533,43 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
             if (abs(x) < pageWidth - 0.5f) l to x else null
         }
     }
+    // Discrete visible neighbor offsets so horizontal swipes don't recompose GalleryPreview per pixel.
+    val visibleOffsets by remember(pv, pageWidth) {
+        derivedStateOf {
+            val off = pv.pageOffset.value
+            buildList(2) {
+                for (d in -1..1) {
+                    if (pv.list.getOrNull(pv.index + d) != null && abs(d * pageWidth + off) < pageWidth - 0.5f) {
+                        add(d)
+                    }
+                }
+            }
+        }
+    }
+    val showDecor by remember(pv) { derivedStateOf { pv.decor != Decor.None && pv.bounds.value < 0.999f } }
+    val searchVisible by remember(pv) { derivedStateOf { pv.searchReveal.value > 0f } }
+    val barVisible by remember(pv) { derivedStateOf { pv.searchReveal.value == 0f && pv.stack.isEmpty() } }
 
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
+                // The window: bounds from the card's scene to the screen; corners from the card's to the display's.
+                // Fully open it is the whole screen, square-cornered, so nothing of what is behind the app shows in its
+                // corners (the display's own corners round it), even with a sheet over it.
+                val t = pv.bounds.value
                 clip = true
-                shape = windowShape
+                shape = if (t >= 0.999f && !pv.closing) {
+                    RectangleShape
+                } else {
+                    WindowShape(
+                        Rect(
+                            lerp(pv.from.left, full.left, t), lerp(pv.from.top, full.top, t),
+                            lerp(pv.from.right, full.right, t), lerp(pv.from.bottom, full.bottom, t)
+                        ),
+                        lerp(pv.fromRadius, screenRadius, t)
+                    )
+                }
             }
             .drawBehind { drawRect(Color.Black, blendMode = BlendMode.Clear) }
             .pointerInput(pv) {
@@ -600,7 +629,6 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                 }
             }
     ) {
-        val visible = pages()
         // While a card is filed over another, the looks are a stack of cards (and the pager rests).
         if (pv.stack.isNotEmpty()) {
             FpStack(
@@ -646,23 +674,27 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         // What else the card's window showed (the look of the week's label and its search page, the check badge),
         // carried in the window as it grows: they keep to its top corners and slide up out of it as it fills the
         // screen, and back down into place as it shrinks into the card.
-        if (pv.decor != Decor.None && t < 0.999f) {
-            CardDecor(pv.decor, look, host.phoneDark, meshColors[0], rect, t)
+        if (showDecor) {
+            CardDecor(pv.decor, look, host.phoneDark, meshColors[0], pv, full)
         }
 
         // The search page: its dimming and stars rise from the bottom edge, never faded in. Each look's on its page.
-        val reveal = pv.searchReveal.value
-        if (reveal > 0f) {
+        if (searchVisible) {
             val top = sampleTop
             val roomBottom = tbTop - with(density) { 16.dp.toPx() } - (if (sampleNoLabel) 0f else noteMax)
-            for ((of, dx) in visible) key(of.id) {
-                SearchPagePane(
-                    of, host.phoneDark, blurAvailable, dx, reveal,
-                    top = top,
-                    bottom = roomBottom,
-                    barNeed = sampleBarNeed,
-                    fieldShift = { at -> (barY.value - top - at - with(density) { 8.dp.toPx() }) * (1f - pv.searchReveal.value) }
-                )
+            for (d in visibleOffsets) {
+                val of = pv.list.getOrNull(pv.index + d) ?: continue
+                key(of.id) {
+                    SearchPagePane(
+                        of, host.phoneDark, blurAvailable,
+                        pageX = { d * pageWidth + pv.pageOffset.value },
+                        reveal = { pv.searchReveal.value },
+                        top = top,
+                        bottom = roomBottom,
+                        barNeed = sampleBarNeed,
+                        fieldShift = { at -> (barY.value - top - at - with(density) { 8.dp.toPx() }) * (1f - pv.searchReveal.value) }
+                    )
+                }
             }
         }
 
@@ -670,7 +702,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         // when it sets one, so a look that switches dark or light shows it at a glance.
         val chromeScheme = if (q.theme == ThemeChoice.Keep) MaterialTheme.colorScheme else phoneSchemes.of(searchDark)
         MaterialTheme(colorScheme = chromeScheme, typography = MaterialTheme.typography) {
-            val hide = 1f - pv.chrome.value * (1f - pv.bareHide.value)
+            val hide = { 1f - pv.chrome.value * (1f - pv.bareHide.value) }
             val n = pv.list.size
             val asBefore = pv.context == "yours" && look === state.before
             val name = if (asBefore) "Before" else look.name
@@ -685,7 +717,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                 Modifier
                     .hiddenWhileBare(pv)
                     .offset { IntOffset(0, topRowTop.roundToInt()) }
-                    .graphicsLayer { translationY = -hide * (topRowTop + topRowH + 40.dp.toPx()) }
+                    .graphicsLayer { translationY = -hide() * (topRowTop + topRowH + 40.dp.toPx()) }
                     .onSizeChanged { topRowH = it.height.toFloat() },
                 onClose = ::close, onSearch = ::setSearch, onSave = { host.save(look) }
             )
@@ -695,7 +727,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                     .hiddenWhileBare(pv)
                     .fillMaxWidth()
                     .offset { IntOffset(0, (tbTop - 8.dp.toPx() - noteMax).roundToInt()) }
-                    .graphicsLayer { translationY = hide * (pageHeight - tbTop + noteMax + 40.dp.toPx()) }
+                    .graphicsLayer { translationY = hide() * (pageHeight - tbTop + noteMax + 40.dp.toPx()) }
                     .padding(horizontal = 16.dp)
                     .onSizeChanged { if (it.height > noteMax) noteMax = it.height.toFloat() }
                     .heightIn(min = with(density) { noteMax.toDp() }),
@@ -722,7 +754,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                 Modifier
                     .hiddenWhileBare(pv)
                     .offset { IntOffset(0, tbTop.roundToInt()) }
-                    .graphicsLayer { translationY = hide * (pageHeight - tbTop + 40.dp.toPx()) }
+                    .graphicsLayer { translationY = hide() * (pageHeight - tbTop + 40.dp.toPx()) }
                     .onSizeChanged { toolbarH = it.height.toFloat() },
                 onPrev = { fileTo(-1) }, onNext = { fileTo(1) }, onApply = ::apply, asBefore = asBefore
             )
@@ -730,73 +762,87 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
 
         // The bar at its row on the home screen, true size, centered as the launcher centers a widget; each look's on
         // its page. Drawn over the buttons, so nothing ever covers it.
-        if (reveal == 0f && pv.stack.isEmpty()) {
-            for ((of, dx) in visible) key(of.id) {
-                val current = of === look
-                val fb = if (current) pv.fromBar else null
-                val tr = pv.barTravel.value
-                val hk = barHOf(of)
-                val restY = barY.value + barH / 2 - hk / 2 + pv.bareShift.value
-                val x = if (fb != null) lerp(fb.left, barX, tr) else barX
-                val y = if (fb != null) lerp(fb.top, restY, tr) else restY
-                val s0 = if (fb != null) fb.width / barW else 1f
-                val s = lerp(s0, 1f, tr)
-                Box(
-                    Modifier
-                        .offset { IntOffset((x + dx).roundToInt(), y.roundToInt()) }
-                        .graphicsLayer {
-                            scaleX = s
-                            scaleY = s
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                        }
-                        .then(if (!current) Modifier else Modifier
-                            .semantics {
-                                contentDescription = "Search bar. Double-tap to preview the search page."
-                                stateDescription = "Row ${state.row + 1} of 6"
-                                onClick("Preview the search page") { setSearch(true); true }
-                                customActions = listOf(
-                                    CustomAccessibilityAction("Move up") { state.row = (state.row - 1).coerceAtLeast(0); true },
-                                    CustomAccessibilityAction("Move down") { state.row = (state.row + 1).coerceAtMost(5); true }
-                                )
+        if (barVisible) {
+            for (d in visibleOffsets) {
+                val of = pv.list.getOrNull(pv.index + d) ?: continue
+                key(of.id) {
+                    val current = of === look
+                    val fb = if (current) pv.fromBar else null
+                    val hk = barHOf(of)
+                    val s0 = if (fb != null) fb.width / barW else 1f
+                    Box(
+                        Modifier
+                            .offset {
+                                val tr = pv.barTravel.value
+                                val dx = d * pageWidth + pv.pageOffset.value
+                                val restY = barY.value + barH / 2 - hk / 2 + pv.bareShift.value
+                                val x = if (fb != null) lerp(fb.left, barX, tr) else barX
+                                val y = if (fb != null) lerp(fb.top, restY, tr) else restY
+                                IntOffset((x + dx).roundToInt(), y.roundToInt())
                             }
-                            // A tap on the bar opens search, with the app's one vibration on touch down and on the tap,
-                            // as every button plays it (the bar also drags, so it can't be a plain button).
-                            .pointerInput(pv) {
-                                detectTapGestures(onPress = { tick() }) { if (!pv.closing) { tick(); setSearch(true) } }
+                            .graphicsLayer {
+                                val s = lerp(s0, 1f, pv.barTravel.value)
+                                scaleX = s
+                                scaleY = s
+                                transformOrigin = TransformOrigin(0f, 0f)
                             }
-                            .pointerInput(rows) {
-                                var y0 = 0f
-                                detectVerticalDragGestures(
-                                    onDragStart = {
-                                        dragging = true
-                                        // Picked up where it shows, bare or not.
-                                        y0 = barY.value + pv.bareShift.value
-                                        scope.launch { pv.bareShift.snapTo(0f); barY.snapTo(y0) }
-                                    },
-                                    onDragEnd = {
-                                        val center = barY.value + barH / 2
-                                        state.row = rows.indices.minBy { abs(rows[it] - center) }
-                                        pv.bare = false
-                                        dragging = false
-                                        scope.launch { barY.animateTo(rows[state.row] - barH / 2, Springs.fast()) }
-                                    },
-                                    onDragCancel = { dragging = false }
-                                ) { change, d ->
-                                    change.consume()
-                                    y0 += d
-                                    scope.launch { barY.snapTo(y0.coerceIn(rows[0] - barH / 2, rows[5] - barH / 2)) }
+                            .then(if (!current) Modifier else Modifier
+                                .semantics {
+                                    contentDescription = "Search bar. Double-tap to preview the search page."
+                                    stateDescription = "Row ${state.row + 1} of 6"
+                                    onClick("Preview the search page") { setSearch(true); true }
+                                    customActions = listOf(
+                                        CustomAccessibilityAction("Move up") { state.row = (state.row - 1).coerceAtLeast(0); true },
+                                        CustomAccessibilityAction("Move down") { state.row = (state.row + 1).coerceAtMost(5); true }
+                                    )
                                 }
-                            })
-                ) { GalleryBar(of, host.phoneDark, scale = barScale) }
+                                // A tap on the bar opens search, with the app's one vibration on touch down and on the tap,
+                                // as every button plays it (the bar also drags, so it can't be a plain button).
+                                .pointerInput(pv) {
+                                    detectTapGestures(onPress = { tick() }) { if (!pv.closing) { tick(); setSearch(true) } }
+                                }
+                                .pointerInput(rows) {
+                                    var y0 = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            dragging = true
+                                            // Picked up where it shows, bare or not.
+                                            y0 = barY.value + pv.bareShift.value
+                                            scope.launch { pv.bareShift.snapTo(0f); barY.snapTo(y0) }
+                                        },
+                                        onDragEnd = {
+                                            val center = barY.value + barH / 2
+                                            state.row = rows.indices.minBy { abs(rows[it] - center) }
+                                            pv.bare = false
+                                            dragging = false
+                                            scope.launch { barY.animateTo(rows[state.row] - barH / 2, Springs.fast()) }
+                                        },
+                                        onDragCancel = {
+                                            dragging = false
+                                            scope.launch {
+                                                launch { barY.animateTo(rows[state.row] - barH / 2, Springs.fast()) }
+                                                if (pv.bare && state.row == 5) {
+                                                    launch { pv.bareShift.animateTo(bareCenter - rows[5], Springs.spatial()) }
+                                                }
+                                            }
+                                        }
+                                    ) { change, d ->
+                                        change.consume()
+                                        y0 += d
+                                        scope.launch { barY.snapTo(y0.coerceIn(rows[0] - barH / 2, rows[5] - barH / 2)) }
+                                    }
+                                })
+                    ) { GalleryBar(of, host.phoneDark, scale = barScale) }
+                }
             }
         }
     }
 }
 
-/** One look's search page on the pager, [dx] px to the side: its dimming risen [reveal] of the way, and its sample results. */
+/** One look's search page on the pager, [pageX] px to the side: its dimming risen [reveal] of the way, and its sample results. */
 @Composable
 private fun SearchPagePane(
-    look: Look, phoneDark: Boolean, blurAvailable: Boolean, dx: Float, reveal: Float, top: Float, bottom: Float,
+    look: Look, phoneDark: Boolean, blurAvailable: Boolean, pageX: () -> Float, reveal: () -> Float, top: Float, bottom: Float,
     barNeed: Float, fieldShift: (Float) -> Float
 ) {
     val density = LocalDensity.current
@@ -808,18 +854,20 @@ private fun SearchPagePane(
     val scrim = if (q.wallpaper) overlayScrimColor(searchScheme).copy(alpha = overlayScrimAlpha(q.transparency, q.blur, blurAvailable)) else searchScheme.background
     Box(
         Modifier.fillMaxSize().graphicsLayer {
+            val dx = pageX()
+            val r = reveal()
             clip = true
-            shape = WindowShape(Rect(dx, size.height * (1f - reveal), dx + size.width, size.height), 0f)
+            shape = WindowShape(Rect(dx, size.height * (1f - r), dx + size.width, size.height), 0f)
         }.background(scrim)
     ) {
         if (q.stars) MaterialTheme(colorScheme = searchScheme) {
-            Box(Modifier.fillMaxSize().offset { IntOffset(dx.roundToInt(), 0) }) { StarMatrix(animate = true) }
+            Box(Modifier.fillMaxSize().offset { IntOffset(pageX().roundToInt(), 0) }) { StarMatrix(animate = true) }
         }
     }
     MaterialTheme(colorScheme = searchScheme, typography = MaterialTheme.typography) {
         Box(
             Modifier
-                .offset { IntOffset(dx.roundToInt(), top.roundToInt()) }
+                .offset { IntOffset(pageX().roundToInt(), top.roundToInt()) }
                 .fillMaxWidth()
                 .heightIn(max = with(density) { (bottom - top).coerceAtLeast(0f).toDp() })
                 // Shorter than the bar itself (a phone on its side with large text): the page is laid out with room
@@ -841,33 +889,46 @@ private fun SearchPagePane(
                 )
                 .semantics(mergeDescendants = true) { contentDescription = "Sample results. Nothing here is searched or saved." }
         ) {
-            SearchPageContent(look, reveal = { reveal }, fieldShift = fieldShift, layout = layout)
+            SearchPageContent(look, reveal = reveal, fieldShift = fieldShift, layout = layout)
         }
     }
 }
 
 /**
- * The card's own decorations while its window grows into the preview or shrinks back: at [rect]'s top corners as the
- * card has them, sliding up out of the window as it opens ([t] from 0 to 1). Never faded.
+ * The card's own decorations while its window grows into the preview or shrinks back: at the window's top corners as
+ * the card has them, sliding up out of the window as it opens ([pv.bounds] from 0 to 1). Never faded.
  */
 @Composable
-private fun CardDecor(decor: Decor, look: Look, phoneDark: Boolean, wallMain: Color, rect: Rect, t: Float) {
+private fun CardDecor(decor: Decor, look: Look, phoneDark: Boolean, wallMain: Color, pv: PreviewController, full: Rect) {
     val density = LocalDensity.current
-    val lift = with(density) { 200.dp.toPx() } * t
+    val liftMax = with(density) { 200.dp.toPx() }
     val on = decor == Decor.HeroOn
     // As the cards place it: 28 dp at 10 dp in from the corner; on a tile in Yours, 24 dp at 8 dp.
     val small = decor == Decor.SmallBadge
     val pad = with(density) { (if (small) 8.dp else 10.dp).toPx() }
     if (decor == Decor.Badge || small || on) {
-        CheckBadge(if (small) 24.dp else 28.dp, Modifier.offset { IntOffset((rect.left + pad).roundToInt(), (rect.top + pad - lift).roundToInt()) })
+        CheckBadge(
+            if (small) 24.dp else 28.dp,
+            Modifier.offset {
+                val t = pv.bounds.value
+                val left = lerp(pv.from.left, full.left, t)
+                val top = lerp(pv.from.top, full.top, t)
+                IntOffset((left + pad).roundToInt(), (top + pad - liftMax * t).roundToInt())
+            }
+        )
     }
     if (decor == Decor.Hero || on) {
-        val eyebrowMax = with(density) { rect.width.toDp() } - 136.dp
-        Box(Modifier.offset { IntOffset(rect.left.roundToInt(), (rect.top - lift).roundToInt()) }) {
+        val t = pv.bounds.value
+        val left = lerp(pv.from.left, full.left, t)
+        val top = lerp(pv.from.top, full.top, t)
+        val right = lerp(pv.from.right, full.right, t)
+        val lift = liftMax * t
+        val eyebrowMax = with(density) { (right - left).toDp() } - 136.dp
+        Box(Modifier.offset { IntOffset(left.roundToInt(), (top - lift).roundToInt()) }) {
             HeroEyebrow(on, eyebrowMax)
         }
         val tileW = with(density) { (88.dp + 12.dp).toPx() }
-        Box(Modifier.offset { IntOffset((rect.right - tileW).roundToInt(), (rect.top - lift).roundToInt()) }) {
+        Box(Modifier.offset { IntOffset((right - tileW).roundToInt(), (top - lift).roundToInt()) }) {
             SearchTile(look, phoneDark, wallMain, big = true, modifier = Modifier.padding(top = 12.dp))
         }
     }
@@ -925,6 +986,7 @@ private fun TopRow(
         // check; the other is plain, only its label on the group's container.
         Row(
             m.semantics { contentDescription = "Preview" }
+                .selectableGroup()
                 .shadow(8.dp, RoundedCornerShape(28.dp))
                 .background(scheme.surfaceContainerHigh, RoundedCornerShape(28.dp))
                 .padding(4.dp),

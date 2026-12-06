@@ -17,7 +17,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -49,6 +49,10 @@ import androidx.compose.foundation.text.input.clearText
 // SEARCH PILLS SCREEN
 // -----------------------------------------------------------------------------------------
 private val nativeAppIconCache = com.pixel.intelligentsearch.core.ui.imageBitmapLruCache<String>(heapDivisor = 32)
+
+internal fun clearNativeAppIconCache() {
+    nativeAppIconCache.evictAll()
+}
 
 fun peekNativeAppIcon(packageName: String): androidx.compose.ui.graphics.ImageBitmap? = nativeAppIconCache.get(packageName)
 
@@ -129,8 +133,28 @@ fun SearchPillsScreen(
         enterRound++
     }
 
+    // In-flight reorder drop animation: cancelled or committed before profile switches, resets or opening the picker
+    // so a delayed commit can never write into the wrong profile.
+    var dropJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var dropProfileId by remember { mutableIntStateOf(-1) }
+    var commitPendingDrop by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var clearDragState by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun flushPendingDrop(commit: Boolean) {
+        dropJob?.cancel()
+        dropJob = null
+        val pendingCommit = commitPendingDrop
+        val pendingProfile = dropProfileId
+        commitPendingDrop = null
+        dropProfileId = -1
+        if (commit && pendingCommit != null && pendingProfile == activeProfile) {
+            pendingCommit()
+        }
+        clearDragState?.invoke()
+    }
+
     fun switchProfile(id: Int) {
         if (id == activeProfile) return
+        flushPendingDrop(commit = true)
         flushLeaving()
         enteringPills = emptyMap()
         localPillList = shown(profiles.switchTo(id))
@@ -256,6 +280,7 @@ fun SearchPillsScreen(
                         ProfileStateActions(
                             profile = activeProfile,
                             onReset = {
+                                flushPendingDrop(commit = false)
                                 // Reset puts back the saved list, so a pill still flying off stays. Only the pills
                                 // that were missing (swiped away, or still flying off) slide back in; the rest stay put.
                                 val shown = (localPillList - leavingPills.toSet()).toSet()
@@ -267,9 +292,13 @@ fun SearchPillsScreen(
                                 slideIn(missing)
                             },
                             // A pill flying off is already gone: it isn't part of what's saved.
-                            onSave = { profiles.saveState(localPillList - leavingPills.toSet()) }
+                            onSave = {
+                                flushPendingDrop(commit = true)
+                                profiles.saveState(localPillList - leavingPills.toSet())
+                            }
                         )
                         IconButton(onClick = {
+                            flushPendingDrop(commit = true)
                             if (localPillList.size - leavingPills.size >= SearchPillProfiles.MAX_PILLS) {
                                 showMaxWarning = true
                             } else {
@@ -324,17 +353,18 @@ fun SearchPillsScreen(
                         border = null,
                         modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
                     ) {
+                    val localPillSet = remember(localPillList) { localPillList.toSet() }
                     androidx.compose.foundation.lazy.LazyColumn(
                         modifier = Modifier.fillMaxSize().padding(vertical = 8.dp).underBottomSearch(pickerSearching),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = if (pickerSearching) PILL_CLEARANCE else 0.dp),
                         // Rows (and their icons) are made a little ahead of a scroll and kept a little behind it.
                         cacheWindow = remember { androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(ahead = AppListAhead, behind = AppListBehind) }
                     ) {
-                        items(filteredApps.size, key = { filteredApps[it].packageName }) { index ->
+                        items(filteredApps.size, key = { filteredApps[it].packageName }, contentType = { "picker_app" }) { index ->
                             val appItem = filteredApps[index]
                             val packageName = appItem.packageName
                             val isSelected = selectedApps.contains(packageName)
-                            val isAlreadyAdded = localPillList.contains(packageName)
+                            val isAlreadyAdded = localPillSet.contains(packageName)
                             // Cached icons show at once; others are rasterized off the main thread.
                             val appIcon by produceState(peekNativeAppIcon(packageName), packageName) {
                                 value = withContext(Dispatchers.IO) { getNativeAppIcon(context, packageName) }
@@ -353,8 +383,10 @@ fun SearchPillsScreen(
                                 selected = isSelected,
                                 onClick = {
                                     if (multiSelectMode) {
-                                        selectedApps = if (isSelected) selectedApps - packageName else selectedApps + packageName
-                                        if (selectedApps.isEmpty()) multiSelectMode = false
+                                        if (!isAlreadyAdded) {
+                                            selectedApps = if (isSelected) selectedApps - packageName else selectedApps + packageName
+                                            if (selectedApps.isEmpty()) multiSelectMode = false
+                                        }
                                     } else {
                                         if (!isAlreadyAdded) {
                                             if (localPillList.size >= SearchPillProfiles.MAX_PILLS) {
@@ -372,7 +404,7 @@ fun SearchPillsScreen(
                                     }
                                 },
                                 onLongClick = {
-                                    if (!multiSelectMode) {
+                                    if (!multiSelectMode && !isAlreadyAdded) {
                                         multiSelectMode = true
                                         selectedApps = setOf(packageName)
                                     }
@@ -383,7 +415,7 @@ fun SearchPillsScreen(
                             )
                         }
                         if (filteredApps.isEmpty() && appSearchQuery.isNotBlank()) {
-                            item(key = "no_match") { NoAppsMatch(appSearchQuery) }
+                            item(key = "no_match", contentType = "empty") { NoAppsMatch(appSearchQuery) }
                         }
                     }
                     }
@@ -411,51 +443,59 @@ fun SearchPillsScreen(
                 )
 
                 if (localPillList.isEmpty()) {
-                    com.pixel.intelligentsearch.core.ui.expressive.MatteShell(
+                    Box(
                         modifier = Modifier
+                            .weight(1f)
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        shape = RoundedCornerShape(24.dp),
-                        containerColor = MaterialTheme.colorScheme.pageTrack(0.4f),
-                        border = null
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        com.pixel.intelligentsearch.core.ui.expressive.MatteShell(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            shape = RoundedCornerShape(24.dp),
+                            containerColor = MaterialTheme.colorScheme.pageTrack(0.4f),
+                            border = null
                         ) {
-                            Icon(
-                                Symbols.Outlined.AccountCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(48.dp)
-                            )
-                            Text(
-                                "Profile $activeProfile Is Empty",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                "Tap + to Add Apps to Profile $activeProfile. Changes Apply Right Away.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
-                            Button(
-                                onClick = {
-                                    if (localPillList.size >= SearchPillProfiles.MAX_PILLS) {
-                                        showMaxWarning = true
-                                    } else {
-                                        showAppPicker = true
-                                    }
-                                },
-                                shape = RoundedCornerShape(16.dp)
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Symbols.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Add Applications")
+                                Icon(
+                                    Symbols.Outlined.AccountCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(48.dp)
+                                )
+                                Text(
+                                    "Profile $activeProfile Is Empty",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    "Tap + to Add Apps to Profile $activeProfile. Changes Apply Right Away.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                                Button(
+                                    onClick = {
+                                        flushPendingDrop(commit = true)
+                                        if (localPillList.size >= SearchPillProfiles.MAX_PILLS) {
+                                            showMaxWarning = true
+                                        } else {
+                                            showAppPicker = true
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Icon(Symbols.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Add Applications")
+                                }
                             }
                         }
                     }
@@ -473,7 +513,6 @@ fun SearchPillsScreen(
                     var dragScrolled by remember { mutableFloatStateOf(0f) }
                     var draggedRowTop by remember { mutableFloatStateOf(0f) }
                     var isDropping by remember { mutableStateOf(false) }
-                    var dropJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
                     var wasReordered by remember { mutableStateOf(false) }
                     val density = LocalDensity.current
                     val defaultItemHeight = with(density) { 86.dp.toPx() }
@@ -483,8 +522,25 @@ fun SearchPillsScreen(
                     val coroutineScope = rememberCoroutineScope()
                     val animationsOn by com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
 
-                    // The list going away (page closed, picker opened) saves any pill still flying off.
-                    DisposableEffect(Unit) { onDispose { flushLeaving() } }
+                    SideEffect {
+                        clearDragState = {
+                            autoScrollVelocity = 0f
+                            draggingPackage = null
+                            dragStartIndex = -1
+                            targetSlotIndex = -1
+                            itemDragOffset = 0f
+                            isDropping = false
+                        }
+                    }
+
+                    // The list going away (page closed, picker opened) saves any pill still dropping or flying off.
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            flushPendingDrop(commit = true)
+                            clearDragState = null
+                            flushLeaving()
+                        }
+                    }
 
                     // Pills added below the fold scroll into view to slide in; a slide-in not shown within a moment
                     // (the pill was out of view) is dropped, so it can't play later on a scroll.
@@ -515,6 +571,15 @@ fun SearchPillsScreen(
                                 val scrolled = listState.scrollBy(autoScrollVelocity)
                                 itemDragOffset += scrolled
                                 dragScrolled += scrolled
+                                if (dragStartIndex != -1 && localPillList.isNotEmpty()) {
+                                    val currentHeight = if (measuredItemHeight > 10f) measuredItemHeight else defaultItemHeight
+                                    val rawDelta = kotlin.math.round(itemDragOffset / currentHeight).toInt()
+                                    val newTarget = (dragStartIndex + rawDelta).coerceIn(0, localPillList.lastIndex)
+                                    if (newTarget != targetSlotIndex) {
+                                        hapticEngine.performPredictiveBackHaptic(view)
+                                        targetSlotIndex = newTarget
+                                    }
+                                }
                                 kotlinx.coroutines.delay(16)
                             }
                         }
@@ -557,8 +622,7 @@ fun SearchPillsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
                     ) {
-                        items(localPillList, key = { it }) { packageName ->
-                            val itemIndex = localPillList.indexOf(packageName)
+                        itemsIndexed(localPillList, key = { _, pkg -> pkg }, contentType = { _, _ -> "pill" }) { itemIndex, packageName ->
                             val isDragging = draggingPackage == packageName
 
                             // The dragged row stays in the list for as long as it is dragged or dropping: auto-scroll
@@ -861,6 +925,21 @@ fun SearchPillsScreen(
                                                                 val currentHeight = if (measuredItemHeight > 10f) measuredItemHeight else defaultItemHeight
 
                                                                 if (activePkg != null && sIdx != -1 && tIdx != -1 && sIdx != tIdx && currentHeight > 10f) {
+                                                                    val startedProfile = activeProfile
+                                                                    val commitDrop: () -> Unit = {
+                                                                        if (activeProfile == startedProfile) {
+                                                                            wasReordered = true
+                                                                            val currentList = localPillList.toMutableList()
+                                                                            if (sIdx in currentList.indices) {
+                                                                                val item = currentList.removeAt(sIdx)
+                                                                                val safeTarget = tIdx.coerceIn(0, currentList.size)
+                                                                                currentList.add(safeTarget, item)
+                                                                                persistPills(currentList)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    dropProfileId = startedProfile
+                                                                    commitPendingDrop = commitDrop
                                                                     dropJob = coroutineScope.launch {
                                                                         isDropping = true
                                                                         val settleTargetOffset = (tIdx - sIdx) * currentHeight
@@ -874,16 +953,10 @@ fun SearchPillsScreen(
                                                                             itemDragOffset = value
                                                                         }
                                                                         hapticEngine.performPredictiveBackHaptic(view)
-
-                                                                        wasReordered = true
-                                                                        val currentList = localPillList.toMutableList()
-                                                                        if (sIdx in currentList.indices) {
-                                                                            val item = currentList.removeAt(sIdx)
-                                                                            val safeTarget = tIdx.coerceIn(0, currentList.size)
-                                                                            currentList.add(safeTarget, item)
-                                                                            persistPills(currentList)
-                                                                        }
-
+                                                                        commitPendingDrop = null
+                                                                        dropProfileId = -1
+                                                                        dropJob = null
+                                                                        commitDrop()
                                                                         draggingPackage = null
                                                                         dragStartIndex = -1
                                                                         targetSlotIndex = -1
@@ -891,6 +964,8 @@ fun SearchPillsScreen(
                                                                         isDropping = false
                                                                     }
                                                                 } else if (activePkg != null) {
+                                                                    dropProfileId = activeProfile
+                                                                    commitPendingDrop = null
                                                                     dropJob = coroutineScope.launch {
                                                                         isDropping = true
                                                                         if (kotlin.math.abs(itemDragOffset) > 1f) {
@@ -904,6 +979,8 @@ fun SearchPillsScreen(
                                                                                 itemDragOffset = value
                                                                             }
                                                                         }
+                                                                        dropProfileId = -1
+                                                                        dropJob = null
                                                                         draggingPackage = null
                                                                         dragStartIndex = -1
                                                                         targetSlotIndex = -1
@@ -933,7 +1010,7 @@ fun SearchPillsScreen(
                                 }
                             }
                         }
-                        item {
+                        item(key = "bottom_spacer", contentType = "spacer") {
                             Spacer(modifier = Modifier.height(16.dp))
                         }
                     }

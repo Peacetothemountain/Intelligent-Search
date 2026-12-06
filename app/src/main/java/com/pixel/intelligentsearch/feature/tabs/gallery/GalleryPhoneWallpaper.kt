@@ -41,8 +41,9 @@ internal object PhoneWallpaper {
         wm.isWallpaperSupported && wm.isSetWallpaperAllowed
     }.getOrDefault(false)
 
-    /** A copy of the owner's own wallpaper is waiting to be put back. */
-    fun kept(context: Context): Boolean = home(context).isFile
+    /** A copy of the owner's own wallpaper is waiting to be put back, and Gallery's wallpaper is still what's on. */
+    fun kept(context: Context): Boolean =
+        home(context).isFile && prefs(context).getInt(CHANGED, 0) != 0 && stillOurs(context)
 
     /** The wallpapers on the phone are still the ones Gallery set, so the kept copy is still the owner's own. */
     private fun stillOurs(context: Context): Boolean = runCatching {
@@ -57,7 +58,7 @@ internal object PhoneWallpaper {
 
     /** Whether setting a wallpaper now could be undone: the current one can be copied, or its copy is already kept. */
     fun canUndo(context: Context): Boolean {
-        if (kept(context) && stillOurs(context)) return true
+        if (kept(context)) return true
         // A live wallpaper is an app, not a picture: there is nothing to copy.
         if (runCatching { manager(context).wallpaperInfo }.getOrNull() != null) return false
         return open(context, WallpaperManager.FLAG_SYSTEM)?.use { true } ?: false
@@ -65,7 +66,7 @@ internal object PhoneWallpaper {
 
     /** Copies the phone's wallpapers before they are replaced. True when the owner's own wallpaper is safely kept. */
     private fun keep(context: Context): Boolean {
-        if (kept(context) && stillOurs(context)) return true
+        if (kept(context)) return true
         forget(context)
         return runCatching {
             val source = open(context, WallpaperManager.FLAG_SYSTEM) ?: return false
@@ -91,7 +92,12 @@ internal object PhoneWallpaper {
     fun set(context: Context, picture: File, screen: Rect?, where: Where, wantUndo: Boolean): Boolean {
         val undo = wantUndo && keep(context)
         val wm = manager(context)
-        FileInputStream(picture).use { wm.setStream(it, screen, true, where.flags) }
+        try {
+            FileInputStream(picture).use { wm.setStream(it, screen, true, where.flags) }
+        } catch (t: Throwable) {
+            if (undo && prefs(context).getInt(CHANGED, 0) == 0) forget(context)
+            throw t
+        }
         if (undo) {
             val p = prefs(context)
             p.edit {
@@ -110,6 +116,7 @@ internal object PhoneWallpaper {
             val wm = manager(context)
             val p = prefs(context)
             val changed = p.getInt(CHANGED, 0)
+            if (changed == 0) return false
             if (changed and WallpaperManager.FLAG_SYSTEM != 0) FileInputStream(home(context)).use { wm.setStream(it, null, true, WallpaperManager.FLAG_SYSTEM) }
             if (changed and WallpaperManager.FLAG_LOCK != 0) {
                 if (p.getBoolean(HAD_LOCK, false) && lock(context).isFile) FileInputStream(lock(context)).use { wm.setStream(it, null, true, WallpaperManager.FLAG_LOCK) }

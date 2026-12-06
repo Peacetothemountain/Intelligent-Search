@@ -4,7 +4,6 @@ import com.pixel.intelligentsearch.core.util.clampSafely
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
-import com.pixel.intelligentsearch.core.data.settings.get
 import android.content.SharedPreferences
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -182,6 +181,11 @@ fun TutorialSpotlightOverlay(
         androidx.compose.runtime.DisposableEffect(currentStep) {
             TutorialManager.liveStep = currentStep
             onDispose {
+                if (TutorialManager.liveStep == currentStep) TutorialManager.liveStep = null
+            }
+        }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            onDispose {
                 TutorialManager.liveStep = null
                 TutorialManager.cardTop = 0f
             }
@@ -253,10 +257,9 @@ fun TutorialSpotlightOverlay(
 
     // Draw-phase infinite transitions: state reads are scoped strictly to onDraw/graphicsLayer. With animations
     // off the arrow rests still at the loops' start.
-    val loopsOn by rememberAnimationsEnabled()
     val slitherPhase: State<Float>
     val colorPhase: State<Float>
-    if (loopsOn) {
+    if (animate) {
         val infiniteTransition = rememberInfiniteTransition(label = "tutorial_transition")
         slitherPhase = infiniteTransition.animateFloat(
             initialValue = 0f,
@@ -281,7 +284,7 @@ fun TutorialSpotlightOverlay(
         colorPhase = slitherPhase
     }
 
-    val rawTargetRect = TutorialManager.getTargetState(currentStep).rect
+    val rawTargetRect = TutorialManager.targetStates[currentStep]?.rect
     val localTargetRect = remember(rawTargetRect, overlayRootOffset) {
         rawTargetRect?.translate(-overlayRootOffset.x, -overlayRootOffset.y)
     }
@@ -503,7 +506,7 @@ fun TutorialSpotlightOverlay(
         }
 
         if (spotlight) {
-            TutorialSpotlightDim(localTargetRect, cardBounds.top.takeIf { cardBounds != Rect.Zero }, cardEnter.value, primaryColor)
+            TutorialSpotlightDim(localTargetRect, cardBounds.top.takeIf { cardBounds != Rect.Zero }, { cardEnter.value }, primaryColor)
             // Back stays on the step: it would otherwise slide the tab away from what the step is showing.
             androidx.activity.compose.BackHandler { }
         }
@@ -566,7 +569,7 @@ fun TutorialSpotlightOverlay(
                     androidx.compose.animation.AnimatedContent(
                         targetState = currentStep,
                         transitionSpec = {
-                            if (loopsOn) {
+                            if (animate) {
                                 (androidx.compose.animation.fadeIn(tween(220, delayMillis = 80)) togetherWith
                                     androidx.compose.animation.fadeOut(tween(80))) using
                                     androidx.compose.animation.SizeTransform(clip = true) { _, _ ->
@@ -874,7 +877,7 @@ private val SPOTLIGHT_RADIUS = 28.dp
  * while the next tab slides in; until there is a first one, the whole page is dimmed. [shown] fades it in.
  */
 @Composable
-private fun TutorialSpotlightDim(target: Rect?, cardTop: Float?, shown: Float, ring: Color) {
+private fun TutorialSpotlightDim(target: Rect?, cardTop: Float?, shown: () -> Float, ring: Color) {
     val density = LocalDensity.current
     val margin = with(density) { SPOTLIGHT_MARGIN.toPx() }
     val cardGap = with(density) { 12.dp.toPx() }
@@ -882,7 +885,7 @@ private fun TutorialSpotlightDim(target: Rect?, cardTop: Float?, shown: Float, r
     val last = remember { arrayOfNulls<Rect>(1) }
     target?.inflate(margin)?.let { t ->
         val bottom = if (cardTop != null) minOf(t.bottom, cardTop - cardGap) else t.bottom
-        last[0] = if (bottom > t.top) t.copy(bottom = bottom) else t
+        last[0] = if (bottom > t.top) t.copy(bottom = bottom) else null
     }
     val hole = last[0]
     val window by androidx.compose.animation.core.animateRectAsState(
@@ -893,6 +896,7 @@ private fun TutorialSpotlightDim(target: Rect?, cardTop: Float?, shown: Float, r
     val open by androidx.compose.animation.core.animateFloatAsState(if (hole != null) 1f else 0f, label = "spotlightOpen")
     val path = remember { Path() }
     Canvas(Modifier.fillMaxSize()) {
+        val alphaScale = shown()
         val radius = SPOTLIGHT_RADIUS.toPx()
         path.reset()
         path.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
@@ -906,13 +910,13 @@ private fun TutorialSpotlightDim(target: Rect?, cardTop: Float?, shown: Float, r
                 )
             }
             path.addRoundRect(androidx.compose.ui.geometry.RoundRect(w, androidx.compose.ui.geometry.CornerRadius(radius)))
-            drawPath(path, Color.Black.copy(alpha = 0.55f * shown))
+            drawPath(path, Color.Black.copy(alpha = 0.55f * alphaScale))
             drawRoundRect(
-                ring.copy(alpha = 0.9f * shown * open), w.topLeft, w.size, androidx.compose.ui.geometry.CornerRadius(radius),
+                ring.copy(alpha = 0.9f * alphaScale * open), w.topLeft, w.size, androidx.compose.ui.geometry.CornerRadius(radius),
                 style = Stroke(width = 2.dp.toPx())
             )
         } else {
-            drawPath(path, Color.Black.copy(alpha = 0.55f * shown))
+            drawPath(path, Color.Black.copy(alpha = 0.55f * alphaScale))
         }
     }
 }

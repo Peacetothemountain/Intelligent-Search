@@ -265,8 +265,8 @@ private fun MenuPopup(menu: Pop.Menu, onClose: () -> Unit) {
 @Composable
 private fun DialogPopup(d: Pop.Dialog, phoneDark: Boolean, onClose: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val text = remember { TextFieldState(d.input ?: "", TextRange(0, (d.input ?: "").length)) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val text = remember(d) { TextFieldState(d.input ?: "", TextRange(0, (d.input ?: "").length)) }
+    var error by remember(d) { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime).padding(24.dp), contentAlignment = Alignment.Center) {
       DialogSurface(d.title, Modifier.heightIn(max = 640.dp)) {
@@ -279,7 +279,7 @@ private fun DialogPopup(d: Pop.Dialog, phoneDark: Boolean, onClose: () -> Unit) 
                 BasicTextField(
                     state = text,
                     // A name keeps to 24 characters (a longer paste is cut there); any change clears the error.
-                    inputTransformation = remember(multi) {
+                    inputTransformation = remember(d, multi) {
                         InputTransformation {
                             if (!multi && length > 24) replace(24, length, "")
                             error = null
@@ -313,7 +313,7 @@ private fun DialogPopup(d: Pop.Dialog, phoneDark: Boolean, onClose: () -> Unit) 
                         }
                     }
                 )
-                LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                LaunchedEffect(d) { runCatching { focus.requestFocus() } }
                 // A code is long: Paste fills the field from the clipboard in one tap.
                 if (multi) {
                     val context = LocalContext.current
@@ -354,7 +354,7 @@ private fun DialogPopup(d: Pop.Dialog, phoneDark: Boolean, onClose: () -> Unit) 
             if (d.stacked) {
                 Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (a in d.actions) PreviewButton(a.label, a.kind, Modifier.fillMaxWidth()) {
-                        if (d.onInput != null) d.onInput.invoke(text.text.toString().trim())?.let { error = it } ?: onClose()
+                        if (d.onInput != null && a.kind == ButtonKind.Filled) d.onInput.invoke(text.text.toString().trim())?.let { error = it } ?: onClose()
                         else if (a.onClick()) onClose()
                     }
                 }
@@ -363,11 +363,12 @@ private fun DialogPopup(d: Pop.Dialog, phoneDark: Boolean, onClose: () -> Unit) 
                     d.actions.forEachIndexed { i, a ->
                         // A code's Try It waits until something that could be a code is in the field: a look code, or a
                         // widget setup code, which it then says where to paste.
-                        val ready = d.onInput == null || d.inputHint == null || i != d.actions.lastIndex ||
+                        val isConfirm = d.onInput != null && i == d.actions.lastIndex
+                        val ready = !isConfirm || d.inputHint == null ||
                             text.text.contains("IS2.", ignoreCase = true) || text.text.contains("IS1.", ignoreCase = true)
                         PreviewButton(a.label, a.kind, enabled = ready) {
                             // The last action of an input dialog is its confirm: it checks the input first.
-                            if (d.onInput != null && i == d.actions.lastIndex) d.onInput.invoke(text.text.toString().trim())?.let { error = it } ?: onClose()
+                            if (isConfirm) d.onInput.invoke(text.text.toString().trim())?.let { error = it } ?: onClose()
                             else if (a.onClick()) onClose()
                         }
                     }
@@ -613,7 +614,7 @@ private fun ColumnScope.WallpaperSheet(sheet: Pop.Wallpaper, phoneDark: Boolean,
                 GalleryBar(look, phoneDark, scale = barScale)
             }
         }
-        Column(Modifier.fillMaxWidth().padding(top = 12.dp).semantics { contentDescription = "Where" }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp).selectableGroup().semantics { contentDescription = "Where" }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (choice in PhoneWallpaper.Where.entries) {
                 val on = choice == where
                 val corner by animateDpAsState(if (on) 28.dp else 12.dp, Springs.morph(), label = "where")

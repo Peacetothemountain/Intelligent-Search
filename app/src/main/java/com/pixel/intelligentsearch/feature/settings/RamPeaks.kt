@@ -166,6 +166,9 @@ internal class RamScene {
         private set
     private val rippleX = FloatArray(MAX_RIPPLES)
     private val rippleAge = FloatArray(MAX_RIPPLES)
+    private val rippleC1 = FloatArray(MAX_RIPPLES)
+    private val rippleC2 = FloatArray(MAX_RIPPLES)
+    private val rippleAmp = FloatArray(MAX_RIPPLES)
     var rippleCount = 0
         private set
 
@@ -317,8 +320,9 @@ internal class RamScene {
     fun curve(x: Float, outline: Boolean): Float {
         var s = 0f
         val heights = if (outline) ghostHeight else peakHeight
+        val invSpread = 1f / spread
         for (i in 0 until count) {
-            val d = (x - peakX[i]) / spread
+            val d = (x - peakX[i]) * invSpread
             s += heights[i] * exp(-0.5f * d * d)
         }
         if (!outline && !still) {
@@ -326,13 +330,72 @@ internal class RamScene {
             for (j in 0 until rippleCount) {
                 val age = rippleAge[j]
                 val out = 62f * age
-                val d1 = (x - rippleX[j] - out) / 8f
-                val d2 = (x - rippleX[j] + out) / 8f
+                val d1 = (x - rippleX[j] - out) * 0.125f
+                val d2 = (x - rippleX[j] + out) * 0.125f
                 val start = if (age < 0.12f) age / 0.12f else 1f
                 s += 4.2f * (1f - age / RIPPLE_SECONDS) * (exp(-0.5f * d1 * d1) + exp(-0.5f * d2 * d2)) * start
             }
         }
         return max(top - 4f, floor - 2f - s)
+    }
+
+    /**
+     * Fuses sampling of the main curve and (when [traceOutline]) its ghost outline across `[left, right]` at 1 dp steps
+     * plus [right], computing the shared Gaussian `exp()` weights once per `(x, i)` instead of twice.
+     */
+    internal fun sampleCurves(lineY: FloatArray, outlineY: FloatArray?, traceOutline: Boolean): Int {
+        val leftX = left
+        val rightX = right
+        val n = count
+        val invSpread = 1f / spread
+        val minY = top - 4f
+        val baseFloor = floor - 2f
+        val doWave = !still
+        val waveAmp = 0.35f + 1.25f * energy
+        val rCount = if (doWave) rippleCount else 0
+        for (j in 0 until rCount) {
+            val age = rippleAge[j]
+            val out = 62f * age
+            val start = if (age < 0.12f) age / 0.12f else 1f
+            rippleC1[j] = rippleX[j] + out
+            rippleC2[j] = rippleX[j] - out
+            rippleAmp[j] = 4.2f * (1f - age / RIPPLE_SECONDS) * start
+        }
+
+        fun evaluateAt(x: Float, index: Int) {
+            var sLine = 0f
+            var sGhost = 0f
+            for (i in 0 until n) {
+                val d = (x - peakX[i]) * invSpread
+                val weight = exp(-0.5f * d * d)
+                sLine += peakHeight[i] * weight
+                if (traceOutline) sGhost += ghostHeight[i] * weight
+            }
+            if (doWave) {
+                sLine += sin(x * 0.085f - flow) * waveAmp * min(1f, sLine / 12f)
+                for (j in 0 until rCount) {
+                    val d1 = (x - rippleC1[j]) * 0.125f
+                    val d2 = (x - rippleC2[j]) * 0.125f
+                    sLine += rippleAmp[j] * (exp(-0.5f * d1 * d1) + exp(-0.5f * d2 * d2))
+                }
+            }
+            lineY[index] = max(minY, baseFloor - sLine)
+            if (traceOutline && outlineY != null) {
+                outlineY[index] = max(minY, baseFloor - sGhost)
+            }
+        }
+
+        var idx = 0
+        evaluateAt(leftX, idx++)
+        var k = 1
+        var x = leftX + 1f
+        while (x < rightX) {
+            evaluateAt(x, idx++)
+            k++
+            x = leftX + k
+        }
+        evaluateAt(rightX, idx++)
+        return idx
     }
 
     /**
@@ -464,6 +527,8 @@ internal class RamPainter {
     private val ringStroke = Stroke(width = 1.6f)
     private val dashes = PathEffect.dashPathEffect(floatArrayOf(3f, 3f))
     private val tail = FloatArray(TAIL) { 0.9f * (1f - it / TAIL.toFloat()).pow(1.6f) }
+    private var lineY = FloatArray(0)
+    private var outlineY = FloatArray(0)
 
     private var lineBrush: Brush = SolidColor(Color.Transparent)
     private var fillBrush: Brush = SolidColor(Color.Transparent)
@@ -478,13 +543,35 @@ internal class RamPainter {
         val right = scene.right
         val floor = scene.floor
         val count = scene.count
+        var sampleCount = 0
+        val traceOutline = count > 0 && !scene.still
         if (count > 0) {
             brushes(scene, tones)
-            trace(scene, line, outline = false, closed = false)
+            val needed = max(2, ceil(max(0f, right - left)).toInt() + 2)
+            if (lineY.size < needed) lineY = FloatArray(needed)
+            if (traceOutline && outlineY.size < needed) outlineY = FloatArray(needed)
+            sampleCount = scene.sampleCurves(lineY, if (traceOutline) outlineY else null, traceOutline)
+
+            line.rewind()
+            line.moveTo(left, lineY[0])
+            for (k in 1 until sampleCount - 1) {
+                line.lineTo(left + k, lineY[k])
+            }
+            line.lineTo(right, lineY[sampleCount - 1])
+
+            if (traceOutline) {
+                outline.rewind()
+                outline.moveTo(left, outlineY[0])
+                for (k in 1 until sampleCount - 1) {
+                    outline.lineTo(left + k, outlineY[k])
+                }
+                outline.lineTo(right, outlineY[sampleCount - 1])
+            }
+
             // The same curve, closed down to the floor.
             fill.rewind()
             fill.addPath(line)
-            fill.lineTo(scene.right, floor)
+            fill.lineTo(right, floor)
             fill.lineTo(left, floor)
             fill.close()
             // Each peak's own color under the line, fading out toward the floor.
@@ -497,9 +584,8 @@ internal class RamPainter {
         }
         if (count == 0) return
 
-        if (!scene.still) {
+        if (traceOutline) {
             // Where the line was a moment ago.
-            trace(scene, outline, outline = true, closed = false)
             drawPath(outline, lineBrush, alpha = 0.34f, style = outlineStroke)
         }
         drawPath(line, lineBrush, alpha = 0.13f, style = glowStroke)
@@ -517,11 +603,13 @@ internal class RamPainter {
                 val x1 = left + u1 * width
                 drawLine(
                     Color.White.copy(alpha = edge * tail[j]),
-                    Offset(x0, scene.curve(x0, false)), Offset(x1, scene.curve(x1, false)), strokeWidth = 2.2f
+                    Offset(x0, sampledLineY(x0, left, right, sampleCount)),
+                    Offset(x1, sampledLineY(x1, left, right, sampleCount)),
+                    strokeWidth = 2.2f
                 )
             }
             val x = left + at * width
-            drawCircle(Color.White, radius = 1.35f, center = Offset(x, scene.curve(x, false)), alpha = edge)
+            drawCircle(Color.White, radius = 1.35f, center = Offset(x, sampledLineY(x, left, right, sampleCount)), alpha = edge)
         }
 
         for (i in 0 until scene.ringCount) {
@@ -550,26 +638,23 @@ internal class RamPainter {
         }
     }
 
-    private fun trace(scene: RamScene, path: Path, outline: Boolean, closed: Boolean) {
-        val left = scene.left
-        val right = scene.right
-        path.rewind()
-        if (closed) {
-            path.moveTo(left, scene.floor)
-            path.lineTo(left, scene.curve(left, outline))
-        } else {
-            path.moveTo(left, scene.curve(left, outline))
+    /** Interpolates the cached 1 dp polyline samples from [lineY] so tails, dots, rings and peaks sit on [line] without extra `curve()` calls. */
+    private fun sampledLineY(x: Float, left: Float, right: Float, sampleCount: Int): Float {
+        if (sampleCount <= 1 || x <= left) return lineY[0]
+        if (x >= right) return lineY[sampleCount - 1]
+        val pos = x - left
+        val idx = pos.toInt()
+        val lastFullIdx = sampleCount - 2
+        if (idx >= lastFullIdx) {
+            val xStart = left + lastFullIdx
+            val span = right - xStart
+            val frac = if (span > 0f) ((x - xStart) / span).coerceIn(0f, 1f) else 0f
+            val y0 = lineY[lastFullIdx]
+            return y0 + (lineY[sampleCount - 1] - y0) * frac
         }
-        var x = left + 1f
-        while (x < right) {
-            path.lineTo(x, scene.curve(x, outline))
-            x += 1f
-        }
-        path.lineTo(right, scene.curve(right, outline))
-        if (closed) {
-            path.lineTo(right, scene.floor)
-            path.close()
-        }
+        val frac = pos - idx
+        val y0 = lineY[idx]
+        return y0 + (lineY[idx + 1] - y0) * frac
     }
 
     /** The line's colors run from one peak's to the next; the fill is the same, thinning to nothing at the floor. */

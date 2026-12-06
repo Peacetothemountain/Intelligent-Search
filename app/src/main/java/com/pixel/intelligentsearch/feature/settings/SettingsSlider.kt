@@ -8,7 +8,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -40,6 +39,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -223,13 +223,13 @@ fun Android17Slider(
 ) {
     val fraction = ((value - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
 
-    val infiniteTransition = rememberInfiniteTransition(label = "squiggle")
     // With animations turned off the wave is drawn still, and dragging doesn't roll it either.
     val animationsEnabled by rememberAnimationsEnabled()
-    // Kept as State and read only inside the Canvas below: reading it here recomposed the slider (and its
-    // semantics and gesture setup) on every frame for as long as the screen was open.
+    // Kept as State and read only inside the draw phase below: reading it here recomposed the slider (and its
+    // semantics and gesture setup) on every frame for as long as the screen was open. Static/trackless sliders
+    // allocate no infinite transition at all.
     val phase: State<Float> = if (isSquiggly && showTrack && animationsEnabled) {
-        infiniteTransition.animateFloat(
+        rememberInfiniteTransition(label = "squiggle").animateFloat(
             initialValue = 0f,
             targetValue = 2f * Math.PI.toFloat(),
             animationSpec = infiniteRepeatable(
@@ -301,6 +301,7 @@ fun Android17Slider(
         return ((x - thumbW / 2f) / trackAvailableWidth).coerceIn(0f, 1f)
     }
 
+    val fractionState = rememberUpdatedState(fraction)
     val cachedPath = remember { Path() }
     val keyboardFocused = remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
@@ -388,120 +389,142 @@ fun Android17Slider(
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val trackHeight = 6.dp.toPx()
-            val baseAmplitude = 3.5.dp.toPx()
-            val waveLength = 32.dp.toPx()
-            val transitionLen = 16.dp.toPx()
-            val thumbWidth = thumbWidthDp.value.toPx()
-            val thumbHeight = thumbHeightDp.value.toPx()
-            // Material 3 1.5 Expressive slider gap: keeps active and inactive tracks clear of the vertical thumb bar.
-            val thumbTrackGap = 6.dp.toPx()
-            val halfThumbAndGap = thumbWidth / 2f + thumbTrackGap
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val trackHeight = 6.dp.toPx()
+                    val activeStroke = Stroke(width = trackHeight, cap = StrokeCap.Round)
+                    val baseAmplitude = 3.5.dp.toPx()
+                    val waveLength = 32.dp.toPx()
+                    val transitionLen = 16.dp.toPx()
+                    val thumbTrackGap = 6.dp.toPx()
+                    val yDotsOffset = 16.dp.toPx()
+                    val stopDotMinSpace = 10.dp.toPx()
+                    val stopDotRadius = 2.dp.toPx()
+                    val tickRadius = 2.5.dp.toPx()
+                    val step = 1.5f
+                    val freqStep = step * (2.0 * Math.PI / waveLength)
+                    val cosStep = Math.cos(freqStep)
+                    val sinStep = Math.sin(freqStep)
+                    val activeTickColor = activeColor.copy(alpha = 0.55f)
+                    val inactiveTickColor = inactiveColor.copy(alpha = 0.8f)
 
-            val thumbX = (fraction * (size.width - thumbWidth) + thumbWidth / 2f).clampSafely(thumbWidth / 2f, size.width - thumbWidth / 2f)
-            val centerY = size.height / 2f
-            val yDots = centerY + 16.dp.toPx()
-            val effectivePhase = phase.value + dragPhaseOffset.floatValue
-            val activeEnd = (thumbX - halfThumbAndGap).coerceAtLeast(0f)
-            val inactiveStart = (thumbX + halfThumbAndGap).coerceAtMost(size.width)
+                    onDrawBehind {
+                        val thumbWidth = thumbWidthDp.value.toPx()
+                        val thumbHeight = thumbHeightDp.value.toPx()
+                        // Material 3 1.5 Expressive slider gap: keeps active and inactive tracks clear of the vertical thumb bar.
+                        val halfThumbAndGap = thumbWidth / 2f + thumbTrackGap
 
-            // Draw active track
-            if (showTrack) {
-                if (isSquiggly) {
-                    if (activeEnd > 2f) {
-                        cachedPath.rewind()
-                        cachedPath.moveTo(0f, centerY)
-                        var x = 0f
-                        val step = 1.5f
-                        while (x <= activeEnd) {
-                            // Smooth envelope tapering at track start (0) and activeEnd
-                            val envLeft = if (x < transitionLen) {
-                                val t = (x / transitionLen).coerceIn(0f, 1f)
-                                t * t * (3f - 2f * t)
-                            } else 1f
+                        val thumbX = (fractionState.value * (size.width - thumbWidth) + thumbWidth / 2f)
+                            .clampSafely(thumbWidth / 2f, size.width - thumbWidth / 2f)
+                        val centerY = size.height / 2f
+                        val yDots = centerY + yDotsOffset
+                        val effectivePhase = phase.value + dragPhaseOffset.floatValue
+                        val activeEnd = (thumbX - halfThumbAndGap).coerceAtLeast(0f)
+                        val inactiveStart = (thumbX + halfThumbAndGap).coerceAtMost(size.width)
 
-                            val distToEnd = activeEnd - x
-                            val envRight = if (distToEnd < transitionLen) {
-                                val t = (distToEnd / transitionLen).coerceIn(0f, 1f)
-                                t * t * (3f - 2f * t)
-                            } else 1f
+                        // Draw active track
+                        if (showTrack) {
+                            if (isSquiggly) {
+                                if (activeEnd > 2f) {
+                                    cachedPath.rewind()
+                                    cachedPath.moveTo(0f, centerY)
+                                    var x = 0f
+                                    // Exact angle-addition recurrence in Double: 1 sin/cos per frame instead of ~700.
+                                    val startAngle = -effectivePhase.toDouble()
+                                    var sinVal = Math.sin(startAngle)
+                                    var cosVal = Math.cos(startAngle)
+                                    while (x <= activeEnd) {
+                                        // Smooth envelope tapering at track start (0) and activeEnd
+                                        val envLeft = if (x < transitionLen) {
+                                            val t = (x / transitionLen).coerceIn(0f, 1f)
+                                            t * t * (3f - 2f * t)
+                                        } else 1f
 
-                            val envelope = envLeft * envRight
+                                        val distToEnd = activeEnd - x
+                                        val envRight = if (distToEnd < transitionLen) {
+                                            val t = (distToEnd / transitionLen).coerceIn(0f, 1f)
+                                            t * t * (3f - 2f * t)
+                                        } else 1f
 
-                            // Silky unidirectional sine wave without breathing distortion
-                            val wave = Math.sin(x * (2.0 * Math.PI / waveLength) - effectivePhase).toFloat()
-                            val y = centerY + wave * baseAmplitude * envelope
+                                        val envelope = envLeft * envRight
 
-                            cachedPath.lineTo(x, y)
-                            x += step
+                                        // Silky unidirectional sine wave without breathing distortion
+                                        val wave = sinVal.toFloat()
+                                        val y = centerY + wave * baseAmplitude * envelope
+
+                                        cachedPath.lineTo(x, y)
+                                        val nextSin = sinVal * cosStep + cosVal * sinStep
+                                        val nextCos = cosVal * cosStep - sinVal * sinStep
+                                        sinVal = nextSin
+                                        cosVal = nextCos
+                                        x += step
+                                    }
+                                    cachedPath.lineTo(activeEnd, centerY)
+
+                                    drawPath(
+                                        path = cachedPath,
+                                        color = activeColor,
+                                        style = activeStroke
+                                    )
+                                }
+                            } else {
+                                if (activeEnd > 1f) {
+                                    drawLine(
+                                        color = activeColor,
+                                        start = Offset(0f, centerY),
+                                        end = Offset(activeEnd, centerY),
+                                        strokeWidth = trackHeight,
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+
+                            // Draw inactive track (Straight line with M3 1.5 stop indicator dot at end)
+                            if (inactiveStart < size.width - 1f) {
+                                drawLine(
+                                    color = inactiveColor,
+                                    start = Offset(inactiveStart, centerY),
+                                    end = Offset(size.width, centerY),
+                                    strokeWidth = trackHeight,
+                                    cap = StrokeCap.Round
+                                )
+                                if (size.width - inactiveStart > stopDotMinSpace) {
+                                    drawCircle(
+                                        color = activeColor,
+                                        radius = stopDotRadius,
+                                        center = Offset(size.width - stopDotRadius, centerY)
+                                    )
+                                }
+                            }
                         }
-                        cachedPath.lineTo(activeEnd, centerY)
 
-                        drawPath(
-                            path = cachedPath,
-                            color = activeColor,
-                            style = Stroke(
-                                width = trackHeight,
-                                cap = StrokeCap.Round
-                            )
-                        )
-                    }
-                } else {
-                    if (activeEnd > 1f) {
-                        drawLine(
-                            color = activeColor,
-                            start = Offset(0f, centerY),
-                            end = Offset(activeEnd, centerY),
-                            strokeWidth = trackHeight,
-                            cap = StrokeCap.Round
-                        )
-                    }
-                }
+                        // Draw tick marks (dots underneath track aligned with steps)
+                        if (steps > 0) {
+                            val segments = steps + 1
+                            val availableWidth = size.width - thumbWidth
+                            val startX = thumbWidth / 2f
 
-                // Draw inactive track (Straight line with M3 1.5 stop indicator dot at end)
-                if (inactiveStart < size.width - 1f) {
-                    drawLine(
-                        color = inactiveColor,
-                        start = Offset(inactiveStart, centerY),
-                        end = Offset(size.width, centerY),
-                        strokeWidth = trackHeight,
-                        cap = StrokeCap.Round
-                    )
-                    if (size.width - inactiveStart > 10.dp.toPx()) {
-                        drawCircle(
-                            color = activeColor,
-                            radius = 2.dp.toPx(),
-                            center = Offset(size.width - 2.dp.toPx(), centerY)
+                            for (i in 0..segments) {
+                                val cx = startX + i * (availableWidth / segments)
+                                drawCircle(
+                                    color = if (cx <= thumbX + 1f) activeTickColor else inactiveTickColor,
+                                    radius = tickRadius,
+                                    center = Offset(cx, yDots)
+                                )
+                            }
+                        }
+
+                        // Draw thumb (vertical pill)
+                        drawRoundRect(
+                            color = thumbColor,
+                            topLeft = Offset(thumbX - thumbWidth / 2f, centerY - thumbHeight / 2f),
+                            size = Size(thumbWidth, thumbHeight),
+                            cornerRadius = CornerRadius(thumbWidth / 2f)
                         )
                     }
                 }
-            }
-
-            // Draw tick marks (dots underneath track aligned with steps)
-            if (steps > 0) {
-                val tickRadius = 2.5.dp.toPx()
-                val segments = steps + 1
-                val availableWidth = size.width - thumbWidth
-                val startX = thumbWidth / 2f
-
-                for (i in 0..segments) {
-                    val cx = startX + i * (availableWidth / segments)
-                    drawCircle(
-                        color = if (cx <= thumbX + 1f) activeColor.copy(alpha = 0.55f) else inactiveColor.copy(alpha = 0.8f),
-                        radius = tickRadius,
-                        center = Offset(cx, yDots)
-                    )
-                }
-            }
-
-            // Draw thumb (vertical pill)
-            drawRoundRect(
-                color = thumbColor,
-                topLeft = Offset(thumbX - thumbWidth / 2f, centerY - thumbHeight / 2f),
-                size = Size(thumbWidth, thumbHeight),
-                cornerRadius = CornerRadius(thumbWidth / 2f)
-            )
-        }
+        )
     }
 }

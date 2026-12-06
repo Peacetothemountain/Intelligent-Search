@@ -72,6 +72,7 @@ import androidx.graphics.shapes.MutableCubic
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
@@ -480,20 +481,43 @@ fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
     val seed = LocalMorphRandomSeed.current
     val shapeNames = remember { MaterialMorphShapes.sequence(seed) }
     val shapes = remember(shapeNames) { shapeNames.map { MaterialMorphShapes.byName.getValue(it) } }
+    // One Morph per shape pair, pre-warmed off the main thread in production (and built on demand if a frame
+    // asks before warming finishes, or in deterministic seeded tests).
+    val morphs = remember(shapes) { arrayOfNulls<MorphStep>(shapes.size) }
     // Tests (seed != null) build outlines and fits synchronously for deterministic frame-exact stepping; production
-    // warms outlines off the main thread on first cold visit so opening Settings never stalls a frame.
+    // warms outlines, fits and adjacent Morphs off the main thread on first cold visit so opening Settings never
+    // stalls a frame.
     var outlines by remember(shapeNames, seed) {
         mutableStateOf(if (seed != null) MorphOutlines.forSequence(shapeNames) else MorphOutlines.peekSequence(shapeNames))
     }
+    var fits by remember(shapes, seed) {
+        mutableStateOf(if (seed != null || outlines != null) shapes.map { MorphShapeFit.of(it) } else null)
+    }
     LaunchedEffect(shapeNames, seed) {
-        if (outlines == null) {
-            outlines = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                MorphOutlines.forSequence(shapeNames)
+        if (outlines == null || fits == null) {
+            val (computedOutlines, computedFits) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val o = outlines ?: MorphOutlines.forSequence(shapeNames)
+                val f = fits ?: shapes.map { MorphShapeFit.of(it) }
+                o to f
+            }
+            outlines = computedOutlines
+            fits = computedFits
+        }
+        val readyFits = fits ?: return@LaunchedEffect
+        if (seed == null) {
+            val warmed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                Array(shapes.size) { to ->
+                    val from = Math.floorMod(to - 1, shapes.size)
+                    MorphStep(Morph(shapes[from], shapes[to]), readyFits[from], readyFits[to])
+                }
+            }
+            for (i in warmed.indices) {
+                if (morphs[i] == null) morphs[i] = warmed[i]
             }
         }
     }
     val readyOutlines = outlines ?: return
-    val fits = remember(shapes) { shapes.map { MorphShapeFit.of(it) } }
+    val readyFits = fits ?: return
     val physics = remember(readyOutlines) {
         MorphBouncePhysics(
             random = if (seed != null) Random(seed) else Random.Default,
@@ -501,12 +525,10 @@ fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
             planBudgetNanos = if (seed != null) 0L else MorphBouncePhysics.PLAN_BUDGET_NANOS
         )
     }
-    // One Morph per shape pair, made when a shape first bounces into that form.
-    val morphs = remember(shapes) { arrayOfNulls<MorphStep>(shapes.size) }
     fun morphFor(shapeIndex: Int): MorphStep {
         val to = Math.floorMod(shapeIndex, shapes.size)
         val from = Math.floorMod(shapeIndex - 1, shapes.size)
-        return morphs[to] ?: MorphStep(Morph(shapes[from], shapes[to]), fits[from], fits[to]).also { morphs[to] = it }
+        return morphs[to] ?: MorphStep(Morph(shapes[from], shapes[to]), readyFits[from], readyFits[to]).also { morphs[to] = it }
     }
 
     val colorScheme = MaterialTheme.colorScheme
@@ -601,9 +623,10 @@ fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
         val heightPx = if (settled <= 0f || measuredHeightPx < settled) measuredHeightPx else settled
         val scene = remember(widthPx, heightPx, density.density) { morphSceneFor(widthPx, heightPx, density.density) }
             ?: return@BoxWithConstraints
-        val pxPerMetre = scene.pxPerMetre
-        sceneInfo.pxPerMetre = pxPerMetre
-        sceneInfo.sceneHeightPx = heightPx
+        // Keep the scene that physics.resize() has actually applied until a new scene's async precalibration finishes,
+        // so Canvas never draws old-metre bodies with a new pxPerMetre scale.
+        var appliedScene by remember(physics) { mutableStateOf<MorphScene?>(null) }
+        var appliedHeightPx by remember(physics) { mutableFloatStateOf(0f) }
         // In production (seed == null), warm any uncached calibration key off the main thread before resize() runs
         // so the 72-drop calibration bisection never blocks a UI frame.
         var calibrationReady by remember(scene, seed) {
@@ -612,16 +635,29 @@ fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
         LaunchedEffect(scene, seed) {
             if (!calibrationReady) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    MorphBouncePhysics.precalibrate(scene.widthMetres, scene.heightMetres, scene.radiiMetres, readyOutlines)
+                    MorphBouncePhysics.precalibrate(
+                        scene.widthMetres,
+                        scene.heightMetres,
+                        scene.radiiMetres,
+                        readyOutlines,
+                        shouldCancel = { !isActive }
+                    )
                 }
                 calibrationReady = true
             }
         }
         if (calibrationReady) {
             // Applied before this frame is drawn, so shapes never show at one size's scale in another size's area.
-            SideEffect { physics.resize(scene.widthMetres, scene.heightMetres, scene.radiiMetres) }
+            SideEffect {
+                physics.resize(scene.widthMetres, scene.heightMetres, scene.radiiMetres)
+                if (appliedScene != scene) appliedScene = scene
+                if (appliedHeightPx != heightPx) appliedHeightPx = heightPx
+            }
         }
-        LaunchedEffect(Unit) {
+        val activeScene = if (calibrationReady) scene else appliedScene
+        sceneInfo.pxPerMetre = activeScene?.pxPerMetre ?: 0f
+        sceneInfo.sceneHeightPx = if (calibrationReady) heightPx else appliedHeightPx
+        LaunchedEffect(physics) {
             var lastHaptic = 0L
             val onBounce = MorphBouncePhysics.BounceListener { _, _ ->
                 // Under something else that has the user's attention (a system dialog, the notification shade, a
@@ -635,8 +671,8 @@ fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
                     hapticEngine.performPredictiveBackHaptic(view)
                 }
             }
-            snapshotFlow { onScreen.value }.collectLatest { visible ->
-                if (!visible) return@collectLatest
+            snapshotFlow { onScreen.value && appliedScene != null && physics.width > 0f }.collectLatest { ready ->
+                if (!ready) return@collectLatest
                 var last = withFrameNanos { it }
                 while (true) {
                     val now = withFrameNanos { it }
@@ -649,7 +685,7 @@ fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             frame.longValue
-            val ppm = pxPerMetre
+            val ppm = (activeScene ?: return@Canvas).pxPerMetre
             val floorPx = physics.floor * ppm
             val f = physics.renderFraction
             val bodies = physics.bodies

@@ -1,6 +1,12 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -9,7 +15,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.ArrowForward
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.*
@@ -113,6 +119,7 @@ fun SlideToRemoveAllBar(
     val isThresholdReached = dragFraction >= 0.82f
     // The gesture outlives recompositions; read the latest callback so it removes the list shown now.
     val currentOnRemoveAll by androidx.compose.runtime.rememberUpdatedState(onRemoveAll)
+    val keyboardFocused = remember { mutableStateOf(false) }
 
     val animDragOffsetX by androidx.compose.animation.core.animateFloatAsState(
         targetValue = dragOffsetX,
@@ -178,6 +185,20 @@ fun SlideToRemoveAllBar(
                 modifier = Modifier
                     .offset { androidx.compose.ui.unit.IntOffset((animDragOffsetX + 4.dp.toPx()).toInt(), 0) }
                     .size(thumbSizeDp)
+                    .onFocusChanged { keyboardFocused.value = it.isFocused }
+                    .focusRing(androidx.compose.foundation.shape.CircleShape) { keyboardFocused.value }
+                    .onKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        when (event.key) {
+                            Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                                hapticEngine.performPredictiveBackHaptic(view)
+                                currentOnRemoveAll()
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .focusable()
                     .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(
                         if (isThresholdReached) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
@@ -190,7 +211,7 @@ fun SlideToRemoveAllBar(
                     .pointerInput(maxDragPx) {
                         detectHorizontalDragGestures(
                             onDragEnd = {
-                                if (dragOffsetX >= maxDragPx * 0.82f) {
+                                if (maxDragPx > 0f && dragOffsetX >= maxDragPx * 0.82f) {
                                     hapticEngine.performPredictiveBackHaptic(view)
                                     currentOnRemoveAll()
                                 }
@@ -201,6 +222,7 @@ fun SlideToRemoveAllBar(
                             },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
+                                if (maxDragPx <= 0f) return@detectHorizontalDragGestures
                                 val wasPastThreshold = dragOffsetX >= maxDragPx * 0.82f
                                 dragOffsetX = (dragOffsetX + dragAmount).coerceIn(0f, maxDragPx)
                                 // One tick when crossing the threshold, not on every drag event past it.

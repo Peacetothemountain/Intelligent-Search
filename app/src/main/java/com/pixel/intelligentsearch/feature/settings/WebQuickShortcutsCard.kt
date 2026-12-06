@@ -24,7 +24,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -146,8 +146,9 @@ internal fun WebQuickShortcutsCard() {
                 }
                 LaunchedEffect(customInputState) {
                     snapshotFlow { customInputState.text.toString() }.collect { clean ->
-                        if (clean.isNotBlank() && clean != shortcutTriggerSymbol) {
-                            shortcutTriggerSymbol = clean
+                        val normalized = clean.filter { !it.isWhitespace() && !it.isISOControl() && !it.isLetterOrDigit() }.take(4)
+                        if (normalized.isNotEmpty() && normalized != shortcutTriggerSymbol) {
+                            shortcutTriggerSymbol = normalized
                         }
                     }
                 }
@@ -157,7 +158,7 @@ internal fun WebQuickShortcutsCard() {
                     // shortcut behind one would never fire.
                     inputTransformation = InputTransformation {
                         val current = asCharSequence().toString()
-                        val clean = current.filter { !it.isWhitespace() && !it.isLetterOrDigit() }
+                        val clean = current.filter { !it.isWhitespace() && !it.isISOControl() && !it.isLetterOrDigit() }.take(4)
                         if (clean != current) replace(0, length, clean)
                     },
                     label = { Text("Custom Trigger Symbol") },
@@ -212,30 +213,56 @@ internal fun WebQuickShortcutsCard() {
                 }
             }
 
-            val infiniteTransition = rememberInfiniteTransition(label = "morphingShortcutsSync")
-            // With animations turned off the badges hold their first shape, unturned.
+            var showAvailableDirectShortcuts by rememberSetting(SettingsManager.SHOW_AVAILABLE_DIRECT_SHORTCUTS)
+
+            val displayedActiveBangs = remember(allBangs, localDismissedPrefixes) {
+                val dismissedCanonical = localDismissedPrefixes.map(SearchBangManager::canonicalBuiltInPrefix).toSet()
+                allBangs.filter { bang ->
+                    bang.displayPrefix !in localDismissedPrefixes &&
+                        (!bang.isBuiltIn || SearchBangManager.canonicalBuiltInPrefix(bang.displayPrefix) !in dismissedCanonical)
+                }
+            }
+
+            val effectiveDisabledPrefixes = remember(disabledPrefixes, localDismissedPrefixes) {
+                disabledPrefixes + localDismissedPrefixes
+            }
+
+            val availableDirectBangs = remember(effectiveDisabledPrefixes) {
+                SearchBangManager.availableBuiltIns(effectiveDisabledPrefixes)
+            }
+
+            val hasVisibleBadges = displayedActiveBangs.isNotEmpty() || (showAvailableDirectShortcuts && availableDirectBangs.isNotEmpty())
+            // With animations turned off or no badges on screen, skip the infinite transition entirely.
             val animationsEnabled by com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
+            val animateBadges = animationsEnabled && hasVisibleBadges
             // Kept as State and read only in the badges' draw phase (see ShortcutBadgeFrame); reading
             // them here recomposed this whole card on every animation frame.
-            val totalCycleProgress: State<Float> = if (!animationsEnabled) remember { mutableFloatStateOf(0f) } else infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = morphSequence.size.toFloat(),
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = morphSequence.size * 2200, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "shortcutBadgeMorphCycle"
-            )
-
-            val rotationAngle: State<Float> = if (!animationsEnabled) remember { mutableFloatStateOf(0f) } else infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 360f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 16000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "shortcutBadgeRotation"
-            )
+            val totalCycleProgress: State<Float>
+            val rotationAngle: State<Float>
+            if (animateBadges) {
+                val infiniteTransition = rememberInfiniteTransition(label = "morphingShortcutsSync")
+                totalCycleProgress = infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = morphSequence.size.toFloat(),
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = morphSequence.size * 2200, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "shortcutBadgeMorphCycle"
+                )
+                rotationAngle = infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 16000, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "shortcutBadgeRotation"
+                )
+            } else {
+                totalCycleProgress = remember { mutableFloatStateOf(0f) }
+                rotationAngle = remember { mutableFloatStateOf(0f) }
+            }
 
             val badgeFrame: () -> ShortcutBadgeFrame = remember(morphSequence, totalCycleProgress, rotationAngle) {
                 {
@@ -252,18 +279,6 @@ internal fun WebQuickShortcutsCard() {
 
             val view = LocalView.current
             val hapticEngine = remember(context) { com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.get(context) }
-
-            val displayedActiveBangs = remember(allBangs, localDismissedPrefixes) {
-                allBangs.filter { it.displayPrefix !in localDismissedPrefixes }
-            }
-
-            val effectiveDisabledPrefixes = remember(disabledPrefixes, localDismissedPrefixes) {
-                disabledPrefixes + localDismissedPrefixes
-            }
-
-            val availableDirectBangs = remember(effectiveDisabledPrefixes) {
-                SearchBangManager.availableBuiltIns(effectiveDisabledPrefixes)
-            }
 
             // The swipe and TalkBack's Remove action both end here.
             fun removeShortcut(bang: SearchBang) {
@@ -489,7 +504,6 @@ internal fun WebQuickShortcutsCard() {
             // Available Direct Shortcuts: outside the padded column above, so its row lines up with the card's others.
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
-            var showAvailableDirectShortcuts by rememberSetting(SettingsManager.SHOW_AVAILABLE_DIRECT_SHORTCUTS)
             SettingsRowToggle(
                 title = "Available Direct Shortcuts",
                 subtitle = "List the Built-In Shortcuts You Removed, Each with Add to Bring It Back.",
@@ -582,24 +596,24 @@ internal fun WebQuickShortcutsCard() {
                 var errorMsg by remember { mutableStateOf<String?>(null) }
                 var showAppPicker by remember { mutableStateOf(false) }
 
-                // Loading every launcher app's label is slow; do it off the main thread. Null until it's done.
-                val installedApps by produceState<List<Pair<String, String>>?>(initialValue = null, context) {
-                    value = withContext(Dispatchers.IO) {
-                        try {
-                            val pm = context.packageManager
-                            val intent = Intent(Intent.ACTION_MAIN, null).apply {
-                                addCategory(Intent.CATEGORY_LAUNCHER)
+                if (showAppPicker) {
+                    // Loading every launcher app's label is slow; do it off the main thread only when the picker opens.
+                    val installedApps by produceState<List<Pair<String, String>>?>(initialValue = null, context) {
+                        value = withContext(Dispatchers.IO) {
+                            try {
+                                val pm = context.packageManager
+                                val intent = Intent(Intent.ACTION_MAIN, null).apply {
+                                    addCategory(Intent.CATEGORY_LAUNCHER)
+                                }
+                                pm.queryIntentActivities(intent, 0).map { resolveInfo ->
+                                    resolveInfo.loadLabel(pm).toString() to resolveInfo.activityInfo.packageName
+                                }.distinctBy { it.second }.sortedBy { it.first.lowercase() }
+                            } catch (_: Exception) {
+                                emptyList()
                             }
-                            pm.queryIntentActivities(intent, 0).map { resolveInfo ->
-                                resolveInfo.loadLabel(pm).toString() to resolveInfo.activityInfo.packageName
-                            }.distinctBy { it.second }.sortedBy { it.first.lowercase() }
-                        } catch (_: Exception) {
-                            emptyList()
                         }
                     }
-                }
 
-                if (showAppPicker) {
                     val pickerQueryState = rememberTextFieldState()
                     val pickerQuery = pickerQueryState.text.toString()
                     val displayedApps = remember(pickerQuery, installedApps) {
@@ -765,6 +779,10 @@ internal fun WebQuickShortcutsCard() {
                                     errorMsg = "Trigger must be one word of at most 24 characters"
                                     return@TextButton
                                 }
+                                if (trimmedPrefix.first().isLetterOrDigit()) {
+                                    errorMsg = "Trigger must start with a symbol (e.g. ${shortcutTriggerSymbol}wiki)"
+                                    return@TextButton
+                                }
                                 if (webShortcutTriggerTaken(trimmedPrefix.lowercase(), editingBang, displayedActiveBangs)) {
                                     errorMsg = "Another shortcut already uses ${trimmedPrefix.lowercase()}"
                                     return@TextButton
@@ -816,7 +834,10 @@ internal fun WebQuickShortcutsCard() {
                                     description = "Custom Shortcut for $derivedName."
                                 )
 
-                                localDismissedPrefixes = localDismissedPrefixes - newBang.displayPrefix
+                                val canonical = SearchBangManager.canonicalBuiltInPrefix(newBang.displayPrefix)
+                                localDismissedPrefixes = localDismissedPrefixes
+                                    .filterNot { it == newBang.displayPrefix || SearchBangManager.canonicalBuiltInPrefix(it) == canonical }
+                                    .toSet()
                                 viewModel?.saveBang(newBang, replacing = editingBang)
                                 editingBang = null
                                 showAddDialog = false

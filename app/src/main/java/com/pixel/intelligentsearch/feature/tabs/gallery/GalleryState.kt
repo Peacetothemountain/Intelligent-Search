@@ -47,7 +47,9 @@ internal class GalleryState(val today: LocalDate) {
     private var undoTo by mutableStateOf<Look?>(null)
     /** The stored value as this session last wrote or read it: anything else there (a restore) is read in again. */
     @Volatile private var known: String? = null
-    /** Whether the stored value couldn't be read in whole, so this session leaves it as it is ([load]). */
+    /** The prior stored value while an async write of [known] is still in flight, so a resume in between doesn't reload stale data. */
+    @Volatile private var pending: String? = null
+    /** Whether the stored value is from a newer schema version, so this session leaves it as it is ([load]). */
     @Volatile private var keepStored = false
 
     /**
@@ -75,13 +77,17 @@ internal class GalleryState(val today: LocalDate) {
             snapshotFlow { GalleryKept(current, before, saved.toList(), seq, row, week to hero.id, undoTo) }
                 .drop(1)
                 .collect { k ->
-                    // What is stored but couldn't be read is never written over (a newer version's looks, say).
+                    // What is stored by a newer schema version is never written over.
                     if (keepStored) return@collect
+                    // Known synchronously before the IO dispatch, so a resume in between never takes this session's own
+                    // write (or the previous value while the write is still queued) for an external restore.
+                    val json = GalleryDisk.json(k)
+                    val prev = known
+                    known = json
+                    pending = prev
                     withContext(Dispatchers.IO) {
-                        // Known before it is stored, so a resume in between never takes this session's own write for a restore.
-                        val json = GalleryDisk.json(k)
-                        known = json
                         GalleryDisk.put(prefs, json)
+                        if (known == json) pending = null
                     }
                 }
         }
@@ -90,9 +96,11 @@ internal class GalleryState(val today: LocalDate) {
     /** Reads what is stored into the session: the looks, the row, the look of the week and the look that is on. */
     private fun load(app: Context, prefs: android.content.SharedPreferences) {
         known = GalleryDisk.raw(prefs)
-        GalleryLive.refreshG(app)
+        pending = null
+        val snap = GalleryLive.snapshot(app, prefs)
+        val liveLook = GalleryLive.refreshG(app, snap)
         val disk = GalleryDisk.read(prefs)
-        keepStored = (disk == null && !known.isNullOrBlank()) || disk?.partial == true
+        keepStored = GalleryDisk.isNewerVersion(prefs)
         before = disk?.before
         undoTo = disk?.undoTo
         saved.clear()
@@ -101,7 +109,7 @@ internal class GalleryState(val today: LocalDate) {
             seq = maxOf(seq, k.seq)
             row = k.row
         }
-        current = disk?.current?.takeIf { GalleryLive.isOn(app, it) } ?: GalleryLive.read(app)
+        current = disk?.current?.takeIf { GalleryLive.isOn(snap, it) } ?: liveLook
         val kept = disk?.hero?.takeIf { it.first == week }?.let { (_, id) -> BUILT_IN_LOOKS.firstOrNull { it.id == id } }
         hero = kept ?: lookOfTheWeek(today, current.id)
     }
@@ -113,9 +121,14 @@ internal class GalleryState(val today: LocalDate) {
     fun resync() {
         val app = context ?: return
         val prefs = GalleryLive.prefs(app)
-        GalleryLive.refreshG(app)
-        if (GalleryDisk.raw(prefs) != known) load(app, prefs)
-        else if (!GalleryLive.isOn(app, current)) current = GalleryLive.read(app)
+        val raw = GalleryDisk.raw(prefs)
+        if (raw != known && raw != pending) {
+            load(app, prefs)
+            return
+        }
+        val snap = GalleryLive.snapshot(app, prefs)
+        val liveLook = GalleryLive.refreshG(app, snap)
+        if (!GalleryLive.isOn(snap, current)) current = liveLook
     }
 
     /** Puts [look] on the real widget and search page. */
@@ -128,8 +141,8 @@ internal class GalleryState(val today: LocalDate) {
     /** [look] is what is on the phone now: the look that is on, or Yours Now (which is the settings as they are). */
     fun isOn(look: Look): Boolean = look.id == current.id || look.id == GalleryLive.NOW_ID
 
-    /** The current look needs saving before another replaces it: hand-made or pasted, and not saved. */
-    val currentUnsaved: Boolean get() = current.origin == Origin.Mine || current.origin == Origin.Shared
+    /** The current look needs saving before another replaces it: hand-made, pasted, or deleted from saved looks. */
+    val currentUnsaved: Boolean get() = current.origin == Origin.Mine || current.origin == Origin.Shared || (current.origin == Origin.Saved && !isSaved(current))
 
     fun find(id: String): Look? = (if (id == GalleryLive.NOW_ID) GalleryLive.now else BUILT_IN_LOOKS.firstOrNull { it.id == id })
         ?: listOfNotNull(current, before, shared).firstOrNull { it.id == id }
@@ -155,7 +168,7 @@ internal class GalleryState(val today: LocalDate) {
 
     /** Saves [look] into a new slot, or over slot [at]. A hand-made or pasted look becomes the saved look itself. */
     fun store(look: Look, name: String, at: Int? = null): Look {
-        val own = look.origin == Origin.Mine || look.origin == Origin.Shared
+        val own = look.origin == Origin.Mine || look.origin == Origin.Shared || (look.origin == Origin.Saved && !isSaved(look))
         val s = look.copy(
             id = "s${++seq}", name = name, origin = Origin.Saved,
             base = if (own) null else (look.base ?: look.id), season = if (own) look.season else null

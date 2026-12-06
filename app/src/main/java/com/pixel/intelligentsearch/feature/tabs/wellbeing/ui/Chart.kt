@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -36,13 +37,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -56,6 +60,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
@@ -104,7 +109,8 @@ internal fun ChartCard(m: WellbeingModel, p: Period, view: ViewState, intro: Boo
                 LegendItem("Unlocks", Fmt.num(ids.sumOf { m.h.days[it]!!.unlockTotal })) { Box(Modifier.size(10.dp).clip(CircleShape).background(c.tertiary)) }
                 LegendItem("Notifications", Fmt.num(ids.sumOf { m.h.days[it]!!.notificationTotal })) { Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(c.secondary)) }
             }
-            if (p.range == Range.Week && m.weekUsual(p) != null) LegendItem("Your Usual Day", Fmt.dur(m.weekUsual(p)!!)) { DashGlyph(c.tertiary) }
+            val weekUsual = if (p.range == Range.Week) m.weekUsual(p) else null
+            if (weekUsual != null) LegendItem("Your Usual Day", Fmt.dur(weekUsual)) { DashGlyph(c.tertiary) }
             if (p.range == Range.Month) LegendItem("A bigger circle is more screen time", null) { Box(Modifier.size(10.dp).clip(CircleShape).background(c.primary)) }
             if (p.range != Range.Day && m.allDays(p).any { it.isBefore(m.h.first) }) LegendItem("No Record", null) { Ring(c.outlineVariant) }
         }
@@ -146,12 +152,25 @@ private fun LegendItem(label: String, value: String?, glyph: @Composable () -> U
     }
 }
 
-@Composable private fun DashGlyph(color: Color) = Canvas(Modifier.size(16.dp, 10.dp)) {
-    drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
-}
-@Composable private fun Ring(color: Color) = Canvas(Modifier.size(8.dp)) {
-    drawCircle(color, size.minDimension / 2 - 1.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
-}
+@Composable private fun DashGlyph(color: Color) = Spacer(
+    Modifier.size(16.dp, 10.dp).drawWithCache {
+        val dash = 4.dp.toPx()
+        val effect = PathEffect.dashPathEffect(floatArrayOf(dash, dash))
+        val strokeWidth = 2.dp.toPx()
+        onDrawBehind {
+            drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth, pathEffect = effect)
+        }
+    }
+)
+@Composable private fun Ring(color: Color) = Spacer(
+    Modifier.size(8.dp).drawWithCache {
+        val stroke = Stroke(2.dp.toPx())
+        val inset = 1.dp.toPx()
+        onDrawBehind {
+            drawCircle(color, size.minDimension / 2 - inset, style = stroke)
+        }
+    }
+)
 
 // ---------------------------------------------------------------------- readout
 @Composable
@@ -257,13 +276,27 @@ private fun BarPlot(m: WellbeingModel, p: Period, view: ViewState) {
     }
     val currentSel by rememberUpdatedState(sel)
     val measurer = rememberTextMeasurer()
-    val labelStyle = WbType.label12.copy(color = c.onSurfaceVariant)
+    val labelStyle = remember(c.onSurfaceVariant) { WbType.label12.copy(color = c.onSurfaceVariant) }
+    val dayTopLabel = remember(measurer, labelStyle, day) {
+        if (day) measurer.measure("60 min", labelStyle) else null
+    }
+    val weekYLabels = remember(measurer, labelStyle, day, top) {
+        if (day) emptyList() else buildList {
+            var v = 7200.0
+            while (v <= top) {
+                add(v to measurer.measure("${(v / 3600).toInt()} hr", labelStyle))
+                v += 7200.0
+            }
+        }
+    }
+    val nightPath = remember { Path() }
+    val nightTint = remember(c.onSurfaceVariant) { ColorFilter.tint(c.onSurfaceVariant) }
     val headroom = with(LocalDensity.current) { (WbType.label12.fontSize * 1.2f).toDp() } + 8.dp
     val nightPainter = rememberVectorPainter(Symbols.Bedtime)
     val night = if (day) m.night(p.day) else null
     val described = if (day) Fmt.say("Screen time by hour. ${if (!isToday && s!!.totalSec > 0) "Busiest ${Fmt.span(m.busiest2(s.hours), 2, m.h.is24)}. " else ""}${Fmt.pl(unlocks.sum(), "unlock")}. ${Fmt.pl(notifs.sum(), "notification")}.")
     else Fmt.say("Screen time by day, ${m.title(p)}.${usual?.let { " Your usual day ${Fmt.dur(it)}." } ?: ""}")
-    val state = if (sel == null) "No ${if (day) "hour" else "day"} selected" else if (day) Fmt.say("${Fmt.span(sel, 1, m.h.is24)}: ${if (values[sel] >= 60) Fmt.dur(values[sel]) else "nothing on screen"}, ${Fmt.pl(unlocks[sel], "unlock")}, ${Fmt.pl(notifs[sel], "notification")}")
+    val state = if (sel == null) "No ${if (day) "hour" else "day"} selected" else if (day) Fmt.say("${Fmt.span(sel, 1, m.h.is24)}: ${if (values[sel] >= 30) Fmt.dur(values[sel]) else "nothing on screen"}, ${Fmt.pl(unlocks[sel], "unlock")}, ${Fmt.pl(notifs[sel], "notification")}")
     else Fmt.say("${Fmt.weekday(weekIds[sel])}: ${Fmt.dur(values[sel])}, ${Fmt.pl(unlocks[sel], "unlock")}, ${Fmt.pl(notifs[sel], "notification")}")
 
     Column(
@@ -308,9 +341,11 @@ private fun BarPlot(m: WellbeingModel, p: Period, view: ViewState) {
                     // A night that began the evening before runs off the chart's start: square there, round where it ends.
                     val r = CornerRadius(8.dp.toPx())
                     val open = if (a < 0) CornerRadius.Zero else r
-                    drawPath(Path().apply { addRoundRect(RoundRect(x0, base - plotH, x1, base, open, r, r, open)) }, c.surfaceContainerHigh)
+                    nightPath.reset()
+                    nightPath.addRoundRect(RoundRect(x0, base - plotH, x1, base, open, r, r, open))
+                    drawPath(nightPath, c.surfaceContainerHigh)
                     val ic = 16.dp.toPx()
-                    translate((x0 + x1) / 2 - ic / 2, base - plotH + 8.dp.toPx()) { with(nightPainter) { draw(Size(ic, ic), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(c.onSurfaceVariant)) } }
+                    translate((x0 + x1) / 2 - ic / 2, base - plotH + 8.dp.toPx()) { with(nightPainter) { draw(Size(ic, ic), colorFilter = nightTint) } }
                 }
                 // The column that ties bars, unlocks and notifications into one reading.
                 val k = colOn.value
@@ -322,55 +357,64 @@ private fun BarPlot(m: WellbeingModel, p: Period, view: ViewState) {
                 }
             }
     ) {
-        Canvas(Modifier.fillMaxWidth().height(PLOT + headroom)) {
-            val base = size.height
-            val plotH = PLOT.toPx()
-            val left = gutterPx
-            val slot = (size.width - left) / n
-            // Hairlines.
-            if (day) {
-                for (f in listOf(1f, 0.5f)) drawLine(c.outlineVariant, Offset(0f, base - f * plotH), Offset(size.width, base - f * plotH), 1.dp.toPx())
-                val t = measurer.measure("60 min", labelStyle)
-                drawText(t, topLeft = Offset(0f, base - plotH - 2.dp.toPx() - t.size.height))
-            } else {
-                var v = 7200.0
-                while (v <= top) {
-                    val y = (base - v / top * plotH).toFloat()
-                    drawLine(c.outlineVariant, Offset(left, y), Offset(size.width, y), 1.dp.toPx())
-                    val t = measurer.measure("${(v / 3600).toInt()} hr", labelStyle)
-                    drawText(t, topLeft = Offset(left - 6.dp.toPx() - t.size.width, y - t.size.height / 2))
-                    v += 7200.0
-                }
-            }
-            // Bars: round tops, square-ish feet; selected one wider, the rest in outline.
-            for (i in 0 until n) {
-                val cx = left + (i + 0.5f) * slot
-                val future = if (day) isToday && i > nowHour else weekIds[i].isAfter(m.today)
-                val noRecord = !day && !future && !m.h.has(weekIds[i])
-                if (future) { drawCircle(c.outline, 1.dp.toPx(), Offset(cx, base)); continue }
-                if (noRecord) { drawCircle(c.outlineVariant, 3.dp.toPx(), Offset(cx, base - 4.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx())); continue }
-                val v = values[i]
-                if (v >= 30) {
-                    // Never past the top of the scale (the hour the clocks go back is two hours long).
-                    val hgt = max(4.dp.toPx(), (minOf(v.toDouble(), top) / top * plotH).toFloat()) * rise[i].value.coerceAtLeast(0f)
-                    val selected = sel == i
-                    val w = if (day) (if (selected) slot else slot - (if (slot < 10.dp.toPx()) 2 else 4).dp.toPx()) else minOf(if (selected) 32.dp.toPx() else 28.dp.toPx(), slot - (if (selected) 2 else 6).dp.toPx())
-                    val topR = if (day) w / 2 else 14.dp.toPx()
-                    val botR = if (day) 2.dp.toPx() else 4.dp.toPx()
-                    val color = if (sel != null && !selected) c.outline else c.primary
-                    val path = Path().apply {
-                        addRoundRect(RoundRect(cx - w / 2, base - hgt, cx + w / 2, base, CornerRadius(minOf(topR, hgt / 2)), CornerRadius(minOf(topR, hgt / 2)), CornerRadius(botR), CornerRadius(botR)))
+        Spacer(
+            Modifier.fillMaxWidth().height(PLOT + headroom).drawWithCache {
+                val noRecordStroke = Stroke(2.dp.toPx())
+                val dash = 4.dp.toPx()
+                val usualDash = PathEffect.dashPathEffect(floatArrayOf(dash, dash))
+                val barPath = Path()
+                onDrawBehind {
+                    val base = size.height
+                    val plotH = PLOT.toPx()
+                    val left = gutterPx
+                    val slot = (size.width - left) / n
+                    // Hairlines.
+                    if (day) {
+                        val hairStroke = 1.dp.toPx()
+                        drawLine(c.outlineVariant, Offset(0f, base - plotH), Offset(size.width, base - plotH), hairStroke)
+                        drawLine(c.outlineVariant, Offset(0f, base - 0.5f * plotH), Offset(size.width, base - 0.5f * plotH), hairStroke)
+                        dayTopLabel?.let { t ->
+                            drawText(t, topLeft = Offset(0f, base - plotH - 2.dp.toPx() - t.size.height))
+                        }
+                    } else {
+                        val hairStroke = 1.dp.toPx()
+                        val labelPad = 6.dp.toPx()
+                        for ((v, t) in weekYLabels) {
+                            val y = (base - v / top * plotH).toFloat()
+                            drawLine(c.outlineVariant, Offset(left, y), Offset(size.width, y), hairStroke)
+                            drawText(t, topLeft = Offset(left - labelPad - t.size.width, y - t.size.height / 2))
+                        }
                     }
-                    drawPath(path, color)
+                    // Bars: round tops, square-ish feet; selected one wider, the rest in outline.
+                    for (i in 0 until n) {
+                        val cx = left + (i + 0.5f) * slot
+                        val future = if (day) isToday && i > nowHour else weekIds[i].isAfter(m.today)
+                        val noRecord = !day && !future && !m.h.has(weekIds[i])
+                        if (future) { drawCircle(c.outline, 1.dp.toPx(), Offset(cx, base)); continue }
+                        if (noRecord) { drawCircle(c.outlineVariant, 3.dp.toPx(), Offset(cx, base - 4.dp.toPx()), style = noRecordStroke); continue }
+                        val v = values[i]
+                        if (v >= 30) {
+                            // Never past the top of the scale (the hour the clocks go back is two hours long).
+                            val hgt = max(4.dp.toPx(), (minOf(v.toDouble(), top) / top * plotH).toFloat()) * rise[i].value.coerceAtLeast(0f)
+                            val selected = sel == i
+                            val w = if (day) (if (selected) slot else slot - (if (slot < 10.dp.toPx()) 2 else 4).dp.toPx()) else minOf(if (selected) 32.dp.toPx() else 28.dp.toPx(), slot - (if (selected) 2 else 6).dp.toPx())
+                            val topR = if (day) w / 2 else 14.dp.toPx()
+                            val botR = if (day) 2.dp.toPx() else 4.dp.toPx()
+                            val color = if (sel != null && !selected) c.outline else c.primary
+                            barPath.reset()
+                            barPath.addRoundRect(RoundRect(cx - w / 2, base - hgt, cx + w / 2, base, CornerRadius(minOf(topR, hgt / 2)), CornerRadius(minOf(topR, hgt / 2)), CornerRadius(botR), CornerRadius(botR)))
+                            drawPath(barPath, color)
+                        }
+                    }
+                    // The usual day (week): a dashed line in tertiary, labeled at its end.
+                    if (usual != null) {
+                        val y = (base - usual / top * plotH).toFloat()
+                        drawLine(c.tertiary, Offset(left, y), Offset(size.width, y), 2.dp.toPx(), pathEffect = usualDash)
+                    }
+                    if (isToday) drawCircle(c.primary, 3.dp.toPx(), Offset(left + (nowHour + 0.5f) * slot, base + 7.dp.toPx()))
                 }
             }
-            // The usual day (week): a dashed line in tertiary, labeled at its end.
-            if (usual != null) {
-                val y = (base - usual / top * plotH).toFloat()
-                drawLine(c.tertiary, Offset(left, y), Offset(size.width, y), 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
-            }
-            if (isToday) drawCircle(c.primary, 3.dp.toPx(), Offset(left + (nowHour + 0.5f) * slot, base + 7.dp.toPx()))
-        }
+        )
         // Axis.
         Gap(14.dp)
         Row(Modifier.fillMaxWidth().padding(start = gutter)) {
@@ -421,7 +465,9 @@ private fun MonthPlot(m: WellbeingModel, p: Period, view: ViewState) {
     val animate by rememberAnimationsEnabled()
     val rise = remember(p) { Animatable(if (animate && view.risen != p) 0f else 1f) }
     LaunchedEffect(p) { view.risen = p; rise.animateTo(1f, Springs.bouncy()) }
-    val gutter = with(LocalDensity.current) { (WbType.label12.fontSize * 2.2f).toDp() }
+    val density = LocalDensity.current
+    val gutter = with(density) { (WbType.label12.fontSize * 2.2f).toDp() }
+    val todayRingStroke = remember(density) { Stroke(with(density) { 2.dp.toPx() }) }
     Column(Modifier.fillMaxWidth().semantics { contentDescription = "${Fmt.month(p.day)}, one circle per day. A bigger circle is more screen time." }) {
         Row(Modifier.fillMaxWidth()) {
             Box(Modifier.width(gutter))
@@ -447,13 +493,16 @@ private fun MonthPlot(m: WellbeingModel, p: Period, view: ViewState) {
                         Box(
                             mod.clip(shape).background(if (selected) c.surfaceContainerHighest else Color.Transparent)
                                 .bouncyClickable(shape, role = Role.Button, onClickLabel = null) { view.sel = if (selected) null else k }
-                                .semantics { contentDescription = Fmt.say("$name: ${Fmt.dur(sec)}${if (d == m.today) " so far" else ""}") },
+                                .semantics {
+                                    this.selected = selected
+                                    contentDescription = Fmt.say("$name: ${Fmt.dur(sec)}${if (d == m.today) " so far" else ""}")
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Canvas(Modifier.size(cmax + 8.dp)) {
                                 val dia = max(6.dp.toPx(), sqrt(sec.toFloat() / max) * cmax.toPx()) * rise.value.coerceAtLeast(0f)
                                 drawCircle(if (view.sel != null && !selected) c.outline else c.primary, dia / 2)
-                                if (d == m.today) drawCircle(c.primary, size.minDimension / 2 - 1.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                                if (d == m.today) drawCircle(c.primary, size.minDimension / 2 - 1.dp.toPx(), style = todayRingStroke)
                             }
                         }
                     }

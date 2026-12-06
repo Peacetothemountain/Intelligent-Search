@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,7 +36,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Close
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Search
 import androidx.compose.material3.Icon
@@ -42,12 +44,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -60,6 +60,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -159,19 +160,30 @@ internal fun BottomSearchPill(
     val fade = remember { Animatable(if (open) 1f else 0f) }
     val flash = remember { Animatable(0f) }
     val shown by remember { derivedStateOf { reveal.value > 0f || fade.value > 0f } }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var wasOpen by remember { mutableStateOf(open) }
+    LaunchedEffect(open) {
+        if (!open && wasOpen) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+        wasOpen = open
+    }
     if (!open && !shown) return
 
     val density = LocalDensity.current
-    val imeTarget = WindowInsets.imeAnimationTarget.getBottom(density)
-    val ime = WindowInsets.ime.getBottom(density)
-    val nav = WindowInsets.navigationBars.getBottom(density)
-    val keyboard by rememberUpdatedState(ime to imeTarget)
+    val imeInsets = WindowInsets.ime
+    val imeTargetInsets = WindowInsets.imeAnimationTarget
+    val navInsets = WindowInsets.navigationBars
     val animationsOn = com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
     LaunchedEffect(open) {
         if (open) {
             // The keyboard is on its way: start once it's most of the way up, so the pill lands as it does.
             withTimeoutOrNull(KEYBOARD_WAIT_MS) {
-                snapshotFlow { keyboard }.first { (now, target) -> pillMayStart(now, target) }
+                snapshotFlow {
+                    imeInsets.getBottom(density) to imeTargetInsets.getBottom(density)
+                }.first { (now, target) -> pillMayStart(now, target) }
             }
             launch { fade.animateTo(1f, tween(SEARCH_FADE_MILLIS, easing = LinearEasing)) }
             reveal.animateTo(1f, tween(SEARCH_MILLIS, easing = SearchEasing))
@@ -188,38 +200,46 @@ internal fun BottomSearchPill(
     }
 
     // Where the pill sits: while it opens, just above where the keyboard is going; once open, on the keyboard as it
-    // comes and goes; while it closes, where it was.
-    val settled by remember(open) { derivedStateOf { open && reveal.value >= 1f } }
-    var heldLift by remember { mutableIntStateOf(0) }
-    val lift = when {
-        settled -> max(ime - nav, 0)
-        open -> max(max(imeTarget, ime) - nav, 0)
-        else -> heldLift
-    }
-    SideEffect { if (open) heldLift = lift }
+    // comes and goes; while it closes, where it was. Read in the offset layout pass to avoid per-frame IME recomposition.
+    val heldLift = remember { intArrayOf(0) }
 
     val focus = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(open) {
         if (open) {
             focus.requestFocus()
-        } else {
-            focusManager.clearFocus()
-            keyboardController?.hide()
         }
     }
 
     val body = MaterialTheme.colorScheme.surfaceVariant
     val light = MaterialTheme.colorScheme.primary
     val margin = with(density) { PILL_MARGIN.roundToPx() }
+    val pillInteraction = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.CenterStart,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = PILL_SIDE)
             .height(PILL_HEIGHT)
-            .offset { IntOffset(0, -(lift + margin)) }
+            .offset {
+                val ime = imeInsets.getBottom(this)
+                val imeTarget = imeTargetInsets.getBottom(this)
+                val nav = navInsets.getBottom(this)
+                val lift = when {
+                    open && reveal.value >= 1f -> max(ime - nav, 0)
+                    open -> max(max(imeTarget, ime) - nav, 0)
+                    else -> heldLift[0]
+                }
+                if (open) heldLift[0] = lift
+                IntOffset(0, -(lift + margin))
+            }
+            .clickable(
+                enabled = open,
+                interactionSource = pillInteraction,
+                indication = null
+            ) {
+                focus.requestFocus()
+                keyboardController?.show()
+            }
             .manifestingPill({ reveal.value }, { fade.value }, { flash.value }, body, light)
     ) {
         Box(
@@ -238,6 +258,7 @@ internal fun BottomSearchPill(
                 state = query,
                 lineLimits = TextFieldLineLimits.SingleLine,
                 textStyle = TextStyle(color = onPill, fontSize = PILL_TEXT, fontFamily = GoogleSansFlex),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focus)
@@ -280,7 +301,7 @@ private fun Modifier.manifestingPill(
     light: Color
 ): Modifier = drawWithCache {
     val shader = bottomSearchShader
-    val brush = if (shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ShaderBrush(shader) else null
+    val brush = bottomSearchBrush
     val pad = PILL_GLOW_PAD.toPx()
     val corner = CornerRadius(size.height / 2f)
     onDrawBehind {
@@ -329,10 +350,10 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSearchPill(
     }) {
         if (progress >= 1f && flash <= 0.003f) {
             drawRoundRect(body, size = pillSize, cornerRadius = corner, alpha = alpha)
-        } else if (shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        } else if (shader != null && bottomSearchBrush != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val pad = PILL_GLOW_PAD.toPx()
             shader.setPillUniforms(pillSize, density, progress, alpha, flash, body, light)
-            drawRect(ShaderBrush(shader), topLeft = Offset(-pad, -pad), size = Size(pillSize.width + 2 * pad, pillSize.height + 2 * pad))
+            drawRect(bottomSearchBrush!!, topLeft = Offset(-pad, -pad), size = Size(pillSize.width + 2 * pad, pillSize.height + 2 * pad))
         } else {
             clipRect(left = pillSize.width * (1f - progress), right = pillSize.width) {
                 drawRoundRect(body, size = pillSize, cornerRadius = corner, alpha = alpha)
@@ -356,6 +377,12 @@ internal fun RuntimeShader.setPillUniforms(size: Size, density: Float, progress:
 private val bottomSearchShader: RuntimeShader? by lazy {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) null
     else runCatching { RuntimeShader(BOTTOM_SEARCH_SHADER) }.getOrNull()
+}
+
+/** Cached [ShaderBrush] wrapping [bottomSearchShader] so drawing frames never allocate one. */
+private val bottomSearchBrush: ShaderBrush? by lazy {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) null
+    else bottomSearchShader?.let(::ShaderBrush)
 }
 
 /**

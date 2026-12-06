@@ -53,6 +53,9 @@ class PageSwap<T : Any>(initial: T) {
         settle()
     }
 
+    /** The page mostly on screen now: [behind] early in a slide, otherwise [front]. */
+    val visible: T get() = behind?.takeIf { progress.value < 0.5f } ?: front
+
     /** Starts a slide to [to] without moving yet (a back gesture's start). */
     suspend fun begin(to: T, direction: Int) {
         val leaving = behind
@@ -61,11 +64,13 @@ class PageSwap<T : Any>(initial: T) {
             behind = front
             front = to
             this.direction = -this.direction
-            progress.snapTo(1f - progress.value)
+            progress.snapTo((1f - progress.value).coerceIn(0f, 1f))
             return
         }
         if (to == front) return
-        behind = front
+        // Mid-slide jump to a third page: slide from whichever page is mostly on screen rather than snapping a
+        // barely-entered page into place.
+        behind = visible
         front = to
         this.direction = direction
         progress.snapTo(0f)
@@ -103,7 +108,7 @@ class PageSwap<T : Any>(initial: T) {
 
     /** How much [page] is in place: 1 when it alone is shown, 0 when it is out of sight. */
     fun shareOf(page: T): Float {
-        val p = progress.value
+        val p = progress.value.coerceIn(0f, 1f)
         return when (page) {
             front -> if (behind == null) 1f else p
             behind -> 1f - p

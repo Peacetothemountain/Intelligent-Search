@@ -3,11 +3,13 @@ package com.pixel.intelligentsearch.feature.tabs.wellbeing.ui
 import androidx.compose.runtime.mutableFloatStateOf
 import com.pixel.intelligentsearch.feature.tabs.ui.*
 import android.graphics.Matrix
+import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -17,12 +19,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposePath
@@ -87,10 +89,23 @@ internal fun ShapeMark(range: Range, size: Dp, color: Color, icon: ImageVector?,
     }
     LaunchedEffect(icon) { if (progress.value >= 0.5f || !animate) shownIcon = icon }
     val morph = remember(from, to) { Morph(RangeShapes.of(from), RangeShapes.of(to)) }
+    val androidPath = remember { android.graphics.Path() }
+    val composePath = remember(androidPath) { androidPath.asComposePath() }
+    val matrix = remember { Matrix() }
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val p = progress.value
-            drawShape(color, morph = morph, progress = p.coerceIn(0f, 1f), degrees = turn - 45f * (1f - p))
+            val clamped = p.coerceIn(0f, 1f)
+            val degrees = turn - 45f * (1f - p)
+            androidPath.rewind()
+            morph.toPath(clamped, androidPath)
+            val r = minOf(this.size.width, this.size.height) / 2f
+            matrix.reset()
+            matrix.postRotate(degrees - 90f)
+            matrix.postScale(r, r)
+            matrix.postTranslate(this.size.width / 2f, this.size.height / 2f)
+            androidPath.transform(matrix)
+            drawPath(composePath, color)
         }
         shownIcon?.let { Icon(it, null, Modifier.size(iconSize), tint = iconColor) }
     }
@@ -99,20 +114,59 @@ internal fun ShapeMark(range: Range, size: Dp, color: Color, icon: ImageVector?,
 /** A still Material shape. */
 @Composable
 internal fun StillShape(range: Range, size: Dp, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(size)) { drawShape(color, RangeShapes.of(range)) }
+    Spacer(
+        modifier.size(size).drawWithCache {
+            val p = android.graphics.Path()
+            RangeShapes.of(range).toPath(p)
+            val r = minOf(this.size.width, this.size.height) / 2f
+            val m = Matrix()
+            m.postRotate(-90f)
+            m.postScale(r, r)
+            m.postTranslate(this.size.width / 2f, this.size.height / 2f)
+            p.transform(m)
+            val composePath = p.asComposePath()
+            onDrawBehind { drawPath(composePath, color) }
+        }
+    )
 }
 
 // ---------------------------------------------------------------------- app icons
 internal object AppIcons {
-    private val cache = HashMap<String, ImageBitmap?>()
-    var enabled = true
+    private val lock = Any()
+    private val cache = LruCache<String, ImageBitmap>(128)
+    private val missing = HashSet<String>()
+    @Volatile var enabled = true
 
-    fun get(context: android.content.Context, key: String): ImageBitmap? = synchronized(cache) {
-        cache.getOrPut(key) {
-            if (!enabled) null else runCatching {
-                context.packageManager.getApplicationIcon(key).toBitmap(144, 144).asImageBitmap()
-            }.getOrNull()
+    fun clear() = synchronized(lock) {
+        cache.evictAll()
+        missing.clear()
+    }
+
+    fun peek(key: String): ImageBitmap? {
+        if (!enabled) return null
+        return synchronized(lock) { cache.get(key) }
+    }
+
+    fun get(context: android.content.Context, key: String): ImageBitmap? {
+        if (!enabled) return null
+        synchronized(lock) {
+            cache.get(key)?.let { return it }
+            if (key in missing) return null
         }
+        val loaded = runCatching {
+            context.packageManager.getApplicationIcon(key).toBitmap(144, 144).asImageBitmap()
+        }.getOrNull()
+        synchronized(lock) {
+            if (!enabled) return null
+            if (loaded != null) {
+                missing.remove(key)
+                cache.put(key, loaded)
+            } else {
+                if (missing.size >= 256) missing.clear()
+                missing.add(key)
+            }
+        }
+        return loaded
     }
 }
 
@@ -120,8 +174,13 @@ internal object AppIcons {
 @Composable
 internal fun AppIcon(key: String, size: Dp, modifier: Modifier = Modifier, fallback: ImageVector? = null) {
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(null, key) { value = withContext(Dispatchers.IO) { AppIcons.get(context, key) } }
-    val b = bitmap
+    val state = remember(key) { mutableStateOf(AppIcons.peek(key)) }
+    LaunchedEffect(key) {
+        if (state.value == null && AppIcons.enabled) {
+            state.value = withContext(Dispatchers.IO) { AppIcons.get(context, key) }
+        }
+    }
+    val b = state.value
     if (b != null) {
         Image(b, null, modifier.size(size))
     } else {

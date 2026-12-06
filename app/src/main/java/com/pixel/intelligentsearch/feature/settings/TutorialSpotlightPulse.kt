@@ -7,7 +7,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -15,12 +15,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 
@@ -102,60 +106,67 @@ private fun PulseRingCanvas(
         )
     }
 
-    Canvas(
+    Spacer(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer {
-                // Hardware RenderNode isolation for smooth 120 FPS rendering
-                compositingStrategy = CompositingStrategy.Offscreen
+            // Hardware RenderNode isolation (default CompositingStrategy.Auto — no BlendMode or group alpha needs Offscreen FBO)
+            .graphicsLayer {}
+            .drawWithCache {
+                val strokeBaseWidth = 3.dp.toPx()
+                val minWaveStroke = 1.dp.toPx()
+                val anchorStroke = Stroke(width = strokeBaseWidth)
+                val baseAuraRadius = (targetRadius * 1.5f).coerceAtLeast(1f)
+                val auraBrush = Brush.radialGradient(
+                    colors = auraColors,
+                    center = targetCenter,
+                    radius = baseAuraRadius
+                )
+                val wavePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                }
+
+                onDrawBehind {
+                    val breathing = breathingFactor.value
+                    val focalRadius = targetRadius * breathing
+
+                    // 1. Soft focal ambient glow aura behind target
+                    scale(breathing, breathing, pivot = targetCenter) {
+                        drawCircle(
+                            brush = auraBrush,
+                            center = targetCenter,
+                            radius = baseAuraRadius
+                        )
+                    }
+
+                    // 2. Focal anchor ring with breathing micro-scale
+                    drawCircle(
+                        color = primaryColor,
+                        alpha = 0.88f,
+                        radius = focalRadius,
+                        center = targetCenter,
+                        style = anchorStroke
+                    )
+
+                    // 3. Fluid Wave 1 (Primary harmonic wave expanding outward with non-linear dissipation)
+                    val p1 = rippleWave1.value
+                    val a1 = ((1f - p1) * 0.78f).coerceIn(0f, 1f)
+                    if (a1 > 0f) {
+                        val r1 = targetRadius + (targetRadius * 0.75f * p1)
+                        wavePaint.color = primaryColor.copy(alpha = primaryColor.alpha * a1).toArgb()
+                        wavePaint.strokeWidth = (strokeBaseWidth * (1f - p1 * 0.45f)).coerceAtLeast(minWaveStroke)
+                        drawIntoCanvas { it.nativeCanvas.drawCircle(targetCenter.x, targetCenter.y, r1, wavePaint) }
+                    }
+
+                    // 4. Fluid Wave 2 (Tertiary harmonic chromatic wave staggered by 800ms)
+                    val p2 = rippleWave2.value
+                    val a2 = ((1f - p2) * 0.65f).coerceIn(0f, 1f)
+                    if (a2 > 0f) {
+                        val r2 = targetRadius + (targetRadius * 0.75f * p2)
+                        wavePaint.color = tertiaryColor.copy(alpha = tertiaryColor.alpha * a2).toArgb()
+                        wavePaint.strokeWidth = (strokeBaseWidth * (1f - p2 * 0.45f)).coerceAtLeast(minWaveStroke)
+                        drawIntoCanvas { it.nativeCanvas.drawCircle(targetCenter.x, targetCenter.y, r2, wavePaint) }
+                    }
+                }
             }
-    ) {
-        val strokeBaseWidth = 3.dp.toPx()
-        val breathing = breathingFactor.value
-        val focalRadius = targetRadius * breathing
-
-        // 1. Soft focal ambient glow aura behind target
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = auraColors,
-                center = targetCenter,
-                radius = focalRadius * 1.5f
-            ),
-            center = targetCenter,
-            radius = focalRadius * 1.5f
-        )
-
-        // 2. Focal anchor ring with breathing micro-scale
-        drawCircle(
-            color = primaryColor,
-            alpha = 0.88f,
-            radius = focalRadius,
-            center = targetCenter,
-            style = Stroke(width = strokeBaseWidth)
-        )
-
-        // 3. Fluid Wave 1 (Primary harmonic wave expanding outward with non-linear dissipation)
-        val p1 = rippleWave1.value
-        val r1 = targetRadius + (targetRadius * 0.75f * p1)
-        val a1 = ((1f - p1) * 0.78f).coerceIn(0f, 1f)
-        drawCircle(
-            color = primaryColor,
-            alpha = a1,
-            radius = r1,
-            center = targetCenter,
-            style = Stroke(width = (strokeBaseWidth * (1f - p1 * 0.45f)).coerceAtLeast(1.dp.toPx()))
-        )
-
-        // 4. Fluid Wave 2 (Tertiary harmonic chromatic wave staggered by 800ms)
-        val p2 = rippleWave2.value
-        val r2 = targetRadius + (targetRadius * 0.75f * p2)
-        val a2 = ((1f - p2) * 0.65f).coerceIn(0f, 1f)
-        drawCircle(
-            color = tertiaryColor,
-            alpha = a2,
-            radius = r2,
-            center = targetCenter,
-            style = Stroke(width = (strokeBaseWidth * (1f - p2 * 0.45f)).coerceAtLeast(1.dp.toPx()))
-        )
-    }
+    )
 }

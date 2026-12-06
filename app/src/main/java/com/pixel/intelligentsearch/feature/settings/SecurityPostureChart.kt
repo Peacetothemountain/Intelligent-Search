@@ -26,7 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Password
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Shield
 import com.pixel.intelligentsearch.core.ui.icons.outlined.SystemUpdate
@@ -406,6 +406,7 @@ private fun PostureRadar(
                     val blob = Path()
                     val points = MutableList(count) { centre }
                     val badgePath = android.graphics.Path()
+                    val composeBadgePath = badgePath.asComposePath()
                     val matrix = android.graphics.Matrix()
                     val breathePx = 2.5.dp.toPx()
                     val iconSize = 16.dp.toPx()
@@ -471,10 +472,9 @@ private fun PostureRadar(
                             matrix.setScale(s, s)
                             matrix.postTranslate(p.x - s / 2f, p.y - s / 2f)
                             badgePath.transform(matrix)
-                            val shape = badgePath.asComposePath()
                             rotate(degrees = 45f * morph + (spin?.value ?: 0f) * e.coerceIn(0f, 1f), pivot = p) {
-                                drawPath(shape, badgeBase)
-                                drawPath(shape, colors[i], alpha = if (pending) 0.12f else (0.22f + 0.78f * maxOf(e, 0.5f * lit)).coerceIn(0f, 1f))
+                                drawPath(composeBadgePath, badgeBase)
+                                drawPath(composeBadgePath, colors[i], alpha = if (pending) 0.12f else (0.22f + 0.78f * maxOf(e, 0.5f * lit)).coerceIn(0f, 1f))
                             }
                             val icon = iconSize * (0.9f + 0.2f * e)
                             translate(p.x - icon / 2f, p.y - icon / 2f) {
@@ -534,12 +534,19 @@ internal val POSTURE_TILE_MIN_WIDTH = 150.dp
 internal fun postureTileColumns(width: Dp, fontScale: Float): Int =
     if ((width - 8.dp) / 2 >= POSTURE_TILE_MIN_WIDTH * fontScale) 2 else 1
 
+private val POSTURE_TILE_SHAPE = RoundedCornerShape(20.dp)
+
+@Composable
+private fun PostureTileIcon(icon: ImageVector, tintState: State<Color>) {
+    Icon(icon, contentDescription = null, tint = tintState.value, modifier = Modifier.size(20.dp))
+}
+
 @Composable
 private fun PostureTile(check: SecurityPosture.AxisScore, isSelected: Boolean, onSelect: () -> Unit, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val color = ratingColor(check.rating, scheme)
     val animationsEnabled by rememberAnimationsEnabled()
-    val container by animateColorAsState(if (isSelected) scheme.secondaryContainer else scheme.surfaceContainerHigh, label = "postureTile")
+    val containerState = animateColorAsState(if (isSelected) scheme.secondaryContainer else scheme.surfaceContainerHigh, label = "postureTile")
     val morph = remember { Animatable(if (isSelected) 1f else 0f) }
     LaunchedEffect(isSelected, animationsEnabled) {
         val target = if (isSelected) 1f else 0f
@@ -548,37 +555,40 @@ private fun PostureTile(check: SecurityPosture.AxisScore, isSelected: Boolean, o
     val shapes = remember(check.axis) {
         Morph(MaterialMorphShapes.byName.getValue("Circle"), MaterialMorphShapes.byName.getValue(postureShape(check.axis)))
     }
-    val badgeFill by animateColorAsState(if (isSelected) color else color.copy(alpha = 0.16f), label = "postureBadge")
-    val iconTint by animateColorAsState(if (isSelected) scheme.surface else color, label = "postureIcon")
-    val shape = RoundedCornerShape(20.dp)
+    val badgeFillState = animateColorAsState(if (isSelected) color else color.copy(alpha = 0.16f), label = "postureBadge")
+    val iconTintState = animateColorAsState(if (isSelected) scheme.surface else color, label = "postureIcon")
     Row(
         modifier = modifier
             .testTag(POSTURE_TILE_TAG_PREFIX + check.axis.name)
-            .clip(shape)
-            .background(container)
+            .clip(POSTURE_TILE_SHAPE)
+            .drawBehind { drawRect(containerState.value) }
             .clearAndSetSemantics {
                 contentDescription = "${check.axis.label}: ${check.value}"
                 role = Role.Button
                 selected = isSelected
                 onClick(label = "Explain ${check.axis.label}") { onSelect(); true }
             }
-            .bouncyClickable(shape = shape, onClick = onSelect)
+            .bouncyClickable(shape = POSTURE_TILE_SHAPE, onClick = onSelect)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .drawBehind {
-                    val m = morph.value
+                .drawWithCache {
                     val path = android.graphics.Path()
-                    shapes.toPath(m.coerceIn(0f, 1f), path)
-                    path.transform(android.graphics.Matrix().apply { setScale(size.width, size.height) })
-                    rotate(degrees = 45f * m) { drawPath(path.asComposePath(), badgeFill) }
+                    val composePath = path.asComposePath()
+                    val matrix = android.graphics.Matrix().apply { setScale(size.width, size.height) }
+                    onDrawBehind {
+                        val m = morph.value
+                        shapes.toPath(m.coerceIn(0f, 1f), path)
+                        path.transform(matrix)
+                        rotate(degrees = 45f * m) { drawPath(composePath, badgeFillState.value) }
+                    }
                 },
             contentAlignment = Alignment.Center
         ) {
-            Icon(postureIcon(check), contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+            PostureTileIcon(postureIcon(check), iconTintState)
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {

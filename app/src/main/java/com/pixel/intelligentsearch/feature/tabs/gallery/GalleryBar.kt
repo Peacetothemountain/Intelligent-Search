@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -36,11 +38,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.R
+import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
 import kotlin.math.roundToInt
 
 /** The phone's two dynamic schemes: a look may draw its bar and search page in the other theme. */
@@ -61,10 +65,23 @@ internal val LocalGallerySchemes = staticCompositionLocalOf<GallerySchemes?> { n
 internal fun rememberGallerySchemes(): GallerySchemes {
     LocalGallerySchemes.current?.let { return it }
     val context = LocalContext.current
-    return remember(context) {
+    val configuration = LocalConfiguration.current
+    val scheme = MaterialTheme.colorScheme
+    return remember(context, configuration, scheme) {
         // As the app's theme: the light page is surfaceContainer.
         val light = dynamicLightColorScheme(context).let { it.copy(background = it.surfaceContainer) }
         GallerySchemes(dynamicDarkColorScheme(context), light)
+    }
+}
+
+@Composable
+internal fun rememberIsDynamicColorActive(): Boolean {
+    if (LocalGallerySchemes.current != null) return true
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val scheme = MaterialTheme.colorScheme
+    return remember(context, configuration, scheme) {
+        DynamicThemeDetector.isDynamicColorActive(context)
     }
 }
 
@@ -82,17 +99,19 @@ internal fun barHeight(look: Look): Dp = BarShape.of(look.heroStyle, look.hero =
 @Composable
 internal fun GalleryBar(look: Look, phoneDark: Boolean, modifier: Modifier = Modifier, scale: Float = 1f) {
     val schemes = rememberLookSchemes(look)
+    val isDynamicActive = rememberIsDynamicColorActive()
     val isMaterial = look.hero == Design.MATERIAL
     val style = look.heroStyle
     val appDark = look.appDark(phoneDark)
     val scheme = schemes.of(appDark)
-    val colors = remember(look, appDark, schemes, style) {
+    val colors = remember(look, appDark, schemes, style, isDynamicActive) {
         barColors(
             draft = style,
             isMaterialDesign = isMaterial,
             theme = PreviewTheme(scheme.primary, scheme.primaryContainer, scheme.surfaceContainer, appDark),
             iconAccents = schemes::accents,
-            widgetColors = schemes::widget
+            widgetColors = schemes::widget,
+            isDynamicColorActive = isDynamicActive
         )
     }
     val shape = remember(style, isMaterial) { BarShape.of(style, isMaterial) }
@@ -127,10 +146,14 @@ private fun Modifier.scaledTo(s: Float, w: Dp, h: Dp): Modifier = layout { measu
 private fun BarBackdrop(colors: BarColors, shape: BarShape, showsCircle: Boolean, modifier: Modifier) {
     Row(
         modifier = modifier
-            .graphicsLayer {
-                alpha = colors.backdropAlpha
-                compositingStrategy = CompositingStrategy.Offscreen
-            }
+            .then(
+                if (colors.backdropAlpha < 1f) {
+                    Modifier.graphicsLayer {
+                        alpha = colors.backdropAlpha
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+                } else Modifier
+            )
             .then(if (shape.outline > 0) Modifier.background(colors.rim, RoundedCornerShape(shape.outerRadius.dp)) else Modifier)
             .padding(shape.outline.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -195,8 +218,8 @@ private fun BarIcons(colors: BarColors, style: WidgetStyle, buttons: BarButtons,
             Spacer(Modifier.weight(1f))
             val items = buttons.order.mapNotNull { key ->
                 when (key) {
-                    "mic" -> if (buttons.showVoice) key to (if (colors.usesMaterialYouIcons) R.drawable.gallery_ic_mic else R.drawable.gallery_ic_mic_original) else null
-                    else -> buttons.shortcuts[key]?.takeIf { it != "None" }?.let { key to shortcutIcon(it, colors.usesMaterialYouIcons) }
+                    "mic" -> if (buttons.showVoice) key to (if (colors.usesMaterialYouIcons) R.drawable.ic_mic else R.drawable.ic_mic_original) else null
+                    else -> buttons.shortcuts[key]?.takeIf { it != "None" }?.let { key to com.pixel.intelligentsearch.feature.widget.getShortcutIconRes(it, colors.usesMaterialYouIcons) }
                 }
             }
             items.forEachIndexed { i, (key, res) ->
@@ -213,13 +236,6 @@ private fun BarIcons(colors: BarColors, style: WidgetStyle, buttons: BarButtons,
             }
         }
     }
-}
-
-/** getShortcutIconRes, for the buttons the preview shows. */
-private fun shortcutIcon(name: String, materialYou: Boolean): Int = when (name) {
-    "Translate (text)" -> R.drawable.gallery_ic_translate
-    "Google Lens" -> R.drawable.gallery_ic_camera
-    else -> com.pixel.intelligentsearch.feature.widget.getShortcutIconRes(name, materialYou)
 }
 
 /** SearchIconPaths: the lens with its sparkle and Rambler's mic, in a 24-unit square. */
@@ -307,8 +323,8 @@ private fun ThemedShortcutIcon(
 ) {
     val colors = rememberIconColors(primary, secondary, tertiary, isPillLight)
     when {
-        isMaterialTheme && resId == R.drawable.gallery_ic_mic -> WidgetMic(colors, modifier)
-        isMaterialTheme && resId == R.drawable.gallery_ic_camera -> Canvas(modifier) {
+        isMaterialTheme && resId == R.drawable.ic_mic -> WidgetMic(colors, modifier)
+        isMaterialTheme && resId == R.drawable.ic_camera -> Canvas(modifier) {
             scale(size.width / 100f, size.height / 100f, pivot = Offset.Zero) {
                 drawPath(IconPaths.path(IconPaths.CAM_1), Color(colors.tiers.secondLighter))
                 drawPath(IconPaths.path(IconPaths.CAM_2), Color(colors.tiers.primaryDarker))
@@ -356,11 +372,11 @@ internal fun GIcon(
     isAccented: Boolean, accentColor: Color, useOriginalColors: Boolean, isPillLight: Boolean
 ) {
     if (useOriginalColors) {
-        Image(painterResource(R.drawable.gallery_ic_g_logo_colored), contentDescription = null, modifier = modifier)
+        Image(painterResource(R.drawable.ic_g_logo_colored), contentDescription = null, modifier = modifier)
         return
     }
     if (isAccented) {
-        Icon(painterResource(R.drawable.gallery_ic_g_logo), contentDescription = null, tint = accentColor, modifier = modifier)
+        Icon(painterResource(R.drawable.ic_g_logo), contentDescription = null, tint = accentColor, modifier = modifier)
         return
     }
     val g = rememberIconColors(primary, secondary, tertiary, isPillLight).g
@@ -368,13 +384,22 @@ internal fun GIcon(
     val bottom = Color(g.bottomArc)
     val left = Color(g.leftArc)
     val top = Color(g.topArc)
-    Canvas(modifier) {
-        scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
-            drawPath(
-                IconPaths.path(IconPaths.G_MAIN),
-                Brush.sweepGradient(0f to right, 0.25f to bottom, 0.5f to left, 0.75f to top, 1f to right, center = Offset(12f, 12f))
+    Spacer(
+        modifier.drawWithCache {
+            val mainPath = IconPaths.path(IconPaths.G_MAIN)
+            val coverPath = IconPaths.path(IconPaths.G_COVER)
+            val sweep = Brush.sweepGradient(
+                0f to right, 0.25f to bottom, 0.5f to left, 0.75f to top, 1f to right,
+                center = Offset(12f, 12f)
             )
-            drawPath(IconPaths.path(IconPaths.G_COVER), right)
+            val sx = size.width / 24f
+            val sy = size.height / 24f
+            onDrawBehind {
+                scale(sx, sy, pivot = Offset.Zero) {
+                    drawPath(mainPath, sweep)
+                    drawPath(coverPath, right)
+                }
+            }
         }
-    }
+    )
 }

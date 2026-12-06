@@ -9,7 +9,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -57,13 +59,16 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -91,7 +96,7 @@ sealed interface Load {
  * What the page's buttons hand to the phone. [openDigitalWellbeing] and [openTimer] are null where nothing on the phone
  * opens them, and their buttons aren't shown.
  */
-class WellbeingActions(
+data class WellbeingActions(
     val grantAccess: () -> Unit = {},
     val openDigitalWellbeing: (() -> Unit)? = {},
     val openTimer: ((String) -> Unit)? = {},
@@ -178,18 +183,27 @@ fun WellbeingScreen(
     val density = LocalDensity.current
     val pad = chrome.contentPadding
     val model = (load as? Load.Ready)?.model
-    if (model != null && view.period == null) view.period = Period(Range.Day, model.today)
-    // The date moved on (midnight, or the clock or time zone changed) while the page showed what was today: it shows the
-    // new today, rather than staying on that day under the name "Yesterday".
-    if (model != null) {
-        val was = view.lastToday
-        val p = view.period
-        if (was != null && was != model.today && p != null && p.day == was) view.go(Period(p.range, model.today))
+    val rawPeriod = view.period
+    // Resolve the period to show purely during composition; persist transitions (initial day, midnight/timezone
+    // roll-forward, or Clear history fallback) in LaunchedEffect so composition has no side effects.
+    val period = when {
+        model == null -> rawPeriod
+        rawPeriod == null -> Period(Range.Day, model.today)
+        view.lastToday != null && view.lastToday != model.today && rawPeriod.day == view.lastToday ->
+            Period(rawPeriod.range, model.today)
+        rawPeriod.day.isAfter(model.today) || (rawPeriod.range == Range.Day && !model.h.has(rawPeriod.day)) ->
+            Period(Range.Day, model.today)
+        else -> rawPeriod
+    }
+    LaunchedEffect(model, rawPeriod) {
+        if (model == null) return@LaunchedEffect
+        if (view.period == null) {
+            view.period = Period(Range.Day, model.today)
+        } else if (period != null && period != view.period) {
+            view.go(period)
+        }
         view.lastToday = model.today
     }
-    // A period the history no longer has (after Clear history, or a day dated after today): back to today.
-    if (model != null && view.period?.let { it.day.isAfter(model.today) || (it.range == Range.Day && !model.h.has(it.day)) } == true) view.go(Period(Range.Day, model.today))
-    val period = view.period
     // Back where it was after the activity was recreated, once there is something to scroll.
     LaunchedEffect(model != null) {
         val to = view.scrollTo ?: return@LaunchedEffect
@@ -215,16 +229,25 @@ fun WellbeingScreen(
 
     val covered = view.recap || view.sheet != null
     LaunchedEffect(covered) { chrome.setCovered(covered) }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(covered) { if (covered) focusManager.clearFocus(force = true) }
     BackHandler(view.recap && view.sheet == null) { view.recap = false }
 
     Box(modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)
+                .focusProperties { onEnter = { if (covered) cancelFocusChange() } }
+                .focusGroup()
+        ) {
             val headerGone by remember { derivedStateOf { scroll.value > with(density) { 64.dp.toPx() } } }
             PageTopBar(
                 if (headerGone && model != null && period != null) model.title(period) else "Wellbeing",
                 onBack = chrome.onBack,
                 modifier = Modifier.padding(top = pad.calculateTopPadding()),
-                onTitleClick = { scope.launch { scroll.animateScrollTo(0, Springs.spatial()) } }
+                onTitleClick = { scope.launch { scroll.animateScrollTo(0, Springs.spatial()) } },
+                paneTitle = "Wellbeing"
             ) {
                 TopBarAction(Symbols.Info, "About These Numbers", { view.sheet = Sheet.About })
             }
@@ -247,7 +270,17 @@ fun WellbeingScreen(
                 }
             }
         }
-        if (model != null) RecapLayer(model, view, actions, pad)
+        if (model != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (view.sheet != null) Modifier.clearAndSetSemantics { } else Modifier)
+                    .focusProperties { onEnter = { if (view.sheet != null) cancelFocusChange() } }
+                    .focusGroup()
+            ) {
+                RecapLayer(model, view, actions, pad)
+            }
+        }
         SheetLayer(view, actions)
         PreviewSnackbar(snack, bottom = pad.calculateBottomPadding() + 8.dp, onDismiss = onSnackDone, modifier = Modifier.align(Alignment.BottomCenter))
     }
@@ -275,10 +308,9 @@ private fun RangeSelector(selected: Range, onSelect: (Range) -> Unit) {
     val animate by rememberAnimationsEnabled()
     val x = remember { Animatable(selected.ordinal.toFloat()) }
     LaunchedEffect(selected) { if (animate) x.animateTo(selected.ordinal.toFloat(), Springs.spatial()) else x.snapTo(selected.ordinal.toFloat()) }
-    val dark = c.surface.let { (it.red + it.green + it.blue) / 3 < 0.5f }
     val track = RoundedCornerShape(28.dp)
     Row(
-        Modifier.fillMaxWidth().matteCard(track, lit = false, border = false).drawBehind {
+        Modifier.fillMaxWidth().selectableGroup().matteCard(track, lit = false, border = false).drawBehind {
             val pad = 4.dp.toPx()
             val w = (size.width - 2 * pad) / 3
             drawRoundRect(c.primaryContainer, Offset(pad + x.value * w, pad), Size(w, size.height - 2 * pad), CornerRadius(24.dp.toPx()))
@@ -343,7 +375,8 @@ private fun Footer(view: ViewState) {
 @Composable
 private fun FirstRunCard(grant: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val name = LocalContext.current.applicationInfo.loadLabel(LocalContext.current.packageManager).toString()
+    val context = LocalContext.current
+    val name = remember(context) { context.applicationInfo.loadLabel(context.packageManager).toString() }
     MatteCard(Modifier.fillMaxWidth().tutorialSpot(TutorialManager.WELLBEING_STEP), color = c.primaryContainer, contentColor = c.onPrimaryContainer, padding = 24.dp) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             ShapeMark(Range.Day, 96.dp, c.primary, Symbols.HourglassTop, c.onPrimary, 40.dp)
@@ -379,8 +412,8 @@ private fun LoadingCard(load: Load.Loading) {
             )
             Gap(8.dp)
             val target = if (load.total > 0) load.done.toFloat() / load.total else 0f
-            val v by animateFloatAsState(target, Springs.fast(), label = "catch")
-            Gauge(Modifier.fillMaxWidth().height(24.dp), value = v.toDouble(), max = 1.0, mark = null, stop = null, wavy = true, line = c.primary, track = c.onPrimaryContainer, cut = c.primaryContainer, stopOn = c.onPrimary)
+            val vState = animateFloatAsState(target, Springs.fast(), label = "catch")
+            Gauge(Modifier.fillMaxWidth().height(24.dp), value = { vState.value.toDouble() }, max = { 1.0 }, mark = null, stop = null, wavy = true, line = c.primary, track = c.onPrimaryContainer, cut = c.primaryContainer, stopOn = c.onPrimary)
             Gap(6.dp)
             if (load.total > 0) Text("${load.done} of ${load.total} days", style = WbType.label12)
         }

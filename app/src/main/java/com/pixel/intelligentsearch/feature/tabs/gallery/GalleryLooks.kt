@@ -243,7 +243,8 @@ private fun rimmed(ring: Long, pill: Long, outline: Int, g: String?, corner: Int
 }
 
 /** Twenty-four more looks, each with a wallpaper of its own, filed under the same kinds (the approved swatch fan). */
-private val MORE_LOOKS: List<Look> = listOf(
+private val MORE_LOOKS: List<Look> by lazy {
+    listOf(
     // Your Colors
     Look("tide", "Tide", "A deep, dark bar in your wallpaper's color.", true, Design.SYSTEM, setOf("colors"),
         StyleSpec(subtheme = "Dark", gIcon = G_SYSTEM), StyleSpec(lockedPill = c(0xFF0F3740), outline = 6, gIcon = G_SYSTEM),
@@ -323,10 +324,11 @@ private val MORE_LOOKS: List<Look> = listOf(
     Look("shore", "Shore", "Toes in the sand, waves rolling in.", false, Design.SYSTEM, setOf("seasonal"),
         fixed(0xFFFFF7E2, G_ACCENTED), rimmed(0xFF7FC6DC, 0xFFFFF7E2, 8, G_ACCENTED),
         SearchLook(blur = 30, transparency = 70, stars = false), season = Season.SUMMER),
-)
+    )
+}
 
 /** Every built-in look: the first sixteen and the twenty-four that came with the swatch fan. */
-internal val BUILT_IN_LOOKS: List<Look> = FIRST_LOOKS + MORE_LOOKS
+internal val BUILT_IN_LOOKS: List<Look> by lazy { FIRST_LOOKS + MORE_LOOKS }
 
 internal fun Look.matches(filter: String): Boolean = if (filter == "all") season == null else filter in tags
 
@@ -428,13 +430,22 @@ internal object LookCode {
             put("search", search)
         }.toString().toByteArray(Charsets.UTF_8)
         val deflater = Deflater(Deflater.BEST_COMPRESSION, true).apply { setInput(json); finish() }
-        val buf = ByteArray(json.size + 64)
-        val n = deflater.deflate(buf).also { deflater.end() }
+        val compressed = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(256)
+        try {
+            while (!deflater.finished()) {
+                val k = deflater.deflate(chunk)
+                if (k > 0) compressed.write(chunk, 0, k) else break
+            }
+        } finally {
+            deflater.end()
+        }
+        val payload = compressed.toByteArray()
         val crc = CRC32().apply { update(json) }.value
-        val out = ByteArray(n + 5)
+        val out = ByteArray(payload.size + 5)
         out[0] = 1
-        System.arraycopy(buf, 0, out, 1, n)
-        for (i in 0 until 4) out[n + 1 + i] = (crc shr (24 - 8 * i) and 0xFF).toByte()
+        System.arraycopy(payload, 0, out, 1, payload.size)
+        for (i in 0 until 4) out[payload.size + 1 + i] = (crc shr (24 - 8 * i) and 0xFF).toByte()
         return "IS2." + Base64.encodeToString(out, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     }
 
@@ -479,9 +490,11 @@ internal object LookCode {
         return try {
             val b = Base64.decode(m.groupValues[1], Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
             if (b.size < 6) return null
+            val version = b[0].toInt() and 0xFF
+            if (version != 0 && version != 1) return null
             val n = b.size - 4
             val body = b.copyOfRange(1, n)
-            val json = if (b[0].toInt() == 1) {
+            val json = if (version == 1) {
                 val inflater = Inflater(true).apply { setInput(body) }
                 val out = java.io.ByteArrayOutputStream()
                 val chunk = ByteArray(1024)
@@ -492,11 +505,15 @@ internal object LookCode {
                         if (out.size() + k > MAX_JSON) return null
                         out.write(chunk, 0, k)
                     }
+                    if (!inflater.finished()) return null
                 } finally {
                     inflater.end()
                 }
                 out.toByteArray()
-            } else body
+            } else {
+                if (body.size > MAX_JSON) return null
+                body
+            }
             val crc = CRC32().apply { update(json) }.value
             var stored = 0L
             for (i in 0 until 4) stored = (stored shl 8) or (b[n + i].toLong() and 0xFF)

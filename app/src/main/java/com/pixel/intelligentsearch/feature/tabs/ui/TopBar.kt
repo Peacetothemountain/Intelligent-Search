@@ -41,6 +41,7 @@ internal fun PageTopBar(
     modifier: Modifier = Modifier,
     containerColor: Color = Color.Transparent,
     onTitleClick: (() -> Unit)? = null,
+    paneTitle: String = title,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     TopAppBar(
@@ -49,10 +50,10 @@ internal fun PageTopBar(
         // The shell pads the page by the status bar already.
         windowInsets = WindowInsets(0, 0, 0, 0),
         title = {
-            if (onTitleClick == null) SettingsPageTitle(title)
+            if (onTitleClick == null) SettingsPageTitle(title, paneTitle = paneTitle)
             // The pane title stays outside the button, which merges what is in it.
             // Its touch target's padding is taken back, so the title starts where every other page's does.
-            else Box(Modifier.semantics { paneTitle = title }.offset(x = (-8).dp)) {
+            else Box(Modifier.semantics { this.paneTitle = paneTitle }.offset(x = (-8).dp)) {
                 Box(
                     Modifier
                         .heightIn(min = 48.dp)
@@ -81,7 +82,8 @@ internal fun SettingsPageTitle(
     text: String,
     style: TextStyle = MaterialTheme.typography.headlineSmall,
     fontWeight: FontWeight = FontWeight.Bold,
-    isPaneTitle: Boolean = true
+    isPaneTitle: Boolean = true,
+    paneTitle: String = text
 ) {
     Text(
         text,
@@ -91,7 +93,7 @@ internal fun SettingsPageTitle(
         autoSize = oneLineAutoSize(style),
         modifier = Modifier.semantics {
             heading()
-            if (isPaneTitle) paneTitle = text
+            if (isPaneTitle) this.paneTitle = paneTitle
         }
     )
 }

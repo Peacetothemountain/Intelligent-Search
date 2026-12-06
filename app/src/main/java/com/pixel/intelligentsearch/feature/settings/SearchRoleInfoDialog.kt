@@ -20,7 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.*
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
@@ -121,14 +121,23 @@ internal fun SearchRoleInfoDialog(context: Context, onDismiss: () -> Unit) {
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    repeat(3) { pageIndex ->
-                        val isSelected = pagerState.currentPage == pageIndex
-                        Box(
-                            modifier = Modifier
-                                .size(if (isSelected) 10.dp else 6.dp)
-                                .clip(androidx.compose.foundation.shape.CircleShape)
-                                .background(if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        repeat(3) { pageIndex ->
+                            val isSelected = pagerState.currentPage == pageIndex
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSelected) 10.dp else 6.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Symbols.Outlined.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -140,7 +149,12 @@ internal fun SearchRoleInfoDialog(context: Context, onDismiss: () -> Unit) {
             val windowHeightPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
             val pagerDensity = androidx.compose.ui.platform.LocalDensity.current
             val pagerHeight = remember(windowHeightPx, pagerDensity) {
-                with(pagerDensity) { (windowHeightPx.toDp().value * 0.54f).coerceIn(368f, 520f).dp }
+                with(pagerDensity) {
+                    val windowHeightDp = windowHeightPx.toDp().value
+                    ((windowHeightDp - 200f).coerceAtLeast(120f))
+                        .coerceAtMost((windowHeightDp * 0.54f).coerceAtMost(520f))
+                        .dp
+                }
             }
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,

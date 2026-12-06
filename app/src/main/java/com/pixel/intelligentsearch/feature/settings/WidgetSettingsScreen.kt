@@ -24,7 +24,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
@@ -112,7 +112,9 @@ internal fun previewPill(
         when {
             lockBlack -> lockedPill.copy(alpha = 1f).let { PreviewPill(it, isLight = WidgetColorRules.iconsGoDark(it.toArgb())) }
             subtheme == "Custom" -> PreviewPill(custom, customIsLight)
-            else -> PreviewPill(themed, !appDark)
+            isDynamicColorActive -> PreviewPill(themed, !appDark)
+            appDark -> PreviewPill(dark, isLight = false)
+            else -> PreviewPill(light, isLight = true)
         }
     } else {
         when (subtheme) {
@@ -192,6 +194,8 @@ internal fun widgetPreviewColors(
         val lockedDarkTheme = WidgetColorRules.locksDark(draft, themeColors)
         val (rimPrimary, rimContainer) = if (lockBlack && lockedDarkTheme != theme.appDark) {
             widgetColors(lockedDarkTheme).let { Color(it.primary) to Color(it.primaryContainer) }
+        } else if (!isDynamicColorActive) {
+            Color(themeColors.primary) to Color(themeColors.primaryContainer)
         } else {
             theme.primary to theme.primaryContainer
         }
@@ -253,24 +257,29 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     
     // Discover is the Google app's feed, so it's offered only while the Google app is installed.
     val discoverAvailable = remember(context) { com.pixel.intelligentsearch.feature.widget.isDiscoverAvailable(context) }
-    val shortcutOptions = listOfNotNull(
-        "None" to Symbols.Filled.Close,
-        "Google Lens" to ImageVector.vectorResource(id = com.pixel.intelligentsearch.R.drawable.ic_camera),
-        "Live" to ImageVector.vectorResource(id = com.pixel.intelligentsearch.R.drawable.ic_search_lens_expressive),
-        "Translate (text)" to Symbols.Filled.Translate,
-        "Translate (camera)" to Symbols.Filled.DocumentScanner,
-        "Song Search" to Symbols.Filled.MusicNote,
-        "Weather" to Symbols.Filled.WbSunny,
-        "Sports" to Symbols.Filled.SportsBasketball,
-        "Dictionary" to Symbols.AutoMirrored.Filled.MenuBook,
-        "Homework" to Symbols.Filled.School,
-        "Finance" to Symbols.AutoMirrored.Filled.TrendingUp,
-        "Saved" to Symbols.Filled.Bookmark,
-        "News" to Symbols.AutoMirrored.Filled.Article,
-        "Calculator" to Symbols.Filled.Calculate,
-        "Voice Nebula" to ImageVector.vectorResource(id = com.pixel.intelligentsearch.R.drawable.ic_voice_nebula),
-        ("Discover" to Symbols.Filled.Explore).takeIf { discoverAvailable }
-    )
+    val appIsDark = MaterialTheme.colorScheme.isDark
+    val res = androidx.compose.ui.platform.LocalResources.current
+    val shortcutOptions = remember(context, res, discoverAvailable, appIsDark) {
+        val theme = context.theme
+        listOfNotNull(
+            "None" to Symbols.Filled.Close,
+            "Google Lens" to ImageVector.vectorResource(theme, res, com.pixel.intelligentsearch.R.drawable.ic_camera),
+            "Live" to ImageVector.vectorResource(theme, res, com.pixel.intelligentsearch.R.drawable.ic_search_lens_expressive),
+            "Translate (text)" to Symbols.Filled.Translate,
+            "Translate (camera)" to Symbols.Filled.DocumentScanner,
+            "Song Search" to Symbols.Filled.MusicNote,
+            "Weather" to Symbols.Filled.WbSunny,
+            "Sports" to Symbols.Filled.SportsBasketball,
+            "Dictionary" to Symbols.AutoMirrored.Filled.MenuBook,
+            "Homework" to Symbols.Filled.School,
+            "Finance" to Symbols.AutoMirrored.Filled.TrendingUp,
+            "Saved" to Symbols.Filled.Bookmark,
+            "News" to Symbols.AutoMirrored.Filled.Article,
+            "Calculator" to Symbols.Filled.Calculate,
+            "Voice Nebula" to ImageVector.vectorResource(theme, res, com.pixel.intelligentsearch.R.drawable.ic_voice_nebula),
+            ("Discover" to Symbols.Filled.Explore).takeIf { discoverAvailable }
+        )
+    }
 
     val themeStyleState = remember { mutableStateOf(prefs[SettingsManager.WIDGET_THEME_STYLE]) }
     var localThemeStyle by themeStyleState
@@ -359,9 +368,14 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         val editor = prefs.edit()
         for ((key, type) in pendingCustomShortcutTypes) {
             editor.putString("${key}_custom_type", type)
+            if (type == "default") {
+                editor.remove("${key}_custom_value")
+            }
         }
         for ((key, value) in pendingCustomShortcutValues) {
-            editor.putString("${key}_custom_value", value)
+            if (pendingCustomShortcutTypes[key] != "default") {
+                editor.putString("${key}_custom_value", value)
+            }
         }
         pendingCustomShortcutTypes.clear()
         pendingCustomShortcutValues.clear()
@@ -503,7 +517,11 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     // the widget), and the save button records the editor's design as that saved state.
                     ProfileStateActions(
                         profile = activeProfile,
-                        onReset = { loadDesign(profiles.savedState(activeProfile, widgetDesign())) },
+                        onReset = {
+                            pendingCustomShortcutTypes.clear()
+                            pendingCustomShortcutValues.clear()
+                            loadDesign(profiles.savedState(activeProfile, widgetDesign()))
+                        },
                         onSave = { profiles.saveState(activeProfile, editorDesign()) }
                     )
                     val canPinWidget = remember(context) {
@@ -556,19 +574,23 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 border = null
             )
             val previewIsMaterialYou = localThemeStyle == "Material You (Minimal)" || localThemeStyle == "Material Design"
+            val previewDraft = activeDraft.value
+            val previewTheme = PreviewTheme(
+                primary = MaterialTheme.colorScheme.primary,
+                primaryContainer = MaterialTheme.colorScheme.primaryContainer,
+                surfaceContainer = MaterialTheme.colorScheme.surfaceContainer,
+                appDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+            )
             // Worked out by the widget's own rules, so the preview shows what the widget will draw.
-            val previewColors = widgetPreviewColors(
-                draft = activeDraft.value,
-                isMaterialDesign = previewIsMaterialYou,
-                theme = PreviewTheme(
-                    primary = MaterialTheme.colorScheme.primary,
-                    primaryContainer = MaterialTheme.colorScheme.primaryContainer,
-                    surfaceContainer = MaterialTheme.colorScheme.surfaceContainer,
-                    appDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-                ),
-                isDynamicColorActive = isDynamicActive,
-                iconAccents = { isLight -> SearchIconColors.themeAccents(context, isLight) }
-            ) { isDark -> DynamicThemeDetector.resolveWidgetColors(context, isDark) }
+            val previewColors = remember(previewDraft, previewIsMaterialYou, previewTheme, isDynamicActive, context) {
+                widgetPreviewColors(
+                    draft = previewDraft,
+                    isMaterialDesign = previewIsMaterialYou,
+                    theme = previewTheme,
+                    isDynamicColorActive = isDynamicActive,
+                    iconAccents = { isLight -> SearchIconColors.themeAccents(context, isLight) }
+                ) { isDark -> DynamicThemeDetector.resolveWidgetColors(context, isDark) }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -716,7 +738,8 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                     tertiaryColor = scTertiary,
                                     isMaterialTheme = isMaterial,
                                     modifier = Modifier.size(24.dp),
-                                    isPillLight = isPreviewPillLight
+                                    isPillLight = isPreviewPillLight,
+                                    fallbackTint = if (isMaterial) gPrimary else scPrimary
                                 )
                             }
                         }

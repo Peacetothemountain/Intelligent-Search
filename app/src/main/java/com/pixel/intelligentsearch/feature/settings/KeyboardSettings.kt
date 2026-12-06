@@ -1,7 +1,7 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Keyboard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue

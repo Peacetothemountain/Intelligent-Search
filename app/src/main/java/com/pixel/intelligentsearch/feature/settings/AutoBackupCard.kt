@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +27,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,12 +45,17 @@ import kotlinx.coroutines.launch
  * any phone with either.
  */
 @Composable
-internal fun AutoBackupCard(passkeySetUp: Boolean = false, obtainPassphrase: (onReady: (String?) -> Unit) -> Unit) {
+internal fun AutoBackupCard(
+    passkeySetUp: Boolean = false,
+    externalRevision: Int = 0,
+    obtainPassphrase: (onReady: (String?) -> Unit) -> Unit
+) {
     val context = LocalContext.current
     val autoBackup = remember(context) { AutoBackup(context.applicationContext) }
     val scope = rememberCoroutineScope()
     // Bumped after every change so the status below is read again.
     var revision by remember { mutableIntStateOf(0) }
+    val stateVersion = revision + externalRevision
     // Work can also finish while the card is away (the weekly job, or a run that outlived the card), so the status
     // is read again whenever the page comes back.
     LifecycleResumeEffect(autoBackup) {
@@ -57,29 +63,47 @@ internal fun AutoBackupCard(passkeySetUp: Boolean = false, obtainPassphrase: (on
         onPauseOrDispose { }
     }
     var isRunning by remember { mutableStateOf(false) }
-    val enabled = remember(revision, passkeySetUp) { autoBackup.isEnabled }
+    var enabling by remember { mutableStateOf(false) }
+    val enabled = remember(stateVersion, passkeySetUp) { autoBackup.isEnabled }
     // A DocumentsProvider query (possibly a slow cloud provider), so it runs off the main thread.
-    val folderName by produceState<String?>(initialValue = null, revision) {
+    val folderName by produceState<String?>(initialValue = null, stateVersion) {
         value = withContext(Dispatchers.IO) { autoBackup.folderName() }
     }
-    val lastSuccess = remember(revision) { autoBackup.lastSuccessMs }
-    val lastFailure = remember(revision) { autoBackup.lastFailure }
+    val lastSuccess = remember(stateVersion) { autoBackup.lastSuccessMs }
+    val lastFailure = remember(stateVersion) { autoBackup.lastFailure }
 
     // The passphrase chosen for turning backups on, in memory only while the folder picker is open.
     var pendingPassphrase by remember { mutableStateOf<String?>(null) }
+    // Whether the user started enabling with a passphrase; saved across recreation so a lost passphrase refuses to
+    // quietly downgrade to passkey-only automatic backups.
+    var pendingWantsPassphrase by rememberSaveable { mutableStateOf(false) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { folder ->
         val passphrase = pendingPassphrase.orEmpty()
+        val wantsPassphrase = pendingWantsPassphrase
         pendingPassphrase = null
+        pendingWantsPassphrase = false
         if (folder == null) return@rememberLauncherForActivityResult
-        // With a passkey and no passphrase, the passkey alone protects the backups.
-        if (passphrase.isEmpty() && passkeySetUp) {
-            val turnedOn = autoBackup.enableWithPasskey(folder)
-            Toast.makeText(context, if (turnedOn) "Automatic backup is on." else "Set up the passkey again first.", Toast.LENGTH_SHORT).show()
-            revision++
+        // The passphrase isn't kept in saved state, so if Android recreated the page while the picker was open it is
+        // empty now; ask again rather than downgrade to passkey-only or turn on backups nobody can restore.
+        if (wantsPassphrase && passphrase.length < AutoBackup.MIN_PASSPHRASE_LENGTH) {
+            Toast.makeText(context, "Type your passphrase again, then choose the folder.", Toast.LENGTH_LONG).show()
             return@rememberLauncherForActivityResult
         }
-        // The passphrase isn't kept in saved state, so if Android recreated the page while the picker was open it is
-        // empty now; ask again rather than turn on backups nobody can restore.
+        // With a passkey and no passphrase, the passkey alone protects the backups.
+        if (!wantsPassphrase && passphrase.isEmpty() && passkeySetUp) {
+            if (enabling) return@rememberLauncherForActivityResult
+            enabling = true
+            scope.launch {
+                val turnedOn = try {
+                    withContext(NonCancellable + Dispatchers.IO) { autoBackup.enableWithPasskey(folder) }
+                } finally {
+                    enabling = false
+                }
+                Toast.makeText(context, if (turnedOn) "Automatic backup is on." else "Set up the passkey again first.", Toast.LENGTH_SHORT).show()
+                revision++
+            }
+            return@rememberLauncherForActivityResult
+        }
         if (passphrase.length < AutoBackup.MIN_PASSPHRASE_LENGTH) {
             Toast.makeText(context, "Type your passphrase again, then choose the folder.", Toast.LENGTH_LONG).show()
             return@rememberLauncherForActivityResult
@@ -87,9 +111,15 @@ internal fun AutoBackupCard(passkeySetUp: Boolean = false, obtainPassphrase: (on
         // Deriving the key (600k PBKDF2 rounds) and wrapping it in the Keystore takes seconds: never on the main thread.
         // It finishes even if the page is left or relocks meanwhile; the toast then isn't shown, and the card reads the
         // result when it is back.
+        if (enabling) return@rememberLauncherForActivityResult
+        enabling = true
         val secret = passphrase.toCharArray()
         scope.launch {
-            val turnedOn = withContext(NonCancellable + Dispatchers.IO) { autoBackup.enable(folder, secret) }
+            val turnedOn = try {
+                withContext(NonCancellable + Dispatchers.IO) { autoBackup.enable(folder, secret) }
+            } finally {
+                enabling = false
+            }
             Toast.makeText(
                 context,
                 if (turnedOn) "Automatic backup is on." else "Couldn't protect the backup key on this phone.",
@@ -112,9 +142,11 @@ internal fun AutoBackupCard(passkeySetUp: Boolean = false, obtainPassphrase: (on
         if (!enabled) {
             FilledTonalButton(
                 onClick = {
+                    if (enabling) return@FilledTonalButton
                     obtainPassphrase { chosen ->
                         if (chosen == null && passkeySetUp) {
                             pendingPassphrase = ""
+                            pendingWantsPassphrase = false
                             folderPicker.launch(null)
                         } else if (chosen == null || chosen.length < AutoBackup.MIN_PASSPHRASE_LENGTH) {
                             Toast.makeText(
@@ -124,10 +156,12 @@ internal fun AutoBackupCard(passkeySetUp: Boolean = false, obtainPassphrase: (on
                             ).show()
                         } else {
                             pendingPassphrase = chosen
+                            pendingWantsPassphrase = true
                             folderPicker.launch(null)
                         }
                     }
                 },
+                enabled = !enabling,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -135,7 +169,7 @@ internal fun AutoBackupCard(passkeySetUp: Boolean = false, obtainPassphrase: (on
             ) {
                 Icon(Symbols.Outlined.FolderOpen, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Choose Folder and Turn On", fontFamily = GoogleSansFlex)
+                Text(if (enabling) "Turning On…" else "Choose Folder and Turn On", fontFamily = GoogleSansFlex)
             }
         } else {
             val lastText = if (lastSuccess > 0L) {
@@ -186,11 +220,22 @@ internal fun AutoBackupCard(passkeySetUp: Boolean = false, obtainPassphrase: (on
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(if (isRunning) "Backing Up…" else "Back Up Now", fontFamily = GoogleSansFlex)
                 }
-                TextButton(onClick = {
-                    autoBackup.disable()
-                    revision++
-                    Toast.makeText(context, "Automatic backup is off.", Toast.LENGTH_SHORT).show()
-                }) {
+                TextButton(
+                    onClick = {
+                        if (isRunning || enabling) return@TextButton
+                        enabling = true
+                        scope.launch {
+                            try {
+                                withContext(NonCancellable + Dispatchers.IO) { autoBackup.disable() }
+                            } finally {
+                                enabling = false
+                            }
+                            revision++
+                            Toast.makeText(context, "Automatic backup is off.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    enabled = !isRunning && !enabling
+                ) {
                     Text("Turn Off", fontFamily = GoogleSansFlex)
                 }
             }

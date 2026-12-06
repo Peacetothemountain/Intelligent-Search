@@ -38,6 +38,8 @@ private class Svg(val canvas: Canvas) {
     class Shadow(val dy: Float, val sigma: Float, val op: Float, val color: Int)
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val scratchBox = RectF()
+    private val scratchMatrix = Matrix()
 
     private fun opaque(rgb: Int) = rgb or 0xFF000000.toInt()
 
@@ -60,23 +62,24 @@ private class Svg(val canvas: Canvas) {
                 RadialGradient(f.cx, f.cy, f.r, colors, pos, Shader.TileMode.CLAMP)
             }
         }
-        sh.setLocalMatrix(Matrix().apply {
-            setScale(max(box.width(), 0.001f), max(box.height(), 0.001f))
-            postTranslate(box.left, box.top)
-        })
+        scratchMatrix.setScale(max(box.width(), 0.001f), max(box.height(), 0.001f))
+        scratchMatrix.postTranslate(box.left, box.top)
+        sh.setLocalMatrix(scratchMatrix)
         return sh
     }
 
     /** Android's blur radius for an SVG standard deviation [sigma]. */
     private fun radius(sigma: Float) = max(0.01f, (sigma - 0.5f) / 0.57735f)
 
-    private fun setUp(f: Fill, box: RectF, opacity: Float, blur: Float) {
+    private fun setUp(f: Fill, path: Path, opacity: Float, blur: Float) {
         paint.reset()
         paint.isAntiAlias = true
-        if (f is Solid) paint.color = withAlpha(f.color, f.a * opacity)
-        else {
+        if (f is Solid) {
+            paint.color = withAlpha(f.color, f.a * opacity)
+        } else {
+            path.computeBounds(scratchBox, true)
             paint.color = withAlpha(0x000000, opacity)
-            paint.shader = shader(f, box)
+            paint.shader = shader(f, scratchBox)
         }
         if (blur > 0f) paint.maskFilter = BlurMaskFilter(radius(blur), BlurMaskFilter.Blur.NORMAL)
     }
@@ -94,16 +97,14 @@ private class Svg(val canvas: Canvas) {
 
     fun fill(path: Path, f: Fill, opacity: Float = 1f, shadow: Shadow? = null, blur: Float = 0f) {
         if (shadow != null && shadow.op > 0f) drawShadow(path, shadow, Paint.Style.FILL, 0f, Paint.Cap.BUTT)
-        val box = RectF().also { path.computeBounds(it, true) }
-        setUp(f, box, opacity, blur)
+        setUp(f, path, opacity, blur)
         canvas.drawPath(path, paint)
     }
 
     fun stroke(path: Path, f: Fill, width: Float, opacity: Float = 1f, blur: Float = 0f, round: Boolean = false, shadow: Shadow? = null) {
         val cap = if (round) Paint.Cap.ROUND else Paint.Cap.BUTT
         if (shadow != null && shadow.op > 0f) drawShadow(path, shadow, Paint.Style.STROKE, width, cap)
-        val box = RectF().also { path.computeBounds(it, true) }
-        setUp(f, box, opacity, blur)
+        setUp(f, path, opacity, blur)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = width
         paint.strokeCap = cap

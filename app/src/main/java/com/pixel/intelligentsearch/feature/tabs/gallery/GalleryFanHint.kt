@@ -263,10 +263,19 @@ private fun arcPoint(deg: Float, r: Float = FanDims.HINT_R): Offset {
     return Offset((r * sin(a)).toFloat(), (-r * cos(a)).toFloat())
 }
 
+/** Constant hint curve control points in the rivet's plane (mockup px). */
+private val HINT_E0 = arcPoint(FanDims.HINT_A0)
+private val HINT_E1 = arcPoint(FanDims.HINT_A1)
+private val HINT_CTL = arcPoint((FanDims.HINT_A0 + FanDims.HINT_A1) / 2f, FanDims.HINT_BOW_R)
+private val COMET_STOPS = floatArrayOf(0f, 0.55f, 1f)
+private val CLEAR_COLORS = intArrayOf(android.graphics.Color.BLACK, android.graphics.Color.BLACK, android.graphics.Color.TRANSPARENT)
+private val WING_COS = cos(Math.toRadians(32.0)).toFloat()
+private val WING_SIN = sin(Math.toRadians(32.0)).toFloat()
+
 /** The hint's colors: the arrow (solid, so the light can't tint its heads), the light's glow and its bright core. */
 internal class HintColors(val arrow: Color, val glow: Color, val core: Color)
 
-/** What the light is painted with: made once, its gradients set each frame the light moves. */
+/** What the light is painted with: made once, its gradients and scratch paths reused each frame the light moves. */
 internal class HintPaints {
     val glow = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.STROKE
@@ -280,6 +289,13 @@ internal class HintPaints {
         xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT)
     }
     val bounds = android.graphics.RectF()
+    val shaftPath = Path()
+    val cometPath = Path()
+    val headsPath = Path()
+    val cometColors = IntArray(3)
+    val clearStops = FloatArray(3)
+    var strokeWidth = -1f
+    var stroke = Stroke(width = 0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 }
 
 /** The hint, drawn through the lens ([FanEngine.hintPlane]) at [unit] px per mockup px. */
@@ -294,19 +310,25 @@ internal fun DrawScope.drawFanHint(engine: FanEngine, hint: FanHint, unit: Float
         return Offset(x * unit, y * unit)
     }
     // A curve around the rivet, bowed out more than the circle through its ends, so it reads as a turn.
-    val mid = (FanDims.HINT_A0 + FanDims.HINT_A1) / 2f
-    val e0 = arcPoint(FanDims.HINT_A0)
-    val e1 = arcPoint(FanDims.HINT_A1)
-    val ctl = arcPoint(mid, FanDims.HINT_BOW_R)
+    val e0 = HINT_E0
+    val e1 = HINT_E1
+    val ctl = HINT_CTL
     fun at(t: Float): Offset = e0 * ((1 - t) * (1 - t)) + ctl * (2 * t * (1 - t)) + e1 * (t * t)
-    fun run(from: Float, to: Float, steps: Int) = Path().apply {
+    fun fillRun(path: Path, from: Float, to: Float, steps: Int): Path {
+        path.rewind()
         for (j in 0..steps) {
             val pt = map(at(from + (to - from) * j / steps))
-            if (j == 0) moveTo(pt.x, pt.y) else lineTo(pt.x, pt.y)
+            if (j == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
         }
+        return path
     }
-    val stroke = Stroke(width = 3.2f * unit * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    drawPath(run(0f, 1f, 24), colors.arrow, style = stroke)
+    val sw = 3.2f * unit * s
+    if (paints.strokeWidth != sw) {
+        paints.strokeWidth = sw
+        paints.stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
+    val stroke = paints.stroke
+    drawPath(fillRun(paints.shaftPath, 0f, 1f, 24), colors.arrow, style = stroke)
     // The light on the shaft: a soft glow and a bright core along the same stretch of the curve, each painted from
     // nothing at its tail to full at its head, so it is one smooth comet.
     val lz = hint.light
@@ -315,12 +337,14 @@ internal fun DrawScope.drawFanHint(engine: FanEngine, hint: FanHint, unit: Float
         val t = hint.tail / 100f
         val p1 = map(at(h))
         val p0 = if (abs(h - t) < 0.006f) p1 - Offset(0.01f, 0f) else map(at(t))
-        val path = run(t, h, 12).asAndroidPath()
-        fun shade(c: Color, o: Float) = LinearGradient(
-            p0.x, p0.y, p1.x, p1.y,
-            intArrayOf(c.copy(alpha = 0f).toArgb(), c.copy(alpha = o * 0.45f).toArgb(), c.copy(alpha = o).toArgb()), floatArrayOf(0f, 0.55f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        val path = fillRun(paints.cometPath, t, h, 12).asAndroidPath()
+        fun shade(c: Color, o: Float): LinearGradient {
+            val cc = paints.cometColors
+            cc[0] = c.copy(alpha = 0f).toArgb()
+            cc[1] = c.copy(alpha = o * 0.45f).toArgb()
+            cc[2] = c.copy(alpha = o).toArgb()
+            return LinearGradient(p0.x, p0.y, p1.x, p1.y, cc, COMET_STOPS, Shader.TileMode.CLAMP)
+        }
         val blur = 2.4f * unit
         if (paints.blur != blur) {
             paints.blur = blur
@@ -340,31 +364,31 @@ internal fun DrawScope.drawFanHint(engine: FanEngine, hint: FanHint, unit: Float
         nc.drawPath(path, paints.core)
         val clearR = 12f * unit * s
         val fadeR = clearR + 8f * unit * s
-        for (tip in listOf(map(e0), map(e1))) {
-            paints.clear.shader = android.graphics.RadialGradient(
-                tip.x, tip.y, fadeR, intArrayOf(android.graphics.Color.BLACK, android.graphics.Color.BLACK, android.graphics.Color.TRANSPARENT),
-                floatArrayOf(0f, clearR / fadeR, 1f), Shader.TileMode.CLAMP
-            )
-            nc.drawCircle(tip.x, tip.y, fadeR, paints.clear)
-        }
+        paints.clearStops[0] = 0f
+        paints.clearStops[1] = clearR / fadeR
+        paints.clearStops[2] = 1f
+        val tip0 = map(e0)
+        paints.clear.shader = android.graphics.RadialGradient(tip0.x, tip0.y, fadeR, CLEAR_COLORS, paints.clearStops, Shader.TileMode.CLAMP)
+        nc.drawCircle(tip0.x, tip0.y, fadeR, paints.clear)
+        val tip1 = map(e1)
+        paints.clear.shader = android.graphics.RadialGradient(tip1.x, tip1.y, fadeR, CLEAR_COLORS, paints.clearStops, Shader.TileMode.CLAMP)
+        nc.drawCircle(tip1.x, tip1.y, fadeR, paints.clear)
         nc.restoreToCount(layer)
     }
     // The two heads, over the light: wings trailing back along the curve's own direction at each end.
-    val heads = Path()
+    val heads = paints.headsPath
+    heads.rewind()
     fun head(tip: Offset, back: Offset) {
         val len = back.getDistance().coerceAtLeast(0.001f)
         val tx = back.x / len
         val ty = back.y / len
-        for (w in listOf(1f, -1f)) {
-            val r = Math.toRadians(32.0 * w)
-            val c = cos(r).toFloat()
-            val n = sin(r).toFloat()
-            val wing = Offset(tip.x + 9f * (tx * c - ty * n), tip.y + 9f * (tx * n + ty * c))
-            val a = map(tip)
-            val b = map(wing)
-            heads.moveTo(a.x, a.y)
-            heads.lineTo(b.x, b.y)
-        }
+        val a = map(tip)
+        val wingPos = map(Offset(tip.x + 9f * (tx * WING_COS - ty * WING_SIN), tip.y + 9f * (tx * WING_SIN + ty * WING_COS)))
+        heads.moveTo(a.x, a.y)
+        heads.lineTo(wingPos.x, wingPos.y)
+        val wingNeg = map(Offset(tip.x + 9f * (tx * WING_COS + ty * WING_SIN), tip.y + 9f * (-tx * WING_SIN + ty * WING_COS)))
+        heads.moveTo(a.x, a.y)
+        heads.lineTo(wingNeg.x, wingNeg.y)
     }
     head(e0, ctl - e0)
     head(e1, ctl - e1)

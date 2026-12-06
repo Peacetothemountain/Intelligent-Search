@@ -28,7 +28,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,7 +54,6 @@ import com.pixel.intelligentsearch.feature.tabs.ui.PillBlur
 import com.pixel.intelligentsearch.feature.tabs.ui.rememberProgressiveBlurOn
 import com.pixel.intelligentsearch.feature.tabs.ui.Springs
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.WellbeingPage
-import kotlinx.coroutines.launch
 import kotlin.math.sign
 
 /** Settings' three top pages, in the pill's order. */
@@ -92,12 +90,13 @@ fun SettingsTabs(
 ) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
     var current by tab
     val swap = remember { PageSwap(current) }
     val covered = remember { mutableStateMapOf<SettingsTab, Boolean>() }
-    // Which pages want Android's wallpaper behind the window (PageChrome.showWallpaper): Gallery, unless it says not.
-    val wantsWallpaper = remember { mutableStateMapOf(SettingsTab.Gallery to true) }
+    val wallpaperBehind = rememberWallpaperShowsBehind()
+    // Which pages want Android's wallpaper behind the window (PageChrome.showWallpaper): Gallery, unless it says not
+    // or the window doesn't show the wallpaper behind it (split screen, desktop window, picture-in-picture).
+    val wantsWallpaper = remember { mutableStateMapOf(SettingsTab.Gallery to wallpaperBehind) }
     var scrolledAway by remember { mutableStateOf(false) }
     val largeText = density.fontScale >= LARGE_TEXT_SCALE
 
@@ -108,20 +107,27 @@ fun SettingsTabs(
         if (current == SettingsTab.Settings) return
         current = SettingsTab.Settings
         scrolledAway = false
-        scope.launch { swap.go(SettingsTab.Settings, direction = -1) }
     }
 
     fun select(to: SettingsTab) {
         if (to == current) return
         // The Settings tab from Gallery or Wellbeing is the same as back.
         if (to == SettingsTab.Settings) return backToSettings()
-        val direction = sign((to.ordinal - current.ordinal).toFloat()).toInt()
         current = to
         scrolledAway = false
-        scope.launch { swap.go(to, direction) }
     }
 
     LaunchedEffect(requestedTab) { requestedTab?.let { select(it) } }
+
+    // Drives tab slides for both pill taps and external [tab] changes (and cancels any earlier in-flight slide).
+    LaunchedEffect(current) {
+        if (swap.front != current) {
+            val direction = if (current == SettingsTab.Settings) -1
+            else sign((current.ordinal - swap.visible.ordinal).toFloat()).toInt().takeIf { it != 0 } ?: 1
+            scrolledAway = false
+            swap.go(current, direction)
+        }
+    }
 
     PredictiveBackSwap(swap, to = { SettingsTab.Settings }, enabled = current != SettingsTab.Settings, onCommitted = {
         current = SettingsTab.Settings
@@ -173,19 +179,19 @@ fun SettingsTabs(
     // Far enough that the pill and its shadow are out of sight.
     val hideDistance = with(density) { (PILL_HEIGHT + PILL_BOTTOM_GAP + 32.dp).toPx() + navigationBottom.toPx() }
 
-    val galleryInSight = swap.front == SettingsTab.Gallery || swap.behind == SettingsTab.Gallery
+    val showWallpaper = wallpaperBehind && listOfNotNull(swap.behind, swap.front).any { wantsWallpaper[it] == true }
     // Only while a page that looks through to it is in sight: Settings keeps Android's back-to-home preview.
-    WallpaperBehindWindow(listOfNotNull(swap.behind, swap.front).any { wantsWallpaper[it] == true })
+    WallpaperBehindWindow(showWallpaper)
     DisposableEffect(Unit) { onDispose { covered.clear() } }
 
     Box(
         Modifier
             .fillMaxSize()
-            // While Gallery is in sight the window may show the real wallpaper: every frame starts from a clear window,
+            // While a page in sight looks through to the real wallpaper, every frame starts from a clear window,
             // so nothing of an earlier frame (or the settings page's own background under this) shows through Gallery.
-            .drawBehind { if (galleryInSight) drawRect(Color.Black, blendMode = BlendMode.Clear) }
+            .drawBehind { if (showWallpaper) drawRect(Color.Black, blendMode = BlendMode.Clear) }
     ) {
-        if (galleryInSight) {
+        if (showWallpaper) {
             // The settings page's background and glow were cleared with the rest: the page sliding with Gallery brings
             // its own, and the glow slides up out of the page towards Gallery.
             for (page in listOfNotNull(swap.behind, swap.front)) {

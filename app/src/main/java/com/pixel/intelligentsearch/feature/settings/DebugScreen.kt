@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.*
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
@@ -49,22 +49,26 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
                 onCheckedChange = { forceTutorial = it }
             )
             
+            val context = androidx.compose.ui.platform.LocalContext.current
+
             SettingsRow(
                 title = "Reset Tutorial Progress",
                 subtitle = "Mark Tutorial as Incomplete and Restart Step Guide.",
                 icon = Symbols.Outlined.Refresh,
                 onClick = {
-                    prefs.edit {
-                        put(SettingsManager.TUTORIAL_STEP, 0)
-                        put(SettingsManager.TUTORIAL_COMPLETED, false)
+                    if (settingsViewModel != null) {
+                        settingsViewModel.updateSetting(SettingsManager.TUTORIAL_STEP, 0)
+                        settingsViewModel.updateSetting(SettingsManager.TUTORIAL_COMPLETED, false)
+                    } else {
+                        prefs.edit {
+                            put(SettingsManager.TUTORIAL_STEP, 0)
+                            put(SettingsManager.TUTORIAL_COMPLETED, false)
+                        }
                     }
-                    // Settings screens read tutorial state from DataStore, not the prefs mirror.
-                    settingsViewModel?.updateSetting(SettingsManager.TUTORIAL_STEP, 0)
-                    settingsViewModel?.updateSetting(SettingsManager.TUTORIAL_COMPLETED, false)
+                    android.widget.Toast.makeText(context, "Tutorial progress reset.", android.widget.Toast.LENGTH_SHORT).show()
                 },
                 showDivider = true
             )
-            val context = androidx.compose.ui.platform.LocalContext.current
 
             SettingsRow(
                 title = "Clear Search History Cache",

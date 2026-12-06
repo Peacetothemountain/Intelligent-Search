@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.tabs.wellbeing.ui
 
 import com.pixel.intelligentsearch.feature.tabs.ui.*
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -34,21 +36,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.offset
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -114,10 +121,9 @@ private fun FillRow(
     val shape: Shape = if (open) RoundedCornerShape(16.dp) else base
     // The gap an open row takes from its neighbors springs open and shut. The spatial spring overshoots, and a padding
     // can't be negative (closing a row crashed the app): the gap never goes below none.
-    val gap by animateDpAsState(if (open) 6.dp else 0.dp, Springs.spatial(), label = "gap")
-    val margin = gap.coerceAtLeast(0.dp)
-    val frac by animateFloatAsState(r.sec.toFloat() / max(1, max), Springs.spatial(), label = "fill")
-    val fillColor by animateColorAsState(if (open && colors.ring == null) colors.openFill else colors.fill, Springs.effects(), label = "fillc")
+    val gapState = animateDpAsState(if (open) 6.dp else 0.dp, Springs.spatial(), label = "gap")
+    val fracState = animateFloatAsState(r.sec.toFloat() / max(1, max), Springs.spatial(), label = "fill")
+    val fillColorState = animateColorAsState(if (open && colors.ring == null) colors.openFill else colors.fill, Springs.effects(), label = "fillc")
     val textColor by animateColorAsState(if (open && colors.ring == null) colors.openText else colors.text, Springs.effects(), label = "text")
     val subColor by animateColorAsState(if (open && colors.ring == null) colors.openText else MaterialTheme.colorScheme.onSurfaceVariant, Springs.effects(), label = "sub")
     val d = r.delta
@@ -130,7 +136,19 @@ private fun FillRow(
     // The row's top: the list segment's corners, and its bottom ones too while it is closed.
     val rowShape: Shape = if (open) RoundedCornerShape(16.dp, 16.dp, 0.dp, 0.dp) else base
     Column(
-        Modifier.fillMaxWidth().padding(top = if (index == 0) 0.dp else margin, bottom = if (index == count - 1) 0.dp else margin)
+        Modifier.fillMaxWidth()
+            .layout { measurable, constraints ->
+                val marginPx = gapState.value.coerceAtLeast(0.dp).roundToPx()
+                val topPx = if (index == 0) 0 else marginPx
+                val bottomPx = if (index == count - 1) 0 else marginPx
+                val placeable = measurable.measure(constraints.offset(vertical = -(topPx + bottomPx)))
+                layout(
+                    constraints.constrainWidth(placeable.width),
+                    constraints.constrainHeight(placeable.height + topPx + bottomPx)
+                ) {
+                    placeable.placeRelative(0, topPx)
+                }
+            }
             .background(colors.row, shape)
             .then(if (open && colors.ring != null) Modifier.border(2.dp, colors.ring, shape) else Modifier)
     ) {
@@ -139,15 +157,22 @@ private fun FillRow(
                 .bouncyClickable(null, onClickLabel = if (open) "Close" else "Open") { view.open = if (open) null else id }
                 .clearAndSetSemantics { contentDescription = spoken; stateDescription = if (open) "Expanded" else "Collapsed" }
                 .drawWithCache {
-                    // One fill, its end rounded, its start following the row's own corners: cut in drawing, so the
-                    // row needs no clip.
+                    // One fill, its end rounded, its start following the row's own corners: clipped in drawing, so the
+                    // row needs no clip and spring frames allocate zero paths.
                     val outline = Path().apply { addOutline(rowShape.createOutline(size, layoutDirection, this@drawWithCache)) }
                     val minW = (iconSize + 24.dp).toPx()
                     val rr = 12.dp.toPx()
+                    val corner = CornerRadius(rr)
                     onDrawBehind {
-                        val w = max(minW, size.width * frac)
-                        val bar = Path().apply { addRoundRect(RoundRect(-rr, 0f, w, size.height, CornerRadius(rr))) }
-                        drawPath(Path().apply { op(outline, bar, PathOperation.Intersect) }, fillColor)
+                        val w = max(minW, size.width * fracState.value)
+                        clipPath(outline) {
+                            drawRoundRect(
+                                color = fillColorState.value,
+                                topLeft = Offset(-rr, 0f),
+                                size = Size(w + rr, size.height),
+                                cornerRadius = corner
+                            )
+                        }
                     }
                 }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -221,21 +246,27 @@ private fun Panel(m: WellbeingModel, p: Period, key: String, actions: WellbeingA
         }
         Gap(12.dp)
         // On the AI apps card, the card's own content color (see aiContainer), so the buttons read in dark theme too.
+        val context = LocalContext.current
         val onAi = aiContainer().second
         val tonal = if (ai) onAi.copy(alpha = 0.11f) else null
         val onTonal = if (ai) onAi else null
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // A timer is set in Digital Wellbeing: the button says it leaves for another app.
             actions.openTimer?.let { openTimer ->
-                PreviewButton("Set a Timer", ButtonKind.Tonal, modifier = Modifier.weight(1f), icon = Symbols.Timer, trailingIcon = Symbols.OpenInNew, container = tonal, content = onTonal, onClick = { openTimer(timerPackage(key)) })
+                PreviewButton("Set a Timer", ButtonKind.Tonal, modifier = Modifier.weight(1f), icon = Symbols.Timer, trailingIcon = Symbols.OpenInNew, container = tonal, content = onTonal, onClick = { openTimer(timerPackage(context, key)) })
             }
-            PreviewButton("Notifications", ButtonKind.Tonal, modifier = Modifier.weight(1f), icon = Symbols.Notifications, container = tonal, content = onTonal, onClick = { actions.openNotifications(key) })
+            PreviewButton("Notifications", ButtonKind.Tonal, modifier = Modifier.weight(1f), icon = Symbols.Notifications, container = tonal, content = onTonal, onClick = { actions.openNotifications(timerPackage(context, key)) })
         }
     }
 }
 
-/** Gemini's time inside the Google app is timed there, under the Google app, when the Gemini app isn't the one in use. */
-private fun timerPackage(key: String) = key
+/** Gemini's time inside the Google app is timed and managed under the Google app when the standalone Gemini app isn't installed. */
+private fun timerPackage(context: Context, key: String): String =
+    if (key == Attribution.GEMINI && runCatching { context.packageManager.getLaunchIntentForPackage(Attribution.GEMINI) }.getOrNull() == null) {
+        GOOGLE_APP_PACKAGE
+    } else key
+
+private const val GOOGLE_APP_PACKAGE = "com.google.android.googlequicksearchbox"
 
 @Composable
 private fun Fact(label: String, value: String, note: String = "", muted: Color) {
@@ -265,11 +296,11 @@ internal fun AiCard(m: WellbeingModel, p: Period, view: ViewState, actions: Well
             Text(bigNumber(ai.totalSec, 0.62f), style = WbType.display36, maxLines = 1)
             Text("${share.replaceFirstChar { it.uppercase() }}% of your screen time ${m.whenWords(p)}", style = WbType.body14)
             Gap(10.dp)
-            val frac by animateFloatAsState(ai.pct / 100f, Springs.spatial(), label = "share")
+            val fracState = animateFloatAsState(ai.pct / 100f, Springs.spatial(), label = "share")
             Canvas(Modifier.fillMaxWidth().height(16.dp)) {
                 val r = CornerRadius(8.dp.toPx())
                 drawRoundRect(onContainer.copy(alpha = 0.16f), cornerRadius = r)
-                drawRoundRect(c.tertiary, size = Size(max(16.dp.toPx(), size.width * frac), size.height), cornerRadius = r)
+                drawRoundRect(c.tertiary, size = Size(max(16.dp.toPx(), size.width * fracState.value), size.height), cornerRadius = r)
             }
         }
         Gap(14.dp)
@@ -340,7 +371,7 @@ internal fun InterruptionsCard(m: WellbeingModel, p: Period, view: ViewState, ac
             Gap(16.dp)
             // A connected button group; at large text the two stack, so neither label breaks inside a word.
             val stacked = largeText()
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp), maxItemsInEachRow = if (stacked) 1 else 2) {
+            FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp), maxItemsInEachRow = if (stacked) 1 else 2) {
                 // Rarely Opened: the apps whose notifications you least often went to afterwards.
                 listOf(false to "Most Received", true to "Rarely Opened").forEachIndexed { i, (least, label) ->
                     val on = view.leastFollowed == least
@@ -352,8 +383,8 @@ internal fun InterruptionsCard(m: WellbeingModel, p: Period, view: ViewState, ac
                     }
                     Box(
                         Modifier.weight(1f).fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(if (on) c.secondaryContainer else c.surfaceContainerHighest)
-                            .semantics { stateDescription = if (on) "Selected" else "Not selected" }
-                            .bouncyClickable(shape) { view.leastFollowed = least },
+                            .semantics { selected = on }
+                            .bouncyClickable(shape, role = Role.Tab) { view.leastFollowed = least },
                         contentAlignment = Alignment.Center
                     ) { Text(label, style = if (on) WbType.value14 else WbType.label14, color = if (on) c.onSecondaryContainer else c.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) }
                 }

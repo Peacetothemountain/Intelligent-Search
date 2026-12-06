@@ -4,6 +4,7 @@ import com.pixel.intelligentsearch.core.ui.ClickDebouncer
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
@@ -21,6 +22,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.core.util.findActivity
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -117,58 +120,102 @@ fun rememberProtectedPageUnlock(
     var unlocked by remember { mutableStateOf(false) }
     var promptRound by remember { mutableIntStateOf(0) }
     var stoppedAtMs by remember { mutableLongStateOf(0L) }
+    var needsRelockPrompt by remember { mutableStateOf(false) }
+    var hasLeft by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val enteredAtMs = remember { SystemClock.uptimeMillis() }
     val currentOnBack by rememberUpdatedState(onBack)
 
     ProtectedWindowEffect()
 
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        stoppedAtMs = SystemClock.elapsedRealtime()
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    fun checkRelock() {
         if (unlocked && stoppedAtMs != 0L && SystemClock.elapsedRealtime() - stoppedAtMs > RELOCK_AFTER_MS) {
             unlocked = false
-            promptRound++
+            needsRelockPrompt = true
         }
         stoppedAtMs = 0L
     }
 
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (unlocked) stoppedAtMs = SystemClock.elapsedRealtime()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        checkRelock()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        checkRelock()
+        if (!unlocked && needsRelockPrompt) {
+            needsRelockPrompt = false
+            promptRound++
+        }
+    }
+
     LaunchedEffect(promptRound) {
+        var active = true
+        var left = false
+        var completed = false
+        var signal: CancellationSignal? = null
+        var leaveJob: Job? = null
+
         val leaveOnce = {
-            val leave = {
-                // A back tap during the prompt was debounced; clear it so this exit isn't swallowed.
-                ClickDebouncer.recordClick(0L)
-                ClickDebouncer.recordClick(0L, key = "settings_top_bar_back")
-                currentOnBack()
-            }
-            val elapsed = SystemClock.uptimeMillis() - enteredAtMs
-            if (elapsed < ENTER_TRANSITION_MS) {
-                scope.launch {
-                    delay(ENTER_TRANSITION_MS - elapsed)
-                    if (!unlocked) leave()
+            if (active && !left && !hasLeft) {
+                left = true
+                hasLeft = true
+                val leave = {
+                    if (active && !unlocked) {
+                        // A back tap during the prompt was debounced; clear it so this exit isn't swallowed.
+                        ClickDebouncer.recordClick(0L)
+                        ClickDebouncer.recordClick(0L, key = "settings_top_bar_back")
+                        currentOnBack()
+                    }
                 }
-            } else {
-                leave()
+                val elapsed = SystemClock.uptimeMillis() - enteredAtMs
+                if (elapsed < ENTER_TRANSITION_MS) {
+                    leaveJob = scope.launch {
+                        delay(ENTER_TRANSITION_MS - elapsed)
+                        leave()
+                    }
+                } else {
+                    leave()
+                }
             }
         }
 
         val gate = context.appEntryPoint.biometricSearchGate()
-        when {
-            !gate.canPrompt() -> unlocked = true
-            activity == null -> leaveOnce()
-            else -> gate.authenticate(
-                activity = activity,
-                title = title,
-                subtitle = subtitle,
-                // The prompt itself can stop the activity; a slow unlock mustn't count as time away.
-                onSuccess = {
-                    stoppedAtMs = 0L
-                    unlocked = true
-                },
-                onFailure = { leaveOnce() },
-                faceFirst = faceFirst
-            )
+        try {
+            when {
+                !gate.canPrompt() -> unlocked = true
+                activity == null -> {
+                    leaveOnce()
+                    awaitCancellation()
+                }
+                else -> {
+                    signal = gate.authenticate(
+                        activity = activity,
+                        title = title,
+                        subtitle = subtitle,
+                        // The prompt itself can stop the activity; a slow unlock mustn't count as time away.
+                        onSuccess = {
+                            completed = true
+                            if (active) {
+                                stoppedAtMs = 0L
+                                needsRelockPrompt = false
+                                unlocked = true
+                            }
+                        },
+                        onFailure = {
+                            completed = true
+                            leaveOnce()
+                        },
+                        faceFirst = faceFirst
+                    )
+                    awaitCancellation()
+                }
+            }
+        } finally {
+            active = false
+            leaveJob?.cancel()
+            if (!completed) signal?.cancel()
         }
     }
     return unlocked

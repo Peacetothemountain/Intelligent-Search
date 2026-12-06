@@ -21,12 +21,28 @@ import javax.inject.Inject
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsManager: SettingsManager,
-    private val historyDao: HistoryDao,
+    private val historyDao: dagger.Lazy<HistoryDao>,
     private val bangManager: SearchBangManager,
-    private val backupManager: BackupManager,
-    private val strongBoxSecurityManager: com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager,
+    private val backupManager: dagger.Lazy<BackupManager>,
+    private val strongBoxSecurityManager: dagger.Lazy<com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager>,
     private val corpusIndexManager: com.pixel.intelligentsearch.core.search.CorpusIndexManager
 ) : ViewModel() {
+
+    constructor(
+        settingsManager: SettingsManager,
+        historyDao: HistoryDao,
+        bangManager: SearchBangManager,
+        backupManager: BackupManager,
+        strongBoxSecurityManager: com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager,
+        corpusIndexManager: com.pixel.intelligentsearch.core.search.CorpusIndexManager
+    ) : this(
+        settingsManager = settingsManager,
+        historyDao = dagger.Lazy { historyDao },
+        bangManager = bangManager,
+        backupManager = dagger.Lazy { backupManager },
+        strongBoxSecurityManager = dagger.Lazy { strongBoxSecurityManager },
+        corpusIndexManager = corpusIndexManager
+    )
 
     val settingsState: StateFlow<IntelligentSearchSettings> = settingsManager.settingsFlow
         .stateIn(
@@ -51,16 +67,14 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun reindexContacts() {
-        viewModelScope.launch(Dispatchers.IO) {
-            corpusIndexManager.reindexContacts()
-        }
+        corpusIndexManager.reindexContacts()
     }
 
     fun clearSearchHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             // A write can fail (storage full, say); that must not take the app down.
             try {
-                historyDao.clearHistory()
+                historyDao.get().clearHistory()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 android.util.Log.w("IntelligentSearch", "Failed to clear search history", e)
@@ -92,7 +106,7 @@ class SettingsViewModel @Inject constructor(
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            backupManager.exportToFile(uri, passphrase)
+            backupManager.get().exportToFile(uri, passphrase)
                 .onSuccess { onSuccess(it) }
                 .onFailure {
                     // What a failed export leaves behind is cleared here, off the main thread, whatever became of
@@ -110,7 +124,7 @@ class SettingsViewModel @Inject constructor(
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            backupManager.importFromFile(uri, passphrase)
+            backupManager.get().importFromFile(uri, passphrase)
                 .onSuccess(onSuccess)
                 .onFailure { onError(it.localizedMessage ?: "Couldn’t restore the backup.") }
         }
@@ -124,28 +138,28 @@ class SettingsViewModel @Inject constructor(
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            backupManager.importWithPasskeyKey(uri, key)
+            backupManager.get().importWithPasskeyKey(uri, key)
                 .onSuccess(onSuccess)
                 .onFailure { onError(it.localizedMessage ?: "Couldn’t restore the backup.") }
         }
     }
 
     fun inspectBackupEnvelope(uri: Uri): Result<com.pixel.intelligentsearch.core.backup.EncryptedBackupEnvelope> {
-        return backupManager.inspectBackupEnvelope(uri)
+        return backupManager.get().inspectBackupEnvelope(uri)
     }
 
     fun savePassphraseToSecurityChip(passphrase: String): com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager.PassphraseSave {
-        return strongBoxSecurityManager.savePassphrase(passphrase)
+        return strongBoxSecurityManager.get().savePassphrase(passphrase)
     }
 
-    fun hasSavedPassphraseOnSecurityChip(): Boolean = strongBoxSecurityManager.hasSavedPassphrase()
+    fun hasSavedPassphraseOnSecurityChip(): Boolean = strongBoxSecurityManager.get().hasSavedPassphrase()
 
     fun getSavedPassphraseFromSecurityChip(): String? {
-        return strongBoxSecurityManager.getSavedPassphrase()
+        return strongBoxSecurityManager.get().getSavedPassphrase()
     }
 
     /** Deletes the saved passphrase and its Keystore key off the main thread (both are disk writes). */
     fun clearSavedPassphraseFromSecurityChip() {
-        viewModelScope.launch(Dispatchers.IO) { strongBoxSecurityManager.clearSavedPassphrase() }
+        viewModelScope.launch(Dispatchers.IO) { strongBoxSecurityManager.get().clearSavedPassphrase() }
     }
 }

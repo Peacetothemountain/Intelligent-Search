@@ -430,11 +430,14 @@ internal object WallpaperRenderer {
             0xFF000000.toInt() or (random.nextInt(REACH + 1) shl 16) or (random.nextInt(REACH + 1) shl 8) or random.nextInt(REACH + 1)
         }
         val coarse = Bitmap.createBitmap(pixels, TILE, TILE, Bitmap.Config.ARGB_8888)
-        val fine = Bitmap.createBitmap(null, TILE, TILE, Bitmap.Config.RGBA_F16, false, ColorSpace.get(ColorSpace.Named.SRGB))
-        // At one 255th of its strength over black: a 255th of a step for every unit of the 8-bit noise.
-        Canvas(fine).drawBitmap(coarse, 0f, 0f, Paint().apply { alpha = 1 })
-        coarse.recycle()
-        fine
+        try {
+            val fine = Bitmap.createBitmap(null, TILE, TILE, Bitmap.Config.RGBA_F16, false, ColorSpace.get(ColorSpace.Named.SRGB))
+            // At one 255th of its strength over black: a 255th of a step for every unit of the 8-bit noise.
+            Canvas(fine).drawBitmap(coarse, 0f, 0f, Paint().apply { alpha = 1 })
+            fine
+        } finally {
+            coarse.recycle()
+        }
     }
 
     /**
@@ -447,39 +450,42 @@ internal object WallpaperRenderer {
         val height = (part.height() * scale).roundToInt().coerceAtLeast(1)
         // Half floats, so a blend of many soft layers keeps every in-between value until the last step.
         val deep = Bitmap.createBitmap(null, width, height, Bitmap.Config.RGBA_F16, false, ColorSpace.get(ColorSpace.Named.SRGB))
-        val canvas = Canvas(deep)
-        canvas.withScale(scale, scale) {
-            translate(-part.left.toFloat(), -part.top.toFloat())
-            Scene(this, screenWidth.toFloat(), screenHeight.toFloat(), fullWidth.toFloat()).design()
-        }
-
-        // The dither. A little noise is added and other noise taken away, each less than half an 8-bit step, and
-        // the picture is then rounded to 8 bits. A value between two steps comes out as a mix of both, so a slow
-        // gradient has no bands; black stays black, white stays white, and a flat color stays as good as flat.
-        fun dice(mode: BlendMode, shiftX: Int, shiftY: Int) = Paint().apply {
-            shader = BitmapShader(noise, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
-                // Lined up with the whole picture, so a part drawn alone matches the same part cut from the whole.
-                val left = if (scale == 1f) part.left else 0
-                val top = if (scale == 1f) part.top else 0
-                setLocalMatrix(Matrix().apply { setTranslate((shiftX - left).toFloat(), (shiftY - top).toFloat()) })
+        try {
+            val canvas = Canvas(deep)
+            canvas.withScale(scale, scale) {
+                translate(-part.left.toFloat(), -part.top.toFloat())
+                Scene(this, screenWidth.toFloat(), screenHeight.toFloat(), fullWidth.toFloat()).design()
             }
-            blendMode = mode
-            isFilterBitmap = false
+
+            // The dither. A little noise is added and other noise taken away, each less than half an 8-bit step, and
+            // the picture is then rounded to 8 bits. A value between two steps comes out as a mix of both, so a slow
+            // gradient has no bands; black stays black, white stays white, and a flat color stays as good as flat.
+            fun dice(mode: BlendMode, shiftX: Int, shiftY: Int) = Paint().apply {
+                shader = BitmapShader(noise, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+                    // Lined up with the whole picture, so a part drawn alone matches the same part cut from the whole.
+                    val left = if (scale == 1f) part.left else 0
+                    val top = if (scale == 1f) part.top else 0
+                    setLocalMatrix(Matrix().apply { setTranslate((shiftX - left).toFloat(), (shiftY - top).toFloat()) })
+                }
+                blendMode = mode
+                isFilterBitmap = false
+            }
+            canvas.drawPaint(dice(BlendMode.PLUS, 0, 0))
+            // Taken away as a difference: the picture is opaque and the noise tiny, so it is a plain subtraction (and
+            // on black, where there is nothing to take from, it leaves less than half a step, which rounds to black).
+            canvas.drawPaint(dice(BlendMode.DIFFERENCE, 53, 71))
+            val out = createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val settle = Paint().apply {
+                blendMode = BlendMode.SRC
+                isDither = false
+                isFilterBitmap = false
+            }
+            Canvas(out).drawBitmap(deep, 0f, 0f, settle)
+            out.setHasAlpha(false)
+            return out
+        } finally {
+            deep.recycle()
         }
-        canvas.drawPaint(dice(BlendMode.PLUS, 0, 0))
-        // Taken away as a difference: the picture is opaque and the noise tiny, so it is a plain subtraction (and
-        // on black, where there is nothing to take from, it leaves less than half a step, which rounds to black).
-        canvas.drawPaint(dice(BlendMode.DIFFERENCE, 53, 71))
-        val out = createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val settle = Paint().apply {
-            blendMode = BlendMode.SRC
-            isDither = false
-            isFilterBitmap = false
-        }
-        Canvas(out).drawBitmap(deep, 0f, 0f, settle)
-        deep.recycle()
-        out.setHasAlpha(false)
-        return out
     }
 }
 

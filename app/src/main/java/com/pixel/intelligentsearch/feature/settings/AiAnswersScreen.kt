@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
@@ -140,6 +144,7 @@ fun AiAnswersScreen(onBack: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.ime),
             topBar = {
                 SettingsTopBar("AI Answers", onBack)
             }
@@ -343,6 +348,7 @@ private fun ApiKeySlotRow(
     val scope = rememberCoroutineScope()
     val typed = remember(provider) { TextFieldState() }
     var saved by remember(provider) { mutableStateOf<String?>(null) }
+    var isBusy by remember(provider) { mutableStateOf(false) }
     LaunchedEffect(provider, hasKey, keyVersion) {
         saved = if (hasKey) withContext(Dispatchers.IO) { vault.masked(provider) } else null
     }
@@ -350,6 +356,7 @@ private fun ApiKeySlotRow(
     val measurer = rememberTextMeasurer()
     val buttonTextStyle = MaterialTheme.typography.labelLarge
     val density = LocalDensity.current
+    val stackActionBelow = density.fontScale >= 1.5f
     val actionMinWidth = remember(buttonTextStyle, density) {
         val saveW = measurer.measure("Save", buttonTextStyle).size.width
         val removeW = measurer.measure("Remove", buttonTextStyle).size.width
@@ -357,12 +364,7 @@ private fun ApiKeySlotRow(
     }
     val supportingStyle = MaterialTheme.typography.bodySmall
 
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Symbols.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
-        Spacer(modifier = Modifier.size(16.dp))
+    val fieldContent: @Composable (Modifier) -> Unit = { fieldModifier ->
         if (hasKey) {
             val maskedText = saved ?: MASKED_KEY_PLACEHOLDER
             val maskedState = remember(provider, maskedText) { TextFieldState(maskedText) }
@@ -393,28 +395,8 @@ private fun ApiKeySlotRow(
                     disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     disabledSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
-                modifier = Modifier
-                    .weight(1f)
-                    .secretForAccessibility(MASKED_KEY_PLACEHOLDER.length)
+                modifier = fieldModifier.secretForAccessibility(MASKED_KEY_PLACEHOLDER.length)
             )
-            TextButton(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = actionMinWidth)
-                    .semantics { contentDescription = "Remove ${provider.displayName} API Key" },
-                onClick = {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { vault.remove(provider) }
-                        onChanged()
-                    }
-                }
-            ) {
-                Text(
-                    text = "Remove",
-                    style = buttonTextStyle,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
         } else {
             OutlinedSecureTextField(
                 state = typed,
@@ -439,20 +421,57 @@ private fun ApiKeySlotRow(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                 shape = RoundedCornerShape(24.dp),
                 // Accessibility services read bullets, not the key.
-                modifier = Modifier.weight(1f).secretForAccessibility(typed.text.length)
+                modifier = fieldModifier.secretForAccessibility(typed.text.length)
             )
+        }
+    }
+
+    val actionButton: @Composable () -> Unit = {
+        if (hasKey) {
+            TextButton(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = actionMinWidth)
+                    .semantics { contentDescription = "Remove ${provider.displayName} API Key" },
+                enabled = !isBusy,
+                onClick = {
+                    if (isBusy) return@TextButton
+                    isBusy = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { vault.remove(provider) }
+                            onChanged()
+                        } finally {
+                            isBusy = false
+                        }
+                    }
+                }
+            ) {
+                Text(
+                    text = "Remove",
+                    style = buttonTextStyle,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        } else {
             TextButton(
                 modifier = Modifier.defaultMinSize(minWidth = actionMinWidth),
-                enabled = typed.text.isNotBlank(),
+                enabled = !isBusy && typed.text.isNotBlank(),
                 onClick = {
+                    if (isBusy) return@TextButton
+                    isBusy = true
                     val key = typed.text.toString()
                     scope.launch {
-                        val ok = withContext(Dispatchers.IO) { vault.save(provider, key) }
-                        if (ok) {
-                            typed.clearText()
-                            onChanged()
-                        } else {
-                            Toast.makeText(context, "Couldn't save the key on this phone.", Toast.LENGTH_SHORT).show()
+                        try {
+                            val ok = withContext(Dispatchers.IO) { vault.save(provider, key) }
+                            if (ok) {
+                                typed.clearText()
+                                onChanged()
+                            } else {
+                                Toast.makeText(context, "Couldn't save the key on this phone.", Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isBusy = false
                         }
                     }
                 }
@@ -464,6 +483,25 @@ private fun ApiKeySlotRow(
                     softWrap = false
                 )
             }
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Symbols.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        Spacer(modifier = Modifier.size(16.dp))
+        if (stackActionBelow) {
+            Column(modifier = Modifier.weight(1f)) {
+                fieldContent(Modifier.fillMaxWidth())
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    actionButton()
+                }
+            }
+        } else {
+            fieldContent(Modifier.weight(1f))
+            actionButton()
         }
     }
 }

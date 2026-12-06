@@ -31,7 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -40,6 +40,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,9 +61,6 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 
-/** An installed app with its icon already drawn at row size. */
-private class HiddenAppRow(val app: AppItem, val icon: ImageBitmap?)
-
 /** [loadApps] lists the installed apps; tests pass their own. */
 @Composable
 fun ManageHiddenAppsScreen(
@@ -76,11 +74,12 @@ fun ManageHiddenAppsScreen(
     var hiddenApps by remember { mutableStateOf(savedHiddenApps) }
     val hasUnsavedChanges = hiddenApps != savedHiddenApps
     var showUnsavedChangesCard by remember { mutableStateOf(false) }
-    var installedApps by remember { mutableStateOf<List<HiddenAppRow>>(emptyList()) }
+    var installedApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
     val searchField = remember { TextFieldState() }
     val searchQuery = searchField.text.toString()
     val iconPx = with(LocalDensity.current) { 24.dp.roundToPx() }
+    val iconCache = remember(iconPx) { android.util.LruCache<String, ImageBitmap>(96) }
 
     val isAuthenticated = rememberProtectedPageUnlock(
         title = "Unlock Hidden Apps",
@@ -93,20 +92,28 @@ fun ManageHiddenAppsScreen(
         savedHiddenApps = hiddenApps
     }
 
-    val filteredApps = if (searchQuery.isBlank()) {
-        installedApps
-    } else {
-        installedApps.filter { it.app.name.contains(searchQuery, ignoreCase = true) || it.app.packageName.contains(searchQuery, ignoreCase = true) }
+    val filteredApps = remember(installedApps, searchQuery) {
+        if (searchQuery.isBlank()) {
+            installedApps
+        } else {
+            installedApps.filter {
+                it.name.contains(searchQuery, ignoreCase = true) ||
+                    it.packageName.contains(searchQuery, ignoreCase = true)
+            }
+        }
     }
-    val shownPackages = filteredApps.map { it.app.packageName }
-    val allShownHidden = shownPackages.isNotEmpty() && hiddenApps.containsAll(shownPackages)
+    val shownPackages = remember(filteredApps) { filteredApps.map { it.packageName } }
+    val shownPackageSet = remember(shownPackages) { shownPackages.toSet() }
+    val allShownHidden = remember(shownPackages, hiddenApps) {
+        shownPackages.isNotEmpty() && hiddenApps.containsAll(shownPackages)
+    }
 
     // Leaving with unsaved changes asks first, as Widget Customization does, unless the user said not to.
     val asksBeforeLeaving = isAuthenticated && hasUnsavedChanges && !prefs[SettingsManager.HIDDEN_APPS_UNSAVED_WARNING_DISMISSED]
     val handleBack = { if (asksBeforeLeaving) showUnsavedChangesCard = true else onBack() }
     BackHandler(enabled = asksBeforeLeaving) { showUnsavedChangesCard = true }
 
-    if (showUnsavedChangesCard) {
+    if (isAuthenticated && showUnsavedChangesCard) {
         WarningCard(
             title = "Discard Unsaved Changes?",
             message = "You changed which apps are hidden. If you leave now, none of your changes will be applied.",
@@ -129,13 +136,12 @@ fun ManageHiddenAppsScreen(
         )
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isAuthenticated) {
+        if (!isAuthenticated || installedApps.isNotEmpty()) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             // Hiding works per package, and work/private-profile copies share it; duplicate LazyColumn keys crash. A
             // package with two icons (Phone and Contacts) is shown by the one it opens to.
-            // Each icon is drawn once here at row size, not on the main thread while the list scrolls.
             val apps = SystemDataProvider.onePerPackage(context, loadApps(context)).sortedBy { it.name.lowercase() }
-                .map { app -> HiddenAppRow(app, runCatching { app.icon.toBitmap(iconPx, iconPx).asImageBitmap() }.getOrNull()) }
             withContext(Dispatchers.Main) {
                 installedApps = apps
             }
@@ -198,7 +204,7 @@ fun ManageHiddenAppsScreen(
                     EnableAllToggle(
                         checked = allShownHidden,
                         onCheckedChange = { hide ->
-                            hiddenApps = if (hide) hiddenApps + shownPackages else hiddenApps - shownPackages.toSet()
+                            hiddenApps = if (hide) hiddenApps + shownPackages else hiddenApps - shownPackageSet
                         }
                     )
                 }
@@ -250,17 +256,30 @@ fun ManageHiddenAppsScreen(
                 ) {
                     items(
                         count = filteredApps.size,
-                        key = { index -> filteredApps[index].app.packageName }
+                        key = { index -> filteredApps[index].packageName },
+                        contentType = { "app" }
                     ) { index ->
-                        val row = filteredApps[index]
-                        val app = row.app
+                        val app = filteredApps[index]
                         val isHidden = hiddenApps.contains(app.packageName)
+                        // Rasterize icons lazily per visible row off the main thread, backed by a bounded LRU cache.
+                        val appIcon by produceState(iconCache.get(app.packageName), app.packageName, app.icon, iconPx) {
+                            if (value == null) {
+                                val bmp = withContext(Dispatchers.IO) {
+                                    runCatching { app.icon.toBitmap(iconPx, iconPx).asImageBitmap() }.getOrNull()
+                                }
+                                if (bmp != null) {
+                                    iconCache.put(app.packageName, bmp)
+                                    value = bmp
+                                }
+                            }
+                        }
 
                         SettingsRowToggle(
                             title = app.name,
                             // Breakable after each dot, so a long package name wraps there instead of mid-word.
                             subtitle = app.packageName.breakableAtDots(),
-                            icon = row.icon,
+                            icon = appIcon,
+                            customIcon = if (appIcon == null) ({ Spacer(modifier = Modifier.size(24.dp)) }) else null,
                             isChecked = isHidden,
                             onCheckedChange = { hide ->
                                 hiddenApps = if (hide) hiddenApps + app.packageName else hiddenApps - app.packageName
@@ -269,9 +288,9 @@ fun ManageHiddenAppsScreen(
                         )
                     }
                     if (installedApps.isEmpty()) {
-                        item(key = "loading") { AppsLoading() }
+                        item(key = "loading", contentType = "loading") { AppsLoading() }
                     } else if (filteredApps.isEmpty()) {
-                        item(key = "no_match") { NoAppsMatch(searchQuery) }
+                        item(key = "no_match", contentType = "empty") { NoAppsMatch(searchQuery) }
                     }
                 }
             }
@@ -293,12 +312,17 @@ fun ManageHiddenAppsScreen(
  */
 @Composable
 private fun EnableAllToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
     val color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(CircleShape)
-            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange)
+            .toggleable(value = checked, role = Role.Checkbox, onValueChange = { next ->
+                com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.playButtonTap(context, view)
+                onCheckedChange(next)
+            })
             .heightIn(min = 48.dp)
             .padding(horizontal = 6.dp)
     ) {

@@ -19,7 +19,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,8 +27,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @Composable
 fun WebSearchScreen(
@@ -37,6 +40,9 @@ fun WebSearchScreen(
     onNavigate: (com.pixel.intelligentsearch.core.navigation.Route) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     Scaffold(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.ime),
@@ -50,9 +56,9 @@ fun WebSearchScreen(
                 .fillMaxSize()
                 .padding(padding)
                 // The page (Quick Web Shortcuts at its foot) dissolves into the bottom edge as it scrolls, rather
-                // than being cut off there; with nothing more below, the edge is sharp.
+                // than being cut off there; with nothing more below (or while typing with the IME open), the edge is sharp.
                 .then(
-                    if (scroll.canScrollForward) {
+                    if (scroll.canScrollForward && !imeVisible) {
                         Modifier.progressiveEdgeBlur(edge = ProgressiveBlurDirection.BottomToTop, edgeHeight = 112.dp, maxBlur = 16.dp)
                     } else Modifier
                 )
@@ -62,10 +68,12 @@ fun WebSearchScreen(
         ) {
             // Tor stops the daily currency rates download (the request would leave Tor); another engine may allow it.
             var searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE) {
-                context.appEntryPoint.currencyRateRepository().syncSchedule()
+                scope.launch(Dispatchers.IO) {
+                    context.appEntryPoint.currencyRateRepository().syncSchedule()
+                }
             }
             var customEngineName by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_NAME)
-            val effectiveSearchEngineName = if (searchEngine == "Custom") customEngineName else searchEngine
+            val effectiveSearchEngineName = if (searchEngine == "Custom") customEngineName.ifBlank { "Custom" } else searchEngine
             var showTorDialog by remember { mutableStateOf(false) }
 
             if (showTorDialog) {

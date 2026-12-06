@@ -24,7 +24,7 @@ internal class TabsSession : ViewModel() {
     /** Gallery's state, made the first time Gallery opens ([today] fixes its look of the week for the visit). */
     fun gallery(today: LocalDate): GallerySession = gallery ?: GallerySession(today, viewModelScope).also { gallery = it }
 
-    val wellbeing = WellbeingSession()
+    val wellbeing: WellbeingSession by lazy { WellbeingSession(viewModelScope) }
 }
 
 /** The tabs' session, kept by the activity across recreation. Outside an activity (tests) a fresh one. */

@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.DeleteSweep
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
@@ -33,6 +33,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -63,13 +64,22 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     // Subfolders of the chosen folders that search skips; removing a chosen folder drops its own.
     val excludedFolders by rememberSetting(SettingsManager.FILES_EXCLUDED_FOLDERS)
     val excludedNames = remember { mutableStateMapOf<String, String>() }
+    var resumeTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(folderUris) {
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        folderUris = UserGrantedFiles.folderUris(prefs)
+        mediaCount = UserGrantedFiles.mediaUris(prefs).size
+        resumeTick++
+    }
+
+    LaunchedEffect(folderUris, resumeTick) {
         val details = withContext(Dispatchers.IO) {
             folderUris.associateWith { uri ->
                 UserGrantedFiles.folderDisplayName(context, uri) to !UserGrantedFiles.hasReadGrant(context, uri)
             }
         }
+        folderNames.clear()
+        folderAccessLost.clear()
         details.forEach { (uri, detail) ->
             folderNames[uri] = detail.first
             folderAccessLost[uri] = detail.second
@@ -98,11 +108,14 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            if (UserGrantedFiles.addFolder(context, prefs, uri)) {
-                folderUris = UserGrantedFiles.folderUris(prefs)
-                Toast.makeText(context, "Folder added to search.", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, "Android didn't allow lasting access to that folder.", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val added = withContext(Dispatchers.IO) { UserGrantedFiles.addFolder(context, prefs, uri) }
+                if (added) {
+                    folderUris = UserGrantedFiles.folderUris(prefs)
+                    Toast.makeText(context, "Folder added to search.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Android didn't allow lasting access to that folder.", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -115,10 +128,15 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             scope.launch {
                 val added = withContext(Dispatchers.IO) { UserGrantedFiles.addMedia(context, prefs, uris) }
                 mediaCount = UserGrantedFiles.mediaUris(prefs).size
-                val message = if (added < uris.size && mediaCount >= UserGrantedFiles.MAX_PICKED_MEDIA) {
-                    "Added $added. You can choose up to ${UserGrantedFiles.MAX_PICKED_MEDIA} photos and videos."
-                } else {
-                    if (added == 1) "1 photo or video added to search." else "$added photos and videos added to search."
+                val message = when {
+                    added == 0 && mediaCount >= UserGrantedFiles.MAX_PICKED_MEDIA ->
+                        "You can choose up to ${UserGrantedFiles.MAX_PICKED_MEDIA} photos and videos."
+                    added == 0 ->
+                        "Those photos and videos are already chosen."
+                    added < uris.size && mediaCount >= UserGrantedFiles.MAX_PICKED_MEDIA ->
+                        "Added $added. You can choose up to ${UserGrantedFiles.MAX_PICKED_MEDIA} photos and videos."
+                    added == 1 -> "1 photo or video added to search."
+                    else -> "$added photos and videos added to search."
                 }
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
@@ -160,15 +178,24 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             text = { Text("\"${folderNames[uri] ?: "This folder"}\" will no longer appear in search results. Nothing in the folder is changed.", modifier = Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {
                 TextButton(onClick = {
-                    UserGrantedFiles.removeFolder(context, prefs, uri)
-                    folderUris = UserGrantedFiles.folderUris(prefs)
                     folderPendingRemoval = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { UserGrantedFiles.removeFolder(context, prefs, uri) }
+                        folderUris = UserGrantedFiles.folderUris(prefs)
+                    }
                 }) { Text("Remove") }
             },
             dismissButton = {
                 TextButton(onClick = { folderPendingRemoval = null }) { Text("Cancel") }
             }
         )
+    }
+
+    val sortedFolderUris by remember(folderUris) {
+        derivedStateOf { folderUris.sortedBy { folderNames[it] ?: it } }
+    }
+    val sortedExcludedFolders by remember(excludedFolders) {
+        derivedStateOf { excludedFolders.sortedBy { excludedNames[it] ?: it } }
     }
 
     Scaffold(containerColor = Color.Transparent, topBar = {
@@ -181,7 +208,7 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         ) {
             SegmentedSettingsCard {
                 item { FileSearchScopeNote() }
-                folderUris.sortedBy { folderNames[it] ?: it }.forEach { uri ->
+                sortedFolderUris.forEach { uri ->
                     item {
                         SettingsRow(
                             title = folderNames[uri] ?: "Folder",
@@ -196,7 +223,7 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         )
                     }
                 }
-                excludedFolders.sortedBy { excludedNames[it] ?: it }.forEach { uri ->
+                sortedExcludedFolders.forEach { uri ->
                     item {
                         SettingsRow(
                             title = excludedNames[uri] ?: "Subfolder",
@@ -212,19 +239,23 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         title = "Add Folder",
                         subtitle = "Pick a Folder Such as Documents. Android Doesn't Allow the Download Folder Itself, but Folders Inside It Work.",
                         icon = Symbols.Outlined.CreateNewFolder,
-                        onClick = { folderPicker.launch(null) },
+                        onClick = {
+                            runCatching { folderPicker.launch(null) }
+                                .onFailure { Toast.makeText(context, "Couldn't open the folder picker.", Toast.LENGTH_SHORT).show() }
+                        },
                         showDivider = false
                     )
                 }
-                if (folderUris.isNotEmpty()) {
+                if (sortedFolderUris.isNotEmpty()) {
                     item {
                         SettingsRow(
                             title = "Skip a Subfolder",
                             subtitle = "Leave a Folder Inside a Chosen One Out of Search. Hidden Folders and App Data Are Always Skipped.",
                             icon = Symbols.Outlined.FolderOff,
                             onClick = {
-                                val start = folderUris.minByOrNull { folderNames[it] ?: it }
-                                excludePicker.launch(start?.let(UserGrantedFiles::folderRootDocumentUri))
+                                val start = sortedFolderUris.firstOrNull()
+                                runCatching { excludePicker.launch(start?.let(UserGrantedFiles::folderRootDocumentUri)) }
+                                    .onFailure { Toast.makeText(context, "Couldn't open the folder picker.", Toast.LENGTH_SHORT).show() }
                             },
                             showDivider = false
                         )
@@ -236,9 +267,11 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         subtitle = if (mediaCount > 0) "$mediaCount Chosen. Tap to Add More." else "Pick Photos and Videos with the Android Photo Picker.",
                         icon = Symbols.Outlined.Image,
                         onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
+                            runCatching {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            }.onFailure { Toast.makeText(context, "Couldn't open the photo picker.", Toast.LENGTH_SHORT).show() }
                         },
                         showDivider = false
                     )

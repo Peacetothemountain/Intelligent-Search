@@ -149,6 +149,7 @@ private fun previewPill(
     subtheme: String,
     lockBlack: Boolean,
     accentColor: Color,
+    isDynamicColorActive: Boolean,
     themedSurface: Color,
     appDark: Boolean,
     lockedPill: Color
@@ -156,19 +157,26 @@ private fun previewPill(
     val themed = themedSurface.copy(alpha = 1f)
     val custom = accentColor.copy(alpha = 1f)
     val customIsLight = WidgetRules.iconsGoDark(accentColor.toArgb())
+    val light = Color(0xFFF1F3F4)
+    val dark = Color(0xFF303134)
     return if (isMaterialDesign) {
         when {
             lockBlack -> lockedPill.copy(alpha = 1f).let { PreviewPill(it, WidgetRules.iconsGoDark(it.toArgb())) }
             subtheme == "Custom" -> PreviewPill(custom, customIsLight)
-            else -> PreviewPill(themed, !appDark)
+            isDynamicColorActive -> PreviewPill(themed, !appDark)
+            appDark -> PreviewPill(dark, false)
+            else -> PreviewPill(light, true)
         }
     } else {
         when (subtheme) {
-            "Light" -> PreviewPill(Color(0xFFF1F3F4), true)
-            "Dark" -> PreviewPill(Color(0xFF303134), false)
+            "Light" -> PreviewPill(light, true)
+            "Dark" -> PreviewPill(dark, false)
             "Custom" -> PreviewPill(custom, customIsLight)
-            // Dynamic color is always on for the phones this preview is for (Android 12 and later, wallpaper colors).
-            else -> PreviewPill(themed, !appDark)
+            else -> when {
+                isDynamicColorActive -> PreviewPill(themed, !appDark)
+                appDark -> PreviewPill(dark, false)
+                else -> PreviewPill(light, true)
+            }
         }
     }
 }
@@ -179,7 +187,8 @@ internal fun barColors(
     isMaterialDesign: Boolean,
     theme: PreviewTheme,
     iconAccents: (isLight: Boolean) -> IconAccents,
-    widgetColors: (isDark: Boolean) -> WidgetThemeColors
+    widgetColors: (isDark: Boolean) -> WidgetThemeColors,
+    isDynamicColorActive: Boolean = true
 ): BarColors {
     val isCustomTheme = draft.subtheme == "Custom"
     val lockBlack = draft.lockBlack
@@ -193,6 +202,8 @@ internal fun barColors(
         val lockedDarkTheme = WidgetRules.locksDark(draft, themeColors)
         val (rimPrimary, rimContainer) = if (lockBlack && lockedDarkTheme != theme.appDark) {
             widgetColors(lockedDarkTheme).let { Color(it.primary) to Color(it.primaryContainer) }
+        } else if (!isDynamicColorActive) {
+            Color(themeColors.primary) to Color(themeColors.primaryContainer)
         } else theme.primary to theme.primaryContainer
         when (draft.subtheme) {
             "Custom" -> accentColor.copy(alpha = rimAlpha)
@@ -202,7 +213,7 @@ internal fun barColors(
     } else null
 
     val pill = previewPill(
-        isMaterialDesign, draft.subtheme, lockBlack, accentColor, theme.surfaceContainer, theme.appDark,
+        isMaterialDesign, draft.subtheme, lockBlack, accentColor, isDynamicColorActive, theme.surfaceContainer, theme.appDark,
         Color(WidgetRules.lockedPill(draft, themeColors))
     )
     val isPillLight = pill.isLight
@@ -226,6 +237,6 @@ internal fun barColors(
         materialIconAccents = WidgetRules.materialIconAccents(draft, isPillLight, iconAccents),
         systemIconTint = systemIconTint,
         usesMaterialYouIcons = WidgetRules.usesMaterialYouIcons(isMaterialDesign, draft.gIconTheme, isPillLight, draft.subtheme),
-        lockDark = WidgetRules.locksDark(draft, themeColors)
+        lockDark = lockDark
     )
 }

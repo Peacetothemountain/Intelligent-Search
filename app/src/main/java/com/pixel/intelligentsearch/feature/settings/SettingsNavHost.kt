@@ -101,6 +101,7 @@ private fun SettingsNavDisplay(
     backStack: NavBackStack<Route>,
     animationsOn: State<Boolean>,
     instantPop: State<Boolean>,
+    mainOnGallery: State<Boolean>,
     onPopTop: () -> Unit,
     entryProvider: (Route) -> NavEntry<Route>
 ) {
@@ -113,6 +114,7 @@ private fun SettingsNavDisplay(
         stack = stack,
         animationsOn = animationsOn,
         instantPop = instantPop,
+        mainOnGallery = mainOnGallery,
         onPopTop = onPopTop,
         entryProvider = entryProvider
     )
@@ -123,6 +125,7 @@ private fun SettingsNavDisplayContent(
     stack: RouteStack,
     animationsOn: State<Boolean>,
     instantPop: State<Boolean>,
+    mainOnGallery: State<Boolean>,
     onPopTop: () -> Unit,
     entryProvider: (Route) -> NavEntry<Route>
 ) {
@@ -162,17 +165,28 @@ private fun SettingsNavDisplayContent(
         }
         spec
     }
-    val popTransition = remember(instantPop) {
+    val popTransition = remember(instantPop, mainOnGallery) {
         val spec: AnimatedContentTransitionScope<Scene<Route>>.() -> ContentTransform = {
             if (instantPop.value) {
                 EnterTransition.None togetherWith ExitTransition.None
             } else {
-                (slideInHorizontally(
-                    initialOffsetX = { -(it * 0.10f).toInt() },
-                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
-                )) togetherWith (slideOutHorizontally(
+                val returningToGallery = targetState.entries.lastOrNull()?.contentKey == Route.Main.key && mainOnGallery.value
+                val enter = if (returningToGallery) {
+                    // Keep alpha = 1f when returning to Gallery so BlendMode.Clear wallpaper holes do not flash
+                    // inside an intermediate alpha compositing layer.
+                    slideInHorizontally(
+                        initialOffsetX = { -(it * 0.10f).toInt() },
+                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                    )
+                } else {
+                    slideInHorizontally(
+                        initialOffsetX = { -(it * 0.10f).toInt() },
+                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                    ) + fadeIn(
+                        animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
+                    )
+                }
+                enter togetherWith (slideOutHorizontally(
                     targetOffsetX = { (it * 0.25f).toInt() },
                     animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
                 ) + fadeOut(
@@ -243,6 +257,8 @@ private class PagePicture(val image: androidx.compose.ui.graphics.ImageBitmap, v
  */
 private class LeavingPage(val closing: Route?, private val pop: () -> Unit) {
     var job: kotlinx.coroutines.Job? = null
+    /** True once [closing] has been popped and the real entering page is already live. */
+    var handedOver = false
     private var left = false
 
     /** Takes the page off the back stack at most once, however often it is asked. */
@@ -275,6 +291,24 @@ internal suspend fun awaitOpened(lifecycle: androidx.lifecycle.Lifecycle?) {
 }
 
 @Composable
+private fun ProvideSettingsState(
+    viewModel: SettingsViewModel,
+    content: @Composable () -> Unit
+) {
+    val localSettings = LocalSettingsState.current
+    val settingsState by if (localSettings != null) {
+        rememberUpdatedState(localSettings)
+    } else {
+        viewModel.settingsState.collectAsStateWithLifecycle()
+    }
+    CompositionLocalProvider(
+        LocalSettingsViewModel provides viewModel,
+        LocalSettingsState provides settingsState,
+        content = content
+    )
+}
+
+@Composable
 fun SettingsScreensHub(
     initialRoute: com.pixel.intelligentsearch.core.navigation.Route = com.pixel.intelligentsearch.core.navigation.Route.Main,
     /** The main page's tab to open on (Wellbeing, from the search's screen time). */
@@ -285,18 +319,9 @@ fun SettingsScreensHub(
     context: Context
 ) {
     val viewModel: SettingsViewModel = LocalSettingsViewModel.current ?: androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel()
-    val localSettings = LocalSettingsState.current
-    val settingsState by if (localSettings != null) {
-        rememberUpdatedState(localSettings)
-    } else {
-        viewModel.settingsState.collectAsStateWithLifecycle()
-    }
 
-    CompositionLocalProvider(
-        LocalSettingsViewModel provides viewModel,
-        LocalSettingsState provides settingsState
-    ) {
-        val backStack = rememberSaveable(initialRoute, saver = routeBackStackSaver) {
+    ProvideSettingsState(viewModel) {
+        val backStack = rememberSaveable(saver = routeBackStackSaver) {
             NavBackStack(initialRoute)
         }
         // Held by the hub so the clip stays loaded while moving between settings pages; MainSettingsScreen plays
@@ -337,8 +362,11 @@ fun SettingsScreensHub(
         // has no glow, except while a back swipe shows the page underneath.
         // The tab Settings' main page shows (its floating pill: Settings, Gallery, Wellbeing), kept with the screen.
         val mainTab = rememberSaveable { mutableStateOf(initialTab) }
+        val mainOnGalleryState = remember { derivedStateOf { mainTab.value == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Gallery } }
+        var backToSettingsTab by remember { mutableStateOf(false) }
         val onMainPage = currentRoute == Route.Main
         val onGallery = onMainPage && mainTab.value == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Gallery
+        val onGalleryState = rememberUpdatedState(onGallery)
         val glowClock = com.pixel.intelligentsearch.core.ui.rememberSettableMeshClock(
             isPaused = (onWidgetPage || onGallery) && !nativeBack.active,
             frameGapMs = com.pixel.intelligentsearch.core.ui.PAGE_GLOW_FRAME_GAP_MS
@@ -361,7 +389,23 @@ fun SettingsScreensHub(
             }
         }
 
-        val onNavigate: (Route) -> Unit = { route ->
+        var lastNavigateAt by remember { mutableLongStateOf(Long.MIN_VALUE / 2) }
+        val onNavigate: (Route) -> Unit = navigate@{ route ->
+            if (leavingPage.value == null && backStack.lastOrNull() == route) return@navigate
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastNavigateAt in 0L until 250L) return@navigate
+            lastNavigateAt = now
+            // If the user taps a row while a back-swipe settle is still finishing (the entering page is already live),
+            // finalize the settle before pushing so leavingPage / nativeBack never carry over onto the new route.
+            if (leavingPage.value != null || nativeBack.active) {
+                val old = leavingPage.value
+                leavingPage.value = null
+                old?.finishNow()
+                instantPopState.value = false
+                carryGlowOnFromPicture()
+                nativeBack.end()
+                com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(context.findActivity())
+            }
             val leaving = backStack.lastOrNull()
             val glowTime = glowClock.floatValue
             // Only where Android really draws the wallpaper behind the window: in split screen or a desktop window the
@@ -383,11 +427,16 @@ fun SettingsScreensHub(
         val handleExitBack: () -> Unit = {
             ClickDebouncer.recordClick()
             val act = context.findActivity() ?: (context as? Activity)
+            val isSystemSettingsLaunch = act?.intent?.action in setOf(
+                Intent.ACTION_APPLICATION_PREFERENCES,
+                android.app.SearchManager.INTENT_ACTION_SEARCH_SETTINGS,
+                "android.intent.action.MANAGE_SEARCH_PREFERENCES"
+            )
             // With the search overlay switched off the search screen only forwards to Google, so Back goes home then.
             val isBackToOverlay = prefs[SettingsManager.BACK_TO_SEARCH_OVERLAY] && prefs[SettingsManager.SEARCH_OVERLAY_ENABLED]
-            if (act != null && (act.callingActivity != null || SettingsActivity.isWidgetConfigure(act.intent))) {
-                // Opened to set up a widget (or by another app for an answer): leaving goes back to where the user
-                // came from, not to search or home, and Android won't close the whole app while an answer is owed.
+            if (act != null && (act.callingActivity != null || SettingsActivity.isWidgetConfigure(act.intent) || isSystemSettingsLaunch || (!act.isTaskRoot && !fromSearchOverlay))) {
+                // Opened to set up a widget, from System Settings, or inside another app's task: leaving goes back
+                // to the caller rather than redirecting to search or home.
                 act.finish()
             } else if (act != null) {
                 if (isBackToOverlay) {
@@ -398,10 +447,11 @@ fun SettingsScreensHub(
                         }
                         context.startActivity(intent)
                     }
-                    act.finish()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         act.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, R.anim.slide_in_left, R.anim.slide_out_right)
+                        act.finish()
                     } else {
+                        act.finish()
                         @Suppress("DEPRECATION")
                         act.overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
                     }
@@ -413,10 +463,11 @@ fun SettingsScreensHub(
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK
                     }
                     context.startActivity(homeIntent)
-                    act.finishAffinity()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         act.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+                        act.finishAffinity()
                     } else {
+                        act.finishAffinity()
                         @Suppress("DEPRECATION")
                         act.overridePendingTransition(0, 0)
                     }
@@ -446,6 +497,48 @@ fun SettingsScreensHub(
             } else {
                 handleExitBack()
             }
+        }
+
+        val view = androidx.compose.ui.platform.LocalView.current
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val darkPage = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val animationsOnState = com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
+        val animationsOn = animationsOnState.value
+        var screenCorner by remember { mutableFloatStateOf(0f) }
+
+        // Theme, rotation, or split-screen changes invalidate cached snapshots of earlier pages so a back swipe
+        // never stretches a stale-theme or wrong-aspect picture underneath.
+        LaunchedEffect(darkPage, nativeBack.size) {
+            pageSnapshots.clear()
+        }
+        LaunchedEffect(density) {
+            nativeBack.marginPx = with(density) { com.pixel.intelligentsearch.core.ui.NativeBackMotion.MARGIN_DP.dp.toPx() }
+            nativeBack.offsetPx = with(density) { com.pixel.intelligentsearch.core.ui.NativeBackMotion.ENTERING_OFFSET_DP.dp.toPx() }
+        }
+
+        /**
+         * Hands over from the back animation to the real page underneath once [closing] has left: the picture stays
+         * until that page is on top and the page that left is gone from AnimatedContent. The page that left is still
+         * drawn, whole, until its (empty) exit transition disposes it: handing over before that flashed it over the
+         * page underneath for a frame.
+         */
+        suspend fun awaitLeft(closing: Route?) {
+            kotlinx.coroutines.withTimeoutOrNull(1_000L) {
+                snapshotFlow { backStack.lastOrNull() }.first { it != closing }
+            }
+            if (closing != null) {
+                kotlinx.coroutines.withTimeoutOrNull(1_000L) {
+                    snapshotFlow { closing !in visibleRoutes }.first { it }
+                }
+            }
+            withFrameNanos { }
+            instantPopState.value = false
+        }
+
+        suspend fun handOver(closing: Route?) {
+            awaitLeft(closing)
+            carryGlowOnFromPicture()
+            nativeBack.end()
         }
 
         val exitBackProgress = remember { Animatable(0f) }
@@ -488,40 +581,130 @@ fun SettingsScreensHub(
             }
         }
 
-        val view = androidx.compose.ui.platform.LocalView.current
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        val darkPage = MaterialTheme.colorScheme.background.luminance() < 0.5f
-        val animationsOnState = com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
-        val animationsOn = animationsOnState.value
-        var screenCorner by remember { mutableFloatStateOf(0f) }
-
-        /**
-         * Hands over from the back animation to the real page underneath once [closing] has left: the picture stays
-         * until that page is on top and the page that left is gone from AnimatedContent. The page that left is still
-         * drawn, whole, until its (empty) exit transition disposes it: handing over before that flashed it over the
-         * page underneath for a frame.
-         */
-        suspend fun awaitLeft(closing: Route?) {
-            snapshotFlow { backStack.lastOrNull() }.first { it != closing }
-            if (closing != null) {
-                kotlinx.coroutines.withTimeoutOrNull(1_000L) {
-                    snapshotFlow { closing !in visibleRoutes }.first { it }
+        // Back between pages, with Android's own animation. Registered BEFORE SettingsNavDisplay so child screens'
+        // own BackHandlers (unsaved changes, search/reorder cancel) retain higher LIFO priority; SettingsNavDisplay's
+        // fallback handler is disabled while animations are on.
+        androidx.activity.compose.PredictiveBackHandler(enabled = hasSubScreensInNavHost && animationsOn) { events ->
+            // A swipe started while the last one's page is still leaving (its animation plays on after the finger
+            // lets go): that page leaves now, as at the end of its animation, so this swipe goes back from the page
+            // under it and two quick swipes go back two pages.
+            leavingPage.value?.let {
+                leavingPage.value = null
+                if (it.handedOver) {
+                    it.job?.cancel()
+                    nativeBack.end()
+                } else {
+                    // Handed over as at the end of its animation, hidden meanwhile, so the page that left doesn't flash
+                    // back as this swipe starts; this swipe's first moves wait those few frames. Seen through even if
+                    // this swipe is cancelled meanwhile, which would otherwise leave the picture up.
+                    nativeBack.hideClosing()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        it.finishNow()
+                        handOver(it.closing)
+                    }
                 }
             }
-            withFrameNanos { }
-            instantPopState.value = false
+            val previous = backStack.getOrNull(backStack.lastIndex - 1)
+            if (previous == null) {
+                // The page that just left was the last sub-page: if Main is showing Gallery or Wellbeing, return to
+                // the Settings tab as a normal back swipe on Main does; otherwise exit Settings.
+                val returnToSettings = backStack.lastOrNull() == Route.Main &&
+                    mainTab.value != com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings
+                try {
+                    events.collect { }
+                } finally {
+                    instantPopState.value = false
+                    // The page that left handed this swipe the high refresh rate; cancelled, nothing else gives it back.
+                    com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(context.findActivity())
+                }
+                if (returnToSettings) {
+                    backToSettingsTab = true
+                } else {
+                    handleExitBack()
+                }
+                return@PredictiveBackHandler
+            }
+            val act = context.findActivity()
+            com.pixel.intelligentsearch.core.ui.WindowFramePacing.setHighRefreshRateCategory(act)
+            var started = false
+            try {
+                events.collect { event ->
+                    if (!started) {
+                        screenCorner = com.pixel.intelligentsearch.core.ui.screenCornerRadius(view)
+                        val picture = pageSnapshots[previous]
+                        // The picture has its page's glow in it; without one, the glow is drawn live in its place.
+                        val widgetPage = previous == Route.WidgetCustomization
+                        enteringGlow = if (picture != null || widgetPage) 0f else 1f
+                        enteringGlowTime = picture?.glowTime
+                        enteringWallpaper = picture?.wallpaper == true &&
+                            com.pixel.intelligentsearch.feature.tabs.wallpaperShowsBehind(act)
+                        nativeBack.begin(event, picture?.image)
+                        started = true
+                    } else {
+                        nativeBack.track(event)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    if (nativeBack.active) nativeBack.cancel()
+                    enteringGlowTime = null
+                    instantPopState.value = false
+                    com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(act)
+                }
+                throw e
+            }
+            if (!started) {
+                instantPopState.value = false
+                onPopTop()
+                com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(act)
+                return@PredictiveBackHandler
+            }
+            // Let go: the page leaves in a job of its own, as Android cancels this gesture's job when the next swipe
+            // starts, and cancelled mid-animation the page stayed. The next swipe finishes it instead (above).
+            val closing = backStack.lastOrNull()
+            val leaving = LeavingPage(closing) {
+                // Unless the page has already gone another way meanwhile (the top bar's back arrow).
+                if (backStack.lastOrNull() == closing && backStack.size > 1) {
+                    instantPopState.value = true
+                    backStack.removeAt(backStack.lastIndex)
+                }
+            }
+            leavingPage.value = leaving
+            leaving.job = navScope.launch {
+                try {
+                    kotlinx.coroutines.coroutineScope {
+                        val settling = launch { nativeBack.commit() }
+                        // The page that leaves is out of sight within the first fifth of the animation. Then it leaves
+                        // the back stack, and the real page underneath takes its picture's place and settles the rest
+                        // of the way itself, taking taps at once instead of after the whole animation.
+                        snapshotFlow { nativeBack.closingAlpha() <= 0f }.first { it }
+                        leaving.leave()
+                        awaitLeft(closing)
+                        leaving.handedOver = true
+                        carryGlowOnFromPicture()
+                        nativeBack.goLive()
+                        settling.join()
+                    }
+                    nativeBack.end()
+                } finally {
+                    // Finished early by the next swipe, that swipe has the pages and the refresh rate now.
+                    if (leavingPage.value === leaving) {
+                        leavingPage.value = null
+                        com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(act)
+                    }
+                }
+            }
         }
 
-        suspend fun handOver(closing: Route?) {
-            awaitLeft(closing)
-            carryGlowOnFromPicture()
-            nativeBack.end()
-        }
-
+        val pageBackground = MaterialTheme.colorScheme.background
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .drawBehind {
+                    if (nativeBack.active || exitBackProgress.value > 0f) {
+                        drawRect(pageBackground)
+                    }
+                }
                 .onSizeChanged {
                     nativeBack.size = it
                     nativeBack.marginPx = with(density) { com.pixel.intelligentsearch.core.ui.NativeBackMotion.MARGIN_DP.dp.toPx() }
@@ -568,10 +751,11 @@ fun SettingsScreensHub(
                     cornerPx = { screenCorner },
                     alpha = { if (nativeBack.liveEntering) 1f else nativeBack.closingAlpha() }
                 )
-                .background(MaterialTheme.colorScheme.background)
+                .background(pageBackground)
                 // Every page but Widget Customization (whose previews carry their own colours) has the glow behind
-                // its title; it fades out as that page comes in and back as it leaves.
-                .pageGlow(strength = { pageGlowStrength.value }, clock = glowClock)
+                // its title; it fades out as that page comes in and back as it leaves. Paused on Gallery, which
+                // paints its own opaque background over it.
+                .pageGlow(strength = { if (onGalleryState.value) 0f else pageGlowStrength.value }, clock = glowClock)
                 .graphicsLayer {
                     val p = exitBackProgress.value
                     if (p > 0f) {
@@ -600,13 +784,22 @@ fun SettingsScreensHub(
             val showTutorialState = remember { mutableStateOf(TutorialManager.isTutorialActive(prefs)) }
             var showTutorial by showTutorialState
             val tutorialCompleted by rememberSetting(SettingsManager.TUTORIAL_COMPLETED) {}
+            val forceTutorial by rememberSetting(SettingsManager.FORCE_TUTORIAL)
             val tutorialStep by rememberSetting(SettingsManager.TUTORIAL_STEP)
+            val showSettingsTutorial = showTutorial && currentRoute == Route.Main && tutorialStep >= TutorialManager.FIRST_SETTINGS_STEP
+            val showSettingsTutorialState = rememberUpdatedState(showSettingsTutorial)
             // The tour shows each step on its own tab, and Got It (or Skip) slides back to Settings.
             var tourOver by remember { mutableStateOf(false) }
+            LaunchedEffect(mainTab.value) {
+                if (mainTab.value == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings) {
+                    tourOver = false
+                    backToSettingsTab = false
+                }
+            }
             val tourTab = when {
-                showTutorial && tutorialStep == TutorialManager.GALLERY_STEP -> com.pixel.intelligentsearch.feature.tabs.SettingsTab.Gallery
-                showTutorial && tutorialStep == TutorialManager.WELLBEING_STEP -> com.pixel.intelligentsearch.feature.tabs.SettingsTab.Wellbeing
-                tourOver -> com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings
+                showSettingsTutorial && tutorialStep == TutorialManager.GALLERY_STEP -> com.pixel.intelligentsearch.feature.tabs.SettingsTab.Gallery
+                showSettingsTutorial && tutorialStep == TutorialManager.WELLBEING_STEP -> com.pixel.intelligentsearch.feature.tabs.SettingsTab.Wellbeing
+                tourOver || backToSettingsTab -> com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings
                 else -> null
             }
             val tourTabState = rememberUpdatedState(tourTab)
@@ -631,7 +824,7 @@ fun SettingsScreensHub(
                                     openWidgetSettings = { stableOnNavigate(Route.WidgetCustomization) }
                                 ) {
                                     MainSettingsScreen(
-                                        prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showTutorialState.value,
+                                        prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showSettingsTutorialState.value,
                                         pillRoom = com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT + com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP
                                     )
                                 }
@@ -667,7 +860,7 @@ fun SettingsScreensHub(
                                         }
                                     )
                                 } else {
-                                    MainSettingsScreen(prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showTutorialState.value)
+                                    MainSettingsScreen(prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showSettingsTutorialState.value)
                                 }
                             }
                         }
@@ -675,32 +868,28 @@ fun SettingsScreensHub(
                 }
             }
             
-            // Reactively sync tutorial visibility with the completed pref so it stays dismissed
-            // permanently after finishing, but re-activates if force-tutorial resets it.
-            LaunchedEffect(tutorialCompleted) {
-                if (tutorialCompleted) {
-                    showTutorial = false
-                } else if (TutorialManager.isTutorialActive(prefs)) {
-                    showTutorial = true
-                }
+            // Reactively sync tutorial visibility with the completed and force-tutorial prefs.
+            LaunchedEffect(tutorialCompleted, forceTutorial) {
+                showTutorial = TutorialManager.isTutorialActive(prefs)
             }
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     // Hidden from TalkBack while the tutorial covers it, so it can't be reached or activated.
-                    .then(if (showTutorial) Modifier.clearAndSetSemantics {} else Modifier)
+                    .then(if (showSettingsTutorial) Modifier.clearAndSetSemantics {} else Modifier)
             ) {
                 SettingsNavDisplay(
                     backStack = backStack,
                     animationsOn = animationsOnState,
                     instantPop = instantPopState,
+                    mainOnGallery = mainOnGalleryState,
                     onPopTop = onPopTop,
                     entryProvider = entryProvider
                 )
             }
             
-            if (showTutorial) {
+            if (showSettingsTutorial) {
                 // The real tabs show through, dimmed around the part each step is about.
                 TutorialSpotlightOverlay(
                     prefs = prefs,
@@ -732,106 +921,6 @@ fun SettingsScreensHub(
                         }
                     }
             )
-        }
-
-        // Back between pages, with Android's own animation. Registered after the NavHost's own handler, so it takes
-        // the gesture first; with animations removed the NavHost's handler plays its plain transition instead.
-        androidx.activity.compose.PredictiveBackHandler(enabled = hasSubScreensInNavHost && animationsOn) { events ->
-            // A swipe started while the last one's page is still leaving (its animation plays on after the finger
-            // lets go): that page leaves now, as at the end of its animation, so this swipe goes back from the page
-            // under it and two quick swipes go back two pages.
-            leavingPage.value?.let {
-                leavingPage.value = null
-                // Handed over as at the end of its animation, hidden meanwhile, so the page that left doesn't flash
-                // back as this swipe starts; this swipe's first moves wait those few frames. Seen through even if
-                // this swipe is cancelled meanwhile, which would otherwise leave the picture up.
-                nativeBack.hideClosing()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                    it.finishNow()
-                    handOver(it.closing)
-                }
-            }
-            val previous = backStack.getOrNull(backStack.lastIndex - 1)
-            if (previous == null) {
-                // The page that just left was the last sub-page: this swipe leaves Settings, as a swipe on Main does.
-                try {
-                    events.collect { }
-                } finally {
-                    instantPopState.value = false
-                    // The page that left handed this swipe the high refresh rate; cancelled, nothing else gives it back.
-                    com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(context.findActivity())
-                }
-                handleExitBack()
-                return@PredictiveBackHandler
-            }
-            val act = context.findActivity()
-            com.pixel.intelligentsearch.core.ui.WindowFramePacing.setHighRefreshRateCategory(act)
-            var started = false
-            try {
-                events.collect { event ->
-                    if (!started) {
-                        screenCorner = com.pixel.intelligentsearch.core.ui.screenCornerRadius(view)
-                        val picture = pageSnapshots[previous]
-                        // The picture has its page's glow in it; without one, the glow is drawn live in its place.
-                        val widgetPage = previous == Route.WidgetCustomization
-                        enteringGlow = if (picture != null || widgetPage) 0f else 1f
-                        enteringGlowTime = picture?.glowTime
-                        enteringWallpaper = picture?.wallpaper == true
-                        nativeBack.begin(event, picture?.image)
-                        started = true
-                    } else {
-                        nativeBack.track(event)
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                    if (nativeBack.active) nativeBack.cancel()
-                    enteringGlowTime = null
-                    instantPopState.value = false
-                    com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(act)
-                }
-                throw e
-            }
-            if (!started) {
-                instantPopState.value = false
-                onPopTop()
-                com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(act)
-                return@PredictiveBackHandler
-            }
-            // Let go: the page leaves in a job of its own, as Android cancels this gesture's job when the next swipe
-            // starts, and cancelled mid-animation the page stayed. The next swipe finishes it instead (above).
-            val closing = backStack.lastOrNull()
-            val leaving = LeavingPage(closing) {
-                // Unless the page has already gone another way meanwhile (the top bar's back arrow).
-                if (backStack.lastOrNull() == closing && backStack.size > 1) {
-                    instantPopState.value = true
-                    backStack.removeAt(backStack.lastIndex)
-                }
-            }
-            leavingPage.value = leaving
-            leaving.job = navScope.launch {
-                try {
-                    kotlinx.coroutines.coroutineScope {
-                        val settling = launch { nativeBack.commit() }
-                        // The page that leaves is out of sight within the first fifth of the animation. Then it leaves
-                        // the back stack, and the real page underneath takes its picture's place and settles the rest
-                        // of the way itself, taking taps at once instead of after the whole animation.
-                        snapshotFlow { nativeBack.closingAlpha() <= 0f }.first { it }
-                        leaving.leave()
-                        awaitLeft(closing)
-                        carryGlowOnFromPicture()
-                        nativeBack.goLive()
-                        settling.join()
-                    }
-                    nativeBack.end()
-                } finally {
-                    // Finished early by the next swipe, that swipe has the pages and the refresh rate now.
-                    if (leavingPage.value === leaving) {
-                        leavingPage.value = null
-                        com.pixel.intelligentsearch.core.ui.WindowFramePacing.restoreDefaultRefreshRate(act)
-                    }
-                }
-            }
         }
         }
     }

@@ -13,7 +13,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.NotificationsActive
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -85,7 +85,7 @@ fun AlwaysWithinReachSection() {
     }
 
     // Android's reason flag as the request starts, so only a decline for good, not a closed prompt, says it's off.
-    var notificationRationaleBefore by remember { mutableStateOf(false) }
+    var notificationRationaleBefore by rememberSaveable { mutableStateOf(false) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         canPost = NotificationShortcut.canPost(context)
         val activity = context.findActivity()
@@ -178,8 +178,7 @@ fun AlwaysWithinReachSection() {
             confirm = "Open Settings",
             onConfirm = {
                 showOverlayRationale = false
-                pendingOverlay = true
-                openOverlayPermission(context)
+                pendingOverlay = openOverlayPermission(context)
             },
             onDismiss = { showOverlayRationale = false }
         )

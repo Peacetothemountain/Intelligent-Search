@@ -7,9 +7,12 @@ import android.graphics.Shader
 import android.view.WindowManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -34,10 +37,68 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import java.util.WeakHashMap
+import java.util.concurrent.Executor
 import java.util.function.Consumer
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
+
+/**
+ * Shared ref-counted cross-window blur observer per [WindowManager], so every floating glass and progressive-blur
+ * consumer across tabs shares a single system listener with zero `produceState` coroutines.
+ */
+private object SharedSystemBlurObserver {
+    private class Entry(initialEnabled: Boolean) {
+        val state = mutableStateOf(initialEnabled)
+        var refCount = 0
+        var listener: Consumer<Boolean>? = null
+
+        fun attach(windowManager: WindowManager, executor: Executor) {
+            if (refCount++ > 0) return
+            val current = windowManager.isCrossWindowBlurEnabled
+            if (state.value != current) state.value = current
+            val blurListener = Consumer<Boolean> { enabled -> state.value = enabled }
+            listener = blurListener
+            runCatching { windowManager.addCrossWindowBlurEnabledListener(executor, blurListener) }
+        }
+
+        fun detach(windowManager: WindowManager) {
+            if (--refCount > 0) return
+            refCount = 0
+            val blurListener = listener
+            listener = null
+            if (blurListener != null) {
+                runCatching { windowManager.removeCrossWindowBlurEnabledListener(blurListener) }
+            }
+        }
+    }
+
+    private val entries = WeakHashMap<WindowManager, Entry>()
+
+    fun stateFor(windowManager: WindowManager): State<Boolean> = synchronized(entries) {
+        val entry = entries.getOrPut(windowManager) { Entry(windowManager.isCrossWindowBlurEnabled) }
+        if (entry.refCount == 0) {
+            val current = windowManager.isCrossWindowBlurEnabled
+            if (entry.state.value != current) entry.state.value = current
+        }
+        entry.state
+    }
+
+    fun acquire(windowManager: WindowManager, executor: Executor) {
+        synchronized(entries) {
+            val entry = entries.getOrPut(windowManager) { Entry(windowManager.isCrossWindowBlurEnabled) }
+            entry.attach(windowManager, executor)
+        }
+    }
+
+    fun release(windowManager: WindowManager) {
+        synchronized(entries) {
+            val entry = entries[windowManager] ?: return
+            entry.detach(windowManager)
+        }
+    }
+}
 
 /**
  * Whether the system blurs right now, as Intelligent Search's CrossWindowBlur.kt reads it: the one check every piece of
@@ -50,22 +111,25 @@ import kotlin.math.min
  */
 @Composable
 internal fun rememberSystemBlurEnabled(): State<Boolean> {
-    val context = LocalContext.current
-    val windowManager = remember(context) { context.getSystemService(WindowManager::class.java) }
     val inTests = System.getProperty("intelligentsearch.test.systemBlur")?.toBooleanStrictOrNull()
-    return produceState(initialValue = inTests ?: windowManager?.isCrossWindowBlurEnabled ?: false, windowManager, inTests) {
-        if (windowManager == null || inTests != null) return@produceState
-        val listener = Consumer<Boolean> { enabled -> value = enabled }
-        // Called once at once with the current state, then on every change.
-        runCatching { windowManager.addCrossWindowBlurEnabledListener(context.mainExecutor, listener) }
-        awaitDispose { runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) } }
+    if (inTests != null) return remember(inTests) { mutableStateOf(inTests) }
+    val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val windowManager = remember(appContext) { appContext.getSystemService(WindowManager::class.java) }
+        ?: return remember { mutableStateOf(false) }
+    val entryState = remember(windowManager) { SharedSystemBlurObserver.stateFor(windowManager) }
+    DisposableEffect(windowManager, appContext) {
+        SharedSystemBlurObserver.acquire(windowManager, appContext.mainExecutor)
+        onDispose { SharedSystemBlurObserver.release(windowManager) }
     }
+    return entryState
 }
 
 /**
  * What a piece of glass looks through: the app-drawn scene under it, [size] across, drawn by [draw] at the scene's own
  * origin (usually a GraphicsLayer the page records once a frame).
  */
+@Stable
 internal class GlassBackdrop(val size: () -> Size, val draw: DrawScope.() -> Unit)
 
 /**
@@ -99,6 +163,16 @@ internal fun Modifier.frostedGlass(
     positionInBackdrop: () -> Offset,
     solid: Color = MaterialTheme.colorScheme.surfaceContainerHigh
 ): Modifier {
+    if (!frosted || backdrop == null) {
+        val solidState = rememberUpdatedState(solid)
+        return drawWithCache {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            val path = Path().apply { addOutline(outline) }
+            onDrawBehind {
+                drawPath(path, solidState.value)
+            }
+        }
+    }
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.isDark
     val density = LocalDensity.current
@@ -118,6 +192,8 @@ internal fun Modifier.frostedGlass(
     val rimTone = if (dark) scheme.onSurface else scheme.surface
     val rimEnd = rimTone.copy(alpha = 0.60f)
     val rimMiddle = rimTone.copy(alpha = 0.10f)
+    val backdropState = rememberUpdatedState(backdrop)
+    val positionState = rememberUpdatedState(positionInBackdrop)
     // The shape, its rim and the rim's gradient are worked out once per size; only the strip under it is recorded
     // again as the element or the scene moves.
     return drawWithCache {
@@ -142,12 +218,9 @@ internal fun Modifier.frostedGlass(
             Path().apply { addRoundRect(RoundRect(stroke / 2f, stroke / 2f, w - stroke / 2f, h - stroke / 2f, CornerRadius(r))) }
         } else path
         onDrawBehind {
-            if (!frosted || backdrop == null) {
-                drawPath(path, solid)
-                return@onDrawBehind
-            }
-            val at = positionInBackdrop()
-            val scene = backdrop.size()
+            val activeBackdrop = backdropState.value
+            val at = positionState.value()
+            val scene = activeBackdrop.size()
             // Nothing of it is over the scene (the pill slid away): nothing to frost, and nothing is drawn, so the
             // strip isn't recorded and blurred again for every frame the page scrolls under it.
             if (at.x >= scene.width || at.y >= scene.height || at.x + w <= 0f || at.y + h <= 0f) return@onDrawBehind
@@ -165,7 +238,7 @@ internal fun Modifier.frostedGlass(
                 band.renderEffect = blur
                 val bandSize = IntSize(ceil(stripW / k).toInt().coerceAtLeast(1), ceil(stripH / k).toInt().coerceAtLeast(1))
                 band.record(bandSize) {
-                    scale(1f / k, 1f / k, pivot = Offset.Zero) { translate(-left, -top) { backdrop.draw(this) } }
+                    scale(1f / k, 1f / k, pivot = Offset.Zero) { translate(-left, -top) { activeBackdrop.draw(this) } }
                 }
                 clipPath(path) {
                     translate(left - at.x, top - at.y) { scale(k, k, pivot = Offset.Zero) { drawLayer(band) } }

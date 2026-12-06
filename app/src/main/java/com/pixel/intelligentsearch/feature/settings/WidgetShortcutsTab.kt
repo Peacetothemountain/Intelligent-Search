@@ -9,7 +9,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
@@ -58,6 +58,15 @@ internal fun WidgetShortcutsTab(
     var itemDragOffset by ui::itemDragOffset
     var localThemeStyle by themeStyle
     val isSystem = localThemeStyle == "System Default"
+    val swipeThresholdPx = with(density) { 96.dp.toPx() }
+
+    // Clear any in-flight drag if the tab or design changes mid-gesture so vertical scroll never stays locked.
+    DisposableEffect(isSystem) {
+        onDispose {
+            draggingSlotKey = null
+            itemDragOffset = 0f
+        }
+    }
 
     // TAB 2: WIDGET SHORTCUTS
     SettingsSectionHeader("Widget Shortcuts")
@@ -143,12 +152,12 @@ internal fun WidgetShortcutsTab(
                                 slotItemHeightPx = it.height.toFloat() + with(density) { 12.dp.toPx() }
                             }
                         }
-                        .pointerInput(slotKey, isDragging, isSystem) {
-                            if (!isDragging) {
+                        .pointerInput(slotKey, isDragging, isSystem, isEmpty) {
+                            if (!isDragging && !isEmpty) {
                                 detectHorizontalDragGestures(
                                     onDragEnd = {
                                         coroutineScope.launch {
-                                            if (kotlin.math.abs(swipeOffsetX.value) > 200f) {
+                                            if (kotlin.math.abs(swipeOffsetX.value) > swipeThresholdPx) {
                                                 hapticEngine.performPredictiveBackHaptic(view)
                                                 when (slotKey) {
                                                     "mic" -> localShowVoice = false
@@ -226,6 +235,18 @@ internal fun WidgetShortcutsTab(
                                             if (currentPositionIndex in 0 until currentOrderList.lastIndex) {
                                                 add(CustomAccessibilityAction("Move down") { moveSlot(slotKey, 1); true })
                                             }
+                                            if (!isEmpty) {
+                                                add(CustomAccessibilityAction("Remove") {
+                                                    hapticEngine.performPredictiveBackHaptic(view)
+                                                    when (slotKey) {
+                                                        "mic" -> localShowVoice = false
+                                                        "shortcut1" -> localShortcut1 = "None"
+                                                        "shortcut2" -> localShortcut2 = "None"
+                                                        "shortcut3" -> localShortcut3 = "None"
+                                                    }
+                                                    true
+                                                })
+                                            }
                                         }
                                     }
                                     .clickable {
@@ -277,46 +298,53 @@ internal fun WidgetShortcutsTab(
                                     .size(48.dp)
                                     .semantics { contentDescription = "Drag to reorder" }
                                     .pointerInput(currentSlot, isSystem) {
-                                        detectVerticalDragGestures(
-                                            onDragStart = {
-                                                hapticEngine.performPredictiveBackHaptic(view)
-                                                draggingSlotKey = currentSlot
-                                                itemDragOffset = 0f
-                                            },
-                                            onDragEnd = {
-                                                draggingSlotKey = null
-                                                itemDragOffset = 0f
-                                            },
-                                            onDragCancel = {
-                                                draggingSlotKey = null
-                                                itemDragOffset = 0f
-                                            },
-                                            onVerticalDrag = { change, dragAmount ->
-                                                change.consume()
-                                                itemDragOffset += dragAmount
+                                        try {
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    hapticEngine.performPredictiveBackHaptic(view)
+                                                    draggingSlotKey = currentSlot
+                                                    itemDragOffset = 0f
+                                                },
+                                                onDragEnd = {
+                                                    draggingSlotKey = null
+                                                    itemDragOffset = 0f
+                                                },
+                                                onDragCancel = {
+                                                    draggingSlotKey = null
+                                                    itemDragOffset = 0f
+                                                },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    itemDragOffset += dragAmount
 
-                                                val currentDraggingSlot = draggingSlotKey ?: return@detectVerticalDragGestures
-                                                val currentList = localSlotOrderStr.split(",").filter { it.isNotBlank() }
-                                                val from = currentList.indexOf(currentDraggingSlot)
-                                                val itemHeight = slotItemHeightPx
+                                                    val currentDraggingSlot = draggingSlotKey ?: return@detectVerticalDragGestures
+                                                    val currentList = localSlotOrderStr.split(",").filter { it.isNotBlank() }
+                                                    val from = currentList.indexOf(currentDraggingSlot)
+                                                    val itemHeight = slotItemHeightPx
 
-                                                if (from != -1 && itemHeight > 0f) {
-                                                    if (itemDragOffset > itemHeight / 2f && from < currentList.size - 1) {
-                                                        hapticEngine.performPredictiveBackHaptic(view)
-                                                        val updated = currentList.toMutableList()
-                                                        java.util.Collections.swap(updated, from, from + 1)
-                                                        localSlotOrderStr = updated.joinToString(",")
-                                                        itemDragOffset -= itemHeight
-                                                    } else if (itemDragOffset < -itemHeight / 2f && from > 0) {
-                                                        hapticEngine.performPredictiveBackHaptic(view)
-                                                        val updated = currentList.toMutableList()
-                                                        java.util.Collections.swap(updated, from, from - 1)
-                                                        localSlotOrderStr = updated.joinToString(",")
-                                                        itemDragOffset += itemHeight
+                                                    if (from != -1 && itemHeight > 0f) {
+                                                        if (itemDragOffset > itemHeight / 2f && from < currentList.size - 1) {
+                                                            hapticEngine.performPredictiveBackHaptic(view)
+                                                            val updated = currentList.toMutableList()
+                                                            java.util.Collections.swap(updated, from, from + 1)
+                                                            localSlotOrderStr = updated.joinToString(",")
+                                                            itemDragOffset -= itemHeight
+                                                        } else if (itemDragOffset < -itemHeight / 2f && from > 0) {
+                                                            hapticEngine.performPredictiveBackHaptic(view)
+                                                            val updated = currentList.toMutableList()
+                                                            java.util.Collections.swap(updated, from, from - 1)
+                                                            localSlotOrderStr = updated.joinToString(",")
+                                                            itemDragOffset += itemHeight
+                                                        }
                                                     }
                                                 }
+                                            )
+                                        } finally {
+                                            if (draggingSlotKey == currentSlot) {
+                                                draggingSlotKey = null
+                                                itemDragOffset = 0f
                                             }
-                                        )
+                                        }
                                     }
                             ) {
                                 Icon(

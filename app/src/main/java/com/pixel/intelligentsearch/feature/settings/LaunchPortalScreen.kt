@@ -15,18 +15,13 @@ import android.os.Build
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -66,7 +61,7 @@ internal fun tileRequestMessage(result: Int): String? = when (result) {
 internal fun requestSearchShortcut(context: Context): Boolean {
     val shortcutManager = context.getSystemService(ShortcutManager::class.java)
     if (shortcutManager == null || !shortcutManager.isRequestPinShortcutSupported) return false
-    try {
+    return try {
         val pinShortcutInfo = ShortcutInfo.Builder(context, "intelligent_search_main")
             .setShortLabel("Search")
             .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
@@ -79,14 +74,14 @@ internal fun requestSearchShortcut(context: Context): Boolean {
         shortcutManager.requestPinShortcut(pinShortcutInfo, null)
     } catch (e: Exception) {
         Log.w("IntelligentSearch", "Unexpected error", e)
+        false
     }
-    return true
 }
 
 @Composable
 fun LaunchPortalScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     val context = LocalContext.current
-    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(modifier = Modifier.fillMaxSize()) {
         val morphAnimationEnabled by rememberSetting(SettingsManager.MORPH_ANIMATION_ENABLED) {}
         Scaffold(
             containerColor = Color.Transparent,

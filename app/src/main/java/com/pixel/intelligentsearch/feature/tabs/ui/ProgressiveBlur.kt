@@ -100,15 +100,15 @@ private const val BAND_SHARP = 0.96f
 internal fun Modifier.blurBands(top: Dp? = null, topStrength: () -> Float = { 1f }, bottom: PillBlur? = null): Modifier {
     if (top == null && bottom == null) return this
     val page = rememberGraphicsLayer()
-    val topBand = rememberBand(TOP_SIGMA, fromTop = true)
-    val bottomBand = rememberBand(BOTTOM_SIGMA, fromTop = false)
+    val topBand = if (top != null) rememberBand(TOP_SIGMA, fromTop = true) else null
+    val bottomBand = if (bottom != null) rememberBand(BOTTOM_SIGMA, fromTop = false) else null
     val bottomHeight = bottom?.height
     return drawWithCache {
         val h = size.height
         val topH = top?.let { ceil(it.toPx()).coerceAtMost(h) } ?: 0f
         val bottomH = bottomHeight?.let { ceil(it.toPx()).coerceAtMost(h) } ?: 0f
-        val topOn = topBand.size(size.width, topH, this)
-        val bottomOn = bottomBand.size(size.width, bottomH, this)
+        val topOn = topBand != null && topBand.size(size.width, topH, this)
+        val bottomOn = bottomBand != null && bottomBand.size(size.width, bottomH, this)
         onDrawWithContent {
             val ts = if (topOn) topStrength().coerceIn(0f, 1f) else 0f
             val bs = if (bottomOn) (bottom?.strength?.invoke() ?: 0f).coerceIn(0f, 1f) else 0f
@@ -121,8 +121,8 @@ internal fun Modifier.blurBands(top: Dp? = null, topStrength: () -> Float = { 1f
                 top = if (ts >= 1f) floor(topH * BAND_FULL) else 0f,
                 bottom = if (bs >= 1f) h - floor(bottomH * BAND_FULL) else h
             ) { drawLayer(page) }
-            if (ts > 0f) topBand.draw(this, page, 0f, ts)
-            if (bs > 0f) bottomBand.draw(this, page, h - bottomH, bs)
+            if (ts > 0f) topBand?.draw(this, page, 0f, ts)
+            if (bs > 0f) bottomBand?.draw(this, page, h - bottomH, bs)
         }
     }
 }

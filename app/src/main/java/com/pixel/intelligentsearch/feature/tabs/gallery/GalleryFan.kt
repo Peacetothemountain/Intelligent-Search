@@ -188,29 +188,50 @@ private object M4 {
         return id().also { it[0] = c; it[2] = s; it[8] = -s; it[10] = c }
     }
 
-    fun rz(deg: Float): FloatArray {
+    fun setId(o: FloatArray) {
+        o.fill(0f)
+        o[0] = 1f; o[5] = 1f; o[10] = 1f; o[15] = 1f
+    }
+
+    fun setTz(o: FloatArray, z: Float) {
+        setId(o)
+        o[11] = z
+    }
+
+    fun setRz(o: FloatArray, deg: Float) {
         val r = Math.toRadians(deg.toDouble())
         val c = cos(r).toFloat()
         val s = sin(r).toFloat()
-        return id().also { it[0] = c; it[1] = -s; it[4] = s; it[5] = c }
+        setId(o)
+        o[0] = c; o[1] = -s; o[4] = s; o[5] = c
     }
 
-    fun skx(deg: Float) = id().also { it[1] = tan(Math.toRadians(deg.toDouble())).toFloat() }
+    fun setSkx(o: FloatArray, deg: Float) {
+        setId(o)
+        o[1] = tan(Math.toRadians(deg.toDouble())).toFloat()
+    }
 
-    fun mul(a: FloatArray, b: FloatArray): FloatArray {
-        val o = FloatArray(16)
-        for (r in 0 until 4) for (c in 0 until 4) {
-            var s = 0f
-            for (k in 0 until 4) s += a[r * 4 + k] * b[k * 4 + c]
-            o[r * 4 + c] = s
+    fun mulInto(a: FloatArray, b: FloatArray, o: FloatArray) {
+        for (r in 0 until 4) {
+            val row = r * 4
+            for (c in 0 until 4) {
+                o[row + c] = a[row] * b[c] + a[row + 1] * b[4 + c] + a[row + 2] * b[8 + c] + a[row + 3] * b[12 + c]
+            }
         }
-        return o
     }
+
+    fun mul(a: FloatArray, b: FloatArray): FloatArray = FloatArray(16).also { mulInto(a, b, it) }
 
     fun chain(vararg ms: FloatArray): FloatArray = ms.reduce { a, b -> mul(a, b) }
 
     /** What it does to the plane z = 0, as a 3 x 3 projective matrix (Android's order: scaleX, skewX, transX, ...). */
     fun plane(m: FloatArray) = floatArrayOf(m[0], m[1], m[3], m[4], m[5], m[7], m[12], m[13], m[15])
+
+    fun planeInto(m: FloatArray, o: FloatArray) {
+        o[0] = m[0]; o[1] = m[1]; o[2] = m[3]
+        o[3] = m[4]; o[4] = m[5]; o[5] = m[7]
+        o[6] = m[12]; o[7] = m[13]; o[8] = m[15]
+    }
 }
 
 /** 3 x 3 projective helpers, in Android's value order. */
@@ -307,6 +328,11 @@ internal class FanEngine(val clock: MotionClock, start: Int = 0) {
         M4.t(FanDims.CX, FanDims.CY), M4.persp(FanDims.P), M4.t(-FanDims.CX, -FanDims.CY), M4.t(0f, 0f, FanDims.L),
         M4.rx(FanDims.TX), M4.ry(FanDims.TY)
     )
+    private val viewRoot = M4.mul(M4.t(FanDims.RX, FanDims.RY), viewPre)
+    private val originT = M4.t(-FanDims.OX, -FanDims.OY)
+    private val scratchOp = FloatArray(16)
+    private val scratchA = FloatArray(16)
+    private val scratchB = FloatArray(16)
 
     /** The settle: one push, critically damped, so the strips under a landing give and come back without ringing. */
     private var qx = 0f
@@ -462,7 +488,7 @@ internal class FanEngine(val clock: MotionClock, start: Int = 0) {
     /** How far that drag has turned the fan toward the next look (strips; negative, back), from the look it started on. */
     val pull: Float get() = from - M.x
     /** The hint's arc in the fan box: the rivet's plane through the lens, as the strips' own matrices are made. */
-    val hintPlane: FloatArray = M4.plane(M4.chain(M4.t(FanDims.RX, FanDims.RY), viewPre))
+    val hintPlane: FloatArray = M4.plane(viewRoot)
 
     private fun seenAt(i: Int, p: Float) = i == n - 1 || (i - p > -FanDims.UNDER_SEEN && i - p < FanDims.OVER_SEEN)
 
@@ -528,10 +554,14 @@ internal class FanEngine(val clock: MotionClock, start: Int = 0) {
             val m = abs(fx[i]) / FanDims.FLEX_MAX
             val held = if (i == raised) up else 0f
             val lift = FanDims.SWING_LIFT * m + FanDims.RAISE_LIFT * held
-            val mat = M4.chain(
-                M4.t(FanDims.RX, FanDims.RY), viewPre, M4.t(0f, 0f, i * FanDims.H + lift), M4.rz(a), M4.skx(fx[i]), M4.t(-FanDims.OX, -FanDims.OY)
-            )
-            M4.plane(mat).copyInto(o.m)
+            M4.setTz(scratchOp, i * FanDims.H + lift)
+            M4.mulInto(viewRoot, scratchOp, scratchA)
+            M4.setRz(scratchOp, a)
+            M4.mulInto(scratchA, scratchOp, scratchB)
+            M4.setSkx(scratchOp, fx[i])
+            M4.mulInto(scratchB, scratchOp, scratchA)
+            M4.mulInto(scratchA, originT, scratchB)
+            M4.planeInto(scratchB, o.m)
             o.a = a
             // Its left edge throws a shadow on the strip under it, its right edge on the page where the strip over it has
             // swung clear: each as wide as the gap on that side, and wider while the strip is off the deck.

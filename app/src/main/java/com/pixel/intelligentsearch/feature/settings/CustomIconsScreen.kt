@@ -21,11 +21,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator
@@ -35,16 +35,17 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -82,8 +83,13 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     var installedPacks by remember { mutableStateOf<List<com.pixel.intelligentsearch.core.util.IconPackInfo>>(emptyList()) }
     var allPackMap by remember { mutableStateOf<Map<String, Pair<String, ImageBitmap?>>>(mapOf("system_default" to Pair("System Default", null))) }
     var isPacksLoading by remember { mutableStateOf(true) }
+    var resumeTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        resumeTick++
+    }
+
+    LaunchedEffect(resumeTick) {
         val (packs, map) = withContext(Dispatchers.IO) {
             val p = com.pixel.intelligentsearch.core.util.IconPackManager.getInstalledIconPacks(context)
             val m = mutableMapOf<String, Pair<String, ImageBitmap?>>()
@@ -117,9 +123,35 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     }
 
     var draggingPackage by remember { mutableStateOf<String?>(null) }
+    var orderBeforeDrag by remember { mutableStateOf<List<String>?>(null) }
     var itemDragOffset by remember { mutableFloatStateOf(0f) }
     var autoScrollVelocity by remember { mutableFloatStateOf(0f) }
     val listState = rememberLazyListState()
+
+    fun trySwapDragged(currentDraggingPackage: String) {
+        val draggingItem = listState.layoutInfo.visibleItemsInfo.find { it.key == currentDraggingPackage } ?: return
+        val spacing = listState.layoutInfo.mainAxisItemSpacing.toFloat()
+        val itemHeight = draggingItem.size.toFloat() + spacing
+        if (itemHeight <= 0f) return
+        var from = localPillList.indexOf(currentDraggingPackage)
+        if (from == -1) return
+        while (itemDragOffset > itemHeight / 2f && from < localPillList.size - 1) {
+            hapticEngine.performPredictiveBackHaptic(view)
+            val currentList = localPillList.toMutableList()
+            java.util.Collections.swap(currentList, from, from + 1)
+            localPillList = currentList
+            itemDragOffset -= itemHeight
+            from++
+        }
+        while (itemDragOffset < -itemHeight / 2f && from > 0) {
+            hapticEngine.performPredictiveBackHaptic(view)
+            val currentList = localPillList.toMutableList()
+            java.util.Collections.swap(currentList, from, from - 1)
+            localPillList = currentList
+            itemDragOffset += itemHeight
+            from--
+        }
+    }
 
     LaunchedEffect(draggingPackage, autoScrollVelocity) {
         if (draggingPackage != null && autoScrollVelocity != 0f) {
@@ -128,6 +160,7 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 if (!canScroll) break
                 // Keep the dragged card under the finger while the list scrolls beneath it.
                 itemDragOffset += listState.scrollBy(autoScrollVelocity)
+                draggingPackage?.let(::trySwapDragged)
                 kotlinx.coroutines.delay(16)
             }
         }
@@ -199,6 +232,7 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     ExpressiveLoadingIndicator(modifier = Modifier.testTag(com.pixel.intelligentsearch.core.ui.LOADING_INDICATOR_TAG))
                 }
             } else {
+                val cardShape = remember { RoundedCornerShape(24.dp) }
                 androidx.compose.foundation.lazy.LazyColumn(
                     state = listState,
                     userScrollEnabled = draggingPackage == null,
@@ -210,29 +244,36 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
                 ) {
-                    items(localPillList, key = { it }) { packageName ->
+                    itemsIndexed(localPillList, key = { _, pkg -> pkg }, contentType = { _, _ -> "icon_pack" }) { position, packageName ->
                         val isDragging = draggingPackage == packageName
+                        val pinnableRow = androidx.compose.ui.layout.LocalPinnableContainer.current
+                        DisposableEffect(isDragging, pinnableRow) {
+                            val pin = if (isDragging) pinnableRow?.pin() else null
+                            onDispose { pin?.release() }
+                        }
 
-                        val elevation by animateDpAsState(
+                        val elevationState = animateDpAsState(
                             targetValue = if (isDragging) 8.dp else 0.dp,
                             label = "elevation"
                         )
-                        val scale by animateFloatAsState(
+                        val scaleState = animateFloatAsState(
                             targetValue = if (isDragging) 1.03f else 1f,
                             label = "scale"
                         )
 
                         val draggingModifier = if (isDragging) {
                             Modifier.zIndex(10f).graphicsLayer {
+                                val s = scaleState.value
                                 translationY = itemDragOffset
-                                scaleX = scale
-                                scaleY = scale
+                                scaleX = s
+                                scaleY = s
                             }
                         } else {
                             Modifier.animateItem().zIndex(0f).graphicsLayer {
+                                val s = scaleState.value
                                 translationY = 0f
-                                scaleX = scale
-                                scaleY = scale
+                                scaleX = s
+                                scaleY = s
                             }
                         }
 
@@ -257,15 +298,18 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                             com.pixel.intelligentsearch.core.ui.expressive.MatteShell(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .shadow(elevation, RoundedCornerShape(24.dp), clip = false),
-                                shape = RoundedCornerShape(24.dp),
+                                    .graphicsLayer {
+                                        shadowElevation = elevationState.value.toPx()
+                                        shape = cardShape
+                                        clip = false
+                                    },
+                                shape = cardShape,
                                 containerColor = containerColor,
                                 border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
                             ) {
                                 // Only one pack is in use at a time (System Default is none), so each row is a radio
                                 // option: tapping anywhere on it picks the pack. Dragging the handle is touch-only, so
                                 // the row also offers Move up and Move down to TalkBack and switch access.
-                                val position = localPillList.indexOf(packageName)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -340,67 +384,66 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                             // A 48dp touch target around the 24dp handle; its padding stands in for the gap after
                                             // the radio button.
                                             modifier = Modifier.size(48.dp).pointerInput(currentPkg) {
-                                                detectVerticalDragGestures(
-                                                    onDragStart = {
-                                                        hapticEngine.performPredictiveBackHaptic(view)
-                                                        draggingPackage = currentPkg
-                                                        itemDragOffset = 0f
-                                                        autoScrollVelocity = 0f
-                                                    },
-                                                    onDragEnd = {
-                                                        autoScrollVelocity = 0f
-                                                        draggingPackage = null
-                                                        itemDragOffset = 0f
-                                                        storedPillString = localPillList.joinToString(",")
-                                                    },
-                                                    onDragCancel = {
-                                                        autoScrollVelocity = 0f
-                                                        draggingPackage = null
-                                                        itemDragOffset = 0f
-                                                    },
-                                                    onVerticalDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        itemDragOffset += dragAmount
+                                                try {
+                                                    detectVerticalDragGestures(
+                                                        onDragStart = {
+                                                            hapticEngine.performPredictiveBackHaptic(view)
+                                                            orderBeforeDrag = localPillList
+                                                            draggingPackage = currentPkg
+                                                            itemDragOffset = 0f
+                                                            autoScrollVelocity = 0f
+                                                        },
+                                                        onDragEnd = {
+                                                            autoScrollVelocity = 0f
+                                                            draggingPackage = null
+                                                            itemDragOffset = 0f
+                                                            orderBeforeDrag = null
+                                                            storedPillString = localPillList.joinToString(",")
+                                                        },
+                                                        onDragCancel = {
+                                                            autoScrollVelocity = 0f
+                                                            draggingPackage = null
+                                                            itemDragOffset = 0f
+                                                            orderBeforeDrag?.let { localPillList = it }
+                                                            orderBeforeDrag = null
+                                                        },
+                                                        onVerticalDrag = { change, dragAmount ->
+                                                            change.consume()
+                                                            itemDragOffset += dragAmount
 
-                                                        val currentDraggingPackage = draggingPackage ?: return@detectVerticalDragGestures
-                                                        val draggingItem = listState.layoutInfo.visibleItemsInfo.find {
-                                                             it.key == currentDraggingPackage
-                                                        }
-                                                        if (draggingItem != null) {
-                                                            val spacing = listState.layoutInfo.mainAxisItemSpacing.toFloat()
-                                                            val itemHeight = draggingItem.size.toFloat() + spacing
-                                                            val from = localPillList.indexOf(currentDraggingPackage)
-                                                            val distanceFromBottom = listState.layoutInfo.viewportSize.height - (draggingItem.offset + draggingItem.size)
-                                                            val hotZonePx = 160f
-
-                                                            if (itemDragOffset < 0f && draggingItem.offset < hotZonePx && listState.canScrollBackward) {
-                                                                val proximity = (1f - (draggingItem.offset / hotZonePx)).coerceIn(0.2f, 1f)
-                                                                autoScrollVelocity = -22f * proximity
-                                                            } else if (itemDragOffset > 0f && distanceFromBottom < hotZonePx && listState.canScrollForward) {
-                                                                val proximity = (1f - (distanceFromBottom / hotZonePx)).coerceIn(0.2f, 1f)
-                                                                autoScrollVelocity = 22f * proximity
-                                                            } else {
-                                                                autoScrollVelocity = 0f
+                                                            val currentDraggingPackage = draggingPackage ?: return@detectVerticalDragGestures
+                                                            val draggingItem = listState.layoutInfo.visibleItemsInfo.find {
+                                                                it.key == currentDraggingPackage
                                                             }
+                                                            if (draggingItem != null) {
+                                                                val visualTop = draggingItem.offset + itemDragOffset
+                                                                val visualBottom = visualTop + draggingItem.size
+                                                                val distanceFromBottom = listState.layoutInfo.viewportSize.height - visualBottom
+                                                                val hotZonePx = 160f
 
-                                                            if (from != -1) {
-                                                                if (itemDragOffset > itemHeight / 2f && from < localPillList.size - 1) {
-                                                                    hapticEngine.performPredictiveBackHaptic(view)
-                                                                    val currentList = localPillList.toMutableList()
-                                                                    java.util.Collections.swap(currentList, from, from + 1)
-                                                                    localPillList = currentList
-                                                                    itemDragOffset -= itemHeight
-                                                                } else if (itemDragOffset < -itemHeight / 2f && from > 0) {
-                                                                    hapticEngine.performPredictiveBackHaptic(view)
-                                                                    val currentList = localPillList.toMutableList()
-                                                                    java.util.Collections.swap(currentList, from, from - 1)
-                                                                    localPillList = currentList
-                                                                    itemDragOffset += itemHeight
+                                                                if (itemDragOffset < 0f && visualTop < hotZonePx && listState.canScrollBackward) {
+                                                                    val proximity = (1f - (visualTop / hotZonePx).coerceIn(0f, 1f)).coerceIn(0.2f, 1f)
+                                                                    autoScrollVelocity = -22f * proximity
+                                                                } else if (itemDragOffset > 0f && distanceFromBottom < hotZonePx && listState.canScrollForward) {
+                                                                    val proximity = (1f - (distanceFromBottom / hotZonePx).coerceIn(0f, 1f)).coerceIn(0.2f, 1f)
+                                                                    autoScrollVelocity = 22f * proximity
+                                                                } else {
+                                                                    autoScrollVelocity = 0f
                                                                 }
+
+                                                                trySwapDragged(currentDraggingPackage)
                                                             }
                                                         }
+                                                    )
+                                                } finally {
+                                                    if (draggingPackage == currentPkg) {
+                                                        autoScrollVelocity = 0f
+                                                        draggingPackage = null
+                                                        itemDragOffset = 0f
+                                                        orderBeforeDrag?.let { localPillList = it }
+                                                        orderBeforeDrag = null
                                                     }
-                                                )
+                                                }
                                             }.padding(12.dp)
                                         )
                                     }

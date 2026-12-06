@@ -239,15 +239,17 @@ internal fun CheckShape(modifier: Modifier = Modifier, size: Dp = 26.dp) {
 @Composable
 internal fun rememberSwatch(look: Look, phoneDark: Boolean): List<Color> {
     val schemes = rememberLookSchemes(look)
+    val isDynamicActive = rememberIsDynamicColorActive()
     val isMaterial = look.hero == Design.MATERIAL
     val style = look.heroStyle
     val appDark = look.appDark(phoneDark)
     val scheme = schemes.of(appDark)
-    return remember(look, appDark, schemes) {
+    return remember(look, appDark, schemes, isDynamicActive) {
         val b = barColors(
             draft = style, isMaterialDesign = isMaterial,
             theme = PreviewTheme(scheme.primary, scheme.primaryContainer, scheme.surfaceContainer, appDark),
-            iconAccents = schemes::accents, widgetColors = schemes::widget
+            iconAccents = schemes::accents, widgetColors = schemes::widget,
+            isDynamicColorActive = isDynamicActive
         )
         val icon = if (isMaterial) b.accentPrimary else b.systemIconTint
         if (isMaterial) listOf(b.rim.copy(alpha = 1f), b.pill.fill, icon) else listOf(b.pill.fill, icon, icon)
@@ -273,10 +275,10 @@ internal fun LookChips(look: Look, phoneDark: Boolean, today: LocalDate, bg: Col
             ThemeChoice.Keep -> Unit
         }
         when (look.gChoice) {
-            G_SYSTEM -> FactChip("Google G", bg, fg) { androidx.compose.foundation.Image(painterResource(R.drawable.gallery_ic_g_logo_colored), null, modifier = Modifier.size(14.dp)) }
-            G_ACCENTED -> FactChip("Accented G", bg, fg) { Icon(painterResource(R.drawable.gallery_ic_g_logo), null, tint = accent, modifier = Modifier.size(14.dp)) }
-            G_MATERIAL -> FactChip("Material G", bg, fg) { Icon(painterResource(R.drawable.gallery_ic_g_logo), null, tint = fg, modifier = Modifier.size(14.dp)) }
-            else -> FactChip("Keeps Your G", bg, fg) { Icon(painterResource(R.drawable.gallery_ic_g_logo), null, tint = fg, modifier = Modifier.size(14.dp)) }
+            G_SYSTEM -> FactChip("Google G", bg, fg) { androidx.compose.foundation.Image(painterResource(R.drawable.ic_g_logo_colored), null, modifier = Modifier.size(14.dp)) }
+            G_ACCENTED -> FactChip("Accented G", bg, fg) { Icon(painterResource(R.drawable.ic_g_logo), null, tint = accent, modifier = Modifier.size(14.dp)) }
+            G_MATERIAL -> FactChip("Material G", bg, fg) { Icon(painterResource(R.drawable.ic_g_logo), null, tint = fg, modifier = Modifier.size(14.dp)) }
+            else -> FactChip("Keeps Your G", bg, fg) { Icon(painterResource(R.drawable.ic_g_logo), null, tint = fg, modifier = Modifier.size(14.dp)) }
         }
         look.note?.let { FactChip(it, bg, fg) { Icon(Symbols.Contrast, null, tint = accent, modifier = Modifier.size(15.dp)) } }
         look.season?.let { s -> if (s != Season.of(today)) FactChip(s.months, bg, fg) { Icon(Symbols.CalendarMonth, null, tint = accent, modifier = Modifier.size(15.dp)) } }

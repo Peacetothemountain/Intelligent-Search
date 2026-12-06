@@ -1,9 +1,8 @@
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
+import android.content.Context
 import android.graphics.RuntimeShader
 import android.os.Build
-import androidx.compose.foundation.shape.GenericShape
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,8 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Settings
+import com.pixel.intelligentsearch.core.ui.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.rounded.Settings
 import com.pixel.intelligentsearch.core.ui.icons.filled.WbCloudy
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols as AppSymbols
 import androidx.compose.material3.ColorScheme
@@ -34,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.Layout
@@ -46,14 +46,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toArgb
@@ -71,6 +74,8 @@ import androidx.graphics.shapes.rectangle
 import androidx.graphics.shapes.star
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.feature.search.AGSL_MATRIX_SPARKLE_SHADER
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -152,6 +157,14 @@ private const val AGSL_GEMINI_PLATE = """
     }
 """
 
+private val sharedGeminiPlateShader: RuntimeShader? by lazy {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching { RuntimeShader(AGSL_GEMINI_PLATE) }.getOrNull() else null
+}
+
+private val sharedGeminiPlateBrush: ShaderBrush? by lazy {
+    sharedGeminiPlateShader?.let(::ShaderBrush)
+}
+
 /** materialYouGeminiPlate at [alpha] (Search Pill Opacity). The idle flow of its bottom light is not ported. */
 @Composable
 private fun Modifier.geminiPlate(cornerRadius: Dp, alpha: Float): Modifier {
@@ -161,23 +174,32 @@ private fun Modifier.geminiPlate(cornerRadius: Dp, alpha: Float): Modifier {
     val outer = if (isDark) lerp(Color(0xFF090608), scheme.primaryContainer, 0.24f) else scheme.surfaceContainerHigh
     val bottomLift = if (isDark) lerp(Color(0xFF160E14), scheme.primaryContainer, 0.46f) else scheme.surfaceContainerHigh
     val topRim = if (isDark) lerp(Color(0xFF0B070A), scheme.primaryContainer, 0.32f) else outer
-    val shader = remember {
-        if (Build.VERSION.SDK_INT >= 33) runCatching { RuntimeShader(AGSL_GEMINI_PLATE) }.getOrNull() else null
-    }
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || shader == null) {
+    val shader = sharedGeminiPlateShader
+    val brush = sharedGeminiPlateBrush
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || shader == null || brush == null) {
         // Below Android 13 (or where the shader can't compile) the app draws an edge-glow mesh; a plain fill stands in.
         return this.clip(RoundedCornerShape(cornerRadius)).background(outer.copy(alpha = alpha))
     }
-    val brush = remember(shader) { ShaderBrush(shader) }
     return this.drawWithCache {
-        shader.setFloatUniform("uSize", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-        shader.setFloatUniform("uRadius", cornerRadius.toPx())
-        shader.setFloatUniform("uDp", density)
-        shader.setColorUniform("uCenterColor", center.toArgb())
-        shader.setColorUniform("uOuterColor", outer.toArgb())
-        shader.setColorUniform("uBottomLiftColor", bottomLift.toArgb())
-        shader.setColorUniform("uTopRimColor", topRim.toArgb())
-        onDrawBehind { drawRect(brush = brush, alpha = alpha.coerceIn(0f, 1f)) }
+        val w = size.width.coerceAtLeast(1f)
+        val h = size.height.coerceAtLeast(1f)
+        val radiusPx = cornerRadius.toPx()
+        val dp = density
+        val centerArgb = center.toArgb()
+        val outerArgb = outer.toArgb()
+        val bottomLiftArgb = bottomLift.toArgb()
+        val topRimArgb = topRim.toArgb()
+        val clampedAlpha = alpha.coerceIn(0f, 1f)
+        onDrawBehind {
+            shader.setFloatUniform("uSize", w, h)
+            shader.setFloatUniform("uRadius", radiusPx)
+            shader.setFloatUniform("uDp", dp)
+            shader.setColorUniform("uCenterColor", centerArgb)
+            shader.setColorUniform("uOuterColor", outerArgb)
+            shader.setColorUniform("uBottomLiftColor", bottomLiftArgb)
+            shader.setColorUniform("uTopRimColor", topRimArgb)
+            drawRect(brush = brush, alpha = clampedAlpha)
+        }
     }
 }
 
@@ -221,7 +243,7 @@ internal fun SearchBarPreview(look: Look, modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.width(6.dp))
         Box(Modifier.size(48.dp).padding(12.dp)) {
-            androidx.compose.material3.Icon(painterResource(R.drawable.gallery_ic_three_bars), null, tint = scheme.onSurface)
+            androidx.compose.material3.Icon(painterResource(R.drawable.ic_three_bars), null, tint = scheme.onSurface)
         }
     }
 }
@@ -237,21 +259,52 @@ private val SAMPLE_APPS = listOf(
     SampleApp("Photos", listOf("com.google.android.apps.photos"), AppSymbols.Outlined.Image),
 )
 
+private object QuickAppIconCache {
+    private val lock = Any()
+    private var appRef: java.lang.ref.WeakReference<Context>? = null
+    private var icons: List<ImageBitmap?>? = null
+
+    fun peek(context: Context): List<ImageBitmap?>? {
+        val app = context.applicationContext
+        return synchronized(lock) { if (appRef?.get() === app) icons else null }
+    }
+
+    fun load(context: Context): List<ImageBitmap?> {
+        val app = context.applicationContext
+        peek(app)?.let { return it }
+        val pm = app.packageManager
+        val resolved = SAMPLE_APPS.map { sample ->
+            sample.packages.firstNotNullOfOrNull { pkg ->
+                runCatching { pm.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+            }
+        }
+        synchronized(lock) {
+            appRef = java.lang.ref.WeakReference(app)
+            icons = resolved
+            return resolved
+        }
+    }
+}
+
 @Composable
 private fun QuickAppPills(scale: Float) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val scheme = MaterialTheme.colorScheme
-    val icons = remember(context) {
-        SAMPLE_APPS.map { app ->
-            app.packages.firstNotNullOfOrNull { pkg ->
-                runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
-            }
+    val cached = remember(appContext) { QuickAppIconCache.peek(appContext) }
+    val syncLoad = WallpaperStore.inline || !StarMotion.enabled
+    val icons by produceState(
+        initialValue = cached ?: if (syncLoad) QuickAppIconCache.load(appContext) else List(SAMPLE_APPS.size) { null },
+        appContext
+    ) {
+        if (cached == null && !syncLoad) {
+            value = withContext(Dispatchers.IO) { QuickAppIconCache.load(appContext) }
         }
     }
+    val shape = remember { RoundedCornerShape(24.dp) }
     // Only the pills that fit whole across the page show; in a narrow window the last ones went off its edge.
     FitRow(spacing = 8.dp, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
         SAMPLE_APPS.forEachIndexed { i, app ->
-            val shape = RoundedCornerShape(24.dp)
             Row(
                 Modifier
                     .clip(shape)
@@ -507,12 +560,20 @@ private fun FitRow(spacing: Dp, modifier: Modifier = Modifier, content: @Composa
 }
 
 /** Opens in height from its top as [reveal] passes [start], rising a little: a clip, never a fade. */
-private fun Modifier.revealed(reveal: () -> Float, start: Float): Modifier = graphicsLayer {
-    val p = ((reveal() - start) / (1f - start)).coerceIn(0f, 1f)
-    clip = true
-    shape = GenericShape { size, _ -> addRect(Rect(0f, 0f, size.width, size.height * p)) }
-    translationY = (1f - p) * 44.dp.toPx()
-}
+private fun Modifier.revealed(reveal: () -> Float, start: Float): Modifier =
+    graphicsLayer {
+        val p = ((reveal() - start) / (1f - start)).coerceIn(0f, 1f)
+        translationY = (1f - p) * 44.dp.toPx()
+    }.drawWithContent {
+        val p = ((reveal() - start) / (1f - start)).coerceIn(0f, 1f)
+        if (p >= 1f) {
+            drawContent()
+        } else if (p > 0f) {
+            clipRect(0f, 0f, size.width, size.height * p) {
+                this@drawWithContent.drawContent()
+            }
+        }
+    }
 
 /* ── The drifting star matrix (AnimatedMatrixBackground), its GPU path ── */
 

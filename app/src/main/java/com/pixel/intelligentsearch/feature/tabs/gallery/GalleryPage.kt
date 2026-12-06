@@ -37,7 +37,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -118,10 +117,6 @@ internal val LocalGalleryToday = androidx.compose.runtime.staticCompositionLocal
 /** Screenshot tests open the full preview on a look straight away (look id, and Search instead of Home screen). */
 internal val LocalGalleryOpenPreview = androidx.compose.runtime.staticCompositionLocalOf<Pair<String, Boolean>?> { null }
 
-/** Card shapes: a scene's window has 28 dp top corners and 12 dp bottom ones (gallery_design.md 4.3). */
-private val SceneShape = RoundedCornerShape(28.dp, 28.dp, 12.dp, 12.dp)
-private val CardShape = RoundedCornerShape(28.dp)
-
 /**
  * Gallery: complete ready-made looks for the search bar widget and the search page, each previewed on a wallpaper made
  * for it (or on the person's own wallpaper, or its colors), one tap to try full screen, one tap to apply, with an undo
@@ -143,9 +138,16 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val appContext = LocalContext.current.applicationContext
     // The looks are kept on the phone: read once before the page first draws, written back as they change.
     remember(session) { state.attach(appContext, session.scope); true }
-    // Back on the page: the look that is on may have been changed meanwhile in Widget Customization or Appearance.
-    androidx.lifecycle.compose.LifecycleResumeEffect(state) {
+    // The phone's own wallpaper. It changes only from the sheet Set wallpaper opens, and can be put back when the
+    // phone let the old one be copied first.
+    var keptWallpaper by remember { mutableStateOf(false) }
+    // Back on the page: the look that is on may have been changed meanwhile in Widget Customization or Appearance,
+    // and the phone's wallpaper may have been changed outside the app.
+    androidx.lifecycle.compose.LifecycleResumeEffect(state, appContext) {
         state.resync()
+        val wallpaperCheck = session.scope.launch {
+            keptWallpaper = withContext(Dispatchers.IO) { PhoneWallpaper.kept(appContext) }
+        }
         // An open preview (Customize from Yours Now, then Save and Back) shows the looks as they are now, not the ones it
         // took when it opened: Yours Now is the settings as they are, and the look that is on may have changed.
         if (pv.open && !pv.closing) {
@@ -159,7 +161,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             pv.list = fresh
             pv.index = if (at >= 0) at else pv.index.coerceIn(0, (fresh.size - 1).coerceAtLeast(0))
         }
-        onPauseOrDispose { }
+        onPauseOrDispose { wallpaperCheck.cancel() }
     }
     // The fan's place, a pasted look and the open preview are kept in the screen's saved state, so Android closing the app
     // in the background (or rebuilding the screen) brings Gallery back as it was left.
@@ -175,9 +177,6 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val override = LocalGalleryBackdropOverride.current
     var backdropName by rememberSaveable { mutableStateOf((override ?: Backdrop.LookWallpaper).name) }
     val backdrop = Backdrop.valueOf(backdropName)
-    // Android's wallpaper stays behind the window unless only its colors are wanted: a look of the owner's own has no
-    // wallpaper of its own and is tried on the phone's.
-    val showsReal = backdrop != Backdrop.ColorsOnly
     val store = if (backdrop == Backdrop.LookWallpaper) rememberWallpaperStore() else null
     // Screenshot tests have no wallpaper behind the window; the mesh stands in for it.
     val standIn = LocalGalleryWallpaperColors.current != null
@@ -187,7 +186,8 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val meshBehind = backdrop == Backdrop.ColorsOnly || standIn || !wallpaperBehind
     val blurAvailable by rememberSystemBlurEnabled()
     val blurOn = rememberProgressiveBlurOn()
-    val wallColors = rememberWallpaperColors()
+    val wallInfo = rememberSystemWallpaperInfo()
+    val wallColors = wallInfo.colors
     var pop by remember { mutableStateOf<Pop?>(null) }
     // The number picker stands by the counter where it was when it opened; once the window turns or changes size (a
     // rotation, a fold, a split's divider) the counter is somewhere else, so the picker closes rather than float apart.
@@ -201,17 +201,18 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
 
     // Android's wallpaper behind the window only while a window here can look through to it: always on Your
     // wallpaper; on the looks' own wallpapers only while one of the owner's own looks (which have none) is on the page
-    // or in the preview; never on Colors only. Otherwise the shell keeps the window's back-to-home preview.
-    val holes = showsReal && (backdrop == Backdrop.RealWallpaper || standIn ||
+    // or in the preview; never when the mesh is drawn behind (Colors only, split screen, PiP, screenshot tests).
+    // Otherwise the shell keeps the window's back-to-home preview.
+    val holes = !meshBehind && (backdrop == Backdrop.RealWallpaper ||
         (listOfNotNull(state.current, state.before, state.hero) + state.saved).any { wallpaperOf(it) == null } ||
         (pv.open && (-1..1).any { d -> pv.list.getOrNull(pv.index + d)?.let { wallpaperOf(it) == null } == true }))
     LaunchedEffect(holes) { chrome.showWallpaper(holes) }
     ShowWallpaperBehindWindow(holes)
     // The pill stays away while anything is over the page: the full preview, a menu, a dialog or a sheet.
     LaunchedEffect(pv.open, pop != null) { chrome.setCovered(pv.open || pop != null) }
-    // The preview opening (or its buttons going away) takes focus off what is now covered, so Tab starts on what shows.
+    // The preview or a popup opening (or preview buttons going away) takes focus off what is now covered, so Tab starts on what shows.
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    LaunchedEffect(pv.open, pv.bare) { if (pv.open) focusManager.clearFocus(force = true) }
+    LaunchedEffect(pv.open, pv.bare, pop != null) { if (pv.open || pop != null) focusManager.clearFocus(force = true) }
     DisposableEffect(Unit) { onDispose { chrome.setCovered(false) } }
     // Back on a recreated screen: a preview that was opening is shown open, one that was closing is closed.
     LaunchedEffect(Unit) {
@@ -344,14 +345,12 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
 
     fun share(look: Look) { pop = Pop.Share(look) }
 
-    // The phone's own wallpaper. It changes only from the sheet Set wallpaper opens, and can be put back when the
-    // phone let the old one be copied first.
-    var keptWallpaper by remember { mutableStateOf(PhoneWallpaper.kept(appContext)) }
-
     fun restoreWallpaper() {
         session.scope.launch {
-            val back = withContext(Dispatchers.IO) { PhoneWallpaper.restore(appContext) }
-            keptWallpaper = PhoneWallpaper.kept(appContext)
+            val (back, kept) = withContext(Dispatchers.IO) {
+                PhoneWallpaper.restore(appContext) to PhoneWallpaper.kept(appContext)
+            }
+            keptWallpaper = kept
             show(Snack(if (back) "Your wallpaper from before is back." else "Your wallpaper from before couldn't be brought back."))
         }
     }
@@ -368,16 +367,17 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                 // On the session's scope: Android may recreate the screen for the new wallpaper's colors while (or
                 // just after) it is set, and the confirmation must still show.
                 session.scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching {
+                    val (result, kept) = withContext(Dispatchers.IO) {
+                        val r = runCatching {
                             val picture = from.wallpaperFile(wallpaper)
                             // The left of the picture is the screen; the rest is for the home screen to slide to.
                             val screen = if (from.size.fullWidth > from.size.width) android.graphics.Rect(0, 0, from.size.width, from.size.height) else null
                             PhoneWallpaper.set(appContext, picture, screen, where, canUndo)
                         }
+                        r to PhoneWallpaper.kept(appContext)
                     }
                     if (pop === sheet) pop = null
-                    keptWallpaper = PhoneWallpaper.kept(appContext)
+                    keptWallpaper = kept
                     val undo = result.getOrNull() == true
                     show(
                         when {
@@ -401,7 +401,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                 val look = LookCode.decode(text)
                 if (look == null) {
                     // A widget setup code is a code too, for another screen: say which.
-                    if (text.contains("IS1.") && !text.contains("IS2.")) "That's a widget setup code. Paste it in Widget Customization."
+                    if (text.contains("IS1.", ignoreCase = true) && !text.contains("IS2.", ignoreCase = true)) "That's a widget setup code. Paste it in Widget Customization."
                     else "That isn't a look code, or part of it is missing."
                 }
                 else {
@@ -424,6 +424,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                     val renamed = l.copy(name = n.trim())
                     if (k >= 0) state.saved[k] = renamed
                     if (state.current.id == l.id) state.current = renamed
+                    if (state.before?.id == l.id) state.before = renamed
                     null
                 }
             })
@@ -452,7 +453,17 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                     val k = state.saved.indexOfFirst { it.id == look.id }
                     if (k >= 0) {
                         state.saved.removeAt(k)
-                        show(Snack("“${look.name}” deleted.", "Undo") { if (state.saved.size < 5) state.saved.add(k.coerceAtMost(state.saved.size), look) })
+                        val detached = if (state.current.id == look.id) {
+                            state.current.copy(id = GalleryLive.LIVE_ID, origin = Origin.Mine).also { state.current = it }
+                        } else null
+                        show(Snack("“${look.name}” deleted.", "Undo") {
+                            if (state.saved.size < 5 && state.saved.none { it.id == look.id }) {
+                                val restored = look.copy(name = state.freeName(look.name))
+                                state.saved.add(k.coerceAtMost(state.saved.size), restored)
+                                if (detached != null && state.current === detached) state.current = restored
+                                if (state.before?.id == look.id) state.before = restored
+                            }
+                        })
                     }
                 }
             }
@@ -474,14 +485,19 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val season = Season.of(today)
     val inSeason = remember(today) { rack("seasonal", today).filter { it.season == season } }
     val rackLooks = remember(today) { fullRack(today) }
-    LaunchedEffect(store) { store?.start(rackLooks.filter { wallpaperOf(it) != null }.map { it.id }) }
+    LaunchedEffect(store, phoneDark) {
+        store?.start(rackLooks.mapNotNull { wallpaperOf(it, it.appDark(phoneDark))?.id }.distinct())
+    }
     // The tutorial's Gallery step: All Looks comes to the top, with the fan under it in the step's spotlight.
     val tourHere = TutorialManager.liveStep == TutorialManager.GALLERY_STEP
-    val keys = buildList {
-        add("title"); add("hero"); add("yoursHead"); add("yours")
-        if (inSeason.isNotEmpty()) add("season")
-        add("allHead"); add("filters"); add("fan")
-        add("foot")
+    val hasSeason = inSeason.isNotEmpty()
+    val keys = remember(hasSeason) {
+        buildList {
+            add("title"); add("hero"); add("yoursHead"); add("yours")
+            if (hasSeason) add("season")
+            add("allHead"); add("filters"); add("fan")
+            add("foot")
+        }
     }
     LaunchedEffect(tourHere) {
         if (tourHere) keys.indexOf("allHead").takeIf { it >= 0 }?.let { listState.animateScrollToItem(it) }
@@ -515,74 +531,90 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         )
     }
 
-    // Built each composition, so it always reads the current theme and backdrop.
-    val host = run {
+    // Remembered across recompositions so GalleryPreview isn't invalidated on unrelated page updates.
+    val hostState = remember(state, fan, fanRects, listState, scenes, bars, density) {
         object : PreviewHost {
             override val state = state
-            override val phoneDark = phoneDark
-            override val backdrop = backdrop
-            override val meshBehind = meshBehind
-            override val popOpen = pop != null
-            override fun setWallpaper(look: Look) = askWallpaper(look)
-            override fun apply(look: Look, asBefore: Boolean, onDone: (Commit) -> Unit) = applyLook(look, asBefore, onDone = onDone)
-            override fun save(look: Look) = save(look)
-            override fun customize() = customize()
-            override fun snack(s: Snack) = show(s)
-            override suspend fun target(look: Look, context: String): PreviewTarget? {
-                val key = when (context) {
-                    "hero" -> if (look.id == state.hero.id) "hero:${look.id}" else "rack:${look.id}"
-                    "yours" -> "yours:${look.id}"
-                    "season" -> if (look in inSeason) "season:${look.id}" else "rack:${look.id}"
-                    "shared" -> "paste"
-                    else -> "rack:${look.id}"
-                }
-                // Closing on a look of the fan goes home to its own strip: the fan is turned to it first, and the strip is
-                // held raised out of the deck until the preview has come down onto it.
-                if (key.startsWith("rack:")) {
-                    val i = FAN_ORDER.indexOf(look.id).let { if (it >= 0) stripOfLook(it) else -1 }
-                    if (i >= 0) {
-                        fan.toFront(i)
-                        fan.raise(true, i, now = true)
-                        val viewTop0 = with(density) { appBarHeight.toPx() }
-                        val viewBottom0 = (rootCoords?.size?.height ?: 0) - with(density) { bottomPad.toPx() }
-                        withFrameNanos { }
-                        var rr = fanRects[0]?.invoke(i)
-                        if (rr == null || rr.first.top < viewTop0 || rr.first.bottom > viewBottom0) {
-                            listState.scrollToItem(keys.indexOf("allHead"))
-                            withFrameNanos { }
-                            withFrameNanos { }
-                            rr = fanRects[0]?.invoke(i)
-                        }
-                        if (rr != null) return PreviewTarget(rr.first, rr.second, Decor.None)
-                    }
-                }
-                val viewTop = with(density) { appBarHeight.toPx() }
-                val viewBottom = (rootCoords?.size?.height ?: 0) - with(density) { bottomPad.toPx() }
-                fun visible(r: Rect?) = r != null && r.top >= viewTop && r.bottom <= viewBottom
-                withFrameNanos { }
-                var r = boundsOf(scenes, key)
-                if (!visible(r) && context != "shared") {
-                    // Scroll the card under the preview into view first (the preview still covers the page).
-                    val idx = keys.indexOf(
-                        when {
-                            context == "yours" -> "yours"
-                            key.startsWith("season:") -> "season"
-                            key.startsWith("hero:") -> "hero"
-                            else -> "allHead"
-                        }
-                    ).takeIf { it >= 0 }
-                    if (idx != null) {
-                        listState.scrollToItem(idx, if (key.startsWith("rack:")) 0 else -with(density) { 200.dp.roundToPx() })
-                        withFrameNanos { }
-                        withFrameNanos { }
-                        r = boundsOf(scenes, key)
-                    }
-                }
-                if (r == null) return null
-                return PreviewTarget(r, boundsOf(bars, key), decorOf(key, look))
-            }
+            override var phoneDark by mutableStateOf(phoneDark)
+            override var backdrop by mutableStateOf(backdrop)
+            override var meshBehind by mutableStateOf(meshBehind)
+            override var popOpen by mutableStateOf(pop != null)
+            var onSetWallpaper: (Look) -> Unit = {}
+            var onApply: (Look, Boolean, (Commit) -> Unit) -> Unit = { _, _, _ -> }
+            var onSave: (Look) -> Unit = {}
+            var onCustomize: () -> Unit = {}
+            var onSnack: (Snack) -> Unit = {}
+            var onTarget: suspend (Look, String) -> PreviewTarget? = { _, _ -> null }
+            override fun setWallpaper(look: Look) = onSetWallpaper(look)
+            override fun apply(look: Look, asBefore: Boolean, onDone: (Commit) -> Unit) = onApply(look, asBefore, onDone)
+            override fun save(look: Look) = onSave(look)
+            override fun customize() = onCustomize()
+            override fun snack(s: Snack) = onSnack(s)
+            override suspend fun target(look: Look, context: String): PreviewTarget? = onTarget(look, context)
         }
     }
+    hostState.phoneDark = phoneDark
+    hostState.backdrop = backdrop
+    hostState.meshBehind = meshBehind
+    hostState.popOpen = pop != null
+    hostState.onSetWallpaper = ::askWallpaper
+    hostState.onApply = { look, asBefore, onDone -> applyLook(look, asBefore, onDone = onDone) }
+    hostState.onSave = ::save
+    hostState.onCustomize = ::customize
+    hostState.onSnack = ::show
+    hostState.onTarget = target@{ look, context ->
+        val key = when (context) {
+            "hero" -> if (look.id == state.hero.id) "hero:${look.id}" else "rack:${look.id}"
+            "yours" -> "yours:${look.id}"
+            "season" -> if (look in inSeason) "season:${look.id}" else "rack:${look.id}"
+            "shared" -> "paste"
+            else -> "rack:${look.id}"
+        }
+        // Closing on a look of the fan goes home to its own strip: the fan is turned to it first, and the strip is
+        // held raised out of the deck until the preview has come down onto it.
+        if (key.startsWith("rack:")) {
+            val i = FAN_ORDER.indexOf(look.id).let { if (it >= 0) stripOfLook(it) else -1 }
+            if (i >= 0) {
+                fan.toFront(i)
+                fan.raise(true, i, now = true)
+                val viewTop0 = with(density) { appBarHeight.toPx() }
+                val viewBottom0 = (rootCoords?.size?.height ?: 0) - with(density) { bottomPad.toPx() }
+                withFrameNanos { }
+                var rr = fanRects[0]?.invoke(i)
+                if (rr == null || rr.first.top < viewTop0 || rr.first.bottom > viewBottom0) {
+                    listState.scrollToItem(keys.indexOf("allHead"))
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    rr = fanRects[0]?.invoke(i)
+                }
+                if (rr != null) return@target PreviewTarget(rr.first, rr.second, Decor.None)
+            }
+        }
+        val viewTop = with(density) { appBarHeight.toPx() }
+        val viewBottom = (rootCoords?.size?.height ?: 0) - with(density) { bottomPad.toPx() }
+        fun visible(r: Rect?) = r != null && r.top >= viewTop && r.bottom <= viewBottom
+        withFrameNanos { }
+        var r = boundsOf(scenes, key)
+        if (!visible(r) && context != "shared") {
+            // Scroll the card under the preview into view first (the preview still covers the page).
+            val idx = keys.indexOf(
+                when {
+                    context == "yours" -> "yours"
+                    key.startsWith("season:") -> "season"
+                    key.startsWith("hero:") -> "hero"
+                    else -> "allHead"
+                }
+            ).takeIf { it >= 0 }
+            if (idx != null) {
+                listState.scrollToItem(idx, if (key.startsWith("rack:")) 0 else -with(density) { 200.dp.roundToPx() })
+                withFrameNanos { }
+                withFrameNanos { }
+                r = boundsOf(scenes, key)
+            }
+        }
+        if (r == null) null else PreviewTarget(r, boundsOf(bars, key), decorOf(key, look))
+    }
+    val host: PreviewHost = hostState
 
     val showTitle by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > with(density) { 56.dp.toPx() } } }
     // The blur under the top bar comes in over the first 40 dp of scroll; its tint comes down with the small title.
@@ -632,16 +664,20 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         if (search) { pv.search = true; pv.searchReveal.snapTo(1f) }
     }
 
-    CompositionLocalProvider(LocalWallpaperStore provides store, LocalGalleryBackdrop provides backdrop) {
+    CompositionLocalProvider(
+        LocalWallpaperStore provides store,
+        LocalGalleryBackdrop provides backdrop,
+        LocalSystemWallpaperInfo provides wallInfo
+    ) {
         Box(modifier.fillMaxSize().onGloballyPositioned { rootCoords = it }) {
             // Colors only: the mesh the windows look through to, drawn behind the page (the real wallpaper needs nothing:
             // Android draws it behind the window).
             if (meshBehind) {
-                val blurPx = pv.backdropBlur
                 WallMesh(
                     wallColors,
                     Modifier.fillMaxSize().graphicsLayer {
-                        if (blurPx > 0.5f) renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
+                        val blurPx = pv.backdropBlur
+                        renderEffect = if (blurPx > 0.5f) BlurEffect(blurPx, blurPx, TileMode.Clamp) else null
                     }
                 )
             }
@@ -728,10 +764,10 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .then(if (covering) Modifier.clearAndSetSemantics { } else Modifier)
-                        // Under the open preview a keyboard can't reach the page either (Tab went on to its buttons
+                        .then(if (covering || pop != null) Modifier.clearAndSetSemantics { } else Modifier)
+                        // Under the open preview or a popup a keyboard can't reach the page either (Tab went on to its buttons
                         // unseen, and Enter opened How Looks Work over the preview).
-                        .focusProperties { onEnter = { if (pv.open) cancelFocusChange() } }
+                        .focusProperties { onEnter = { if (pv.open || pop != null) cancelFocusChange() } }
                         .focusGroup()
                         .drawWithContent {
                             // Covered, it shows nothing but stays drawn: the fan's strips keep their pictures, so the
@@ -762,7 +798,13 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                 }
 
                 // The full preview: a window grown from the card to the whole screen.
-                BoxWithConstraints(Modifier.fillMaxSize()) {
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxSize()
+                        .then(if (pop != null) Modifier.clearAndSetSemantics { } else Modifier)
+                        .focusProperties { onEnter = { if (pop != null) cancelFocusChange() } }
+                        .focusGroup()
+                ) {
                     val w = constraints.maxWidth.toFloat()
                     val h = constraints.maxHeight.toFloat()
                     GalleryPreview(pv, host, blurAvailable, w, h)

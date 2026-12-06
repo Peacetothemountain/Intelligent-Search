@@ -8,8 +8,6 @@ import com.pixel.intelligentsearch.core.answers.TemperatureChoice
 import com.pixel.intelligentsearch.core.answers.TemperatureUnit
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.SettingsManager
-import android.annotation.SuppressLint
-import android.content.Intent
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.AutoAwesome
 import com.pixel.intelligentsearch.core.ui.icons.outlined.BrightnessMedium
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Layers
@@ -29,7 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,8 +35,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.navigation.Route
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
-@SuppressLint("MissingPermission")
+/** Cached icon-pack display labels keyed by package name so repeat opens avoid PackageManager IPC on composition. */
+private val iconPackLabelCache = ConcurrentHashMap<String, String>()
+
 @Composable
 fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -99,18 +102,34 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                         )
                     }
                     item {
-                        var activeIconPack by rememberSetting(SettingsManager.ACTIVE_ICON_PACK)
-                        val activeIconPackLabel = remember(activeIconPack) {
-                            if (activeIconPack == "system_default") {
+                        val activeIconPack by rememberSetting(SettingsManager.ACTIVE_ICON_PACK)
+                        val activeIconPackLabel by produceState(
+                            initialValue = if (activeIconPack == "system_default") {
                                 "System Default"
                             } else {
-                                try {
-                                    val pm = context.packageManager
-                                    val info = pm.getApplicationInfo(activeIconPack, 0)
-                                    pm.getApplicationLabel(info).toString()
-                                } catch (e: Exception) {
-                                    // The pack is no longer on the phone, so the system's icons are the ones showing.
-                                    "System Default"
+                                iconPackLabelCache[activeIconPack] ?: "System Default"
+                            },
+                            key1 = activeIconPack
+                        ) {
+                            if (activeIconPack == "system_default") {
+                                value = "System Default"
+                            } else {
+                                val resolved = withContext(Dispatchers.IO) {
+                                    try {
+                                        val pm = context.packageManager
+                                        val info = pm.getApplicationInfo(activeIconPack, 0)
+                                        pm.getApplicationLabel(info).toString()
+                                    } catch (_: Exception) {
+                                        // The pack is no longer on the phone, so the system's icons are the ones showing.
+                                        null
+                                    }
+                                }
+                                if (resolved != null) {
+                                    iconPackLabelCache[activeIconPack] = resolved
+                                    value = resolved
+                                } else {
+                                    iconPackLabelCache.remove(activeIconPack)
+                                    value = "System Default"
                                 }
                             }
                         }

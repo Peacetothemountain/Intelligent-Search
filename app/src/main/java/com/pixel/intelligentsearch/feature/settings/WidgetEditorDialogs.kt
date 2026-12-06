@@ -14,7 +14,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.filled.*
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
@@ -83,10 +83,7 @@ internal fun WidgetEditorDialogs(
     var showCustomHexDialog by ui::showCustomHexDialog
     var tempCustomHexInput by ui::tempCustomHexInput
     var activeShortcutSlot by ui::activeShortcutSlot
-    var activeCustomColorTarget by colors::activeCustomColorTarget
-    var customIconHue by colors::customIconHue
-    var customIconSat by colors::customIconSat
-    var customIconVal by colors::customIconVal
+    val activeCustomColorTarget by colors::activeCustomColorTarget
 
     if (showShortcutSheet) {
         ModalBottomSheet(onDismissRequest = { showShortcutSheet = false }) {
@@ -298,13 +295,7 @@ internal fun WidgetEditorDialogs(
                 TextButton(enabled = parsed != null, onClick = {
                     if (parsed != null) {
                         val color = parsed
-                        val hsv = FloatArray(3)
-                        android.graphics.Color.colorToHSV(color, hsv)
-                        if (hsv[1] > 0.01f || hsv[2] > 0.01f) {
-                            customIconHue = hsv[0]
-                        }
-                        customIconSat = hsv[1] * 100f
-                        customIconVal = hsv[2] * 100f
+                        colors.show(color)
                         if (localCustomSyncColors) {
                             localCustomGIconColor = color
                             localCustomMicColor = color

@@ -128,7 +128,14 @@ internal fun rememberSettingsGrant(permission: String, onGranted: () -> Unit): S
         SettingsGrant {
             awaitingGrant = true
             leftForGrant = false
-            if (!openSettingsPageToGrant(context, appDetailsSettings(context.packageName))) awaitingGrant = false
+            if (!openSettingsPageToGrant(context, appDetailsSettings(context.packageName))) {
+                awaitingGrant = false
+                android.widget.Toast.makeText(
+                    context,
+                    "Couldn't open Android settings. Open App info from Settings to allow this permission.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 }
@@ -224,7 +231,7 @@ private fun rememberPermissionRequest(prompt: PermissionPrompt, onGranted: () ->
     val currentOnNotGranted by rememberUpdatedState(onNotGranted)
     var showRationale by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    var rationaleBefore by remember { mutableStateOf(false) }
+    var rationaleBefore by rememberSaveable(prompt.permission) { mutableStateOf(false) }
     val settingsGrant = rememberSettingsGrant(prompt.permission) { currentOnGranted() }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -338,7 +345,8 @@ private val PHONE_CALLS_PROMPT = PermissionPrompt(
  * ([com.pixel.intelligentsearch.feature.search.ContactActions.open]), so there is nothing to answer.
  */
 @Composable
-internal fun rememberPhoneCallsRequest(): PermissionRequest = rememberPermissionRequest(PHONE_CALLS_PROMPT, onGranted = {})
+internal fun rememberPhoneCallsRequest(onResult: () -> Unit = {}): PermissionRequest =
+    rememberPermissionRequest(PHONE_CALLS_PROMPT, onGranted = onResult, onNotGranted = onResult)
 
 /** What weather answers say before Android asks for approximate location. */
 internal const val LOCATION_RATIONALE =

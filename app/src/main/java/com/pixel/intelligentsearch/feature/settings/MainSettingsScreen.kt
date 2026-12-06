@@ -2,7 +2,6 @@ package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
-import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.ui.TorBrowserInstallDialog
 import android.content.Context
 import android.content.Intent
@@ -12,7 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.*
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import com.pixel.intelligentsearch.core.ui.icons.filled.Email
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
@@ -48,6 +47,10 @@ fun MainSettingsScreen(
     pillRoom: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     var showInfoDialog by remember { mutableStateOf(false) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        resumeTick++
+    }
 
     // Not while the tutorial covers the page: the clip would decode and redraw unseen, beside the tutorial's own.
     androidx.lifecycle.compose.LifecycleResumeEffect(bugdroidPlayer, showTutorial) {
@@ -101,10 +104,9 @@ fun MainSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
             // Offered until everything is set up or the user says they're done; read again on every visit.
-            val offerSetup = remember { SetupChecklist.shouldOffer(context, prefs) }
-            if (offerSetup) {
-                val setupDone = remember { SetupChecklist.doneCount(context, prefs) }
-                val setupTotal = remember { SetupChecklist.steps(context).size }
+            val setupSummary = remember(resumeTick) { SetupChecklist.progressIfOffered(context, prefs) }
+            if (setupSummary != null) {
+                val (setupDone, setupTotal) = setupSummary
                 SettingsCard {
                     SettingsRow(
                         title = "Finish Setting Up",
@@ -165,13 +167,13 @@ fun MainSettingsScreen(
 
             val rawDebugUnlocked by rememberSetting(SettingsManager.DEBUG_UNLOCKED)
             val isDebugUnlocked = rawDebugUnlocked
-            val searchEngine = prefs[SettingsManager.SEARCH_ENGINE]
+            val searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE)
             var showTorBrowserSettingsDialog by remember { mutableStateOf(false) }
-            val customEngineUrl = prefs[SettingsManager.CUSTOM_SEARCH_ENGINE_URL]
+            val customEngineUrl by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_URL)
             // Resolved off the main thread (it asks PackageManager which browsers are installed and default).
             val historyDestination by produceState<com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.Destination?>(
                 initialValue = com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.lastFound(searchEngine, customEngineUrl),
-                searchEngine, customEngineUrl
+                searchEngine, customEngineUrl, resumeTick
             ) {
                 value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     com.pixel.intelligentsearch.core.search.BrowserHistoryResolver.forContext(context, searchEngine, customEngineUrl)

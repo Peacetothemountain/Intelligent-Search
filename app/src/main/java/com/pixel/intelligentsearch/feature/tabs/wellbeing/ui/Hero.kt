@@ -2,7 +2,6 @@ package com.pixel.intelligentsearch.feature.tabs.wellbeing.ui
 
 import com.pixel.intelligentsearch.feature.tabs.ui.*
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -118,8 +119,17 @@ internal fun HeroCard(m: WellbeingModel, p: Period, intro: Boolean) {
             }
         }
         Gauge(
-            Modifier.fillMaxWidth().height(24.dp), value = v.value.toDouble(), max = mx.value.toDouble(), mark = hero.markSec, stop = hero.stopSec,
-            wavy = hero.wavy, waveScale = anim.value, line = c.primary, track = c.onPrimaryContainer, cut = c.primaryContainer, stopOn = c.onPrimary
+            Modifier.fillMaxWidth().height(24.dp),
+            value = { v.value.toDouble() },
+            max = { mx.value.toDouble() },
+            mark = hero.markSec,
+            stop = hero.stopSec,
+            wavy = hero.wavy,
+            waveScale = { anim.value },
+            line = c.primary,
+            track = c.onPrimaryContainer,
+            cut = c.primaryContainer,
+            stopOn = c.onPrimary
         )
         if (hero.captions.isNotEmpty()) {
             Gap(8.dp)
@@ -150,11 +160,15 @@ internal fun HeroCard(m: WellbeingModel, p: Period, intro: Boolean) {
 private fun FittedNumber(sec: Int, reserve: androidx.compose.ui.unit.Dp) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val text = bigNumber(sec, 0.49f)
+    val text = remember(sec) { bigNumber(sec, 0.49f) }
+    val styles = remember {
+        listOf(WbType.display57, WbType.display45, WbType.display36, WbType.headline28.copy(fontSize = 32.sp, lineHeight = 40.sp), WbType.headline28)
+    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val room = with(density) { (maxWidth - reserve).toPx() }
-        val styles = listOf(WbType.display57, WbType.display45, WbType.display36, WbType.headline28.copy(fontSize = 32.sp, lineHeight = 40.sp), WbType.headline28)
-        val style = styles.firstOrNull { measurer.measure(text, it, maxLines = 1, softWrap = false, constraints = Constraints()).size.width <= room } ?: styles.last()
+        val style = remember(measurer, text, room, styles) {
+            styles.firstOrNull { measurer.measure(text, it, maxLines = 1, softWrap = false, constraints = Constraints()).size.width <= room } ?: styles.last()
+        }
         Text(text, style = style, maxLines = 1, softWrap = false)
     }
 }
@@ -167,32 +181,58 @@ private fun FittedNumber(sec: Int, reserve: androidx.compose.ui.unit.Dp) {
 internal fun Gauge(
     modifier: Modifier, value: Double, max: Double, mark: Double?, stop: Double?, wavy: Boolean, waveScale: Float = 1f,
     line: Color, track: Color, cut: Color, stopOn: Color
+) = Gauge(
+    modifier = modifier,
+    value = { value },
+    max = { max },
+    mark = mark,
+    stop = stop,
+    wavy = wavy,
+    waveScale = { waveScale },
+    line = line,
+    track = track,
+    cut = cut,
+    stopOn = stopOn
+)
+
+@Composable
+internal fun Gauge(
+    modifier: Modifier, value: () -> Double, max: () -> Double, mark: Double?, stop: Double?, wavy: Boolean, waveScale: () -> Float = { 1f },
+    line: Color, track: Color, cut: Color, stopOn: Color
 ) {
-    Canvas(modifier) {
-        val w = size.width
-        val cy = size.height / 2
-        val dp = density
-        fun x(v: Double) = (4 * dp + (w - 8 * dp) * (v / max).coerceIn(0.0, 1.0)).toFloat()
-        val xa = x(value)
-        val amp = if (wavy) 3 * dp * waveScale.coerceIn(0f, 1.2f) else 0f
-        val ts = xa + 10 * dp
-        val te = w - 12 * dp
-        if (te > ts) drawLine(track.copy(alpha = 0.2f), Offset(ts, cy), Offset(te, cy), 4 * dp, StrokeCap.Round)
-        val path = Path()
-        var px = 4 * dp
-        path.moveTo(px, cy)
-        while (px < xa) {
-            px = minOf(px + 2 * dp, xa)
-            path.lineTo(px, cy + amp * sin(((px - 4 * dp) / (40 * dp) * 2 * PI)).toFloat())
+    Spacer(
+        modifier.drawWithCache {
+            val dp = density
+            val lineStroke = Stroke(8 * dp, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val trackColor = track.copy(alpha = 0.2f)
+            val path = Path()
+            onDrawBehind {
+                val w = size.width
+                val cy = size.height / 2
+                val maxV = max()
+                fun x(v: Double) = (4 * dp + (w - 8 * dp) * (v / maxV).coerceIn(0.0, 1.0)).toFloat()
+                val xa = x(value())
+                val amp = if (wavy) 3 * dp * waveScale().coerceIn(0f, 1.2f) else 0f
+                val ts = xa + 10 * dp
+                val te = w - 12 * dp
+                if (te > ts) drawLine(trackColor, Offset(ts, cy), Offset(te, cy), 4 * dp, StrokeCap.Round)
+                path.reset()
+                var px = 4 * dp
+                path.moveTo(px, cy)
+                while (px < xa) {
+                    px = minOf(px + 2 * dp, xa)
+                    path.lineTo(px, cy + amp * sin(((px - 4 * dp) / (40 * dp) * 2 * PI)).toFloat())
+                }
+                if (xa <= 4.5f * dp) path.lineTo(4 * dp + 0.01f, cy)
+                drawPath(path, line, style = lineStroke)
+                val xs = if (stop == null) w - 4 * dp else x(stop)
+                drawCircle(if (xs < xa + 6 * dp) stopOn else track, 2 * dp, Offset(xs, cy))
+                if (mark != null) {
+                    val xm = x(mark)
+                    drawRoundRect(cut, Offset(xm - 4 * dp, 0f - 2 * dp), Size(8 * dp, 28 * dp), CornerRadius(4 * dp))
+                    drawRoundRect(track, Offset(xm - 2 * dp, 0f), Size(4 * dp, 24 * dp), CornerRadius(2 * dp))
+                }
+            }
         }
-        if (xa <= 4.5f * dp) path.lineTo(4 * dp + 0.01f, cy)
-        drawPath(path, line, style = Stroke(8 * dp, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        val xs = if (stop == null) w - 4 * dp else x(stop)
-        drawCircle(if (xs < xa + 6 * dp) stopOn else track, 2 * dp, Offset(xs, cy))
-        if (mark != null) {
-            val xm = x(mark)
-            drawRoundRect(cut, Offset(xm - 4 * dp, 0f - 2 * dp), Size(8 * dp, 28 * dp), CornerRadius(4 * dp))
-            drawRoundRect(track, Offset(xm - 2 * dp, 0f), Size(4 * dp, 24 * dp), CornerRadius(2 * dp))
-        }
-    }
+    )
 }

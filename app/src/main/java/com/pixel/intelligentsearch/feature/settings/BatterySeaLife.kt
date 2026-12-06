@@ -93,6 +93,7 @@ internal fun BatterySeaTank(level: Int, charging: Boolean, watts: Float?, animat
             // The scene is laid out in dp, so it is the same on every screen density.
             val w = size.width / density
             val h = size.height / density
+            if (w <= 0f || h <= 0f) return@Canvas
             scene.resize(w, h)
             // Until the first frame arrives, and with animations off, the still picture.
             if (!animate || frame.longValue == 0L) scene.settle(w, h, level)

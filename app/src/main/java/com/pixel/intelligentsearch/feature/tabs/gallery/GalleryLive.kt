@@ -62,14 +62,15 @@ internal object GalleryLive {
     var now by androidx.compose.runtime.mutableStateOf(Look(NOW_ID, NOW_NAME, NOW_DESC, origin = Origin.Mine))
         private set
 
-    fun refreshG(context: Context) {
-        val l = live(context, prefs(context))
-        liveG[Design.SYSTEM] = l.system.gIconTheme
-        liveG[Design.MATERIAL] = l.material.gIconTheme
-        l.system.buttons().let { if (liveButtons[Design.SYSTEM] != it) liveButtons[Design.SYSTEM] = it }
-        l.material.buttons().let { if (liveButtons[Design.MATERIAL] != it) liveButtons[Design.MATERIAL] = it }
-        val look = read(context).copy(id = NOW_ID, name = NOW_NAME, desc = NOW_DESC)
+    fun refreshG(context: Context, snapshot: Live = snapshot(context)): Look {
+        liveG[Design.SYSTEM] = snapshot.system.gIconTheme
+        liveG[Design.MATERIAL] = snapshot.material.gIconTheme
+        snapshot.system.buttons().let { if (liveButtons[Design.SYSTEM] != it) liveButtons[Design.SYSTEM] = it }
+        snapshot.material.buttons().let { if (liveButtons[Design.MATERIAL] != it) liveButtons[Design.MATERIAL] = it }
+        val liveLook = snapshot.toLook()
+        val look = liveLook.copy(id = NOW_ID, name = NOW_NAME, desc = NOW_DESC)
         if (look != now) now = look
+        return liveLook
     }
 
     private fun WidgetDesignSettings.buttons() = BarButtons(
@@ -124,23 +125,40 @@ internal object GalleryLive {
         )
     }
 
-    private class Live(val system: WidgetDesignSettings, val material: WidgetDesignSettings, val hero: Design, val search: SearchLook)
+    internal class Live(
+        val system: WidgetDesignSettings,
+        val material: WidgetDesignSettings,
+        val hero: Design,
+        val search: SearchLook,
+        val storedTheme: String
+    ) {
+        fun toLook(): Look {
+            val heroSettings = if (hero == Design.SYSTEM) system else material
+            return Look(
+                LIVE_ID, "Your design", origin = Origin.Mine, hero = hero, dyn = heroSettings.subtheme != "Custom",
+                system = system.spec(), material = material.spec(), search = search
+            )
+        }
+    }
 
     private fun live(context: Context, prefs: SharedPreferences): Live {
         val store = WidgetSettingsStore(prefs)
         val defaults = defaults(context, prefs)
-        return Live(store.load(WidgetDesign.SYSTEM, defaults), store.load(WidgetDesign.MATERIAL, defaults), heroOf(prefs), liveSearch(prefs))
-    }
-
-    /** The person's design as the settings have it now: a look of their own ("Your design"), every field set. */
-    fun read(context: Context): Look {
-        val l = live(context, prefs(context))
-        val heroSettings = if (l.hero == Design.SYSTEM) l.system else l.material
-        return Look(
-            LIVE_ID, "Your design", origin = Origin.Mine, hero = l.hero, dyn = heroSettings.subtheme != "Custom",
-            system = l.system.spec(), material = l.material.spec(), search = l.search
+        val search = liveSearch(prefs)
+        return Live(
+            store.load(WidgetDesign.SYSTEM, defaults),
+            store.load(WidgetDesign.MATERIAL, defaults),
+            heroOf(prefs),
+            search,
+            search.appTheme ?: ThemeMode.from(prefs[SettingsManager.THEME]).storedValue
         )
     }
+
+    /** Captures the live settings once so callers can run refreshG, isOn, and read without redundant store/theme loads. */
+    fun snapshot(context: Context, prefs: SharedPreferences = prefs(context)): Live = live(context, prefs)
+
+    /** The person's design as the settings have it now: a look of their own ("Your design"), every field set. */
+    fun read(context: Context): Look = live(context, prefs(context)).toLook()
 
     /**
      * [live] with [spec]'s style for [design]: a field the look leaves out takes the design's default (the G icon and
@@ -161,7 +179,7 @@ internal object GalleryLive {
             outlineThickness = s.outlineThickness,
             cornerRadius = s.cornerRadius,
             lockBlack = if (design == Design.MATERIAL) s.lockBlack else live.lockBlack,
-            lockedPillColor = s.lockedPillColor or 0xFF000000.toInt()
+            lockedPillColor = if (design == Design.MATERIAL) s.lockedPillColor or 0xFF000000.toInt() else live.lockedPillColor
         )
     }
 
@@ -171,18 +189,19 @@ internal object GalleryLive {
         ThemeChoice.Light -> ThemeMode.LIGHT.storedValue
     }
 
-    /** Whether [look] is what the settings have now: applying it would change nothing. */
-    fun isOn(context: Context, look: Look): Boolean {
-        val prefs = prefs(context)
-        val l = live(context, prefs)
+    /** Whether [look] is what [l] has now: applying it would change nothing. */
+    fun isOn(l: Live, look: Look): Boolean {
         val s = look.search
-        return heroOf(prefs) == look.hero &&
+        return l.hero == look.hero &&
             styled(Design.SYSTEM, l.system, look.system) == l.system &&
             styled(Design.MATERIAL, l.material, look.material) == l.material &&
-            themeValue(s, ThemeMode.from(prefs[SettingsManager.THEME]).storedValue) == ThemeMode.from(prefs[SettingsManager.THEME]).storedValue &&
+            themeValue(s, l.storedTheme) == l.storedTheme &&
             s.wallpaper == l.search.wallpaper && s.blur == l.search.blur && s.transparency == l.search.transparency &&
             s.pillOpacity == l.search.pillOpacity && s.stars == l.search.stars && (s.clock == null || s.clock == l.search.clock)
     }
+
+    /** Whether [look] is what the settings have now: applying it would change nothing. */
+    fun isOn(context: Context, look: Look): Boolean = isOn(live(context, prefs(context)), look)
 
     /**
      * Makes [look] the widget's and the search page's look: both designs' style, the Search Box bar's design and the

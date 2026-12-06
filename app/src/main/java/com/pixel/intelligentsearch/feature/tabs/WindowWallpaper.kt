@@ -1,9 +1,12 @@
 package com.pixel.intelligentsearch.feature.tabs
 
+import android.graphics.drawable.Drawable
+import android.view.Window
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.drawable.toDrawable
 import com.pixel.intelligentsearch.feature.tabs.ui.findActivity
 
 /**
@@ -23,25 +26,38 @@ internal fun WallpaperBehindWindow(enabled: Boolean) {
     DisposableEffect(enabled, context) {
         val window = context.findActivity()?.window
         if (!enabled || window == null) return@DisposableEffect onDispose { }
-        // Counted: the tabs and the back swipe's picture of Gallery may both ask, and one letting go mustn't take the
-        // wallpaper from the other.
-        val askers = (wallpaperAskers[window] ?: 0) + 1
-        wallpaperAskers[window] = askers
-        if (askers == 1) window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        // Counted: the tabs, Gallery itself, and the back swipe's picture of Gallery may all ask, and one letting go
+        // mustn't take the wallpaper or transparent background from the others (nor save TRANSPARENT as oldBackground).
+        val existing = wallpaperAskers[window]
+        if (existing == null) {
+            val oldBackground = window.decorView.background
+            wallpaperAskers[window] = WallpaperWindowState(askers = 1, oldBackground = oldBackground)
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
+        } else {
+            existing.askers++
+        }
         onDispose {
-            val left = (wallpaperAskers[window] ?: 1) - 1
+            val state = wallpaperAskers[window] ?: return@onDispose
+            val left = state.askers - 1
             if (left > 0) {
-                wallpaperAskers[window] = left
+                state.askers = left
             } else {
                 wallpaperAskers.remove(window)
+                if (window.decorView.isAttachedToWindow) {
+                    runCatching { window.setBackgroundBlurRadius(0) }
+                }
+                window.setBackgroundDrawable(state.oldBackground)
                 window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
             }
         }
     }
 }
 
-/** How many [WallpaperBehindWindow]s want each window's wallpaper now. Main thread only. */
-private val wallpaperAskers = java.util.WeakHashMap<android.view.Window, Int>()
+private class WallpaperWindowState(var askers: Int, val oldBackground: Drawable?)
+
+/** How many [WallpaperBehindWindow]s want each window's wallpaper now, and the background to restore. Main thread only. */
+private val wallpaperAskers = java.util.WeakHashMap<Window, WallpaperWindowState>()
 
 /**
  * Whether Android draws the wallpaper behind this window when it asks for it (FLAG_SHOW_WALLPAPER): not in split

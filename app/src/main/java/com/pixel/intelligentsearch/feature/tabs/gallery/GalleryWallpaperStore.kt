@@ -33,7 +33,11 @@ import com.google.android.material.color.utilities.Hct
 import com.google.android.material.color.utilities.QuantizerCelebi
 import com.google.android.material.color.utilities.SchemeTonalSpot
 import com.google.android.material.color.utilities.Score
+import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.max
@@ -44,7 +48,7 @@ import kotlin.math.sqrt
 /*
  * Where Gallery's wallpapers live once drawn.
  *
- * Each is drawn on the phone at the screen's own size, on a background thread, and kept as a lossless PNG in the
+ * Each is drawn on the phone at the screen's own size, on a background thread, and kept as lossless WebP in the
  * app's cache folder, so it is drawn once. Three sizes of each are used:
  * - a small one of the whole picture, drawn in a few milliseconds and kept in memory: what shows first;
  * - the band a card's window looks at, at full sharpness (drawn alone: a third of the work);
@@ -168,8 +172,11 @@ internal object WallpaperColorMath {
             bitmap.scale((bitmap.width * k).toInt().coerceAtLeast(1), (bitmap.height * k).toInt().coerceAtLeast(1), false)
         } else bitmap
         val pixels = IntArray(small.width * small.height)
-        small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
-        if (small !== bitmap) small.recycle()
+        try {
+            small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+        } finally {
+            if (small !== bitmap) small.recycle()
+        }
         return QuantizerCelebi.quantize(pixels, 128)
     }
 
@@ -260,7 +267,9 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
     private val users = HashMap<String, Int>()
     private val spare = ArrayDeque<String>()
     private val schemes = HashMap<Int, GallerySchemes>()
-    private var started = false
+    private val startedIds = HashSet<String>()
+    private var startSeq = 0
+    private var pruned = false
 
     /** Set when the screen changed size and another store took over: nothing more is drawn or written for this one. */
     @Volatile private var closed = false
@@ -270,23 +279,72 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
         closed = true
         lock.withLock {
             jobs.clear()
+            waiting.clear()
             work.signalAll()
         }
     }
 
-    /** How many times a picture has been drawn rather than read back (tests check that a second ask draws nothing). */
-    @Volatile var drawn = 0
-        private set
+    private val drawnCount = AtomicInteger(0)
 
-    private fun file(id: String, kind: String) = File(dir, "v$WALLPAPER_VERSION-$id-${size.width}x${size.height}-$kind.png")
+    /** How many times a picture has been drawn rather than read back (tests check that a second ask draws nothing). */
+    val drawn: Int get() = drawnCount.get()
+
+    private fun file(id: String, kind: String) = File(dir, "v$WALLPAPER_VERSION-$id-${size.width}x${size.height}-$kind.webp")
+
+    private fun pngFile(id: String, kind: String) = File(dir, "v$WALLPAPER_VERSION-$id-${size.width}x${size.height}-$kind.png")
+
+    private fun paletteCacheFile() = File(dir, "v$WALLPAPER_VERSION-palettes-${size.width}x${size.height}-${size.fullWidth}.json")
+
+    private fun readPalettes(): MutableMap<String, WallpaperPalette> {
+        val f = paletteCacheFile()
+        if (!f.isFile) return HashMap()
+        return runCatching {
+            val obj = JSONObject(f.readText())
+            val out = HashMap<String, WallpaperPalette>(obj.length())
+            val it = obj.keys()
+            while (it.hasNext()) {
+                val id = it.next()
+                val entry = obj.optJSONObject(id) ?: continue
+                if (entry.has("s") && entry.has("m") && entry.has("l")) {
+                    out[id] = WallpaperPalette(entry.getInt("s"), entry.getInt("m"), entry.getBoolean("l"))
+                }
+            }
+            out
+        }.getOrElse {
+            f.delete()
+            HashMap()
+        }
+    }
+
+    private fun writePalettes(map: Map<String, WallpaperPalette>) {
+        if (closed) return
+        runCatching {
+            dir.mkdirs()
+            val obj = JSONObject()
+            for ((id, p) in map) {
+                obj.put(id, JSONObject().put("s", p.seed).put("m", p.main).put("l", p.lightTop))
+            }
+            val part = File.createTempFile("v$WALLPAPER_VERSION-${size.width}x${size.height}-", ".part", dir)
+            try {
+                part.writeText(obj.toString())
+                if (closed || !part.renameTo(paletteCacheFile())) part.delete()
+            } catch (t: Throwable) {
+                part.delete()
+                throw t
+            }
+        }
+    }
 
     private fun publish(action: () -> Unit) {
+        if (closed) return
         if (inline || Looper.myLooper() == Looper.getMainLooper()) action() else main.post(action)
     }
 
     private fun submit(key: String, urgent: Boolean, job: () -> Unit) {
+        if (closed) return
         if (inline) return job()
         lock.withLock {
+            if (closed) return
             if (!waiting.add(key)) {
                 // Already waiting: an urgent ask moves it to the front.
                 if (urgent) jobs.firstOrNull { it.first == key }?.let { jobs.remove(it); jobs.addFirst(it) }
@@ -324,18 +382,25 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
     }
 
     /** Written beside the file and moved into place, so a half-written picture is never read back. */
-    private fun write(file: File, bitmap: Bitmap) {
+    private fun write(file: File, bitmap: Bitmap, format: Bitmap.CompressFormat = Bitmap.CompressFormat.WEBP_LOSSLESS) {
         if (closed) return
         runCatching {
             dir.mkdirs()
-            val part = File(dir, file.name + ".part")
-            part.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            if (!part.renameTo(file)) part.delete()
+            val part = File.createTempFile("v$WALLPAPER_VERSION-${size.width}x${size.height}-", ".part", dir)
+            try {
+                val ok = BufferedOutputStream(part.outputStream(), WRITE_BUFFER_BYTES).use {
+                    bitmap.compress(format, 100, it)
+                }
+                if (!ok || closed || !part.renameTo(file)) part.delete()
+            } catch (t: Throwable) {
+                part.delete()
+                throw t
+            }
         }
     }
 
     private fun draw(wallpaper: Wallpaper, region: Rect?, scale: Float = 1f, fullWidth: Int = size.width): Bitmap {
-        drawn++
+        drawnCount.incrementAndGet()
         return WallpaperRenderer.render(wallpaper.design, size.width, size.height, fullWidth, region, scale)
     }
 
@@ -346,9 +411,11 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
 
     /** Reads [kind] of [wallpaper] back from the cache folder, or draws it and puts it there. */
     private fun obtain(wallpaper: Wallpaper, kind: String, onReady: (Bitmap) -> Unit) {
+        if (closed) return
         val file = file(wallpaper.id, kind)
         val cached = read(file)
         if (cached != null) return onReady(cached)
+        if (closed) return
         val bitmap = when (kind) {
             "card" -> draw(wallpaper, cardRegion(wallpaper))
             "strip" -> draw(wallpaper, null, STRIP_SHARE)
@@ -359,44 +426,92 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
     }
 
     /**
-     * Called once the page shows: drops pictures an older build left, draws the small pictures and works out each
-     * wallpaper's colors, then fills the cache folder in the background so nothing has to be drawn while scrolling.
+     * Called once the page shows: drops pictures an older build left, loads or draws the small pictures and palettes
+     * (persisted to disk so repeat cold visits skip software rendering and Celebi quantization), then pre-fills
+     * strip/card bitmaps for the active theme in the background. Full-resolution bitmaps render lazily on demand.
      */
     fun start(ids: List<String>) {
-        if (started) return
-        started = true
-        // In the page's order, each with its light-theme twin where it has one.
-        val all = ids.flatMap { listOfNotNull(WALLPAPERS[it], WALLPAPERS["$it.light"]) }
-        // The small pictures first, ahead of anything a card has already asked for: they take a few milliseconds
-        // each and give every window something to show at once.
-        submit("thumbs", urgent = true) {
-            for (w in all) {
-                val bitmap = draw(w, null, THUMB_SHARE).asImageBitmap()
-                publish { thumbs[w.id] = bitmap }
+        val active = ids.mapNotNull { WALLPAPERS[it] }.filter { startedIds.add(it.id) }
+        if (active.isEmpty()) return
+        val seq = ++startSeq
+        // The small pictures first, ahead of anything a card has already asked for: read from disk cache when present.
+        submit("thumbs:$seq", urgent = true) {
+            for (w in active) {
+                if (closed) return@submit
+                val thumbFile = file(w.id, "thumb")
+                val cached = read(thumbFile)
+                val raw = cached ?: draw(w, null, THUMB_SHARE)
+                if (closed) {
+                    raw.recycle()
+                    return@submit
+                }
+                val bitmap = raw.asImageBitmap()
+                publish { if (!closed) thumbs[w.id] = bitmap }
+                if (cached == null) write(thumbFile, raw)
             }
         }
-        submit("palettes", urgent = false) {
+        submit("palettes:$seq", urgent = false) {
+            if (closed) return@submit
             // Pictures an older build left, pictures for another screen size (a foldable's other screen: the app
             // draws them again if it goes back to it), and any that were cut off half written.
-            val stale = System.currentTimeMillis() - 60_000
-            val mine = "-${size.width}x${size.height}-"
-            dir.listFiles()?.forEach {
-                if (!it.name.startsWith("v$WALLPAPER_VERSION-") || !it.name.contains(mine) || (it.name.endsWith(".part") && it.lastModified() < stale)) it.delete()
+            if (!pruned) {
+                synchronized(pruneLock) {
+                    if (!pruned && !closed) {
+                        val stale = System.currentTimeMillis() - 60_000
+                        val mine = "-${size.width}x${size.height}-"
+                        dir.listFiles()?.forEach {
+                            if (closed) return@synchronized
+                            val name = it.name
+                            val legacyPngCache = name.endsWith("-thumb.png") || name.endsWith("-strip.png") || name.endsWith("-card.png")
+                            if (!name.startsWith("v$WALLPAPER_VERSION-") || !name.contains(mine) || legacyPngCache || (name.endsWith(".part") && it.lastModified() < stale)) it.delete()
+                        }
+                        if (!closed) pruned = true
+                    }
+                }
             }
-            for (w in all) {
+            if (closed) return@submit
+            val cached = readPalettes()
+            val hits = ArrayList<Pair<String, WallpaperPalette>>()
+            val missing = ArrayList<Wallpaper>()
+            for (w in active) {
+                val p = cached[w.id]
+                if (p != null) hits.add(w.id to p) else missing.add(w)
+            }
+            if (hits.isNotEmpty()) {
+                publish {
+                    if (!closed) {
+                        for ((id, p) in hits) palettes[id] = p
+                    }
+                }
+            }
+            var dirty = false
+            for (w in missing) {
+                if (closed) return@submit
                 val palette = palette(w)
-                publish { palettes[w.id] = palette }
+                if (closed) return@submit
+                cached[w.id] = palette
+                dirty = true
+                publish { if (!closed) palettes[w.id] = palette }
             }
+            if (dirty && !closed) writePalettes(cached)
         }
         if (inline) return
-        for (kind in listOf("strip", "card", "full")) for (w in all) {
+        // Pre-fill strip and card caches for the active theme; full-screen bitmaps render lazily on demand.
+        for (kind in listOf("strip", "card")) for (w in active) {
             submit("fill:$kind:${w.id}", urgent = false) {
+                if (closed) return@submit
                 val file = file(w.id, kind)
-                if (!file.isFile) write(file, when (kind) {
-                    "card" -> draw(w, cardRegion(w))
-                    "strip" -> draw(w, null, STRIP_SHARE)
-                    else -> draw(w, null)
-                })
+                if (!file.isFile) {
+                    val bitmap = when (kind) {
+                        "card" -> draw(w, cardRegion(w))
+                        else -> draw(w, null, STRIP_SHARE)
+                    }
+                    try {
+                        write(file, bitmap)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
             }
         }
     }
@@ -407,7 +522,11 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
      */
     fun palette(wallpaper: Wallpaper): WallpaperPalette {
         val small = draw(wallpaper, null, 256f / size.height, size.fullWidth)
-        return WallpaperColorMath.palette(small, size.width.toFloat() / size.fullWidth).also { small.recycle() }
+        return try {
+            WallpaperColorMath.palette(small, size.width.toFloat() / size.fullWidth)
+        } finally {
+            small.recycle()
+        }
     }
 
     fun schemes(seed: Int): GallerySchemes = synchronized(schemes) { schemes.getOrPut(seed) { WallpaperColorMath.schemes(seed) } }
@@ -429,9 +548,10 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
         val wallpaper = WALLPAPERS[id] ?: return
         if (map(kind).containsKey(id)) return
         submit(key, urgent = true) {
+            if (closed) return@submit
             obtain(wallpaper, kind) { bitmap ->
                 val image = bitmap.asImageBitmap()
-                publish { if (users.containsKey(key) || spare.contains(key)) map(kind)[id] = image }
+                publish { if (!closed && (users.containsKey(key) || spare.contains(key))) map(kind)[id] = image }
             }
         }
     }
@@ -458,6 +578,16 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
         }
     }
 
+    /** Evicts full-resolution, card, and strip bitmaps no window is showing; safe to call from any thread. */
+    fun trimIdle() = publish {
+        while (spare.isNotEmpty()) {
+            val old = spare.removeFirst()
+            if (!users.containsKey(old)) {
+                map(old.substringBefore(':')).remove(old.substringAfter(':'))
+            }
+        }
+    }
+
     /** Whether [kind] of [id] is already in the cache folder. */
     fun cached(kind: String, id: String): Boolean = file(id, kind).isFile
 
@@ -466,21 +596,25 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
      * right the part the home screen can slide to. Drawn on first use; call off the main thread.
      */
     fun wallpaperFile(wallpaper: Wallpaper): File {
-        if (size.fullWidth <= size.width) {
-            val file = file(wallpaper.id, "full")
-            if (!file.isFile) write(file, draw(wallpaper, null))
-            return file
-        }
-        val file = file(wallpaper.id, "wide${size.fullWidth}")
+        if (closed) throw IOException("Wallpaper store closed")
+        val isWide = size.fullWidth > size.width
+        val file = pngFile(wallpaper.id, if (isWide) "wide${size.fullWidth}" else "full")
         if (!file.isFile) {
-            val bitmap = draw(wallpaper, null, fullWidth = size.fullWidth)
-            write(file, bitmap)
-            bitmap.recycle()
+            val bitmap = if (isWide) draw(wallpaper, null, fullWidth = size.fullWidth)
+            else read(file(wallpaper.id, "full")) ?: draw(wallpaper, null)
+            try {
+                write(file, bitmap, Bitmap.CompressFormat.PNG)
+            } finally {
+                bitmap.recycle()
+            }
         }
+        if (!file.isFile) throw IOException("Wallpaper file unavailable")
         return file
     }
 
     companion object {
+        private val pruneLock = Any()
+        private const val WRITE_BUFFER_BYTES = 16 * 1024
         private const val SPARE_CARDS = 6
         private const val SPARE_FULLS = 1
         private const val SPARE_STRIPS = 8
@@ -499,6 +633,12 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
         fun get(context: Context, size: WallpaperSize): WallpaperStore = synchronized(stores) {
             stores.keys.filter { it != size }.forEach { stores.remove(it)?.close() }
             stores.getOrPut(size) { WallpaperStore(File(context.applicationContext.cacheDir, "gallery_wallpapers"), size) }
+        }
+
+        /** Drops cached wallpaper bitmaps no open screen is showing, freeing memory while backgrounded. */
+        fun trimIdle() {
+            val active = synchronized(stores) { stores.values.toList() }
+            active.forEach { it.trimIdle() }
         }
 
         /** Tests start from nothing in memory. */

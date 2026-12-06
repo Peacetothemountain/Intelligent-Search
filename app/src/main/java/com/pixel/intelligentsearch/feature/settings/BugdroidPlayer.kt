@@ -231,22 +231,32 @@ fun BugdroidPlayer(
             factory = { ctx ->
                 TextureView(ctx).apply {
                     isOpaque = false
+                    val state = BugdroidViewState()
+                    tag = state
                     addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                        applyClipTransform(view as TextureView, clip, scaleFactor)
+                        applyClipTransformIfNeeded(
+                            view as TextureView,
+                            state,
+                            state.clip ?: clip,
+                            if (state.scaleFactor.isNaN()) scaleFactor else state.scaleFactor
+                        )
                     }
                 }
             },
             update = { view ->
+                val state = (view.tag as? BugdroidViewState) ?: BugdroidViewState().also { view.tag = it }
                 // The player follows the view's surface itself; only attach when the player changes.
-                if (view.tag !== player) {
-                    (view.tag as? BugdroidVideo)?.detach(view)
+                if (state.player !== player) {
+                    state.player?.detach(view)
                     player?.attach(view) { view.postOnAnimation { videoShowing = true } }
-                    view.tag = player
+                    state.player = player
                 }
-                applyClipTransform(view, clip, scaleFactor)
+                applyClipTransformIfNeeded(view, state, clip, scaleFactor)
             },
             onRelease = { view ->
-                (view.tag as? BugdroidVideo)?.detach(view)
+                val state = view.tag as? BugdroidViewState
+                state?.player?.detach(view)
+                state?.player = null
                 view.tag = null
             },
             modifier = Modifier.fillMaxSize()
@@ -290,6 +300,35 @@ internal fun BugdroidClip.videoRectInView(vw: Float, vh: Float, scaleFactor: Flo
         vw / 2f + (left + cropWidth * vw / sourceW - vw / 2f) * sx,
         vh / 2f + (top + cropHeight * vh / sourceH - vh / 2f) * sy
     )
+}
+
+private class BugdroidViewState(
+    var player: BugdroidVideo? = null,
+    var vw: Int = 0,
+    var vh: Int = 0,
+    var clip: BugdroidClip? = null,
+    var scaleFactor: Float = Float.NaN
+)
+
+private fun applyClipTransformIfNeeded(
+    view: TextureView,
+    state: BugdroidViewState,
+    clip: BugdroidClip,
+    scaleFactor: Float
+) {
+    val vw = view.width
+    val vh = view.height
+    if (vw <= 0 || vh <= 0) {
+        state.clip = clip
+        state.scaleFactor = scaleFactor
+        return
+    }
+    if (state.vw == vw && state.vh == vh && state.clip == clip && state.scaleFactor == scaleFactor) return
+    state.vw = vw
+    state.vh = vh
+    state.clip = clip
+    state.scaleFactor = scaleFactor
+    applyClipTransform(view, clip, scaleFactor)
 }
 
 /** TextureView stretches the (cropped) video over the whole view; this moves it to [videoRectInView]. */

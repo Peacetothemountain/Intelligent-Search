@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,10 +25,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.core.backup.AutoBackup
 import com.pixel.intelligentsearch.core.backup.BackupPasskey
 import com.pixel.intelligentsearch.core.backup.PasskeyException
 import com.pixel.intelligentsearch.core.util.findActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The passkey part of the Encrypted Backup page's Encryption card, above the passphrase: backups encrypted with a
@@ -46,6 +50,7 @@ internal fun PasskeyRow(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var creating by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
 
     if (!supported) return
     androidx.compose.foundation.layout.Column(modifier = Modifier.testTag("backup_passkey")) {
@@ -101,10 +106,26 @@ internal fun PasskeyRow(
                 // still restore. Remove the passkey itself there.
                 OutlinedButton(
                     onClick = {
-                        passkey.forget()
-                        onChanged(false)
-                        Toast.makeText(context, "Passkey removed from this phone. Backups made with it still restore.", Toast.LENGTH_LONG).show()
+                        if (removing) return@OutlinedButton
+                        removing = true
+                        val appContext = context.applicationContext
+                        scope.launch {
+                            try {
+                                withContext(NonCancellable + Dispatchers.IO) {
+                                    val autoBackup = AutoBackup(appContext)
+                                    if (autoBackup.isEnabled && !autoBackup.usesPassphrase) {
+                                        autoBackup.disable()
+                                    }
+                                    passkey.forget()
+                                }
+                                onChanged(false)
+                                Toast.makeText(context, "Passkey removed from this phone. Backups made with it still restore.", Toast.LENGTH_LONG).show()
+                            } finally {
+                                removing = false
+                            }
+                        }
                     },
+                    enabled = !removing,
                     shape = RoundedCornerShape(percent = 50)
                 ) {
                     Text("Remove")

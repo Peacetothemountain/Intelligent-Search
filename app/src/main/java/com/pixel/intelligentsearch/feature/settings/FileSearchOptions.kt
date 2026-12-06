@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.outlined.Apps
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -119,9 +119,13 @@ internal fun OpenFilesWithDialog(onDismiss: () -> Unit) {
         }
     }
     var editing by remember { mutableStateOf<FileTypeGroup?>(null) }
+    val dialogScroll = rememberScrollState()
+    LaunchedEffect(editing) {
+        dialogScroll.scrollTo(0)
+    }
     val group = editing
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (editing != null) editing = null else onDismiss() },
         properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
         title = {
             Text(
@@ -131,7 +135,7 @@ internal fun OpenFilesWithDialog(onDismiss: () -> Unit) {
             )
         },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column(modifier = Modifier.verticalScroll(dialogScroll)) {
                 if (group == null) {
                     FileTypeGroup.entries.forEach { type ->
                         val stored by rememberSetting(SettingsManager.FILES_OPEN_WITH.getValue(type))
@@ -187,6 +191,16 @@ private fun OpenWithChoices(group: FileTypeGroup, apps: List<OpenerOption>?, onC
                 onChosen()
             }
         )
+    }
+    if (apps == null) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator(
+                modifier = Modifier.size(32.dp)
+            )
+        }
     }
 }
 

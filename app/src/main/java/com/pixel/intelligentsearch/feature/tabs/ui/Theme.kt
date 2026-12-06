@@ -9,7 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 
-val ColorScheme.isDark: Boolean get() = background.luminance() < 0.5f
+val ColorScheme.isDark: Boolean get() = surface.luminance() < 0.5f
 
 /** A container on the page (a settings card): surfaceContainer dark, surfaceContainerLowest light, as in the app. */
 val ColorScheme.pageContainer: Color get() = if (isDark) surfaceContainer else surfaceContainerLowest

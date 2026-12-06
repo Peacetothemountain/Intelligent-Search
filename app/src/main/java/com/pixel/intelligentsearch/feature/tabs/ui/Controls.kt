@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.tabs.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.border
@@ -9,7 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -20,12 +21,10 @@ import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -40,7 +39,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
@@ -49,6 +47,13 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateLayer
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +65,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.core.ui.isAnimationsEnabledNow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 // The controls every tab shares, so Settings, Gallery and Wellbeing press, vibrate, move and read as one app.
 
@@ -109,12 +117,10 @@ internal fun Modifier.bouncyClickable(
     onClick: () -> Unit
 ): Modifier = composed {
     val interactions = remember { MutableInteractionSource() }
-    val pressed by interactions.collectIsPressedAsState()
     val tick = rememberTick()
-    LaunchedEffect(pressed) { if (pressed && enabled) tick() }
     val currentOnClick by rememberUpdatedState(onClick)
     this
-        .expressivePress(interactions, shape, enabled)
+        .expressivePress(interactions, shape, enabled, onPressDown = tick)
         .clickable(
             interactionSource = interactions,
             indication = if (ripple) ripple() else null,
@@ -133,30 +139,157 @@ internal fun Modifier.bouncyClickable(
  * expressive pressed radius (tightening 60%, e.g. 20dp pill -> 8dp rounded square as in [ButtonDefaults.shapes]) on
  * the fast spatial spring while held and spring back on release, and a square-cornered row rounds its corners so its
  * pressed highlight reads as a rounded key. With animations off the shape simply stays at rest.
+ *
+ * Implemented as a [Modifier.Node] with lazy [Animatable] allocation and optional [onPressDown] callback so idle
+ * controls allocate zero animation state, zero nested [Modifier.composed] subcompositions, and a single interaction
+ * collector for both shape morph and press-down haptic tick.
  */
-internal fun Modifier.expressivePress(interactionSource: InteractionSource, rest: Shape?, enabled: Boolean = true): Modifier = composed {
-    val pressed by interactionSource.collectIsPressedAsState()
-    val animate by rememberAnimationsEnabled()
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(pressed, enabled, animate) {
-        val target = if (pressed && enabled && animate) 1f else 0f
-        progress.animateTo(target, if (target > 0f) Springs.fast() else Springs.spatial())
+internal fun Modifier.expressivePress(
+    interactionSource: InteractionSource,
+    rest: Shape?,
+    enabled: Boolean = true,
+    onPressDown: (() -> Unit)? = null
+): Modifier = this then ExpressivePressElement(interactionSource, rest, enabled, onPressDown)
+
+private data class ExpressivePressElement(
+    val interactionSource: InteractionSource,
+    val rest: Shape?,
+    val enabled: Boolean,
+    val onPressDown: (() -> Unit)?
+) : ModifierNodeElement<ExpressivePressNode>() {
+    override fun create(): ExpressivePressNode = ExpressivePressNode(interactionSource, rest, enabled, onPressDown)
+
+    override fun update(node: ExpressivePressNode) {
+        node.update(interactionSource, rest, enabled, onPressDown)
     }
-    val restShape = rest ?: RectangleShape
-    graphicsLayer {
-        val p = progress.value
-        shape = if (p == 0f) restShape else PressedShape(restShape, p)
-        clip = rest != null || p != 0f
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "expressivePress"
+        properties["rest"] = rest
+        properties["enabled"] = enabled
     }
 }
 
-private class PressedShape(private val rest: Shape, private val progress: Float) : Shape {
+private class ExpressivePressNode(
+    private var interactionSource: InteractionSource,
+    private var rest: Shape?,
+    private var enabled: Boolean,
+    private var onPressDown: (() -> Unit)?
+) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
+
+    private var collectJob: Job? = null
+    private var animJob: Job? = null
+    private var progressAnim: Animatable<Float, AnimationVector1D>? = null
+    private var currentProgress: Float = 0f
+    private var isPressed: Boolean = false
+
+    override fun onAttach() {
+        startCollecting()
+    }
+
+    override fun onDetach() {
+        collectJob?.cancel()
+        collectJob = null
+        animJob?.cancel()
+        animJob = null
+        progressAnim = null
+        currentProgress = 0f
+        isPressed = false
+    }
+
+    fun update(newSource: InteractionSource, newRest: Shape?, newEnabled: Boolean, newOnPressDown: (() -> Unit)?) {
+        val sourceChanged = interactionSource !== newSource
+        val restChanged = rest != newRest
+        val enabledChanged = enabled != newEnabled
+        interactionSource = newSource
+        rest = newRest
+        enabled = newEnabled
+        onPressDown = newOnPressDown
+        if (sourceChanged && isAttached) {
+            isPressed = false
+            startCollecting()
+            animateToTarget(0f)
+        } else if (enabledChanged && !newEnabled && isAttached) {
+            animateToTarget(0f)
+        }
+        if (restChanged) invalidateLayer()
+    }
+
+    private fun startCollecting() {
+        collectJob?.cancel()
+        val source = interactionSource
+        collectJob = coroutineScope.launch {
+            var pressCount = 0
+            source.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> pressCount++
+                    is PressInteraction.Release, is PressInteraction.Cancel -> pressCount = (pressCount - 1).coerceAtLeast(0)
+                    else -> return@collect
+                }
+                val nowPressed = pressCount > 0
+                if (nowPressed != isPressed) {
+                    isPressed = nowPressed
+                    if (nowPressed && enabled) {
+                        onPressDown?.invoke()
+                    }
+                    val animate = nowPressed && enabled && isAnimationsEnabledNow(currentValueOf(LocalContext).contentResolver)
+                    animateToTarget(if (animate) 1f else 0f)
+                }
+            }
+        }
+    }
+
+    private fun animateToTarget(target: Float) {
+        if (target == 0f && currentProgress == 0f && animJob == null) return
+        val anim = progressAnim ?: Animatable(currentProgress).also { progressAnim = it }
+        animJob?.cancel()
+        animJob = coroutineScope.launch {
+            val spec = if (target > 0f) Springs.fast<Float>() else Springs.spatial<Float>()
+            anim.animateTo(target, spec) {
+                currentProgress = value
+                invalidateLayer()
+            }
+            currentProgress = anim.value
+            invalidateLayer()
+        }
+    }
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val p = currentProgress
+                val restShape = rest ?: RectangleShape
+                shape = if (p == 0f) restShape else PressedShape(restShape, p)
+                clip = rest != null || p != 0f
+            }
+        }
+    }
+}
+
+private data class PressedShape(private val rest: Shape, private val progress: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val maxR = minOf(size.width, size.height) / 2f
         if (rest is CornerBasedShape) {
             val keep = (1f - 0.55f * progress).coerceIn(0.25f, 1.2f)
             fun r(c: CornerSize) = CornerRadius((c.toPx(size, density) * keep).coerceIn(0f, maxR))
-            return Outline.Rounded(RoundRect(0f, 0f, size.width, size.height, r(rest.topStart), r(rest.topEnd), r(rest.bottomEnd), r(rest.bottomStart)))
+            val ltr = layoutDirection == LayoutDirection.Ltr
+            val topStart = r(rest.topStart)
+            val topEnd = r(rest.topEnd)
+            val bottomEnd = r(rest.bottomEnd)
+            val bottomStart = r(rest.bottomStart)
+            return Outline.Rounded(
+                RoundRect(
+                    left = 0f,
+                    top = 0f,
+                    right = size.width,
+                    bottom = size.height,
+                    topLeftCornerRadius = if (ltr) topStart else topEnd,
+                    topRightCornerRadius = if (ltr) topEnd else topStart,
+                    bottomRightCornerRadius = if (ltr) bottomEnd else bottomStart,
+                    bottomLeftCornerRadius = if (ltr) bottomStart else bottomEnd
+                )
+            )
         }
         if (rest == RectangleShape) {
             val c = CornerRadius((with(density) { 20.dp.toPx() } * progress.coerceIn(0f, 1.2f)).coerceIn(0f, maxR))
@@ -202,11 +335,9 @@ internal fun PreviewButton(
     val h = if (tall) 56.dp else 40.dp
     val minHitHeight = if (tall) 56.dp else 48.dp
     val minWidth = if (kind == ButtonKind.Text) 48.dp else 76.dp
-    val shape = RoundedCornerShape(h / 2)
+    val shape = remember(h) { RoundedCornerShape(h / 2) }
     val interactions = remember { MutableInteractionSource() }
-    val pressed by interactions.collectIsPressedAsState()
     val tick = rememberTick()
-    LaunchedEffect(pressed) { if (pressed && enabled) tick() }
     val currentOnClick by rememberUpdatedState(onClick)
     // Measure the visual pill with incoming width constraints (preserving fillMaxWidth() and SheetButtonGroup's
     // fixedWidth) while keeping visual height at `h` centered inside the `minHitHeight` (48 dp+) clickable target.
@@ -251,7 +382,7 @@ internal fun PreviewButton(
             Box(
                 Modifier
                     .defaultMinSize(minWidth = minWidth, minHeight = h)
-                    .expressivePress(interactions, shape, enabled)
+                    .expressivePress(interactions, shape, enabled, onPressDown = tick)
                     .indication(interactions, ripple())
                     .background(bg)
                     .then(if (kind == ButtonKind.Outlined) Modifier.border(1.dp, scheme.outlineVariant, shape) else Modifier)
@@ -290,10 +421,9 @@ internal fun PreviewIconButton(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
+    val shape = remember(size) { RoundedCornerShape(size / 2) }
     val interactions = remember { MutableInteractionSource() }
-    val pressed by interactions.collectIsPressedAsState()
     val tick = rememberTick()
-    LaunchedEffect(pressed) { if (pressed && enabled) tick() }
     val currentOnClick by rememberUpdatedState(onClick)
     Box(
         modifier
@@ -314,7 +444,7 @@ internal fun PreviewIconButton(
         Box(
             Modifier
                 .size(size)
-                .expressivePress(interactions, RoundedCornerShape(size / 2), enabled)
+                .expressivePress(interactions, shape, enabled, onPressDown = tick)
                 .indication(interactions, ripple())
                 .background(container),
             contentAlignment = Alignment.Center

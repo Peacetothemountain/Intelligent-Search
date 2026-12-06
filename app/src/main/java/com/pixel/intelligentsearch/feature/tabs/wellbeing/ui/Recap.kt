@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -91,12 +92,20 @@ private class Slide(val title: String, val tone: Tone, val body: @Composable () 
 @Composable
 internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingActions, pad: PaddingValues) {
     val open = view.recap
-    var shown by remember { mutableStateOf(false) }
-    if (open) shown = true
+    var shown by remember { mutableStateOf(open) }
+    LaunchedEffect(open) { if (open) shown = true }
     val y by animateFloatAsState(if (open) 0f else 1f, Springs.spatial(), label = "recap") { if (!open) shown = false }
-    if (!shown || !m.recapReady) return
-    val slides = remember(m) { recapSlides(m, view, actions) }
+    if ((!shown && !open) || !m.recapReady) return
+    val recapWeek = m.recapWeek
+    val completeDays = m.h.days.entries
+        .filter { it.value.complete && it.key.isBefore(m.weekStart(m.today)) }
+        .associate { it.key to it.value }
+    val slides = remember(recapWeek, completeDays, m.h.is24, m.h.labels, actions) { recapSlides(m, view, actions) }
     val n = slides.size
+    val slideIndex = view.recapSlide.coerceIn(0, (n - 1).coerceAtLeast(0))
+    LaunchedEffect(slideIndex) {
+        if (view.recapSlide != slideIndex) view.recapSlide = slideIndex
+    }
     val scope = rememberCoroutineScope()
     val c = MaterialTheme.colorScheme
     BoxWithConstraints(
@@ -109,7 +118,7 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         // The slides are a window wide: when the width changes (a fold opening, a window resized) the strip is laid
         // out again at the new width, still on the same slide.
-        val x = remember(w) { Animatable(-view.recapSlide * w) }
+        val x = remember(w) { Animatable(-slideIndex * w) }
         fun to(i: Int) {
             val t = i.coerceIn(0, n - 1)
             view.recapSlide = t
@@ -125,13 +134,14 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                 // A tap on the left third goes back, anywhere else on: the slides read like a story.
                 .pointerInput(n, w) {
                     detectTapGestures { o ->
-                        if (o.x < w / 3f) { if (view.recapSlide > 0) to(view.recapSlide - 1) }
-                        else if (view.recapSlide < n - 1) to(view.recapSlide + 1)
+                        val cur = view.recapSlide.coerceIn(0, n - 1)
+                        if (o.x < w / 3f) { if (cur > 0) to(cur - 1) }
+                        else if (cur < n - 1) to(cur + 1)
                     }
                 }
                 // A mouse wheel or trackpad turns the slides too, down or right for the next (a slide's own words
                 // scroll first while they can).
-                .wheelSteps(n, w, minGapMillis = 300L, canStep = { d -> view.recapSlide + d in 0 until n }, step = { d -> to(view.recapSlide + d) })
+                .wheelSteps(n, w, minGapMillis = 300L, canStep = { d -> view.recapSlide.coerceIn(0, n - 1) + d in 0 until n }, step = { d -> to(view.recapSlide.coerceIn(0, n - 1) + d) })
                 .pointerInput(n, w) {
                     val tracker = VelocityTracker()
                     detectHorizontalDragGestures(
@@ -141,7 +151,7 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                             val raw = -x.value / w
                             to(if (abs(v) > 400f) (if (v < 0) kotlin.math.ceil(raw).toInt() else kotlin.math.floor(raw).toInt()) else raw.roundToInt())
                         },
-                        onDragCancel = { to(view.recapSlide) }
+                        onDragCancel = { to(view.recapSlide.coerceIn(0, n - 1)) }
                     ) { change, dx ->
                         tracker.addPosition(change.uptimeMillis, change.position)
                         val min = -(n - 1) * w
@@ -162,7 +172,7 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                 }
                 Box(
                     Modifier.fillMaxSize().graphicsLayer { translationX = x.value + i * w }.background(bg)
-                        .then(if (i != view.recapSlide) Modifier.clearAndSetSemantics {} else Modifier.semantics { contentDescription = "${i + 1} of $n: ${s.title}" })
+                        .then(if (i != slideIndex) Modifier.clearAndSetSemantics {} else Modifier.semantics { contentDescription = "${i + 1} of $n: ${s.title}" })
                 ) {
                     CompositionLocalProvider(LocalContentColor provides fg) {
                         Column(
@@ -181,10 +191,10 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                 HGap(12.dp)
                 Row(Modifier.weight(1f).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (i in 0 until n) {
-                        val grow by animateFloatAsState(if (i == view.recapSlide) 3f else 1f, Springs.spatial(), label = "seg")
+                        val grow by animateFloatAsState(if (i == slideIndex) 3f else 1f, Springs.spatial(), label = "seg")
                         Box(
                             Modifier.weight(grow).height(6.dp).clip(RoundedCornerShape(3.dp)).background(
-                                when { i == view.recapSlide -> c.primary; i < view.recapSlide -> c.onSurface.copy(alpha = 0.64f); else -> c.onSurface.copy(alpha = 0.22f) }
+                                when { i == slideIndex -> c.primary; i < slideIndex -> c.onSurface.copy(alpha = 0.64f); else -> c.onSurface.copy(alpha = 0.22f) }
                             )
                         )
                     }
@@ -194,11 +204,11 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
         // Floating toolbar: back, where you are, next (Done on the last).
         GlassBar(content, blur, { x.value }, RoundedCornerShape(32.dp), Modifier.align(Alignment.BottomCenter).padding(bottom = navBottom + 16.dp, start = 16.dp, end = 16.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                PreviewIconButton(Symbols.ArrowBack, "Previous slide", enabled = view.recapSlide > 0, tint = c.onSurface, onClick = { to(view.recapSlide - 1) })
-                Text("${view.recapSlide + 1} of $n", style = WbType.label14, color = c.onSurface, textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "${view.recapSlide + 1} of $n: ${slides[view.recapSlide].title}" })
-                val last = view.recapSlide == n - 1
-                PreviewButton(if (last) "Done" else "Next", ButtonKind.Filled, trailingIcon = if (last) null else Symbols.ArrowForward, contentDescription = if (last) "Done, close the recap" else "Next slide", onClick = { if (last) view.recap = false else to(view.recapSlide + 1) })
+                PreviewIconButton(Symbols.ArrowBack, "Previous slide", enabled = slideIndex > 0, tint = c.onSurface, onClick = { to(slideIndex - 1) })
+                Text("${slideIndex + 1} of $n", style = WbType.label14, color = c.onSurface, textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "${slideIndex + 1} of $n: ${slides[slideIndex].title}" })
+                val last = slideIndex == n - 1
+                PreviewButton(if (last) "Done" else "Next", ButtonKind.Filled, trailingIcon = if (last) null else Symbols.ArrowForward, contentDescription = if (last) "Done, close the recap" else "Next slide", onClick = { if (last) view.recap = false else to(slideIndex + 1) })
             }
         }
     }
@@ -261,7 +271,7 @@ private fun recapSlides(m: WellbeingModel, view: ViewState, actions: WellbeingAc
             Text(Fmt.weekday(r.lightest), style = WbType.display36)
             Unit("${Fmt.month(r.lightest)} ${r.lightest.dayOfMonth}")
             Line(if (r.lightest4) "Your lightest day in 4 weeks." else "Your lightest day of the week.")
-            val aiSec = ld.apps.filterKeys { com.pixel.intelligentsearch.core.wellbeing.AiApps.isAi(it) }.values.sumOf { it.totalSec }
+            val aiSec = ld.apps.filterKeys { com.pixel.intelligentsearch.core.wellbeing.AiApps.isAi(it) }.values.filter { it.totalSec >= 60 }.sumOf { it.totalSec }
             Small(listOf(Fmt.pl(ld.unlockTotal, "unlock"), Fmt.pl(ld.notificationTotal, "notification"), if (aiSec >= 60) "${Fmt.dur(aiSec)} in AI apps" else "No AI apps").joinToString(" · "))
         },
         Slide("Most Opened", Tone.S) {
@@ -275,6 +285,9 @@ private fun recapSlides(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                 Line("Opened ${Fmt.pl(o, "time")}, about ${(o / 7.0).roundToInt()} a day.")
                 val tt = r.topTime
                 Small(if (tt == null || tt == k) "Also where most of your time went: ${Fmt.dur(r.time[k] ?: 0)}." else "Most time went to ${m.h.label(tt)}: ${Fmt.dur(r.time[tt] ?: 0)}. ${m.h.label(k)} had ${Fmt.dur(r.time[k] ?: 0)}.")
+            } else {
+                Text("None", style = WbType.display57)
+                Line("No app opens recorded last week.")
             }
         },
         Slide("AI Apps", Tone.T) {
@@ -288,7 +301,7 @@ private fun recapSlides(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                 }
                 Gap(20.dp)
                 Text(bigNumber(r.aiSec, 0.45f), style = WbType.display45, maxLines = 1)
-                Unit("${r.aiPct}% of your screen time")
+                Unit(if (r.aiPct == 0) "Under 1% of your screen time" else "${r.aiPct}% of your screen time")
                 Gap(20.dp)
                 RowList(r.aiRows.map { it.key to Fmt.dur(it.sec) }, m)
                 Small(listOf("${Fmt.pl(r.aiVisits, "visit")}.", r.aiMostly, r.aiVsUsual).filter { it.isNotEmpty() }.joinToString(" "))

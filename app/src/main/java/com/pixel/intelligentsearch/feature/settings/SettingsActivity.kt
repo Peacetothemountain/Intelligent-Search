@@ -90,7 +90,8 @@ class SettingsActivity : ComponentActivity() {
         val prefsForTutorial = getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         val fromLauncher = intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
         // With the search overlay switched off the search screen only forwards to Google, so settings must open.
-        if (fromLauncher && !prefsForTutorial[SettingsManager.TUTORIAL_COMPLETED] && prefsForTutorial[SettingsManager.TUTORIAL_STEP] < com.pixel.intelligentsearch.feature.settings.TutorialManager.FIRST_SETTINGS_STEP &&
+        if (fromLauncher && TutorialManager.isTutorialActive(prefsForTutorial) &&
+            prefsForTutorial[SettingsManager.TUTORIAL_STEP] < com.pixel.intelligentsearch.feature.settings.TutorialManager.FIRST_SETTINGS_STEP &&
             prefsForTutorial[SettingsManager.SEARCH_OVERLAY_ENABLED]
         ) {
             startActivity(
@@ -122,18 +123,19 @@ class SettingsActivity : ComponentActivity() {
 
         setContent {
             val settingsViewModel: SettingsViewModel = hiltViewModel()
-            val settingsState by settingsViewModel.settingsState.collectAsStateWithLifecycle()
-            val darkTheme = ThemeMode.from(settingsState.theme).isDark(isSystemInDarkTheme())
+            val themeFlow = remember(settingsManager) { settingsManager.observe(SettingsManager.THEME) }
+            val theme by themeFlow.collectAsStateWithLifecycle(initialValue = remember(settingsManager) { settingsManager[SettingsManager.THEME] })
+            val darkTheme = ThemeMode.from(theme).isDark(isSystemInDarkTheme())
 
             IntelligentSearchTheme(darkTheme = darkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                    color = androidx.compose.ui.graphics.Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground
                 ) {
-                    val prefs = getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+                    val prefs = remember { getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE) }
                     androidx.compose.runtime.CompositionLocalProvider(
-                        com.pixel.intelligentsearch.feature.settings.LocalSettingsViewModel provides settingsViewModel,
-                        com.pixel.intelligentsearch.feature.settings.LocalSettingsState provides settingsState
+                        com.pixel.intelligentsearch.feature.settings.LocalSettingsViewModel provides settingsViewModel
                     ) {
                         SettingsScreensHub(
                             initialRoute = initialRoute,
@@ -169,11 +171,12 @@ class SettingsActivity : ComponentActivity() {
         }
     }
     override fun finish() {
-        super.finish()
         if (isExitingToHome) {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+                super.finish()
             } else {
+                super.finish()
                 @Suppress("DEPRECATION")
                 overridePendingTransition(0, 0)
             }
@@ -185,7 +188,9 @@ class SettingsActivity : ComponentActivity() {
                 com.pixel.intelligentsearch.R.anim.slide_in_left,
                 com.pixel.intelligentsearch.R.anim.slide_out_right
             )
+            super.finish()
         } else {
+            super.finish()
             @Suppress("DEPRECATION")
             overridePendingTransition(
                 com.pixel.intelligentsearch.R.anim.slide_in_left,

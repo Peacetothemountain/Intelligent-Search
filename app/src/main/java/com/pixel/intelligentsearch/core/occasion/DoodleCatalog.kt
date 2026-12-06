@@ -58,41 +58,43 @@ object DoodleCatalog {
         else -> Kind.FUN_DAY
     }
 
+    private val sortedRegions: List<String> by lazy { OccasionCalendar.REGIONS.sorted() }
+
     /**
      * Every doodle, in calendar order, as seen from [today] in [zone] by a phone in [region]. A doodle is shown
      * everywhere when a phone with no region gets it; otherwise it's shown in the regions that get it within the
-     * horizon. Walks the calendar day by day, so call it off the main thread.
+     * horizon. Uses [OccasionCalendar]'s indexed lookups, so it completes in milliseconds.
      */
     fun entries(today: LocalDate, zone: ZoneId, region: String): List<Entry> {
         val end = today.plusYears(HORIZON_YEARS)
-        val nextHere = firstDays(today, end, zone, region)
-        val everywhere = firstDays(today, end, zone, "").keys
+        val nextHere = OccasionCalendar.firstDays(today, end, zone, region)
+        val everywhere = OccasionCalendar.firstDays(today, end, zone, "").keys
         // Regional days come round every year, so four years (one leap year) finds them all.
         val regionalEnd = today.plusYears(4)
-        val elsewhere = OccasionCalendar.REGIONS.sorted().associateWith { firstDays(today, regionalEnd, zone, it) }
+        val elsewhere = sortedRegions.associateWith { OccasionCalendar.firstDays(today, regionalEnd, zone, it) }
         return Occasion.entries.map { occasion ->
-            val keptIn = if (occasion in everywhere) emptySet() else elsewhere.filterValues { occasion in it }.keys
+            val isEverywhere = occasion in everywhere
+            val keptIn = if (isEverywhere) emptySet() else elsewhere.filterValues { occasion in it }.keys
+            var bestDate: LocalDate? = null
+            var bestRegion: String? = null
+            if (occasion !in nextHere) {
+                // `elsewhere` is in sorted region order, so strictly-earlier dates win and ties keep the first region.
+                for ((where, days) in elsewhere) {
+                    val d = days[occasion] ?: continue
+                    if (bestDate == null || d < bestDate) {
+                        bestDate = d
+                        bestRegion = where
+                    }
+                }
+            }
             Entry(
                 occasion = occasion,
                 kind = kind(occasion),
                 nextHere = nextHere[occasion],
                 regions = keptIn,
-                nextElsewhere = if (occasion in nextHere) null else elsewhere
-                    .mapNotNull { (where, days) -> days[occasion]?.let { it to where } }
-                    .minWithOrNull(compareBy<Pair<LocalDate, String>> { it.first }.thenBy { it.second }),
-                everywhere = occasion in everywhere
+                nextElsewhere = if (bestDate != null && bestRegion != null) bestDate to bestRegion else null,
+                everywhere = isEverywhere
             )
         }
-    }
-
-    /** The first day from [from] (inclusive) to [until] (exclusive) that each doodle shows in [region]. */
-    private fun firstDays(from: LocalDate, until: LocalDate, zone: ZoneId, region: String): Map<Occasion, LocalDate> {
-        val first = HashMap<Occasion, LocalDate>()
-        var date = from
-        while (date < until && first.size < Occasion.entries.size) {
-            for (occasion in OccasionCalendar.allOn(date, zone, region)) first.putIfAbsent(occasion, date)
-            date = date.plusDays(1)
-        }
-        return first
     }
 }

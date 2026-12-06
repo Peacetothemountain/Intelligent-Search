@@ -20,16 +20,42 @@ internal object SpokenNumbers {
     )
     private val SCALES = mapOf("thousand" to 1_000L, "million" to 1_000_000L, "billion" to 1_000_000_000L)
 
+    private val SINGLE_UNITS = setOf("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
     private val TOKEN = Regex("[A-Za-z]+|[^A-Za-z]+")
-    /** The hyphen inside a number word ("twenty-one"), not a minus sign ("5-3"). */
-    private val WORD_HYPHEN = Regex("(?<=[A-Za-z])-(?=[A-Za-z])")
+    /** The hyphen inside a compound number word ("twenty-one"), not other hyphenated words or minus signs. */
+    private val TENS_UNIT_HYPHEN = Regex(
+        "\\b(${TENS.keys.joinToString("|")})-(${SINGLE_UNITS.joinToString("|")})\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Whether a lowercased word can start a spoken number run. */
+    fun isStarterWord(lower: String): Boolean = lower in UNITS || lower in TENS
+
+    /** Whether [text] contains any whole ASCII word that can start a spoken number run. */
+    private fun hasStarterWord(text: String): Boolean {
+        val len = text.length
+        var start = -1
+        for (i in 0..len) {
+            val isAsciiLetter = i < len && (text[i] in 'a'..'z' || text[i] in 'A'..'Z')
+            if (isAsciiLetter) {
+                if (start < 0) start = i
+            } else if (start >= 0) {
+                val wordLen = i - start
+                if (wordLen in 3..9) {
+                    val word = text.substring(start, i).lowercase(Locale.ROOT)
+                    if (word in UNITS || word in TENS) return true
+                }
+                start = -1
+            }
+        }
+        return false
+    }
 
     /** [text] with each run of number words as its digits ("what's nine times nine" is "what's 9 times 9"). */
     fun withDigits(text: String): String {
-        if (UNITS.keys.none { text.contains(it, ignoreCase = true) } && TENS.keys.none { text.contains(it, ignoreCase = true) }) {
-            return text
-        }
-        val tokens = TOKEN.findAll(text.replace(WORD_HYPHEN, " ")).map { it.value }.toList()
+        if (!hasStarterWord(text)) return text
+        val expanded = if ('-' in text) text.replace(TENS_UNIT_HYPHEN, "$1 $2") else text
+        val tokens = TOKEN.findAll(expanded).map { it.value }.toList()
         val out = StringBuilder()
         var i = 0
         while (i < tokens.size) {
@@ -77,7 +103,7 @@ internal object SpokenNumbers {
         }
         var digits = (total + current).toString()
         // "two point five": a decimal point and the digits said one by one after it.
-        if (word(tokens, end + 1) == "point") {
+        if (end < tokens.size && tokens[end].isBlank() && word(tokens, end + 1) == "point") {
             val decimals = StringBuilder()
             var j = end + 3
             while (j - 1 < tokens.size && tokens[j - 1].isBlank() && UNITS[word(tokens, j)]?.takeIf { it < 10 } != null) {

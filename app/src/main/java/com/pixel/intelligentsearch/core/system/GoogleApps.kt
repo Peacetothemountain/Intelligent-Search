@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.core.system
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 
 /**
@@ -31,26 +32,73 @@ object GoogleApps {
     /** The Google app's voice search. */
     const val VOICE_SEARCH_ACTIVITY = "com.google.android.googlequicksearchbox.VoiceSearchActivity"
 
-    /** The Lens camera: the Lens app if installed, else the Google app's Lens; [translate] opens it translating. */
-    fun lensIntent(context: Context, translate: Boolean = false): Intent? {
+    private class CachedIntent(val generation: Int, val template: Intent?)
+
+    @Volatile
+    private var cacheGeneration = 0
+
+    @Volatile
+    private var cachedLens: CachedIntent? = null
+
+    @Volatile
+    private var cachedWeather: CachedIntent? = null
+
+    /** Drops cached PackageManager hand-off resolutions after packages are installed, updated, removed, or toggled. */
+    fun invalidateCache() {
+        cacheGeneration++
+        cachedLens = null
+        cachedWeather = null
+    }
+
+    private fun resolveLensTemplate(context: Context): Intent? {
+        val useCache = Build.FINGERPRINT != "robolectric"
+        val gen = cacheGeneration
+        if (useCache) {
+            val entry = cachedLens
+            if (entry != null && entry.generation == gen) return entry.template
+        }
         val pm = context.packageManager
         val app = runCatching { pm.getLaunchIntentForPackage(LENS_APP) }.getOrNull()
             ?.takeIf { pm.resolveActivityCompat(it) != null }
-        val lens = app ?: Intent().setClassName(GOOGLE_APP, LENS_DEEPLINK_ACTIVITY)
-            .takeIf { runCatching { pm.resolveActivityCompat(it) }.getOrNull() != null }
-            ?: return null
+        val resolved = (app ?: Intent().setClassName(GOOGLE_APP, LENS_DEEPLINK_ACTIVITY)
+            .takeIf { runCatching { pm.resolveActivityCompat(it) }.getOrNull() != null })
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (useCache && cacheGeneration == gen) {
+            cachedLens = CachedIntent(gen, resolved)
+        }
+        return resolved
+    }
+
+    /** The Lens camera: the Lens app if installed, else the Google app's Lens; [translate] opens it translating. */
+    fun lensIntent(context: Context, translate: Boolean = false): Intent? {
+        val template = resolveLensTemplate(context) ?: return null
+        val lens = Intent(template)
         if (translate) lens.putExtra("lens_mode", "translate")
-        return lens.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return lens
     }
 
     /** Whether Google Lens can be opened at all: the Lens app, or the Google app's Lens. */
-    fun isLensAvailable(context: Context): Boolean = lensIntent(context) != null
+    fun isLensAvailable(context: Context): Boolean = resolveLensTemplate(context) != null
+
+    private fun resolveWeatherTemplate(context: Context): Intent? {
+        val useCache = Build.FINGERPRINT != "robolectric"
+        val gen = cacheGeneration
+        if (useCache) {
+            val entry = cachedWeather
+            if (entry != null && entry.generation == gen) return entry.template
+        }
+        val pm = context.packageManager
+        val resolved = runCatching { pm.getLaunchIntentForPackage(WEATHER_APP) }.getOrNull()
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ?: Intent(Intent.ACTION_VIEW).setClassName(GOOGLE_APP, WEATHER_ACTIVITY)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .takeIf { pm.resolveActivityCompat(it) != null }
+        if (useCache && cacheGeneration == gen) {
+            cachedWeather = CachedIntent(gen, resolved)
+        }
+        return resolved
+    }
 
     /** The weather app to open from a forecast: Pixel Weather, else the Google app's weather page; null for neither. */
-    fun weatherIntent(context: Context): Intent? {
-        val pm = context.packageManager
-        runCatching { pm.getLaunchIntentForPackage(WEATHER_APP) }.getOrNull()?.let { return it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-        val google = Intent(Intent.ACTION_VIEW).setClassName(GOOGLE_APP, WEATHER_ACTIVITY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return google.takeIf { pm.resolveActivityCompat(it) != null }
-    }
+    fun weatherIntent(context: Context): Intent? = resolveWeatherTemplate(context)?.let(::Intent)
 }

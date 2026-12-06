@@ -1,16 +1,13 @@
 package com.pixel.intelligentsearch.core.data
 
 import android.app.Activity
-import android.content.Context
 import com.pixel.intelligentsearch.core.profile.MultiProfileManager
 
-import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class PrivateSpaceManager @Inject constructor(
-    @param:ApplicationContext private val context: Context,
     private val multiProfileManager: MultiProfileManager
 ) {
 

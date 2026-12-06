@@ -171,16 +171,15 @@ class RadixTreeIndex<T> {
      */
     fun searchPrefix(rawPrefix: String, limit: Int = 100, preferred: Comparator<in T>? = null): List<T> {
         val prefix = rawPrefix.trim().lowercase(java.util.Locale.ROOT)
-        if (prefix.isEmpty()) return emptyList()
+        if (prefix.isEmpty() || limit <= 0) return emptyList()
 
         return lock.read {
             val matching = prefixNode(prefix) ?: return@read emptyList()
-            if (preferred == null) {
+            if (preferred == null || limit == Int.MAX_VALUE) {
                 val results = LinkedHashSet<T>()
                 collectAllDescendants(matching, results, limit)
                 return@read results.toList()
             }
-            if (limit <= 0) return@read emptyList()
             PreferredCut(limit, preferred).apply { collect(matching) }.result()
         }
     }
@@ -191,7 +190,10 @@ class RadixTreeIndex<T> {
      * keys comes back once: one already kept is skipped, and one let go or never kept loses again, since the worst
      * kept only gets better and a later sighting is later in the tree's order.
      */
-    private class PreferredCut<T>(private val limit: Int, preferred: Comparator<in T>) {
+    private class PreferredCut<T>(
+        private val limit: Int,
+        private val preferred: Comparator<in T>
+    ) {
         private val order: Comparator<IndexedValue<T>> =
             Comparator<IndexedValue<T>> { a, b -> preferred.compare(a.value, b.value) }.thenBy { it.index }
         // Sized for a usual cut, not for [limit]: callers pass Int.MAX_VALUE for "every match", and both grow as needed.
@@ -202,23 +204,24 @@ class RadixTreeIndex<T> {
 
         fun collect(node: RadixNode<T>) {
             for (v in node.values) offer(v)
-            for (child in node.children) collect(child)
+            for (i in 0 until node.children.size) collect(node.children[i])
         }
 
         private fun offer(value: T) {
             if (value in keptValues) return
-            val candidate = IndexedValue(seen++, value)
+            val index = seen++
             if (kept.size < limit) {
-                kept.add(candidate)
+                kept.add(IndexedValue(index, value))
                 keptValues.add(value)
                 return
             }
             cut = true
             val worst = kept.peek() ?: return
-            if (order.compare(candidate, worst) < 0) {
+            // Since index > worst.index, a tie in preferred always loses; only a strictly better item displaces worst.
+            if (preferred.compare(value, worst.value) < 0) {
                 kept.poll()
                 keptValues.remove(worst.value)
-                kept.add(candidate)
+                kept.add(IndexedValue(index, value))
                 keptValues.add(value)
             }
         }
@@ -235,19 +238,23 @@ class RadixTreeIndex<T> {
     /** The node whose subtree holds every key starting with [prefix], or null when none does. Called under the lock. */
     private fun prefixNode(prefix: String): RadixNode<T>? {
         var currentNode = root
-        var remainingPrefix = prefix
+        var offset = 0
+        val prefixLen = prefix.length
 
-        while (remainingPrefix.isNotEmpty()) {
-            val firstChar = remainingPrefix[0]
+        while (offset < prefixLen) {
+            val firstChar = prefix[offset]
             val child = currentNode.findChildByFirstChar(firstChar) ?: return null
+            val remainingLen = prefixLen - offset
+            val edge = child.edge
+            val edgeLen = edge.length
 
-            if (remainingPrefix.length <= child.edge.length) {
+            if (remainingLen <= edgeLen) {
                 // Prefix might match child edge prefix: if so, child is the root of the matching subtree
-                return if (child.edge.startsWith(remainingPrefix)) child else null
+                return if (edge.regionMatches(0, prefix, offset, remainingLen)) child else null
             } else {
-                // Prefix is longer than child edge: check if child edge matches prefix prefix
-                if (remainingPrefix.startsWith(child.edge)) {
-                    remainingPrefix = remainingPrefix.substring(child.edge.length)
+                // Prefix is longer than child edge: check if child edge matches prefix slice
+                if (prefix.regionMatches(offset, edge, 0, edgeLen)) {
+                    offset += edgeLen
                     currentNode = child
                 } else {
                     return null
@@ -274,75 +281,113 @@ class RadixTreeIndex<T> {
         if (query.isEmpty() || maxDistance < 0) return emptyList()
 
         return lock.read {
-            val results = mutableListOf<FuzzyMatchResult<T>>()
-            val firstRow = IntArray(query.length + 1) { it }
+            val results = LinkedHashMap<T, Int>()
+            val rowWidth = query.length + 1
+            val rows = ArrayList<IntArray>(min(query.length + maxDistance + 2, 64))
+            rows.add(IntArray(rowWidth) { it })
             val candidateCap = maxOf(limit * 5, 200)
-            for (child in root.children) {
-                searchFuzzyRecursive(child, query, firstRow, null, null, maxDistance, candidateCap, results)
+            for (i in 0 until root.children.size) {
+                searchFuzzyRecursive(
+                    node = root.children[i],
+                    query = query,
+                    rows = rows,
+                    startDepth = 0,
+                    lastChar = -1,
+                    inheritedBest = Int.MAX_VALUE,
+                    maxDistance = maxDistance,
+                    candidateCap = candidateCap,
+                    results = results
+                )
                 if (results.size >= candidateCap) break
             }
-            val best = LinkedHashMap<T, FuzzyMatchResult<T>>()
-            for (res in results) {
-                val existing = best[res.value]
-                if (existing == null || res.distance < existing.distance) best[res.value] = res
-            }
-            best.values.sortedBy { it.distance }.take(limit)
+            results.entries
+                .map { FuzzyMatchResult(it.key, it.value) }
+                .sortedBy { it.distance }
+                .take(limit)
         }
     }
 
     /**
-     * [row] is the distance row for the key path so far ([previousRow] is the row one letter earlier and
-     * [lastChar] that letter, both needed to price a swap).
+     * Depth-indexed DFS reusing [rows] across sibling subtrees (`rows[d]` holds the DP row at character depth `d`;
+     * [lastChar] is the unboxed UTF-16 code unit of the previous character, or `-1` at the root).
      */
     private fun searchFuzzyRecursive(
         node: RadixNode<T>,
         query: String,
-        row: IntArray,
-        previousRow: IntArray?,
-        lastChar: Char?,
+        rows: ArrayList<IntArray>,
+        startDepth: Int,
+        lastChar: Int,
+        inheritedBest: Int,
         maxDistance: Int,
         candidateCap: Int,
-        results: MutableList<FuzzyMatchResult<T>>
+        results: HashMap<T, Int>
     ) {
         val m = query.length
-        var prevPrev = previousRow
-        var prev = row
+        val edge = node.edge
+        var depth = startDepth
         var prevChar = lastChar
-        for (c in node.edge) {
-            val curr = IntArray(m + 1)
+        var bestDist = inheritedBest
+        for (edgeIdx in 0 until edge.length) {
+            val c = edge[edgeIdx]
+            val prev = rows[depth]
+            val prevPrev = if (depth > 0) rows[depth - 1] else null
+            depth++
+            val curr = if (depth < rows.size) {
+                rows[depth]
+            } else {
+                IntArray(m + 1).also { rows.add(it) }
+            }
             curr[0] = prev[0] + 1
             var minInRow = curr[0]
             for (j in 1..m) {
                 val q = query[j - 1]
                 var d = min(min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + if (q == c) 0 else 1)
-                if (prevPrev != null && prevChar != null && j > 1 && q == prevChar && query[j - 2] == c) {
+                if (prevPrev != null && prevChar >= 0 && j > 1 && q.code == prevChar && query[j - 2] == c) {
                     d = min(d, prevPrev[j - 2] + 1)
                 }
                 curr[j] = d
                 if (d < minInRow) minInRow = d
             }
-            prevPrev = prev
-            prev = curr
-            prevChar = c
-            if (curr[m] <= maxDistance) {
-                // The key path so far is within reach of the whole query: everything below it matches.
-                collectFuzzyMatches(node, curr[m], candidateCap, results)
-                return
+            prevChar = c.code
+            if (curr[m] < bestDist) {
+                bestDist = curr[m]
+                if (bestDist == 0) {
+                    collectFuzzyMatches(node, 0, candidateCap, results)
+                    return
+                }
             }
             if (minInRow > maxDistance) {
+                if (bestDist <= maxDistance) {
+                    collectFuzzyMatches(node, bestDist, candidateCap, results)
+                }
                 return
             }
         }
-        for (child in node.children) {
-            searchFuzzyRecursive(child, query, prev, prevPrev, prevChar, maxDistance, candidateCap, results)
+        if (bestDist <= maxDistance) {
+            for (value in node.values) {
+                if (!recordFuzzyMatch(value, bestDist, candidateCap, results)) return
+            }
+        }
+        for (i in 0 until node.children.size) {
+            searchFuzzyRecursive(node.children[i], query, rows, depth, prevChar, bestDist, maxDistance, candidateCap, results)
             if (results.size >= candidateCap) break
         }
     }
 
-    private fun collectFuzzyMatches(node: RadixNode<T>, distance: Int, cap: Int, results: MutableList<FuzzyMatchResult<T>>) {
+    private fun recordFuzzyMatch(value: T, distance: Int, cap: Int, results: HashMap<T, Int>): Boolean {
+        val existing = results[value]
+        if (existing != null) {
+            if (distance < existing) results[value] = distance
+            return true
+        }
+        if (results.size >= cap) return false
+        results[value] = distance
+        return true
+    }
+
+    private fun collectFuzzyMatches(node: RadixNode<T>, distance: Int, cap: Int, results: HashMap<T, Int>) {
         for (value in node.values) {
-            results.add(FuzzyMatchResult(value, distance))
-            if (results.size >= cap) return
+            if (!recordFuzzyMatch(value, distance, cap, results)) return
         }
         for (child in node.children) {
             collectFuzzyMatches(child, distance, cap, results)

@@ -26,6 +26,7 @@ enum class SearchScope(
  * A query limited to one kind of result: "@jo" searches the contacts for "jo". [rest] is the query after the marker,
  * trimmed; it is blank while only the marker is typed.
  */
+@androidx.compose.runtime.Immutable
 data class ScopedQuery(val scope: SearchScope, val rest: String) {
     companion object {
         /**

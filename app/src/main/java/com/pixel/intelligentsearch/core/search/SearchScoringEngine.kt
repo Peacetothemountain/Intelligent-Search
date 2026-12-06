@@ -1,6 +1,5 @@
 package com.pixel.intelligentsearch.core.search
 
-import com.pixel.intelligentsearch.core.util.asciiDigits
 import kotlin.math.ln
 import kotlin.math.pow
 
@@ -50,6 +49,7 @@ object SearchScoringEngine {
     private const val SCORE_EXACT_MATCH = 1000.0f
     private const val SCORE_PREFIX_MAX = 600.0f
     private const val SCORE_ACRONYM_MATCH = 500.0f
+    private const val SCORE_MULTI_WORD_PREFIX_MAX = 450.0f
     private const val SCORE_SUBSTRING_MAX = 300.0f
     private const val SCORE_PHONETIC_MATCH = 250.0f
     private const val SCORE_FUZZY_BASE = 200.0f
@@ -81,12 +81,95 @@ object SearchScoringEngine {
     private const val HALF_LIFE_FILE_MS = 24.0 * 60 * 60 * 1000 // 24 hours
     private const val HALF_LIFE_DEFAULT_MS = 48.0 * 60 * 60 * 1000
 
-    private val REGEX_WHITESPACE = Regex("\\s+")
-
     // Package and path segments shared by most subtitles; matching them ranks every app for "goo".
     private val GENERIC_SUBTITLE_TOKENS = setOf(
         "com", "org", "net", "io", "android", "google", "apps", "app", "storage", "emulated"
     )
+
+    /**
+     * Query pre-parsed once per keystroke so scoring many candidates avoids repeating
+     * trimming, lowercasing, Unicode folding, whitespace splitting, and digit extraction.
+     */
+    class PreparedQuery internal constructor(
+        internal val q: String,
+        internal val foldedQuery: String,
+        internal val queryWords: List<String>,
+        internal val foldedQueryWords: List<String>,
+        internal val hasDigit: Boolean,
+        internal val foldedHasDigit: Boolean,
+        internal val allowedEdits: Int,
+        internal val foldedAllowedEdits: Int,
+        internal val subtitleQueryTokens: List<String>,
+        internal val queryDigits: String,
+        private val precomputedMetaphone: DoubleMetaphone.MetaphoneResult?
+    ) {
+        private var lazyQMetaphone: DoubleMetaphone.MetaphoneResult? = null
+        private var lazyFoldedMetaphone: DoubleMetaphone.MetaphoneResult? = null
+
+        internal fun metaphoneFor(isFolded: Boolean): DoubleMetaphone.MetaphoneResult {
+            precomputedMetaphone?.let { return it }
+            return if (!isFolded || foldedQuery == q) {
+                lazyQMetaphone ?: DoubleMetaphone.encode(q).also { lazyQMetaphone = it }
+            } else {
+                lazyFoldedMetaphone ?: DoubleMetaphone.encode(foldedQuery).also { lazyFoldedMetaphone = it }
+            }
+        }
+    }
+
+    fun prepareQuery(
+        query: String,
+        precomputedQueryMetaphone: DoubleMetaphone.MetaphoneResult? = null
+    ): PreparedQuery {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) {
+            return PreparedQuery(
+                q = "",
+                foldedQuery = "",
+                queryWords = emptyList(),
+                foldedQueryWords = emptyList(),
+                hasDigit = false,
+                foldedHasDigit = false,
+                allowedEdits = 0,
+                foldedAllowedEdits = 0,
+                subtitleQueryTokens = emptyList(),
+                queryDigits = "",
+                precomputedMetaphone = precomputedQueryMetaphone
+            )
+        }
+        val foldedQuery = QueryNormalizer.normalize(q)
+        val queryWords = splitWhitespace(q)
+        val foldedQueryWords = if (foldedQuery == q) queryWords else splitWhitespace(foldedQuery)
+        val hasDigit = q.any(Char::isDigit)
+        val foldedHasDigit = if (foldedQuery == q) hasDigit else foldedQuery.any(Char::isDigit)
+        val allowedEdits = fuzzyEditsFor(q)
+        val foldedAllowedEdits = if (foldedQuery == q) allowedEdits else fuzzyEditsFor(foldedQuery)
+        val subtitleQueryTokens = if (foldedQuery.isEmpty()) {
+            emptyList()
+        } else {
+            val tokens = ArrayList<String>(foldedQueryWords.size)
+            for (i in foldedQueryWords.indices) {
+                val token = foldedQueryWords[i]
+                if (token.isNotEmpty() && !token.all(Char::isDigit) && token !in GENERIC_SUBTITLE_TOKENS) {
+                    tokens.add(token)
+                }
+            }
+            tokens
+        }
+        val queryDigits = if (hasDigit) extractAsciiDigits(q) else ""
+        return PreparedQuery(
+            q = q,
+            foldedQuery = foldedQuery,
+            queryWords = queryWords,
+            foldedQueryWords = foldedQueryWords,
+            hasDigit = hasDigit,
+            foldedHasDigit = foldedHasDigit,
+            allowedEdits = allowedEdits,
+            foldedAllowedEdits = foldedAllowedEdits,
+            subtitleQueryTokens = subtitleQueryTokens,
+            queryDigits = queryDigits,
+            precomputedMetaphone = precomputedQueryMetaphone
+        )
+    }
 
     /**
      * Computes the full relevance score breakdown for an entity candidate given a search query.
@@ -99,10 +182,29 @@ object SearchScoringEngine {
         precomputedQueryMetaphone: DoubleMetaphone.MetaphoneResult? = null,
         precomputedTargetMetaphone: DoubleMetaphone.MetaphoneResult? = null,
         targetSubtitle: String? = null
+    ): ScoreBreakdown = evaluateScore(
+        preparedQuery = prepareQuery(query, precomputedQueryMetaphone),
+        targetTitle = targetTitle,
+        metadata = metadata,
+        currentTimeMs = currentTimeMs,
+        precomputedTargetMetaphone = precomputedTargetMetaphone,
+        targetSubtitle = targetSubtitle
+    )
+
+    /**
+     * Computes the full relevance score breakdown using a query prepared via [prepareQuery].
+     */
+    fun evaluateScore(
+        preparedQuery: PreparedQuery,
+        targetTitle: String,
+        metadata: ScoringMetadata,
+        currentTimeMs: Long = System.currentTimeMillis(),
+        precomputedTargetMetaphone: DoubleMetaphone.MetaphoneResult? = null,
+        targetSubtitle: String? = null
     ): ScoreBreakdown {
-        val q = query.trim().lowercase()
-        val title = targetTitle.trim().lowercase()
+        val q = preparedQuery.q
         val rawTitle = targetTitle.trim()
+        val title = rawTitle.lowercase()
 
         if (q.isEmpty() || (title.isEmpty() && targetSubtitle.isNullOrBlank())) {
             return ScoreBreakdown(0f, 0f, 0f, 0f, 0f, metadata.domain.weight)
@@ -110,14 +212,39 @@ object SearchScoringEngine {
 
         // 1. Text & Structural Match Scoring. Accent/punctuation-folded forms are scored too, so "cafe"
         // ranks "Café" as an exact match rather than relying on the weaker phonetic fallback.
-        val foldedQuery = QueryNormalizer.normalize(q)
+        val foldedQuery = preparedQuery.foldedQuery
         val titleMatchScore = if (title.isNotEmpty()) {
-            val rawMatchScore = computeMatchScore(q, title, rawTitle, precomputedQueryMetaphone, precomputedTargetMetaphone)
-            val foldedTitle = QueryNormalizer.normalize(title)
-            if (rawMatchScore < SCORE_EXACT_MATCH && foldedQuery.isNotEmpty() && foldedTitle.isNotEmpty() &&
-                (foldedQuery != q || foldedTitle != title)
-            ) {
-                maxOf(rawMatchScore, computeMatchScore(foldedQuery, foldedTitle, rawTitle, precomputedQueryMetaphone, precomputedTargetMetaphone))
+            val rawMatchScore = computeMatchScore(
+                query = q,
+                queryWords = preparedQuery.queryWords,
+                queryHasDigit = preparedQuery.hasDigit,
+                allowedEdits = preparedQuery.allowedEdits,
+                title = title,
+                rawTitle = rawTitle,
+                preparedQuery = preparedQuery,
+                isFolded = false,
+                precomputedTargetMetaphone = precomputedTargetMetaphone
+            )
+            if (rawMatchScore < SCORE_EXACT_MATCH && foldedQuery.isNotEmpty()) {
+                val foldedTitle = QueryNormalizer.normalize(title)
+                if (foldedTitle.isNotEmpty() && (foldedQuery != q || foldedTitle != title)) {
+                    maxOf(
+                        rawMatchScore,
+                        computeMatchScore(
+                            query = foldedQuery,
+                            queryWords = preparedQuery.foldedQueryWords,
+                            queryHasDigit = preparedQuery.foldedHasDigit,
+                            allowedEdits = preparedQuery.foldedAllowedEdits,
+                            title = foldedTitle,
+                            rawTitle = rawTitle,
+                            preparedQuery = preparedQuery,
+                            isFolded = true,
+                            precomputedTargetMetaphone = precomputedTargetMetaphone
+                        )
+                    )
+                } else {
+                    rawMatchScore
+                }
             } else {
                 rawMatchScore
             }
@@ -125,8 +252,12 @@ object SearchScoringEngine {
             0.0f
         }
 
-        val subtitleMatchScore = if (!targetSubtitle.isNullOrBlank()) {
-            computeSubtitleMatchScore(q, foldedQuery, targetSubtitle)
+        val subtitleMatchScore = if (
+            !targetSubtitle.isNullOrBlank() &&
+            titleMatchScore < SCORE_EXACT_MATCH * 0.85f &&
+            (preparedQuery.queryDigits.length >= 3 || titleMatchScore < SCORE_PREFIX_MAX * 0.85f)
+        ) {
+            computeSubtitleMatchScore(preparedQuery, targetSubtitle, titleMatchScore)
         } else {
             0.0f
         }
@@ -180,28 +311,42 @@ object SearchScoringEngine {
      * installed app, so they are not applied here.
      */
     private fun computeSubtitleMatchScore(
-        query: String,
-        foldedQuery: String,
-        targetSubtitle: String
+        preparedQuery: PreparedQuery,
+        targetSubtitle: String,
+        titleMatchScore: Float
     ): Float {
         val sub = targetSubtitle.trim().lowercase()
         if (sub.isEmpty()) return 0.0f
 
         var score = 0.0f
-        val queryTokens = foldedQuery.split(' ')
-            .filter { it.isNotEmpty() && !it.all(Char::isDigit) && it !in GENERIC_SUBTITLE_TOKENS }
-        if (queryTokens.isNotEmpty()) {
-            val subTokens = QueryNormalizer.normalize(sub).split(' ')
-                .filter { it.isNotEmpty() && it !in GENERIC_SUBTITLE_TOKENS }
+        val queryTokens = preparedQuery.subtitleQueryTokens
+        if (titleMatchScore < SCORE_PREFIX_MAX * 0.85f && queryTokens.isNotEmpty()) {
+            val normalizedSub = QueryNormalizer.normalize(sub)
+            val subWords = splitWhitespace(normalizedSub)
             var allExact = true
-            val allMatched = queryTokens.all { token ->
-                when {
-                    subTokens.any { it == token } -> true
-                    token.length >= 3 && subTokens.any { it.startsWith(token) } -> {
-                        allExact = false
-                        true
+            var allMatched = true
+            for (qIdx in queryTokens.indices) {
+                val token = queryTokens[qIdx]
+                var exactFound = false
+                var prefixFound = false
+                for (sIdx in subWords.indices) {
+                    val sToken = subWords[sIdx]
+                    if (sToken in GENERIC_SUBTITLE_TOKENS) continue
+                    if (sToken == token) {
+                        exactFound = true
+                        break
                     }
-                    else -> false
+                    if (!prefixFound && token.length >= 3 && sToken.startsWith(token)) {
+                        prefixFound = true
+                    }
+                }
+                if (!exactFound) {
+                    if (prefixFound) {
+                        allExact = false
+                    } else {
+                        allMatched = false
+                        break
+                    }
                 }
             }
             if (allMatched) {
@@ -210,9 +355,9 @@ object SearchScoringEngine {
         }
 
         // Both in ASCII, so a number typed in Arabic-Indic or Persian digits matches the one saved.
-        val queryDigits = asciiDigits(query.filter { it.isDigit() })
+        val queryDigits = preparedQuery.queryDigits
         if (queryDigits.length >= 3) {
-            val subDigits = asciiDigits(sub.filter { it.isDigit() })
+            val subDigits = extractAsciiDigits(sub)
             if (subDigits.isNotEmpty()) {
                 val digitScore = when {
                     subDigits == queryDigits -> SCORE_EXACT_MATCH * 0.85f
@@ -222,7 +367,8 @@ object SearchScoringEngine {
                     subDigits.startsWith(queryDigits) -> SCORE_PREFIX_MAX * 0.85f
                     // The same national number behind different prefixes: "+44 7700 900123" for "07700 900123".
                     subDigits.length >= 10 && queryDigits.length >= 10 &&
-                        subDigits.takeLast(10) == queryDigits.takeLast(10) -> SCORE_PREFIX_MAX * 0.85f
+                        subDigits.regionMatches(subDigits.length - 10, queryDigits, queryDigits.length - 10, 10) ->
+                        SCORE_PREFIX_MAX * 0.85f
                     subDigits.contains(queryDigits) -> SCORE_SUBSTRING_MAX * 0.75f
                     else -> 0.0f
                 }
@@ -234,31 +380,46 @@ object SearchScoringEngine {
     }
 
     private fun computeMatchScore(
-        query: String, 
-        title: String, 
-        rawTitle: String = title, 
-        precomputedQueryMetaphone: DoubleMetaphone.MetaphoneResult? = null,
-        precomputedTargetMetaphone: DoubleMetaphone.MetaphoneResult? = null
+        query: String,
+        queryWords: List<String>,
+        queryHasDigit: Boolean,
+        allowedEdits: Int,
+        title: String,
+        rawTitle: String,
+        preparedQuery: PreparedQuery,
+        isFolded: Boolean,
+        precomputedTargetMetaphone: DoubleMetaphone.MetaphoneResult?
     ): Float {
         // A. Exact Match
         if (title == query) {
             return SCORE_EXACT_MATCH
         }
 
-        // B. Word-Boundary Prefix Match (e.g. "note" in "Keep Notes")
-        val words = title.split(REGEX_WHITESPACE)
-        val isWordBoundaryPrefix = words.any { it.startsWith(query) }
         val lengthRatio = (query.length.toFloat() / title.length.toFloat()).coerceIn(0.05f, 1.0f)
 
+        // B1. Leading Prefix Match (checked before splitting words)
         if (title.startsWith(query)) {
             return SCORE_PREFIX_MAX * lengthRatio + 150.0f // Pure leading prefix bonus
-        } else if (isWordBoundaryPrefix) {
-            return SCORE_PREFIX_MAX * lengthRatio
+        }
+
+        // B2. Word-Boundary Prefix Match (e.g. "note" in "Keep Notes")
+        val words = splitWhitespace(title)
+        if (words.size > 1) {
+            for (i in 1 until words.size) {
+                if (words[i].startsWith(query)) {
+                    return SCORE_PREFIX_MAX * lengthRatio
+                }
+            }
         }
 
         // C. Acronym / Initials Match (e.g. "wa" -> "WhatsApp", "yt" -> "YouTube", "gpm" -> "Google Play Music")
         if (matchesAcronym(query, rawTitle)) {
             return SCORE_ACRONYM_MATCH
+        }
+
+        // C2. Multi-word Token-Prefix Match (e.g. "goo chr" -> "Google Chrome", "jo sm" / "smith john" -> "John Smith")
+        if (queryWords.size > 1 && words.size >= queryWords.size && matchesMultiWordPrefix(queryWords, words)) {
+            return SCORE_MULTI_WORD_PREFIX_MAX * lengthRatio
         }
 
         // D. Substring Match
@@ -270,54 +431,109 @@ object SearchScoringEngine {
         // would be matched on its words alone: "call 5551234567" sounds like "Kyle", "$50 to eur" like "Dr.".
         // Several words are matched word by word: a code keeps only the first four sounds, so a whole sentence's code
         // is no more than its first word or two ("remind me" codes as "Raymond").
-        val queryWords = query.split(REGEX_WHITESPACE).filter { it.isNotEmpty() }
         if (queryWords.size > 1) {
-            if (query.none(Char::isDigit) && eachWordSoundsLike(queryWords, words.filter { it.isNotEmpty() })) {
+            if (!queryHasDigit && eachWordSoundsLike(queryWords, words)) {
                 return SCORE_PHONETIC_MATCH
             }
-        } else if (query.none(Char::isDigit)) {
-            val queryMetaphone = precomputedQueryMetaphone ?: DoubleMetaphone.encode(query)
+        } else if (!queryHasDigit) {
+            val queryMetaphone = preparedQuery.metaphoneFor(isFolded)
             val titleMetaphone = precomputedTargetMetaphone ?: DoubleMetaphone.encode(title)
             if (queryMetaphone.matches(titleMetaphone) && startsWithSameSound(query, title)) {
                 return SCORE_PHONETIC_MATCH
             }
 
             // Check phonetic match across individual words (e.g. contact first/last name)
-            for (w in words) {
-                val wordMetaphone = DoubleMetaphone.encode(w)
-                if (queryMetaphone.matches(wordMetaphone) && startsWithSameSound(query, w)) {
-                    return SCORE_PHONETIC_MATCH * 0.9f
+            if (words.size > 1) {
+                for (i in words.indices) {
+                    val w = words[i]
+                    val wordMetaphone = DoubleMetaphone.encode(w)
+                    if (queryMetaphone.matches(wordMetaphone) && startsWithSameSound(query, w)) {
+                        return SCORE_PHONETIC_MATCH * 0.9f
+                    }
                 }
             }
         }
 
-        // F. Typo-tolerant edit distance, with more slips allowed as the query grows (none under 3 letters, where
-        // a guess would match almost anything, and none in a number). Swapped letters count as one slip.
-        val allowedEdits = fuzzyEditsFor(query)
+        // F. Typo-tolerant edit distance, with more slips allowed as the query grows (none under 3 letters,
+        // where a guess would match almost anything, and none in a number). Swapped letters count as one slip.
         if (allowedEdits > 0) {
-            val editDistance = LevenshteinDistance.computeDistance(query, title, maxDistance = allowedEdits)
+            val editDistance = LevenshteinDistance.computeDistanceLowercase(query, title, maxDistance = allowedEdits)
             if (editDistance <= allowedEdits && isPlausibleSlip(query, title, editDistance)) {
                 return (SCORE_FUZZY_BASE - (editDistance * PENALTY_PER_EDIT_DISTANCE)).coerceAtLeast(10.0f)
             }
-            for (w in words) {
-                val tokenDist = LevenshteinDistance.computeDistance(query, w, maxDistance = allowedEdits)
-                if (tokenDist <= allowedEdits && isPlausibleSlip(query, w, tokenDist)) {
-                    return (SCORE_FUZZY_BASE - (tokenDist * PENALTY_PER_EDIT_DISTANCE) - 30.0f).coerceAtLeast(10.0f)
+            if (words.size > 1) {
+                for (i in words.indices) {
+                    val w = words[i]
+                    val tokenDist = LevenshteinDistance.computeDistanceLowercase(query, w, maxDistance = allowedEdits)
+                    if (tokenDist <= allowedEdits && isPlausibleSlip(query, w, tokenDist)) {
+                        return (SCORE_FUZZY_BASE - (tokenDist * PENALTY_PER_EDIT_DISTANCE) - 30.0f).coerceAtLeast(10.0f)
+                    }
                 }
             }
             // G. A partly typed name with a slip ("yuotu", "gogle ma"): close to the start of the title or a word.
             // Three letters with a slip are two right, which starts too many names to mean any one of them.
             if (query.length < MIN_PARTIAL_SLIP_LENGTH) return 0.0f
-            val prefixDist = (sequenceOf(title) + words.asSequence())
-                .map { it to LevenshteinDistance.prefixDistance(query, it, maxDistance = allowedEdits) }
-                .filter { (target, distance) -> isPlausibleSlip(query, target, distance) }
-                .minOfOrNull { it.second } ?: Int.MAX_VALUE
+            var prefixDist = Int.MAX_VALUE
+            val titlePrefixDist = LevenshteinDistance.prefixDistanceLowercase(query, title, maxDistance = allowedEdits)
+            if (titlePrefixDist <= allowedEdits && isPlausibleSlip(query, title, titlePrefixDist)) {
+                prefixDist = titlePrefixDist
+            }
+            if (words.size > 1 && prefixDist > 0) {
+                for (i in words.indices) {
+                    val w = words[i]
+                    val d = LevenshteinDistance.prefixDistanceLowercase(query, w, maxDistance = allowedEdits)
+                    if (d < prefixDist && d <= allowedEdits && isPlausibleSlip(query, w, d)) {
+                        prefixDist = d
+                        if (prefixDist == 0) break
+                    }
+                }
+            }
             if (prefixDist <= allowedEdits) {
                 return (SCORE_FUZZY_BASE - (prefixDist * PENALTY_PER_EDIT_DISTANCE) - 40.0f).coerceAtLeast(10.0f)
             }
         }
 
         return 0.0f
+    }
+
+    private fun splitWhitespace(text: String): List<String> {
+        val len = text.length
+        if (len == 0) return emptyList()
+        var firstWs = -1
+        for (i in 0 until len) {
+            if (text[i].isWhitespace()) {
+                firstWs = i
+                break
+            }
+        }
+        if (firstWs < 0) return listOf(text)
+        val result = ArrayList<String>(4)
+        if (firstWs > 0) {
+            result.add(text.substring(0, firstWs))
+        }
+        var i = firstWs
+        while (i < len) {
+            while (i < len && text[i].isWhitespace()) i++
+            val start = i
+            while (i < len && !text[i].isWhitespace()) i++
+            if (i > start) {
+                result.add(text.substring(start, i))
+            }
+        }
+        return result
+    }
+
+    private fun extractAsciiDigits(text: String): String {
+        var sb: StringBuilder? = null
+        for (i in 0 until text.length) {
+            val c = text[i]
+            if (c.isDigit()) {
+                if (sb == null) sb = StringBuilder(16)
+                val digit = Character.digit(c, 10)
+                sb.append(if (digit in 0..9) '0' + digit else c)
+            }
+        }
+        return sb?.toString() ?: ""
     }
 
     /**
@@ -352,29 +568,42 @@ object SearchScoringEngine {
      * alone it hears "battery" as "Potter" and "water" as "Father". "Kathy" and "Cathy", or "Fil" and "Phil", still agree.
      */
     private fun startsWithSameSound(first: String, second: String): Boolean {
-        val firstSounds = firstSoundsOf(first)
-        val secondSounds = firstSoundsOf(second)
-        return firstSounds.isEmpty() || secondSounds.isEmpty() || firstSounds.any { it in secondSounds }
+        val firstMask = firstSoundsMaskOf(first)
+        val secondMask = firstSoundsMaskOf(second)
+        if (firstMask == 0 || secondMask == 0) return true
+        return if (firstMask > 0 && secondMask > 0) (firstMask and secondMask) != 0 else firstMask == secondMask
     }
 
-    /** The sounds [word] can begin with, past any leading punctuation and silent letter. */
-    private fun firstSoundsOf(word: String): Set<Char> {
-        val start = word.indexOfFirst(Char::isLetterOrDigit)
-        if (start < 0) return emptySet()
+    private fun soundBit(ch: Char): Int = 1 shl (ch - 'a')
+
+    /**
+     * The sounds [word] can begin with, past any leading punctuation and silent letter, encoded as a 26-bit
+     * bitmask for ASCII `'a'..'z'`, `0` when empty, or `-(ch.code + 1)` for any other letter/digit.
+     */
+    private fun firstSoundsMaskOf(word: String): Int {
+        var start = -1
+        for (i in 0 until word.length) {
+            if (word[i].isLetterOrDigit()) {
+                start = i
+                break
+            }
+        }
+        if (start < 0) return 0
         val first = word[start].lowercaseChar()
-        val next = word.getOrNull(start + 1)?.lowercaseChar()
+        val next = if (start + 1 < word.length) word[start + 1].lowercaseChar() else '\u0000'
         val softens = next == 'e' || next == 'i' || next == 'y'
         return when {
-            first in "aeiouy" -> setOf('a')
-            (first == 'k' || first == 'g' || first == 'p') && next == 'n' -> setOf('n')
-            first == 'w' && next == 'r' -> setOf('r')
-            first == 'p' && next == 's' -> setOf('s')
-            first == 'p' && next == 'h' -> setOf('f')
-            first == 'c' -> if (softens) setOf('k', 's') else setOf('k')
-            first == 'g' -> if (softens) setOf('g', 'j') else setOf('g')
-            first == 'q' -> setOf('k')
-            first == 'x' || first == 'z' -> setOf('s')
-            else -> setOf(first)
+            first == 'a' || first == 'e' || first == 'i' || first == 'o' || first == 'u' || first == 'y' -> soundBit('a')
+            (first == 'k' || first == 'g' || first == 'p') && next == 'n' -> soundBit('n')
+            first == 'w' && next == 'r' -> soundBit('r')
+            first == 'p' && next == 's' -> soundBit('s')
+            first == 'p' && next == 'h' -> soundBit('f')
+            first == 'c' -> if (softens) soundBit('k') or soundBit('s') else soundBit('k')
+            first == 'g' -> if (softens) soundBit('g') or soundBit('j') else soundBit('g')
+            first == 'q' -> soundBit('k')
+            first == 'x' || first == 'z' -> soundBit('s')
+            first in 'a'..'z' -> soundBit(first)
+            else -> -(first.code + 1)
         }
     }
 
@@ -395,28 +624,59 @@ object SearchScoringEngine {
     fun fuzzyEditsFor(query: String): Int =
         if (query.any(Char::isDigit) && query.none(Char::isLetter)) 0 else fuzzyEditsFor(query.length)
 
+    /**
+     * Whether each token in [queryWords] prefixes a distinct word in [titleWords] (e.g. "goo chr" -> "google chrome",
+     * "jo sm" / "smith john" -> "john smith"). Longest prefixes are matched first so a shorter prefix cannot steal
+     * the only title word a longer prefix matches.
+     */
+    private fun matchesMultiWordPrefix(queryWords: List<String>, titleWords: List<String>): Boolean {
+        if (queryWords.size > titleWords.size) return false
+        val used = BooleanArray(titleWords.size)
+        val sortedQuery = queryWords.sortedByDescending { it.length }
+        for (qWord in sortedQuery) {
+            var matched = false
+            for (i in titleWords.indices) {
+                if (!used[i] && titleWords[i].startsWith(qWord)) {
+                    used[i] = true
+                    matched = true
+                    break
+                }
+            }
+            if (!matched) return false
+        }
+        return true
+    }
+
     private fun matchesAcronym(query: String, rawTitle: String): Boolean {
         if (query.length < 2 || rawTitle.isEmpty()) return false
 
-        // Extract initials considering whitespace, delimiters, and CamelCase transitions
-        val initials = StringBuilder()
+        // Extract both word-only initials ("ym" for "YouTube Music") and CamelCase+word initials ("ytm").
+        val camelInitials = StringBuilder()
+        val wordInitials = StringBuilder()
         for (i in rawTitle.indices) {
             val c = rawTitle[i]
             if (i == 0 && c.isLetterOrDigit()) {
-                initials.append(c)
+                camelInitials.append(c)
+                wordInitials.append(c)
             } else if (c.isLetterOrDigit()) {
                 val prev = rawTitle[i - 1]
                 val isAfterDelimiter = !prev.isLetterOrDigit()
                 val isCamelCaseTransition = prev.isLowerCase() && c.isUpperCase()
-                if (isAfterDelimiter || isCamelCaseTransition) {
-                    initials.append(c)
+                if (isAfterDelimiter) {
+                    wordInitials.append(c)
+                    camelInitials.append(c)
+                } else if (isCamelCaseTransition) {
+                    camelInitials.append(c)
                 }
             }
         }
 
-        val initialsStr = initials.toString()
-        if (initialsStr.length < query.length) return false
-        return initialsStr.startsWith(query, ignoreCase = true)
+        val camelStr = camelInitials.toString()
+        if (camelStr.length >= query.length && camelStr.startsWith(query, ignoreCase = true)) {
+            return true
+        }
+        val wordStr = wordInitials.toString()
+        return wordStr.length >= query.length && wordStr.startsWith(query, ignoreCase = true)
     }
 
     private fun computeRecencyScore(lastUsedMs: Long, currentTimeMs: Long, domain: EntityDomain): Float {

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.util.VelocityTracker1D
@@ -104,19 +105,27 @@ internal object NativeBackMotion {
     /** SpringForce.STIFFNESS_LOW with DAMPING_RATIO_LOW_BOUNCY. */
     val FlingSpring = spring<Float>(dampingRatio = 0.75f, stiffness = 200f)
 
+    internal val CancelSpring = spring<Float>(dampingRatio = 1f, stiffness = 1500f)
+
     /** The closing page at gesture progress [progress] (already eased), before following the finger vertically. */
     fun closing(progress: Float, width: Float, height: Float, marginPx: Float, fromRightEdge: Boolean): BackFrame {
-        var targetLeft = width * (1f - MAX_SCALE) / 2f
+        val targetLeft = if (fromRightEdge) width * (1f - MAX_SCALE) / 2f else width - marginPx - width * MAX_SCALE
         val targetTop = height * (1f - MAX_SCALE) / 2f
-        // Scaled into the middle for a swipe from the right edge, and toward the right margin for one from the left.
-        if (!fromRightEdge) targetLeft = width - marginPx - width * MAX_SCALE
-        return BackFrame.lerp(BackFrame.Identity, BackFrame(targetLeft, targetTop, MAX_SCALE), progress)
+        return BackFrame(
+            left = targetLeft * progress,
+            top = targetTop * progress,
+            scale = 1f + (MAX_SCALE - 1f) * progress
+        )
     }
 
     /** The page underneath at gesture progress [progress]: 96 dp to the start, shrinking in step with the closing page. */
     fun entering(progress: Float, width: Float, height: Float, offsetPx: Float): BackFrame {
-        val start = BackFrame(-offsetPx, 0f, 1f)
-        return BackFrame.lerp(start, start.scaledCentered(MAX_SCALE, width, height), progress)
+        val halfShrink = (1f - MAX_SCALE) / 2f
+        return BackFrame(
+            left = -offsetPx + width * halfShrink * progress,
+            top = height * halfShrink * progress,
+            scale = 1f + (MAX_SCALE - 1f) * progress
+        )
     }
 
     /**
@@ -124,6 +133,7 @@ internal object NativeBackMotion {
      * the 8 dp margin for a page drawn at [scale].
      */
     fun verticalShift(dy: Float, scale: Float, height: Float, marginPx: Float): Float {
+        if (height <= 0f) return 0f
         val half = height / 2f
         val ratio = min(half, abs(dy)) / half
         val eased = 1f - (1f - ratio) * (1f - ratio)
@@ -184,6 +194,7 @@ internal class NativeBackState {
         velocity.resetTracking()
         committing = false
         closingHidden = false
+        liveEntering = false
         progress = 0f
         touchDy = 0f
         active = true
@@ -228,7 +239,7 @@ internal class NativeBackState {
     suspend fun cancel() {
         val from = progress
         val back = Animatable(from)
-        back.animateTo(0f, spring(dampingRatio = 1f, stiffness = 1500f)) { progress = value }
+        back.animateTo(0f, NativeBackMotion.CancelSpring) { progress = value }
         end()
     }
 
@@ -262,14 +273,24 @@ internal class NativeBackState {
     }
 
     private fun closingDuringGesture(w: Float, h: Float): BackFrame {
-        val frame = NativeBackMotion.closing(progress, w, h, marginPx, fromRightEdge)
-        return frame.offsetY(NativeBackMotion.verticalShift(touchDy, frame.scale, h, marginPx))
+        val p = progress
+        val targetLeft = if (fromRightEdge) w * (1f - NativeBackMotion.MAX_SCALE) / 2f else w - marginPx - w * NativeBackMotion.MAX_SCALE
+        val targetTop = h * (1f - NativeBackMotion.MAX_SCALE) / 2f
+        val scale = 1f + (NativeBackMotion.MAX_SCALE - 1f) * p
+        val dy = NativeBackMotion.verticalShift(touchDy, scale, h, marginPx)
+        return BackFrame(targetLeft * p, targetTop * p + dy, scale)
     }
 
     private fun enteringDuringGesture(w: Float, h: Float): BackFrame {
-        val closing = NativeBackMotion.closing(progress, w, h, marginPx, fromRightEdge)
-        val dy = NativeBackMotion.verticalShift(touchDy, closing.scale, h, marginPx)
-        return NativeBackMotion.entering(progress, w, h, offsetPx).offsetY(dy)
+        val p = progress
+        val scale = 1f + (NativeBackMotion.MAX_SCALE - 1f) * p
+        val dy = NativeBackMotion.verticalShift(touchDy, scale, h, marginPx)
+        val halfShrink = (1f - NativeBackMotion.MAX_SCALE) / 2f
+        return BackFrame(
+            left = -offsetPx + w * halfShrink * p,
+            top = h * halfShrink * p + dy,
+            scale = scale
+        )
     }
 
     private fun flingScale(): Float = min(fling.value / NativeBackMotion.SPRING_SCALE, 1f)
@@ -278,9 +299,17 @@ internal class NativeBackState {
         val w = size.width.toFloat()
         val h = size.height.toFloat()
         if (!committing) return closingDuringGesture(w, h)
-        val target = BackFrame(commitClosing.left + offsetPx, 0f, 1f)
         val eased = NativeBackMotion.EmphasizedEasing.transform(postCommit.value)
-        return BackFrame.lerp(commitClosing, target, eased).scaledCentered(flingScale(), w, h)
+        val c = commitClosing
+        val lerpedLeft = c.left + offsetPx * eased
+        val lerpedTop = c.top * (1f - eased)
+        val lerpedScale = c.scale + (1f - c.scale) * eased
+        val factor = flingScale()
+        return BackFrame(
+            left = lerpedLeft + w * lerpedScale * (1f - factor) / 2f,
+            top = lerpedTop + h * lerpedScale * (1f - factor) / 2f,
+            scale = lerpedScale * factor
+        )
     }
 
     fun enteringFrame(): BackFrame {
@@ -288,7 +317,16 @@ internal class NativeBackState {
         val h = size.height.toFloat()
         if (!committing) return enteringDuringGesture(w, h)
         val eased = NativeBackMotion.EmphasizedEasing.transform(postCommit.value)
-        return BackFrame.lerp(commitEntering, BackFrame.Identity, eased).scaledCentered(flingScale(), w, h)
+        val c = commitEntering
+        val lerpedLeft = c.left * (1f - eased)
+        val lerpedTop = c.top * (1f - eased)
+        val lerpedScale = c.scale + (1f - c.scale) * eased
+        val factor = flingScale()
+        return BackFrame(
+            left = lerpedLeft + w * lerpedScale * (1f - factor) / 2f,
+            top = lerpedTop + h * lerpedScale * (1f - factor) / 2f,
+            scale = lerpedScale * factor
+        )
     }
 
     fun closingAlpha(): Float = when {
@@ -306,8 +344,12 @@ internal fun screenCornerRadius(view: android.view.View): Float =
     view.rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
 
 /** Draws a page at [frame] (see [BackFrame]) with [cornerPx] screen corners, at [alpha]. */
-internal fun Modifier.backFrame(frame: () -> BackFrame?, cornerPx: () -> Float, alpha: () -> Float = { 1f }): Modifier =
-    graphicsLayer {
+internal fun Modifier.backFrame(frame: () -> BackFrame?, cornerPx: () -> Float, alpha: () -> Float = { 1f }): Modifier {
+    // Cache last quantized radius -> Shape so steady-scale frames allocate nothing while distinct radius steps
+    // always hand ReusableGraphicsLayerScope a new Shape instance (avoiding its `this.shape != value` short-circuit).
+    var lastRadius = 0f
+    var lastShape: Shape = RectangleShape
+    return graphicsLayer {
         val f = frame()
         if (f == null) {
             scaleX = 1f
@@ -326,10 +368,16 @@ internal fun Modifier.backFrame(frame: () -> BackFrame?, cornerPx: () -> Float, 
         translationY = f.top
         this.alpha = alpha()
         // The corners are drawn before scaling, so they're grown to match the screen's once scaled.
-        val radius = cornerPx() / f.scale.coerceAtLeast(0.01f)
-        shape = if (radius > 0f) RoundedCornerShape(radius) else RectangleShape
+        val rawRadius = cornerPx() / f.scale.coerceAtLeast(0.01f)
+        val radius = if (rawRadius > 0f) Math.round(rawRadius * 4f) * 0.25f else 0f
+        if (radius != lastRadius) {
+            lastRadius = radius
+            lastShape = if (radius > 0f) RoundedCornerShape(radius) else RectangleShape
+        }
+        shape = lastShape
         clip = true
     }
+}
 
 /** The scrim's color over the page underneath: black, stronger on a dark theme. */
 internal fun backScrim(dark: Boolean, fraction: Float): Color =

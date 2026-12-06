@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.ai
 
+import androidx.compose.runtime.Immutable
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.net.HttpsResponse
 import com.pixel.intelligentsearch.core.net.HttpsTimeoutException
@@ -15,7 +16,6 @@ import kotlinx.coroutines.ensureActive
 import java.io.IOException
 import java.net.ConnectException
 import java.net.UnknownHostException
-import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,6 +42,7 @@ enum class AiProblem(val message: String, val settingsPage: String? = null, val 
 }
 
 /** One question's answer as it arrives. */
+@Immutable
 sealed interface AiAnswerState {
     val provider: AiProvider
     val question: String
@@ -114,6 +115,8 @@ class AiAnswers internal constructor(
         var truncated = false
         var finished = false
         var problem: AiProblem? = null
+        var emittedFirstChunk = false
+        var lastEmitNs = 0L
         suspend fun post(fast: Boolean): HttpsResponse? = try {
             val request = AiRequests.build(provider, choice.model, key, question, choice.reasoning, fast)
             // Typing on cancels this flow; that cancels the call, which closes the connection mid-stream.
@@ -123,7 +126,12 @@ class AiAnswers internal constructor(
                         when (event) {
                             is AiEvent.Text -> {
                                 text.append(event.text)
-                                trySend(AiAnswerState.Answer(provider, question, text.toString()))
+                                val nowNs = System.nanoTime()
+                                if (!emittedFirstChunk || nowNs - lastEmitNs >= STREAM_COALESCE_NS) {
+                                    emittedFirstChunk = true
+                                    lastEmitNs = nowNs
+                                    trySend(AiAnswerState.Answer(provider, question, text.toString()))
+                                }
                             }
                             AiEvent.Finished -> finished = true
                             AiEvent.Truncated -> {
@@ -192,22 +200,44 @@ class AiAnswers internal constructor(
          */
         fun questionIn(query: String): String? {
             val trimmed = query.trim()
-            val lower = trimmed.lowercase(Locale.ROOT)
+            val len = trimmed.length
+            if (len < 3) return null
             val question = when {
-                lower.startsWith("ask ") -> trimmed.substring(4).trim()
-                trimmed.lastOrNull()?.let { it in QUESTION_MARKS } == true -> trimmed
+                len > 4 && startsWithAskSpace(trimmed) -> trimmed.substring(4).trim()
+                isQuestionMark(trimmed[len - 1]) -> trimmed
                 else -> return null
             }
-            return question.takeIf { q ->
-                q.trimEnd(*QUESTION_MARKS).count { it.isLetterOrDigit() } >= 2 && q.length <= MAX_QUESTION_LENGTH
-            }
+            if (question.length > MAX_QUESTION_LENGTH) return null
+            return question.takeIf { hasAtLeastTwoAlnum(it) }
         }
+
+        private fun startsWithAskSpace(text: String): Boolean =
+            (text[0] == 'a' || text[0] == 'A') &&
+                (text[1] == 's' || text[1] == 'S') &&
+                (text[2] == 'k' || text[2] == 'K') &&
+                text[3] == ' '
 
         /**
          * The marks languages end a question with: ASCII's, the full-width one Chinese and Japanese keyboards type,
          * Arabic's, Armenian's, Ethiopic's, the small form and the interrobang.
          */
-        private val QUESTION_MARKS = charArrayOf('?', '？', '؟', '՞', '፧', '﹖', '‽')
+        private fun isQuestionMark(ch: Char): Boolean = ch == '?' || (ch.code >= 0x055E && when (ch) {
+            '？', '؟', '՞', '፧', '﹖', '‽' -> true
+            else -> false
+        })
+
+        private fun hasAtLeastTwoAlnum(question: String): Boolean {
+            var end = question.length
+            while (end > 0 && isQuestionMark(question[end - 1])) end--
+            var count = 0
+            for (i in 0 until end) {
+                if (question[i].isLetterOrDigit() && ++count >= 2) return true
+            }
+            return false
+        }
+
+        /** Coalesce intermediate streaming chunks to ~30fps while always emitting the first chunk and final state immediately. */
+        private const val STREAM_COALESCE_NS = 33_000_000L
 
         const val MAX_QUESTION_LENGTH = 500
 
@@ -229,6 +259,9 @@ class AiAnswers internal constructor(
             400 -> when {
                 // Gemini says a bad key with 400 and API_KEY_INVALID.
                 response.errorBody.contains("API_KEY", ignoreCase = true) || response.errorBody.contains("api key", ignoreCase = true) -> AiProblem.BAD_KEY
+                response.errorBody.contains("credit", ignoreCase = true) ||
+                    response.errorBody.contains("billing", ignoreCase = true) ||
+                    response.errorBody.contains("quota", ignoreCase = true) -> AiProblem.QUOTA
                 response.errorBody.contains("model", ignoreCase = true) -> AiProblem.MODEL
                 else -> AiProblem.PROVIDER
             }

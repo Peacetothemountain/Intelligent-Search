@@ -1,16 +1,21 @@
 package com.pixel.intelligentsearch.core.system
 
 import android.content.Context
+import android.os.Build
+import android.os.Looper
 import android.util.Log
+import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.data.AppItem
 import com.pixel.intelligentsearch.core.data.NexusLauncherBridge
 import com.pixel.intelligentsearch.core.data.SystemDataProvider
+import com.pixel.intelligentsearch.di.ApplicationScope
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
-import androidx.core.content.edit
 
 /**
  * Suggested apps for the empty overlay: Pixel Launcher predictions when readable, else apps used in the last
@@ -19,20 +24,27 @@ import androidx.core.content.edit
 @Singleton
 class NativeAppPredictionProvider @Inject constructor(
     @param:ApplicationContext private val context: Context,
-    private val nexusLauncherBridge: NexusLauncherBridge
+    private val nexusLauncherBridge: NexusLauncherBridge,
+    @param:ApplicationScope private val appScope: CoroutineScope
 ) {
     companion object {
         private const val TAG = "NativeAppPredictionProvider"
+        private const val PREFS_NAME = "NATIVE_APP_LAUNCH_PREDICTIONS"
+    }
+
+    private val prefs by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
     suspend fun getPredictedApps(): List<AppItem> = withContext(Dispatchers.IO) {
         val allApps = SystemDataProvider.getAllApps(context).filter { !it.isPrivateProfile }
-        val allAppsMap = allApps.associateBy { it.packageName }
+        var cachedAppsMap: Map<String, AppItem>? = null
 
         // 1. Query Pixel Launcher's native prediction provider (Nexus Launcher bridge)
         try {
             val nexusPredictions = nexusLauncherBridge.getPredictedApps()
             if (nexusPredictions.isNotEmpty()) {
+                val allAppsMap = cachedAppsMap ?: allApps.associateBy { it.packageName }.also { cachedAppsMap = it }
                 val matched = nexusPredictions.mapNotNull { allAppsMap[it.packageName] }
                 if (matched.isNotEmpty()) {
                     return@withContext matched.take(8)
@@ -55,23 +67,40 @@ class NativeAppPredictionProvider @Inject constructor(
 
         // 3. Local persistent on-device launch history (covers all non-Pixel devices without usage access)
         try {
-            val prefs = context.getSharedPreferences("NATIVE_APP_LAUNCH_PREDICTIONS", Context.MODE_PRIVATE)
-            val allKeys = prefs.all.keys.filter { it.startsWith("count_") }
-            if (allKeys.isNotEmpty()) {
-                val scoredList = allKeys.mapNotNull { countKey ->
-                    val pkg = countKey.removePrefix("count_")
-                    val app = allAppsMap[pkg] ?: return@mapNotNull null
-                    val count = prefs.getInt(countKey, 0)
-                    val lastTime = prefs.getLong("time_$pkg", 0L)
-                    val recencyHours = (System.currentTimeMillis() - lastTime).coerceAtLeast(0L) / (1000 * 60 * 60)
-                    val recencyScore = (100f / (recencyHours + 1f))
+            val allPrefs = prefs.all
+            if (allPrefs.isNotEmpty()) {
+                val nowMs = System.currentTimeMillis()
+                val scored = ArrayList<Pair<AppItem, Float>>()
+                for ((key, value) in allPrefs.entries) {
+                    if (!key.startsWith("count_")) continue
+                    val pkg = key.removePrefix("count_")
+                    val allAppsMap = cachedAppsMap ?: allApps.associateBy { it.packageName }.also { cachedAppsMap = it }
+                    val app = allAppsMap[pkg] ?: continue
+                    val count = (value as? Number)?.toInt() ?: 0
+                    val lastTime = (allPrefs["time_$pkg"] as? Number)?.toLong() ?: 0L
+                    val recencyHours = (nowMs - lastTime).coerceAtLeast(0L) / (1000L * 60L * 60L)
+                    val recencyScore = 100f / (recencyHours + 1f)
                     val totalScore = count * 10f + recencyScore
-                    Pair(app, totalScore)
-                }.sortedByDescending { it.second }
-                .map { it.first }
-
-                if (scoredList.isNotEmpty()) {
-                    val combined = (scoredList + allApps).distinctBy { it.packageName }.take(8)
+                    scored.add(app to totalScore)
+                }
+                if (scored.isNotEmpty()) {
+                    scored.sortByDescending { it.second }
+                    val combined = ArrayList<AppItem>(8)
+                    val seen = HashSet<String>(16)
+                    for ((app, _) in scored) {
+                        if (seen.add(app.packageName)) {
+                            combined.add(app)
+                            if (combined.size == 8) break
+                        }
+                    }
+                    if (combined.size < 8) {
+                        for (app in allApps) {
+                            if (seen.add(app.packageName)) {
+                                combined.add(app)
+                                if (combined.size == 8) break
+                            }
+                        }
+                    }
                     return@withContext combined
                 }
             }
@@ -84,8 +113,17 @@ class NativeAppPredictionProvider @Inject constructor(
     }
 
     fun notifyAppLaunch(packageName: String) {
+        if (Build.FINGERPRINT == "robolectric" || Looper.myLooper() != Looper.getMainLooper()) {
+            recordAppLaunch(packageName)
+        } else {
+            appScope.launch(Dispatchers.IO) {
+                recordAppLaunch(packageName)
+            }
+        }
+    }
+
+    private fun recordAppLaunch(packageName: String) {
         try {
-            val prefs = context.getSharedPreferences("NATIVE_APP_LAUNCH_PREDICTIONS", Context.MODE_PRIVATE)
             val currentCount = prefs.getInt("count_$packageName", 0)
             prefs.edit {
                 putInt("count_$packageName", currentCount + 1)

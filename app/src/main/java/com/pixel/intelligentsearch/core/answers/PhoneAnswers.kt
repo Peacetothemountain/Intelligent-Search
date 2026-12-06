@@ -36,6 +36,7 @@ class PhoneAnswers(
 
     /** The answer to [rawQuery], or null when it doesn't ask about the phone or the phone can't say. */
     fun evaluate(rawQuery: String): PhoneAnswer? {
+        if (!mayAskAboutPhone(rawQuery)) return null
         val query = normalize(rawQuery)
         return when (query) {
             in STORAGE_PHRASES -> storage()?.let(::storageAnswer)
@@ -44,7 +45,16 @@ class PhoneAnswers(
         }
     }
 
+    private fun mayAskAboutPhone(rawQuery: String): Boolean {
+        if (rawQuery.length < 2) return false
+        return rawQuery.contains("storage", ignoreCase = true) ||
+            rawQuery.contains("space", ignoreCase = true) ||
+            rawQuery.contains("ip", ignoreCase = true)
+    }
+
     companion object {
+        private val WHITESPACE = Regex("\\s+")
+
         internal val STORAGE_PHRASES = setOf(
             "storage", "phone storage", "storage space", "storage left", "free storage", "free space", "space left",
             "disk space", "how much storage", "how much space", "how much storage do i have", "how much space do i have",
@@ -59,7 +69,7 @@ class PhoneAnswers(
         /** Lowercase, apostrophes dropped ("what's" is "whats"), spaces collapsed and a closing "?" or "." removed. */
         internal fun normalize(rawQuery: String): String =
             rawQuery.lowercase(Locale.ROOT).replace("'", "").replace("’", "").trim().trimEnd('?', '.', '!').trim()
-                .replace(Regex("\\s+"), " ")
+                .replace(WHITESPACE, " ")
 
         internal fun storageAnswer(reading: StorageReading): PhoneAnswer? {
             if (reading.totalBytes <= 0L) return null

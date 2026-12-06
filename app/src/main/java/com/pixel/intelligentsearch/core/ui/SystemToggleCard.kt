@@ -5,13 +5,12 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.VolumeOff
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.VolumeUp
 import com.pixel.intelligentsearch.core.ui.icons.outlined.*
@@ -19,8 +18,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -101,8 +106,8 @@ fun SystemToggleCard(
         }
     }
 
-    // Material 3 Expressive Card Press Scale Micro-Physics
-    val cardScale by animateFloatAsState(
+    // Material 3 Expressive Card Press Scale Micro-Physics (deferred to graphicsLayer to avoid recomposition)
+    val cardScaleState = animateFloatAsState(
         targetValue = if (isPressed) ExpressiveMotionTokens.PRESS_SCALE_CARD else 1.0f,
         animationSpec = if (isPressed) {
             ExpressiveMotionTokens.Effects.FastSpatial()
@@ -112,8 +117,8 @@ fun SystemToggleCard(
         label = "systemToggleCardScale"
     )
 
-    // Tactile Icon Scale Elasticity
-    val iconScale by animateFloatAsState(
+    // Tactile Icon Scale Elasticity (deferred to graphicsLayer)
+    val iconScaleState = animateFloatAsState(
         targetValue = if (isChecked) 1.15f else 1.0f,
         animationSpec = ExpressiveMotionTokens.Spatial.FastSpatial(),
         label = "systemToggleIconScale"
@@ -142,8 +147,8 @@ fun SystemToggleCard(
         }
     }
 
-    // Material 3 Expressive Liquid Color Transitions
-    val animatedContainerColor by animateColorAsState(
+    // Material 3 Expressive Liquid Color Transitions (read only in draw phase so animations never recompose the card)
+    val animatedContainerColorState = animateColorAsState(
         targetValue = if (isChecked) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
@@ -159,13 +164,13 @@ fun SystemToggleCard(
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     }
 
-    val animatedBorderColor by animateColorAsState(
+    val animatedBorderColorState = animateColorAsState(
         targetValue = targetBorderColor,
         animationSpec = ExpressiveMotionTokens.Effects.ExpressiveDefault(),
         label = "toggleCardBorderColor"
     )
 
-    val animatedIconBgColor by animateColorAsState(
+    val animatedIconBgColorState = animateColorAsState(
         targetValue = if (isChecked) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
@@ -175,7 +180,7 @@ fun SystemToggleCard(
         label = "toggleIconBgColor"
     )
 
-    val animatedIconTint by animateColorAsState(
+    val animatedIconTintState = animateColorAsState(
         targetValue = if (isChecked) {
             MaterialTheme.colorScheme.onPrimaryContainer
         } else {
@@ -185,22 +190,29 @@ fun SystemToggleCard(
         label = "toggleIconTint"
     )
 
-    // Spatial Elevation Depth Shift
+    // Elevation Depth Shift (critically damped so shadow never bounces; deferred to graphicsLayer)
     val targetElevation = when {
         isPressed -> 6.dp
         isChecked -> 3.dp
         else -> 1.dp
     }
-    val animatedElevation by animateDpAsState(
+    val animatedElevationState = animateDpAsState(
         targetValue = targetElevation,
-        animationSpec = ExpressiveMotionTokens.Spatial.ExpressiveDefault(),
+        animationSpec = ExpressiveMotionTokens.Effects.ExpressiveDefault(),
         label = "toggleCardElevation"
     )
 
     val stateDesc = if (isChecked) "On" else "Off"
-    // Bluetooth can't be switched by an app: a tap only opens its settings, so the switch waits for the real state
-    // rather than flipping to "Bluetooth is on" behind the settings panel.
-    val opensSettingsOnly = toggleState.id == "bluetooth"
+    // Toggles that open a Settings page or system panel cannot change state directly, so don't optimistically flip
+    // the switch behind the system sheet. Checked at tap time so returning from granting permission takes effect.
+    fun opensSettingsOnly(): Boolean = when (toggleState.id) {
+        "bluetooth", "wifi" -> true
+        "autorotate" -> !runCatching { android.provider.Settings.System.canWrite(context) }.getOrDefault(false)
+        "dnd" -> !runCatching {
+            context.getSystemService(android.app.NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
+        }.getOrDefault(false)
+        else -> false
+    }
 
     // Derive dynamic subtitle synchronized with live toggle state to prevent visual contradiction
     val dynamicSubtitle = remember(toggleState.id, toggleState.subtitle, isChecked) {
@@ -220,9 +232,6 @@ fun SystemToggleCard(
     }
 
     val cardShape = remember { ExpressiveCornerTokens.ShapeExtraLarge }
-    val cardBorder = remember(animatedBorderColor) {
-        BorderStroke(1.dp, animatedBorderColor)
-    }
 
     // Unified single-target semantics for accessibility
     val accessibilityModifier = if (toggleState.isActionOnly) {
@@ -244,14 +253,17 @@ fun SystemToggleCard(
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .then(accessibilityModifier)
             .graphicsLayer {
-                scaleX = cardScale
-                scaleY = cardScale
-                shadowElevation = animatedElevation.toPx()
+                val s = cardScaleState.value
+                scaleX = s
+                scaleY = s
+                shadowElevation = animatedElevationState.value.toPx()
                 shape = cardShape
                 clip = true
             }
-            .background(animatedContainerColor, cardShape)
-            .border(cardBorder, cardShape)
+            .drawWithCache {
+                val outline = cardShape.createOutline(size, layoutDirection, this)
+                onDrawBehind { drawOutline(outline, animatedContainerColorState.value) }
+            }
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -261,7 +273,7 @@ fun SystemToggleCard(
                         toggleState.onOpenSettings()
                     } else {
                         val newState = !isChecked
-                        if (!opensSettingsOnly) isChecked = newState
+                        if (!opensSettingsOnly()) isChecked = newState
                         sensoryEngine.toggle(view)
                         toggleState.onToggle(newState)
                     }
@@ -271,10 +283,11 @@ fun SystemToggleCard(
                     toggleState.onOpenSettings()
                 }
             )
-            .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Android 17 Material Outline Icon Box
@@ -282,19 +295,16 @@ fun SystemToggleCard(
                 modifier = Modifier
                     .size(48.dp)
                     .graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
+                        val s = iconScaleState.value
+                        scaleX = s
+                        scaleY = s
                     }
-                    .background(
-                        color = animatedIconBgColor,
-                        shape = CircleShape
-                    ),
+                    .drawBehind { drawCircle(animatedIconBgColorState.value) },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
+                DeferredTintIcon(
                     imageVector = iconVector,
-                    contentDescription = null, // Semantics covered by parent card
-                    tint = animatedIconTint,
+                    tint = animatedIconTintState,
                     modifier = Modifier.size(26.dp)
                 )
             }
@@ -316,8 +326,8 @@ fun SystemToggleCard(
                 AnimatedContent(
                     targetState = dynamicSubtitle,
                     transitionSpec = {
-                        (fadeIn(ExpressiveMotionTokens.Spatial.FastSpatial()) + slideInVertically(ExpressiveMotionTokens.Spatial.FastSpatial()) { it / 2 })
-                            .togetherWith(fadeOut(ExpressiveMotionTokens.Spatial.FastSpatial()) + slideOutVertically(ExpressiveMotionTokens.Spatial.FastSpatial()) { -it / 2 })
+                        (fadeIn(ExpressiveMotionTokens.Effects.FastSpatial()) + slideInVertically(ExpressiveMotionTokens.Spatial.FastSpatial()) { it / 2 })
+                            .togetherWith(fadeOut(ExpressiveMotionTokens.Effects.FastSpatial()) + slideOutVertically(ExpressiveMotionTokens.Spatial.FastSpatial()) { -it / 2 })
                     },
                     label = "connectionSubtitle"
                 ) { currentSubtitle ->
@@ -346,7 +356,7 @@ fun SystemToggleCard(
                 com.pixel.intelligentsearch.core.ui.expressive.GoogleMessagesSwitch(
                     checked = isChecked,
                     onCheckedChange = { newState ->
-                        if (!opensSettingsOnly) isChecked = newState
+                        if (!opensSettingsOnly()) isChecked = newState
                         sensoryEngine.toggle(view)
                         toggleState.onToggle(newState)
                     },
@@ -354,7 +364,42 @@ fun SystemToggleCard(
                 )
             }
         }
+        AnimatedCardBorder(
+            shape = cardShape,
+            colorState = animatedBorderColorState,
+            modifier = Modifier.matchParentSize()
+        )
     }
+}
+
+/** Draws [imageVector] with [tint] read only during draw, so color animations never recompose the parent card. */
+@Composable
+private fun DeferredTintIcon(
+    imageVector: ImageVector,
+    tint: State<Color>,
+    modifier: Modifier = Modifier
+) {
+    val painter = rememberVectorPainter(imageVector)
+    Box(
+        modifier = modifier.drawWithCache {
+            var lastColor = Color.Unspecified
+            var lastFilter: ColorFilter? = null
+            onDrawBehind {
+                val color = tint.value
+                val filter = if (color == lastColor && lastFilter != null) {
+                    lastFilter
+                } else {
+                    ColorFilter.tint(color).also {
+                        lastColor = color
+                        lastFilter = it
+                    }
+                }
+                with(painter) {
+                    draw(size, colorFilter = filter)
+                }
+            }
+        }
+    )
 }
 
 /**
@@ -384,13 +429,16 @@ fun VolumeSliderCard(
         else -> if (level <= 0f) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp
     }
 
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    val cardBorder = remember(borderColor) { BorderStroke(1.dp, borderColor) }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
         shape = ExpressiveCornerTokens.ShapeExtraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        border = cardBorder,
         tonalElevation = 1.dp
     ) {
         Row(

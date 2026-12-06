@@ -1,13 +1,13 @@
 package com.pixel.intelligentsearch.core.data
 
 import android.content.Context
-import android.os.UserManager
 import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.pixel.intelligentsearch.core.util.storageContext
 
 /**
  * Intelligent Search's own search history. Only queries run inside Intelligent Search are recorded
@@ -54,9 +54,7 @@ abstract class IntelligentSearchDatabase : RoomDatabase() {
             // The Application context is credential-protected (the manifest doesn't set
             // defaultToDeviceProtectedStorage), even when the caller holds a DE context.
             val ceContext = context.applicationContext ?: context
-
-            val userManager = ceContext.getSystemService(Context.USER_SERVICE) as? UserManager
-            val isUnlocked = userManager?.isUserUnlocked ?: true
+            val isUnlocked = !ceContext.storageContext().isDeviceProtectedStorage
 
             if (isUnlocked && !ceContext.isDeviceProtectedStorage) {
                 try {

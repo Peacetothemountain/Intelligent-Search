@@ -41,13 +41,30 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
      * clock setting; [localZone] is where the phone is, from which "tomorrow" and "yesterday" are told.
      */
     fun evaluate(rawQuery: String, is24Hour: Boolean, localZone: ZoneId = (clock?.zone ?: ZoneId.systemDefault())): TimeAnswer? {
-        val query = normalize(rawQuery) ?: return null
+        val text = rawQuery.trim().trimEnd('?', '.', '!').trim()
+        if (text.isEmpty() || text.length > MAX_QUERY_LENGTH) return null
+        // Single-word fast-path: only "time" can match without whitespace.
+        if (!text.any(Char::isWhitespace)) {
+            if (!text.equals("time", ignoreCase = true)) return null
+            return try {
+                val now = now().atZone(localZone)
+                TimeAnswer(time(now.toLocalTime(), is24Hour), "Current local time")
+            } catch (_: DateTimeException) {
+                null
+            }
+        }
+        val query = normalizeTrimmed(text)
+        val hasTimeWord = "time" in query
+        val mayBeConversion = (" in " in query || " to " in query || " into " in query) &&
+            (query.any { it in '0'..'9' } || "noon" in query || "midnight" in query)
+        if (!hasTimeWord && !mayBeConversion) return null
         return try {
-            if (query in LOCAL_PHRASES) {
+            if (hasTimeWord && query in LOCAL_PHRASES) {
                 val now = now().atZone(localZone)
                 return TimeAnswer(time(now.toLocalTime(), is24Hour), "Current local time")
             }
-            conversion(query, is24Hour) ?: placeTime(query, is24Hour, localZone)
+            (if (mayBeConversion) conversion(query, is24Hour) else null)
+                ?: (if (hasTimeWord) placeTime(query, is24Hour, localZone) else null)
         } catch (_: DateTimeException) {
             null
         }
@@ -55,17 +72,21 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
 
     /** "time in tokyo", "what time is it in tokyo", "tokyo time", "pst time". */
     private fun placeTime(query: String, is24Hour: Boolean, localZone: ZoneId): TimeAnswer? {
-        val placeText = (PLACE_FIRST_REGEX.matchEntire(query) ?: PLACE_LAST_REGEX.matchEntire(query))?.groupValues?.get(1)
+        val firstMatch = PLACE_FIRST_REGEX.matchEntire(query)
+        val placeText = (firstMatch ?: PLACE_LAST_REGEX.matchEntire(query))?.groupValues?.get(1)
             ?: return null
         // "time in davis" asks for a place; "davis time" may not, so there everyday words aren't zones.
-        val place = resolve(placeText, explicit = PLACE_FIRST_REGEX.matches(query)) ?: return null
+        val place = resolve(placeText, explicit = firstMatch != null) ?: return null
         val now = now()
         val there = now.atZone(place.zone)
         val here = now.atZone(localZone)
-        val day = when (ChronoUnit.DAYS.between(here.toLocalDate(), there.toLocalDate())) {
-            1L -> " · Tomorrow"
-            -1L -> " · Yesterday"
-            else -> ""
+        val dayOffset = ChronoUnit.DAYS.between(here.toLocalDate(), there.toLocalDate())
+        val day = when {
+            dayOffset == 0L -> ""
+            dayOffset == 1L -> " · Tomorrow"
+            dayOffset == -1L -> " · Yesterday"
+            dayOffset > 1L -> " · +$dayOffset days"
+            else -> " · $dayOffset days"
         }
         return TimeAnswer(time(there.toLocalTime(), is24Hour), "Current time in ${place.labelAt(now)}$day")
     }
@@ -74,16 +95,18 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
     private fun conversion(query: String, is24Hour: Boolean): TimeAnswer? {
         val match = CONVERSION_REGEX.matchEntire(query) ?: return null
         val timeOfDay = clockTime(match.groupValues[1]) ?: return null
-        val from = resolve(match.groupValues[2], explicit = false) ?: return null
-        val to = resolve(match.groupValues[3], explicit = false) ?: return null
+        val from = resolve(match.groupValues[2], explicit = query.startsWith("convert ")) ?: return null
+        val to = resolve(match.groupValues[3], explicit = true) ?: return null
         val fromDate = now().atZone(from.zone).toLocalDate()
         val start = ZonedDateTime.of(fromDate, timeOfDay, from.zone)
         val end = start.withZoneSameInstant(to.zone)
-        val day = when (ChronoUnit.DAYS.between(fromDate, end.toLocalDate())) {
-            0L -> ""
-            1L -> ", next day"
-            -1L -> ", previous day"
-            else -> return null
+        val dayOffset = ChronoUnit.DAYS.between(fromDate, end.toLocalDate())
+        val day = when {
+            dayOffset == 0L -> ""
+            dayOffset == 1L -> ", next day"
+            dayOffset == -1L -> ", previous day"
+            dayOffset > 1L -> ", +$dayOffset days"
+            else -> ", $dayOffset days"
         }
         val instant = start.toInstant()
         return TimeAnswer(time(end.toLocalTime(), is24Hour), "In ${to.labelAt(instant)}$day · ${time(timeOfDay, is24Hour)} ${from.labelAt(instant)}")
@@ -117,7 +140,7 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
      * everyday word or name ([EVERYDAY_ZONE_WORDS]: "wake", "center", "davis") isn't taken for the place.
      */
     private fun resolve(text: String, explicit: Boolean): Place? {
-        val name = text.removeSuffix(" time").removeSuffix(" local").replace(NOT_LETTERS, "").trim()
+        val name = text.removeSuffix(" time").removeSuffix(" local").replace('-', ' ').replace(NOT_LETTERS, "").trim()
             .replace(WHITESPACE, " ").removePrefix("the ")
         if (name.isEmpty() || name in NOT_PLACES) return null
         if (!explicit && name in EVERYDAY_ZONE_WORDS) return null
@@ -126,38 +149,42 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
         MULTI_ZONE_COUNTRIES[name]?.let { (zone, label) -> return Place(ZoneId.of(zone), label) }
         // Asked as a place, a name the zone database gives to a lesser-known town means the famous one.
         if (explicit) BETTER_KNOWN[name]?.let { (zone, label) -> return Place(ZoneId.of(zone), label) }
-        val zoneId = ALIASES[name] ?: US_STATES[name]
-            ?: name.let { city ->
-                ZoneId.getAvailableZoneIds().firstOrNull { id ->
-                    isCityZone(id) && id.substringAfterLast('/').replace('_', ' ').lowercase(Locale.ROOT) == city
-                }
-            }
-            ?: return null
+        val zoneId = ALIASES[name] ?: US_STATES[name] ?: CITY_ZONES[name] ?: return null
         val label = name.split(' ').joinToString(" ") { word ->
             if (word in ACRONYMS) word.uppercase(Locale.ROOT) else word.replaceFirstChar { it.titlecase(Locale.ROOT) }
         }
         return Place(ZoneId.of(zoneId), label)
     }
 
-    /**
-     * Whether [id] is a place's own zone, "Area/City": the old aliases outside those areas ("US/Pacific",
-     * "Mexico/General", "Brazil/East") and Australia's state-letter ones ("Australia/North") would let ordinary words
-     * such as "general" or "east" name a zone.
-     */
-    private fun isCityZone(id: String): Boolean =
-        id.substringBefore('/', "") in ZONE_AREAS && id !in LEGACY_AREA_ZONES
-
     private fun time(time: LocalTime, is24Hour: Boolean): String =
         Durations.timeOfDay(time.hour, time.minute, is24Hour, locale ?: Locale.getDefault())
 
     private fun now() = (clock ?: Clock.systemUTC()).instant()
 
-    private fun normalize(raw: String): String? {
-        val text = raw.trim().trimEnd('?', '.', '!').trim()
-        if (text.isEmpty() || text.length > MAX_QUERY_LENGTH) return null
-        // Accents are dropped, so "são paulo" and "bogotá" are the zone database's "sao paulo" and "bogota".
-        val plain = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).replace(MARKS, "")
-        return plain.lowercase(Locale.ROOT).replace('’', '\'').replace(WHITESPACE, " ")
+    private fun normalizeTrimmed(text: String): String {
+        var pureAscii = true
+        var needsWsCollapse = false
+        var prevWasSpace = false
+        for (i in 0 until text.length) {
+            val c = text[i]
+            if (c.code >= 0x80) pureAscii = false
+            if (c.isWhitespace()) {
+                if (c != ' ' || prevWasSpace) needsWsCollapse = true
+                prevWasSpace = true
+            } else {
+                prevWasSpace = false
+            }
+        }
+        val plain = if (pureAscii) {
+            text.lowercase(Locale.ROOT)
+        } else {
+            // Accents are dropped, so "são paulo" and "bogotá" are the zone database's "sao paulo" and "bogota".
+            java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+                .replace(MARKS, "")
+                .lowercase(Locale.ROOT)
+                .replace('’', '\'')
+        }
+        return if (needsWsCollapse) plain.replace(WHITESPACE, " ") else plain
     }
 
     internal companion object {
@@ -176,6 +203,28 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
             "Australia/ACT", "Australia/LHI", "Australia/NSW", "Australia/North", "Australia/South", "Australia/West",
             "Australia/Yancowinna", "America/Knox_IN", "Pacific/Samoa"
         )
+
+        /**
+         * Whether [id] is a place's own zone, "Area/City": the old aliases outside those areas ("US/Pacific",
+         * "Mexico/General", "Brazil/East") and Australia's state-letter ones ("Australia/North") would let ordinary words
+         * such as "general" or "east" name a zone.
+         */
+        private fun isCityZone(id: String): Boolean =
+            id.substringBefore('/', "") in ZONE_AREAS && id !in LEGACY_AREA_ZONES
+
+        /** Lazily built map of normalized IANA city names ("new york", "port au prince") to their zone IDs. */
+        val CITY_ZONES: Map<String, String> by lazy {
+            buildMap {
+                for (id in ZoneId.getAvailableZoneIds()) {
+                    if (!isCityZone(id)) continue
+                    val city = id.substringAfterLast('/')
+                        .replace('_', ' ')
+                        .replace('-', ' ')
+                        .lowercase(Locale.ROOT)
+                    putIfAbsent(city, id)
+                }
+            }
+        }
 
         /** Words of a place's name written in capitals. */
         val ACRONYMS = setOf("uk", "uae", "usa", "nyc", "la", "dc", "sf")
@@ -292,7 +341,8 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
             // GMT is said for UTC as often as for London's winter clock, so it stays UTC; BST is London's clock.
             put("utc", Abbreviation(ZoneOffset.UTC)); put("gmt", Abbreviation(ZoneOffset.UTC))
             put("bst", Abbreviation(ZoneId.of("Europe/London"), "GMT", "BST"))
-            seasonal("Europe/Lisbon", "wet", "west")
+            // "west" is blocked as a direction in NOT_PLACES, so only "wet" is keyed while still labeling summer as WEST.
+            put("wet", Abbreviation(ZoneId.of("Europe/Lisbon"), "WET", "WEST"))
             seasonal("Europe/Paris", "cet", "cest"); seasonal("Europe/Athens", "eet", "eest")
             region("Europe/Moscow", "msk"); region("Asia/Kolkata", "ist"); region("Asia/Singapore", "sgt")
             region("Asia/Hong_Kong", "hkt"); region("Australia/Perth", "awst"); region("Asia/Tokyo", "jst")

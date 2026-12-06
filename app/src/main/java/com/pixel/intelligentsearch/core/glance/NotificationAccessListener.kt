@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.AlarmClock
@@ -48,6 +49,8 @@ class NotificationAccessListener : NotificationListenerService() {
             }
     )
     private lateinit var indexer: NotificationIndexer
+    // Touched only on the single-threaded notification processing dispatcher (`limitedParallelism(1)`).
+    private val reusableRanking = Ranking()
 
     override fun onCreate() {
         super.onCreate()
@@ -61,18 +64,22 @@ class NotificationAccessListener : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        isConnected = true
+        val token = indexer.beginSession()
         scope.launch {
-            indexer.onConnected(runCatching { activeNotifications?.toList() }.getOrNull().orEmpty())
+            indexer.onConnected(runCatching { activeNotifications?.toList() }.getOrNull().orEmpty(), token)
         }
     }
 
     override fun onListenerDisconnected() {
+        isConnected = false
         indexer.onDisconnected()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
-        scope.launch { indexer.onPosted(sbn) }
+        val token = indexer.currentSession()
+        scope.launch { indexer.onPosted(sbn, token) }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -81,6 +88,7 @@ class NotificationAccessListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        isConnected = false
         indexer.onDisconnected()
         scope.cancel()
         super.onDestroy()
@@ -88,11 +96,14 @@ class NotificationAccessListener : NotificationListenerService() {
 
     /** The lock screen visibility the notification's channel (or the user) sets for notification [key], if any. */
     private fun lockscreenVisibilityOverride(key: String): Int = runCatching {
-        val ranking = Ranking()
-        if (currentRanking?.getRanking(key, ranking) == true) ranking.lockscreenVisibilityOverride else null
+        if (currentRanking?.getRanking(key, reusableRanking) == true) reusableRanking.lockscreenVisibilityOverride else null
     }.getOrNull() ?: NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE
 
     companion object {
+        @Volatile
+        internal var isConnected: Boolean = false
+            private set
+
         fun component(context: Context) = ComponentName(context, NotificationAccessListener::class.java)
     }
 }
@@ -108,12 +119,20 @@ internal class NotificationIndexer(
     private val unbind: () -> Unit
 ) {
     private val lock = Any()
+    /** Monotonic session token bumped on connect/disconnect so a stale async connect cannot repopulate after disconnect. */
+    private val session = java.util.concurrent.atomic.AtomicLong(0L)
     /** False once disconnected, so a notification still queued from before can't land in the cleared index. */
     @Volatile private var connected = false
 
-    fun onConnected(active: List<StatusBarNotification>) {
+    fun beginSession(): Long = session.incrementAndGet()
+
+    fun currentSession(): Long = session.get()
+
+    fun onConnected(active: List<StatusBarNotification>, sessionToken: Long = beginSession()) {
+        if (session.get() != sessionToken) return
         if (!isOptedIn()) {
             synchronized(lock) {
+                if (session.get() != sessionToken) return
                 connected = false
                 index.clear()
             }
@@ -122,6 +141,7 @@ internal class NotificationIndexer(
         }
         val entries = active.mapNotNull { runCatching { extract(it) }.getOrNull() }
         synchronized(lock) {
+            if (session.get() != sessionToken) return
             if (!isOptedIn()) {
                 connected = false
                 index.clear()
@@ -132,11 +152,13 @@ internal class NotificationIndexer(
         }
     }
 
-    fun onPosted(sbn: StatusBarNotification) {
-        if (!connected || !isOptedIn()) return
+    fun onPosted(sbn: StatusBarNotification, sessionToken: Long = session.get()) {
+        // Trust `connected` (maintained by onConnected/onDisconnected/onOptInChanged and UI syncIndex) instead of
+        // repeating a NotificationManager.isNotificationListenerAccessGranted Binder IPC on every notification.
+        if (!connected || session.get() != sessionToken) return
         val entry = runCatching { extract(sbn) }.getOrNull()
         synchronized(lock) {
-            if (!connected || !isOptedIn()) return
+            if (!connected || session.get() != sessionToken) return
             if (entry != null) index.post(entry) else index.remove(sbn.key)
         }
     }
@@ -145,6 +167,7 @@ internal class NotificationIndexer(
 
     fun onDisconnected() {
         synchronized(lock) {
+            session.incrementAndGet()
             connected = false
             index.clear()
         }
@@ -180,16 +203,40 @@ internal class NotificationExtractor(
 
     fun extract(sbn: StatusBarNotification): IndexedNotification? {
         if (sbn.packageName == context.packageName) return null
-        return fromNotification(
+        val notification = sbn.notification ?: return null
+        // Cheap in-memory checks before any PackageManager / Ranking IPC or label lookups.
+        if (notification.visibility == Notification.VISIBILITY_SECRET) return null
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+        val extras = notification.extras ?: Bundle.EMPTY
+        // Third-party notifications can carry custom Parcelables in extras that fail during Bundle.unparcel().
+        val hasMediaSession = runCatching { extras.containsKey(Notification.EXTRA_MEDIA_SESSION) }.getOrElse { return null }
+        if (hasMediaSession) return null
+        if (lockscreenVisibilityOverride(sbn.key) == Notification.VISIBILITY_SECRET) return null
+        if (isAppLocked(sbn.packageName)) return null
+        return extractChecked(
             key = sbn.key,
             packageName = sbn.packageName,
             appLabel = label(sbn.packageName),
             postedAt = sbn.postTime,
-            notification = sbn.notification ?: return null,
+            notification = notification,
+            extras = extras,
             clockPackages = clockPackages,
-            lockscreenVisibilityOverride = lockscreenVisibilityOverride(sbn.key),
             bootTime = System.currentTimeMillis() - SystemClock.elapsedRealtime()
         )
+    }
+
+    /**
+     * Android 17 QPR2 / Android 18+ native App Lock: notifications from OS-locked apps must never be indexed into
+     * unauthenticated search results.
+     */
+    private fun isAppLocked(packageName: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
+            Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.CINNAMON_BUN_2
+        ) return false
+        return runCatching {
+            val flags = PackageManager.ApplicationInfoFlags.of(PackageManager.GET_APP_LOCK_INFO)
+            context.packageManager.getApplicationInfo(packageName, flags).isAppLockEnabled
+        }.getOrDefault(false)
     }
 
     private fun label(packageName: String): String = labels.getOrPut(packageName) {
@@ -233,6 +280,19 @@ internal class NotificationExtractor(
             // Third-party notifications can carry custom Parcelables in extras that fail during Bundle.unparcel().
             val hasMediaSession = runCatching { extras.containsKey(Notification.EXTRA_MEDIA_SESSION) }.getOrElse { return null }
             if (hasMediaSession) return null
+            return extractChecked(key, packageName, appLabel, postedAt, notification, extras, clockPackages, bootTime)
+        }
+
+        private fun extractChecked(
+            key: String,
+            packageName: String,
+            appLabel: String,
+            postedAt: Long,
+            notification: Notification,
+            extras: Bundle,
+            clockPackages: Set<String>,
+            bootTime: Long
+        ): IndexedNotification? {
             val messages = messagesOf(extras)
             val chronometer = chronometerOf(notification, packageName, clockPackages, bootTime)
             // Android 17's Clock posts no title: the timer's name ("10m Timer") is the label of its time.
@@ -367,18 +427,28 @@ internal class NotificationExtractor(
          * are a shop's "Use code FALL2026 at checkout", a "Dropped pin" and an address ("verify 1600 Amphitheatre Pkwy").
          */
         internal fun looksLikeOneTimeCode(text: String): Boolean {
-            if (text.isEmpty()) return false
+            if (text.none { it.isDigit() }) return false
             if (GOOGLE_CODE.containsMatchIn(text) || SIGN_IN_PROMPT.containsMatchIn(text)) return true
-            val postal = DELIVERY_WORD.containsMatchIn(text) && POSTAL_PIN.containsMatchIn(text) && !ACCESS_WORD.containsMatchIn(text)
+            val rawWords = CODE_WORD.findAll(text).toList()
+            if (rawWords.isEmpty()) return false
+            var postalComputed = false
+            var postal = false
+            fun isPostal(): Boolean {
+                if (!postalComputed) {
+                    postalComputed = true
+                    postal = DELIVERY_WORD.containsMatchIn(text) && POSTAL_PIN.containsMatchIn(text) && !ACCESS_WORD.containsMatchIn(text)
+                }
+                return postal
+            }
+            val notSignIn = NOT_SIGN_IN_CODE.findAll(text).map { it.range }
+                .filter { range -> !PIN_CODE.matches(text.substring(range)) || isPostal() }.toList()
+            val droppedPins = DROPPED_PIN.findAll(text).map { it.range }.toList()
+            val words = rawWords.filterNot { word ->
+                notSignIn.any { word.range.first in it } || droppedPins.any { word.range.first in it }
+            }
+            if (words.isEmpty()) return false
             // Beside a shop's offer a plain "code" is a promo code ("FALL2026"); a code of digits alone is still one.
             val shopping = SHOPPING_WORD.containsMatchIn(text)
-            val notSignIn = NOT_SIGN_IN_CODE.findAll(text).map { it.range }
-                .filter { range -> postal || !PIN_CODE.matches(text.substring(range)) }.toList()
-            val droppedPins = DROPPED_PIN.findAll(text).map { it.range }.toList()
-            val words = CODE_WORD.findAll(text).filterNot { word ->
-                notSignIn.any { word.range.first in it } || droppedPins.any { word.range.first in it }
-            }.toList()
-            if (words.isEmpty()) return false
             fun isPromoWord(word: MatchResult) = shopping && PLAIN_CODE_WORD.matches(word.value)
             val digits = CODE.findAll(text).filterNot { code ->
                 ADDRESS_AFTER.containsMatchIn(text.substring(code.range.last + 1)) ||

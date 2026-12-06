@@ -158,7 +158,9 @@ fun glanceItems(snapshot: GlanceSnapshot, toggles: GlanceToggles, now: Long): Li
         if (toggles.timersOn) snapshot.timers.take(GLANCE_MAX_TIMERS).forEach { add(GlanceItem.Timer(it)) }
         snapshot.alarm?.takeIf { toggles.alarmOn && it.triggerAt - now in 0..GLANCE_ALARM_WINDOW_MS }?.let { add(GlanceItem.Alarm(it)) }
         snapshot.media?.takeIf { toggles.mediaOn }?.let { add(GlanceItem.Media(it)) }
-        if (toggles.calendarOn) snapshot.events.filter { it.beginMillis - now < GLANCE_EVENT_WINDOW_MS }.map { GlanceItem.Event(it) }.distinctBy { it.key }.take(GLANCE_MAX_EVENTS).forEach(::add)
+        if (toggles.calendarOn) snapshot.events.filter {
+            (it.allDay || it.endMillis > now) && it.beginMillis - now < GLANCE_EVENT_WINDOW_MS
+        }.map { GlanceItem.Event(it) }.distinctBy { it.key }.take(GLANCE_MAX_EVENTS).forEach(::add)
         if (toggles.birthdaysOn) snapshot.birthdays.forEach { add(GlanceItem.Birthday(it)) }
     }
 }

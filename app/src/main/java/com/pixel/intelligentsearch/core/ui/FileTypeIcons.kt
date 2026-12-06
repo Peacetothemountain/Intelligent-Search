@@ -1,8 +1,6 @@
 package com.pixel.intelligentsearch.core.ui
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import androidx.compose.material.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.pixel.intelligentsearch.core.data.FileTypeGroup
 

@@ -16,10 +16,22 @@ inline fun <T> LazyListScope.uniqueItems(
     noinline contentType: (item: T) -> Any? = { null },
     crossinline itemContent: @Composable LazyItemScope.(item: T) -> Unit
 ) {
-    val unique = items.distinctBy(key)
+    if (items.isEmpty()) return
+    val size = items.size
+    val seen = HashSet<Any>(size * 2)
+    val unique = ArrayList<T>(size)
+    val uniqueKeys = ArrayList<Any>(size)
+    for (i in 0 until size) {
+        val item = items[i]
+        val itemKey = key(item)
+        if (seen.add(itemKey)) {
+            unique.add(item)
+            uniqueKeys.add(itemKey)
+        }
+    }
     items(
         count = unique.size,
-        key = { index -> key(unique[index]) },
+        key = { index -> uniqueKeys[index] },
         contentType = { index -> contentType(unique[index]) }
     ) { index -> itemContent(unique[index]) }
 }

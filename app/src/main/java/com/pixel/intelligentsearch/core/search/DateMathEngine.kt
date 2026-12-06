@@ -40,7 +40,13 @@ class DateMathEngine(private val clock: Clock? = null, private val locale: Local
     fun evaluate(rawQuery: String): DateAnswer? {
         val query = normalize(rawQuery) ?: return null
         return try {
-            plainDate(query) ?: countFromToday(query) ?: between(query) ?: offset(query) ?: weekday(query) ?: weekNumber(query)
+            // Single-word queries can only match plainDate ("today", "date", "tomorrow", "yesterday").
+            if (' ' !in query) return plainDate(query)
+            plainDate(query)
+                ?: (if ("days " in query) countFromToday(query) ?: between(query) else null)
+                ?: offset(query)
+                ?: (if ((query.startsWith("what ") || query.startsWith("which ")) && "day" in query) weekday(query) else null)
+                ?: (if ("week" in query) weekNumber(query) else null)
         } catch (_: DateTimeException) {
             null
         } catch (_: ArithmeticException) {
@@ -128,17 +134,26 @@ class DateMathEngine(private val clock: Clock? = null, private val locale: Local
 
     /** "today + 90 days", "90 days from now", "3 months ago", "2 weeks before christmas". */
     private fun offset(query: String): DateAnswer? {
-        val today = today()
-        PLUS_REGEX.matchEntire(query)?.let { match ->
-            val amount = amount(match.groupValues[2]) ?: return null
-            val unit = unit(match.groupValues[3]) ?: return null
-            val back = match.groupValues[1] == "-" || match.groupValues[1] == "minus"
-            return relativeToToday(today, amount, unit, back)
+        val first = query[0]
+        if (first == 't' || first == 'n') {
+            if (query.startsWith("today") || query.startsWith("now")) {
+                PLUS_REGEX.matchEntire(query)?.let { match ->
+                    val amount = amount(match.groupValues[2]) ?: return null
+                    val unit = unit(match.groupValues[3]) ?: return null
+                    val back = match.groupValues[1] == "-" || match.groupValues[1] == "minus"
+                    return relativeToToday(today(), amount, unit, back)
+                }
+            }
+            return null
+        }
+        if (first !in '0'..'9' && !query.startsWith("a ") && !query.startsWith("an ") && !query.startsWith("one ")) {
+            return null
         }
         RELATIVE_REGEX.matchEntire(query)?.let { match ->
             val amount = amount(match.groupValues[1]) ?: return null
             val unit = unit(match.groupValues[2]) ?: return null
             val anchor = match.groupValues[3]
+            val today = today()
             if (anchor in TODAY_ANCHORS) return relativeToToday(today, amount, unit, back = anchor.endsWith("ago") || anchor.startsWith("before"))
             val (direction, dateText) = anchor.split(' ', limit = 2).let { it[0] to it[1] }
             val base = parseDate(dateText, today, Lean.FORWARD) ?: return null
@@ -172,12 +187,11 @@ class DateMathEngine(private val clock: Clock? = null, private val locale: Local
 
     /** "week number", "what week is it", "week number of mar 14", "what week is 2027-01-01": the ISO 8601 week. */
     private fun weekNumber(query: String): DateAnswer? {
-        val today = today()
         val date = if (query in THIS_WEEK_PHRASES) {
-            today
+            today()
         } else {
             val text = (WEEK_OF_REGEX.matchEntire(query) ?: return null).groupValues[1]
-            parseDate(if (text == "it") "today" else text, today, Lean.THIS_YEAR) ?: return null
+            parseDate(if (text == "it") "today" else text, today(), Lean.THIS_YEAR) ?: return null
         }
         val week = number(date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR).toLong())
         val weekYear = date.get(IsoFields.WEEK_BASED_YEAR)
@@ -357,9 +371,7 @@ class DateMathEngine(private val clock: Clock? = null, private val locale: Local
     private fun locale(): Locale = locale ?: Locale.getDefault()
 
     /** [date] in the locale's full style, with the locale's digits, the same ones [number] uses. */
-    private fun full(date: LocalDate): String = locale().let { locale ->
-        DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale).withDecimalStyle(DecimalStyle.of(locale)).format(date)
-    }
+    private fun full(date: LocalDate): String = fullDateFormatter(locale()).format(date)
 
     private fun number(value: Long): String = NumberFormat.getIntegerInstance(locale()).format(value)
 
@@ -390,13 +402,41 @@ class DateMathEngine(private val clock: Clock? = null, private val locale: Local
     private fun normalize(raw: String): String? {
         val text = raw.trim().trimEnd('?', '.', '!').trim()
         if (text.isEmpty() || text.length > MAX_QUERY_LENGTH) return null
-        return text.lowercase(Locale.ROOT).replace('’', '\'').replace(WHITESPACE, " ")
+        var needsWsCollapse = false
+        var hasCurlyQuote = false
+        var prevWasSpace = false
+        for (i in 0 until text.length) {
+            val c = text[i]
+            if (c.isWhitespace()) {
+                if (c != ' ' || prevWasSpace) needsWsCollapse = true
+                prevWasSpace = true
+            } else {
+                prevWasSpace = false
+                if (c == '’') hasCurlyQuote = true
+            }
+        }
+        var lower = text.lowercase(Locale.ROOT)
+        if (hasCurlyQuote) lower = lower.replace('’', '\'')
+        if (needsWsCollapse) lower = lower.replace(WHITESPACE, " ")
+        return lower
     }
 
     private companion object {
         const val MAX_QUERY_LENGTH = 80
         const val DAYS_IN_LEAP_YEAR = 366L
         val WHITESPACE = Regex("\\s+")
+
+        @Volatile
+        private var cachedFullFormatter: Pair<Locale, DateTimeFormatter>? = null
+
+        private fun fullDateFormatter(locale: Locale): DateTimeFormatter {
+            cachedFullFormatter?.takeIf { it.first == locale }?.let { return it.second }
+            val formatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
+                .withLocale(locale)
+                .withDecimalStyle(DecimalStyle.of(locale))
+            cachedFullFormatter = locale to formatter
+            return formatter
+        }
 
         val MONTHS: Map<String, Int> = buildMap {
             val names = listOf("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")

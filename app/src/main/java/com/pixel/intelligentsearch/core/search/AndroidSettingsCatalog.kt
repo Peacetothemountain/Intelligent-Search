@@ -35,6 +35,12 @@ object AndroidSettingsCatalog {
     /** The Settings app's own action for its Text-to-Speech page; not in the SDK, so only offered where it resolves. */
     private const val TTS_SETTINGS = "com.android.settings.TTS_SETTINGS"
 
+    /** Android 17 QPR2 / Android 18+ Default Search Engine picker; resolved dynamically so older releases omit it. */
+    private const val DEFAULT_SEARCH_ENGINE_SETTINGS = "android.settings.DEFAULT_SEARCH_ENGINE_SETTINGS"
+
+    /** Health Connect permissions screen (public constant on Android 18 / API 38; handled on Android 14+). */
+    private const val SHOW_HEALTH_PERMISSIONS = "android.health.connect.action.SHOW_HEALTH_PERMISSIONS"
+
     private fun page(id: String, title: String, action: String, iconType: String, vararg keywords: String) =
         Page(id, title, action, iconType, keywords.toList())
 
@@ -92,7 +98,7 @@ object AndroidSettingsCatalog {
         // Notifications & apps
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             add(page("notifications", "App Notifications", Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS, "notifications",
-                "notifications", "app notifications", "notification settings", "priority notifications", "hilight"))
+                "notifications", "app notifications", "notification settings", "priority notifications", "highlight"))
         }
         add(page("notification_access", "Device & App Notifications", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, "notification_access",
             "notification access", "notification listener", "notification read reply"))
@@ -101,6 +107,10 @@ object AndroidSettingsCatalog {
         add(page("default_apps", "Default Apps", Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, "default_apps",
             "default apps", "default browser", "default dialer", "default calling app", "default sms app", "default assistant",
             "open by default"))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+            add(page("default_search_engine", "Default Search Engine", DEFAULT_SEARCH_ENGINE_SETTINGS, "is_web",
+                "default search engine", "search engine", "search engine app", "home search bar"))
+        }
         add(page("home_app", "Home App", Settings.ACTION_HOME_SETTINGS, "home_app",
             "home app", "launcher", "default launcher", "home screen app"))
         add(page("overlay", "Display Over Other Apps", Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "overlay",
@@ -124,6 +134,18 @@ object AndroidSettingsCatalog {
         add(page("security", "Security", Settings.ACTION_SECURITY_SETTINGS, "security",
             "security", "screen lock", "lock screen", "pin", "password", "pattern", "fingerprint", "face unlock",
             "biometrics", "find my device", "advanced protection"))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+            Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2
+        ) {
+            add(page("app_lock", "App Lock", Settings.ACTION_APP_LOCK_SETTINGS, "security",
+                "app lock", "lock apps", "locked apps", "lock app"))
+            add(page("manage_contacts", "Manage Contacts", Settings.ACTION_MANAGE_CONTACTS, "is_contacts",
+                "manage contacts", "contacts access", "contact permissions"))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            add(page("health_connect", "Health Connect", SHOW_HEALTH_PERMISSIONS, "privacy",
+                "health connect", "health permissions", "fitness data"))
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             add(page("passwords", "Passwords, Passkeys & Accounts", Settings.ACTION_CREDENTIAL_PROVIDER, "passwords",
                 "passwords", "passkeys", "password manager", "autofill", "credential manager"))
@@ -159,6 +181,12 @@ object AndroidSettingsCatalog {
         // System
         add(page("date_time", "Date & Time", Settings.ACTION_DATE_SETTINGS, "date_time",
             "date and time", "date & time", "date", "time", "time zone", "timezone", "24 hour"))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+            Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2
+        ) {
+            add(page("home_time_zone", "Home Time Zone", Settings.ACTION_HOME_TIME_ZONE_SETTINGS, "date_time",
+                "home time zone", "home timezone", "home clock", "dual clock"))
+        }
         add(page("printing", "Printing", Settings.ACTION_PRINT_SETTINGS, "printing", "printing", "print", "printer"))
         add(page("developer", "Developer Options", Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, "developer",
             "developer options", "developer", "usb debugging", "adb", "wireless debugging", "dev options"))

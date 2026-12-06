@@ -3,11 +3,10 @@ package com.pixel.intelligentsearch.core.answers
 import androidx.compose.runtime.Immutable
 import com.pixel.intelligentsearch.core.net.HttpsGet
 import com.pixel.intelligentsearch.core.net.fetch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLEncoder
 import java.util.Locale
 
@@ -25,6 +24,32 @@ data class DictionaryEntry(
     val sourceUrl: String?
 )
 
+@Serializable
+private data class DictionaryEntryDto(
+    val word: String? = null,
+    val phonetic: String? = null,
+    val phonetics: List<DictionaryPhoneticDto?> = emptyList(),
+    val meanings: List<DictionaryMeaningDto?> = emptyList(),
+    val sourceUrls: List<String?> = emptyList()
+)
+
+@Serializable
+private data class DictionaryPhoneticDto(
+    val text: String? = null
+)
+
+@Serializable
+private data class DictionaryMeaningDto(
+    val partOfSpeech: String? = null,
+    val definitions: List<DictionaryDefinitionDto?> = emptyList()
+)
+
+@Serializable
+private data class DictionaryDefinitionDto(
+    val definition: String? = null,
+    val example: String? = null
+)
+
 /**
  * Reads the Free Dictionary API's answer (https://dictionaryapi.dev, built from Wiktionary): a list of entries, each
  * with meanings by part of speech. Senses are taken a part of speech at a time, its first definition before any
@@ -36,34 +61,39 @@ object DictionaryResponseParser {
     const val MAX_SENSES = 8
     const val MAX_BYTES = 256 * 1024
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
+
+    private val entriesSerializer = ListSerializer(DictionaryEntryDto.serializer().nullable)
 
     fun parse(body: String): DictionaryEntry? = try {
-        val entries = json.parseToJsonElement(body) as? JsonArray
-        entries?.takeIf { it.isNotEmpty() }?.let(::entryFrom)
+        val entries = json.decodeFromString(entriesSerializer, body)
+        entries.takeIf { it.isNotEmpty() }?.let(::entryFrom)
     } catch (_: Exception) {
         null
     }
 
-    private fun entryFrom(entries: JsonArray): DictionaryEntry? {
-        val objects = entries.mapNotNull { it as? JsonObject }
+    private fun entryFrom(entries: List<DictionaryEntryDto?>): DictionaryEntry? {
+        val objects = entries.filterNotNull()
         val first = objects.firstOrNull() ?: return null
-        val word = first.string("word")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val word = first.word?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val phonetic = objects.firstNotNullOfOrNull { entry ->
-            entry.string("phonetic")?.takeIf { it.isNotBlank() }
-                ?: (entry["phonetics"] as? JsonArray)?.firstNotNullOfOrNull { (it as? JsonObject)?.string("text")?.takeIf(String::isNotBlank) }
+            entry.phonetic?.takeIf { it.isNotBlank() }
+                ?: entry.phonetics.firstNotNullOfOrNull { it?.text?.takeIf(String::isNotBlank) }
         }?.trim()
 
         // Each part of speech's definitions, in the order the entries give them.
         val byPart = LinkedHashMap<String, MutableList<DictionarySense>>()
         for (entry in objects) {
-            val meanings = entry["meanings"] as? JsonArray ?: continue
-            for (meaning in meanings.mapNotNull { it as? JsonObject }) {
-                val part = meaning.string("partOfSpeech")?.trim().orEmpty()
-                val definitions = meaning["definitions"] as? JsonArray ?: continue
-                for (definition in definitions.mapNotNull { it as? JsonObject }) {
-                    val text = definition.string("definition")?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-                    val example = definition.string("example")?.trim()?.takeIf { it.isNotEmpty() }
+            for (meaning in entry.meanings) {
+                if (meaning == null) continue
+                val part = meaning.partOfSpeech?.trim().orEmpty()
+                for (definition in meaning.definitions) {
+                    val text = definition?.definition?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                    val example = definition.example?.trim()?.takeIf { it.isNotEmpty() }
                     byPart.getOrPut(part) { mutableListOf() } += DictionarySense(part, text, example)
                 }
             }
@@ -84,12 +114,9 @@ object DictionaryResponseParser {
             if (!added) break
             round++
         }
-        val source = (first["sourceUrls"] as? JsonArray)?.firstNotNullOfOrNull { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
+        val source = first.sourceUrls.firstNotNullOfOrNull { it }
         return DictionaryEntry(word, phonetic, senses, source)
     }
-
-    private fun JsonObject.string(name: String): String? =
-        runCatching { this[name]?.jsonPrimitive?.contentOrNull }.getOrNull()
 
     /** The lookup address for [word]; English only, which is what the service's Wiktionary data covers well. */
     fun urlFor(word: String): String =
@@ -106,6 +133,8 @@ class DictionaryRepository(
     private val cache: AnswerCache<DictionaryEntry>,
     private val misses: AnswerCache<Boolean>
 ) {
+    private val flights = SingleFlight<Pair<String, DictionaryEntry>?>()
+
     /** A cached entry for [word], from memory only, so it is safe to call on the main thread. */
     fun peek(word: String): DictionaryEntry? = cache.peek(key(word))
 
@@ -119,15 +148,26 @@ class DictionaryRepository(
      * Fetches [word]'s entry; null when it isn't found or can't be fetched. Cancelling the caller (the next keystroke)
      * ends the request and records nothing.
      */
-    suspend fun fetch(word: String): DictionaryEntry? {
-        val bytes = http.fetch(DictionaryResponseParser.urlFor(word), DictionaryResponseParser.MAX_BYTES)
-        val body = bytes?.toString(Charsets.UTF_8)
-        val entry = body?.let(DictionaryResponseParser::parse)
-        if (entry == null) {
-            misses.putInMemory(key(word), true)
+    suspend fun fetch(word: String, shouldPersist: () -> Boolean = { true }): DictionaryEntry? {
+        val cacheGeneration = cache.generation()
+        val missesGeneration = misses.generation()
+        val cacheKey = key(word)
+        val fetched = flights.run(cacheKey) {
+            val bytes = http.fetch(DictionaryResponseParser.urlFor(word), DictionaryResponseParser.MAX_BYTES)
+            val body = bytes?.toString(Charsets.UTF_8) ?: return@run null
+            val entry = DictionaryResponseParser.parse(body) ?: return@run null
+            body to entry
+        }
+        if (fetched == null) {
+            if (shouldPersist()) {
+                misses.putInMemory(cacheKey, true, expectedGeneration = missesGeneration)
+            }
             return null
         }
-        cache.put(key(word), entry, body)
+        val (body, entry) = fetched
+        if (shouldPersist()) {
+            cache.put(cacheKey, entry, body, expectedGeneration = cacheGeneration)
+        }
         return entry
     }
 
@@ -136,6 +176,7 @@ class DictionaryRepository(
 
     /** Forgets every definition kept, for when the user turns Web Suggestions or Web off. */
     fun clear() {
+        flights.clear()
         cache.clear()
         misses.clear()
     }

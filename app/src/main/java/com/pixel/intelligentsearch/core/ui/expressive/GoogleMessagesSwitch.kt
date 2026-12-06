@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.core.ui.expressive
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
@@ -42,9 +44,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+
+private val SwitchRipple = ripple(bounded = true, radius = 24.dp)
+private val SwitchColorSpring: SpringSpec<Color> = spring(dampingRatio = 0.85f, stiffness = 650f)
+private val SwitchBorderWidthSpring: SpringSpec<Dp> = spring(dampingRatio = 0.85f, stiffness = 650f)
+private val SwitchThumbSizeSpring: SpringSpec<Dp> = spring(dampingRatio = 0.82f, stiffness = 700f)
+private val SwitchThumbOffsetSpring: SpringSpec<Dp> = spring(dampingRatio = 0.82f, stiffness = 650f)
 
 /**
  * Authentic Google Messages 20261002 / Android 17 Material 3 Expressive Toggle Switch.
@@ -87,7 +96,7 @@ fun GoogleMessagesSwitch(
     // recomposing the switch on every frame.
     val animatedTrackColor = animateColorAsState(
         targetValue = targetTrackColor,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 650f),
+        animationSpec = SwitchColorSpring,
         label = "messages_switch_track_color"
     )
 
@@ -95,14 +104,14 @@ fun GoogleMessagesSwitch(
     val targetBorderWidth = if (checked) 0.dp else 2.dp
     val animatedBorderWidth = animateDpAsState(
         targetValue = targetBorderWidth,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 650f),
+        animationSpec = SwitchBorderWidthSpring,
         label = "messages_switch_border_width"
     )
 
     val targetBorderColor = if (checked) Color.Transparent else MaterialTheme.colorScheme.outline
     val animatedBorderColor = animateColorAsState(
         targetValue = targetBorderColor,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 650f),
+        animationSpec = SwitchColorSpring,
         label = "messages_switch_border_color"
     )
 
@@ -116,12 +125,12 @@ fun GoogleMessagesSwitch(
 
     val animatedThumbWidth = animateDpAsState(
         targetValue = targetThumbWidth,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 700f),
+        animationSpec = SwitchThumbSizeSpring,
         label = "messages_switch_thumb_width"
     )
     val animatedThumbHeight = animateDpAsState(
         targetValue = targetThumbHeight,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 700f),
+        animationSpec = SwitchThumbSizeSpring,
         label = "messages_switch_thumb_height"
     )
 
@@ -133,7 +142,7 @@ fun GoogleMessagesSwitch(
     }
     val animatedThumbColor = animateColorAsState(
         targetValue = targetThumbColor,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 650f),
+        animationSpec = SwitchColorSpring,
         label = "messages_switch_thumb_color"
     )
 
@@ -145,13 +154,15 @@ fun GoogleMessagesSwitch(
     val targetOffset = if (checked) endOffset else startOffset
     val animatedThumbOffset = animateDpAsState(
         targetValue = targetOffset,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 650f),
+        animationSpec = SwitchThumbOffsetSpring,
         label = "messages_switch_thumb_offset"
     )
 
     var dragAccumulator by remember { mutableFloatStateOf(0f) }
     // Drag amounts are screen left-to-right, but in a right-to-left layout "on" is at the left end.
     val isRtl by rememberUpdatedState(LocalLayoutDirection.current == LayoutDirection.Rtl)
+    val density = LocalDensity.current
+    val dragThresholdPx = with(density) { 5.dp.toPx() }
 
     val stateDesc = if (checked) "On" else "Off"
 
@@ -172,19 +183,19 @@ fun GoogleMessagesSwitch(
         Modifier
             .clickable(
                 interactionSource = effectiveInteractionSource,
-                indication = ripple(bounded = true, radius = 24.dp),
+                indication = SwitchRipple,
                 enabled = true,
                 onClick = {
                     currentOnCheckedChange?.invoke(!currentChecked)
                 }
             )
-            .pointerInput(Unit) {
+            .pointerInput(dragThresholdPx) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragAccumulator = 0f },
                     onDragEnd = {
-                        if (dragAccumulator > 15f && !currentChecked) {
+                        if (dragAccumulator > dragThresholdPx && !currentChecked) {
                             currentOnCheckedChange?.invoke(true)
-                        } else if (dragAccumulator < -15f && currentChecked) {
+                        } else if (dragAccumulator < -dragThresholdPx && currentChecked) {
                             currentOnCheckedChange?.invoke(false)
                         }
                         dragAccumulator = 0f

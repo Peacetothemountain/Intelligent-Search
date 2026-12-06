@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Answers fetched from the web, kept for [ttlMs]: the last [memoryEntries] in memory (least recently used dropped
@@ -21,6 +22,11 @@ class AnswerCache<V : Any>(
     private val memory = object : LinkedHashMap<String, Entry<V>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry<V>>?): Boolean = size > memoryEntries
     }
+    private val diskLock = Any()
+    private val clearGeneration = AtomicLong(0L)
+
+    /** Monotonic counter incremented on every [clear]; callers pass it to [put]/[putInMemory] to avoid stale writes. */
+    fun generation(): Long = clearGeneration.get()
 
     /** The value saved under [key] in memory while it is fresh; never touches the disk, so it is safe on any thread. */
     fun peek(key: String): V? = synchronized(memory) {
@@ -38,21 +44,34 @@ class AnswerCache<V : Any>(
      */
     fun get(key: String, decode: (String) -> V?): V? {
         peek(key)?.let { return it }
+        val gen = clearGeneration.get()
         val stored = disk?.read(key, ttlMs, now()) ?: return null
         val value = decode(stored.body)
         if (value == null) {
             disk.remove(key)
             return null
         }
-        synchronized(memory) { memory[key] = Entry(value, stored.savedAtMs) }
+        synchronized(memory) {
+            if (clearGeneration.get() == gen) {
+                memory[key] = Entry(value, stored.savedAtMs)
+            }
+        }
         return value
     }
 
     /** Keeps [value] under [key], with the [body] it was decoded from on disk when there is a disk cache. */
-    fun put(key: String, value: V, body: String? = null) {
+    fun put(key: String, value: V, body: String? = null, expectedGeneration: Long? = null) {
         val at = now()
-        synchronized(memory) { memory[key] = Entry(value, at) }
-        if (body != null) disk?.write(key, body, at)
+        synchronized(memory) {
+            if (expectedGeneration != null && clearGeneration.get() != expectedGeneration) return
+            memory[key] = Entry(value, at)
+        }
+        if (body != null && disk != null) {
+            synchronized(diskLock) {
+                if (expectedGeneration != null && clearGeneration.get() != expectedGeneration) return
+                disk.write(key, body, at)
+            }
+        }
     }
 
     /** Deletes the disk copies older than [ttlMs], which would never be used again. Touches the disk. */
@@ -62,13 +81,21 @@ class AnswerCache<V : Any>(
 
     /** Forgets everything kept, in memory and on disk. Touches the disk: call off the main thread. */
     fun clear() {
-        synchronized(memory) { memory.clear() }
-        disk?.clear()
+        synchronized(memory) {
+            clearGeneration.incrementAndGet()
+            memory.clear()
+        }
+        synchronized(diskLock) {
+            disk?.clear()
+        }
     }
 
     /** Keeps [value] in memory only: a "nothing found" that shouldn't be asked again while typing. */
-    fun putInMemory(key: String, value: V) {
-        synchronized(memory) { memory[key] = Entry(value, now()) }
+    fun putInMemory(key: String, value: V, expectedGeneration: Long? = null) {
+        synchronized(memory) {
+            if (expectedGeneration != null && clearGeneration.get() != expectedGeneration) return
+            memory[key] = Entry(value, now())
+        }
     }
 }
 
@@ -82,14 +109,45 @@ class DiskAnswerCache(private val dir: File, private val maxEntries: Int, privat
 
     class Stored(val body: String, val savedAtMs: Long)
 
+    private val indexLock = Any()
+
+    /**
+     * In-memory set of existing cache filenames in [dir], lazily populated once on first access so misses
+     * return null in O(1) without touching the filesystem before debounce.
+     */
+    @Volatile
+    private var existingNames: MutableSet<String>? = null
+
+    private fun ensureIndex(): MutableSet<String> {
+        existingNames?.let { return it }
+        synchronized(indexLock) {
+            existingNames?.let { return it }
+            val names = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+            dir.list()?.forEach { name ->
+                if (name.endsWith(SUFFIX)) names.add(name)
+            }
+            existingNames = names
+            return names
+        }
+    }
+
     fun read(key: String, ttlMs: Long, nowMs: Long): Stored? = try {
-        val file = fileFor(key)
-        if (!file.isFile || file.length() > maxBytes) null else {
+        val name = fileNameFor(key)
+        val index = ensureIndex()
+        if (name !in index) return null
+        val file = File(dir, name)
+        if (!file.isFile) {
+            index.remove(name)
+            null
+        } else if (file.length() > maxBytes) {
+            null
+        } else {
             val text = file.readText(Charsets.UTF_8)
             val savedAt = text.substringBefore('\n').toLongOrNull()
             val body = text.substringAfter('\n', "")
             if (savedAt == null || nowMs - savedAt !in 0 until ttlMs || body.isEmpty()) {
                 file.delete()
+                index.remove(name)
                 null
             } else Stored(body, savedAt)
         }
@@ -101,29 +159,49 @@ class DiskAnswerCache(private val dir: File, private val maxEntries: Int, privat
         if (body.length > maxBytes) return
         var temp: File? = null
         try {
+            val name = fileNameFor(key)
             dir.mkdirs()
             temp = File.createTempFile("answer", ".tmp", dir)
             temp.writeText("$nowMs\n$body", Charsets.UTF_8)
-            Files.move(temp.toPath(), fileFor(key).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            prune()
+            Files.move(temp.toPath(), File(dir, name).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            val index = ensureIndex()
+            index.add(name)
+            if (index.size > maxEntries) {
+                prune(index)
+            }
         } catch (_: Exception) {
             temp?.delete()
         }
     }
 
     fun remove(key: String) {
-        runCatching { fileFor(key).delete() }
+        val name = fileNameFor(key)
+        existingNames?.remove(name)
+        runCatching { File(dir, name).delete() }
     }
 
     /** Everything saved, for when the user turns the feature off. */
     fun clear() {
+        synchronized(indexLock) {
+            existingNames?.clear()
+        }
         dir.listFiles()?.forEach { it.delete() }
     }
 
-    private fun prune() {
+    private fun prune(index: MutableSet<String>) {
         val files = dir.listFiles { file -> file.name.endsWith(SUFFIX) } ?: return
         if (files.size <= maxEntries) return
-        files.sortedBy { it.lastModified() }.take(files.size - maxEntries).forEach { it.delete() }
+        val stamped = ArrayList<Pair<File, Long>>(files.size)
+        for (file in files) {
+            stamped.add(file to file.lastModified())
+        }
+        stamped.sortBy { it.second }
+        val dropCount = stamped.size - maxEntries
+        for (i in 0 until dropCount) {
+            val file = stamped[i].first
+            file.delete()
+            index.remove(file.name)
+        }
     }
 
     /**
@@ -132,24 +210,50 @@ class DiskAnswerCache(private val dir: File, private val maxEntries: Int, privat
      */
     fun pruneExpired(ttlMs: Long, nowMs: Long) {
         val files = dir.listFiles() ?: return
+        val surviving = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         for (file in files) {
             runCatching {
                 if (!file.name.endsWith(SUFFIX)) {
-                    if (file.name.endsWith(".tmp")) file.delete()
+                    if (file.name.endsWith(".tmp")) {
+                        val ageMs = nowMs - file.lastModified()
+                        if (ageMs >= TMP_MAX_AGE_MS || ageMs < -TMP_CLOCK_SKEW_MS) file.delete()
+                    }
                     return@runCatching
                 }
                 val savedAt = file.bufferedReader(Charsets.UTF_8).use { it.readLine() }?.toLongOrNull()
-                if (savedAt == null || nowMs - savedAt !in 0 until ttlMs) file.delete()
+                if (savedAt == null || nowMs - savedAt !in 0 until ttlMs) {
+                    file.delete()
+                } else {
+                    surviving.add(file.name)
+                }
             }
+        }
+        synchronized(indexLock) {
+            existingNames = surviving
         }
     }
 
-    private fun fileFor(key: String): File {
-        val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
-        return File(dir, digest.joinToString("") { "%02x".format(it) }.take(40) + SUFFIX)
+    private fun fileNameFor(key: String): String {
+        val md = SHA256.get() ?: MessageDigest.getInstance("SHA-256")
+        md.reset()
+        val digest = md.digest(key.toByteArray(Charsets.UTF_8))
+        val chars = CharArray(40 + SUFFIX.length)
+        for (i in 0 until 20) {
+            val b = digest[i].toInt() and 0xFF
+            chars[i * 2] = HEX_CHARS[b ushr 4]
+            chars[i * 2 + 1] = HEX_CHARS[b and 0x0F]
+        }
+        SUFFIX.toCharArray(chars, 40)
+        return String(chars)
     }
 
     private companion object {
         const val SUFFIX = ".answer"
+        const val TMP_MAX_AGE_MS = 60_000L
+        const val TMP_CLOCK_SKEW_MS = 5_000L
+        val HEX_CHARS = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
+        val SHA256 = object : ThreadLocal<MessageDigest>() {
+            override fun initialValue(): MessageDigest = MessageDigest.getInstance("SHA-256")
+        }
     }
 }

@@ -1,8 +1,6 @@
 package com.pixel.intelligentsearch.core.performance
 
 import android.app.Activity
-import android.os.Handler
-import android.os.HandlerThread
 import android.view.FrameMetrics
 import android.view.Window
 
@@ -15,14 +13,6 @@ import android.view.Window
 class FrameMetricsMonitor(
     private val adpfThermalManager: ADPFThermalManager
 ) {
-
-    companion object {
-        // One looper shared by every monitor: each overlay activity creates its own monitor, and a
-        // thread per instance was never quit, leaking one HandlerThread per launch.
-        private val metricsHandler: Handler by lazy {
-            Handler(HandlerThread("HWUI-FrameMetrics").apply { start() }.looper)
-        }
-    }
 
     private var attachedWindow: Window? = null
 
@@ -42,7 +32,7 @@ class FrameMetricsMonitor(
             val window = activity.window ?: return
             if (attachedWindow == window) return
             detach()
-            window.addOnFrameMetricsAvailableListener(frameMetricsListener, metricsHandler)
+            window.addOnFrameMetricsAvailableListener(frameMetricsListener, adpfThermalManager.monitorHandler)
             attachedWindow = window
         } catch (_: Throwable) {}
     }

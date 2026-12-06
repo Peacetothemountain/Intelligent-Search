@@ -160,15 +160,50 @@ object ShortActionPhrasing {
         zone: TimeZone = TimeZone.getDefault(),
         locale: Locale = Locale.getDefault()
     ): Suggestion? {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty() || '?' in trimmed) return null
+        // Every phrasing has a digit, except "in a[n] minute/hour/day": reject plain queries BEFORE regex/spellClockTimes.
+        var hasDigit = false
+        var needsWsCollapse = false
+        var prevWasSpace = false
+        for (i in 0 until trimmed.length) {
+            val c = trimmed[i]
+            if (c.isDigit()) {
+                hasDigit = true
+                prevWasSpace = false
+            } else if (c.isWhitespace()) {
+                if (c != ' ' || prevWasSpace) needsWsCollapse = true
+                prevWasSpace = true
+            } else {
+                prevWasSpace = false
+            }
+        }
+        if (!hasDigit && !hasInA(trimmed)) return null
+        val collapsed = if (needsWsCollapse) trimmed.replace(WHITESPACE, " ") else trimmed
         // "call mom @ 5pm" is "call mom at 5pm".
-        val original = NaturalLanguageIntentParser.spellClockTimes(rawQuery.trim().replace(WHITESPACE, " "))
-        if (original.isEmpty() || original.length > 80 || '?' in original) return null
+        val original = NaturalLanguageIntentParser.spellClockTimes(collapsed)
+        if (original.isEmpty() || original.length > 80) return null
         val lower = original.lowercase(Locale.ROOT)
-        // Every phrasing has a number, but "in an hour": most queries leave here, before any pattern runs.
-        if (original.none { it.isDigit() } && " in a" !in lower) return null
         return parseTimer(lower)
             ?: parseAlarm(lower, nowMs, is24Hour, zone, locale)
             ?: parseReminder(original, nowMs, is24Hour, zone, locale)
+    }
+
+    /** Whether [text] contains `<ws>in<ws>a` (case-insensitive) so digit-free "in an hour" passes the fast gate. */
+    private fun hasInA(text: String): Boolean {
+        val len = text.length
+        for (i in 1 until len - 3) {
+            if (!text[i - 1].isWhitespace()) continue
+            val c0 = text[i]
+            if (c0 != 'i' && c0 != 'I') continue
+            val c1 = text[i + 1]
+            if (c1 != 'n' && c1 != 'N') continue
+            if (!text[i + 2].isWhitespace()) continue
+            var j = i + 3
+            while (j < len && text[j].isWhitespace()) j++
+            if (j < len && (text[j] == 'a' || text[j] == 'A')) return true
+        }
+        return false
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -362,9 +397,10 @@ object ShortActionPhrasing {
         if (time.meridiem == null && !time.zeroPadded && is24Hour && time.hasMinutes &&
             NaturalLanguageIntentParser.wordsDisagreeWithWrittenHour(task, time.hour)
         ) return null
-        val said24 = if (bare) NaturalLanguageIntentParser.hourForWords(task, time.hour) else null
+        val half = if (bare) NaturalLanguageIntentParser.halfOfDay(task, time.hour) else null
         // "Pack lunch at 7": the words say a half of the day the hour isn't in.
-        if (bare && said24 == null && NaturalLanguageIntentParser.wordsDisagreeWithHour(task, time.hour)) return null
+        if (half == NaturalLanguageIntentParser.UNFIT_HOUR) return null
+        val said24 = half
         // THE CERTAINTY RULE FOR ENTER: only a time that says itself, or "tonight" at 6 to 11 or a part of the day,
         // is certain; every other rule below is a guess.
         var timeSaid = !bare

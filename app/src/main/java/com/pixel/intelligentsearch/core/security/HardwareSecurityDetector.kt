@@ -29,12 +29,21 @@ object HardwareSecurityDetector {
     /** The short label for keys kept in the processor's secure area, which has no brand name worth showing. */
     private const val TEE_KEY_HOLDER_SHORT_NAME = "Hardware Keystore"
 
+    @Volatile
+    private var cachedStrongBoxFeature: Pair<Context, Boolean>? = null
+
     private fun hasStrongBoxFeature(context: Context): Boolean {
-        return try {
-            context.packageManager?.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE) == true
+        val app = context.applicationContext ?: context
+        cachedStrongBoxFeature?.let { (cachedApp, supported) ->
+            if (cachedApp === app) return supported
+        }
+        val supported = try {
+            app.packageManager?.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE) == true
         } catch (_: Throwable) {
             false
         }
+        cachedStrongBoxFeature = app to supported
+        return supported
     }
 
     fun detect(context: Context): SecurityHardwareInfo {

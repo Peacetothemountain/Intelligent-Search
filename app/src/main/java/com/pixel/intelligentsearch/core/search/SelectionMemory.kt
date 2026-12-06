@@ -2,14 +2,15 @@ package com.pixel.intelligentsearch.core.search
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.os.UserManager
 import androidx.core.content.edit
+import com.pixel.intelligentsearch.core.util.storageContext
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.ln
 import kotlin.math.pow
 
 /**
@@ -30,8 +31,9 @@ class SelectionMemory internal constructor(
 
     @Inject constructor(@ApplicationContext context: Context) : this(
         store = {
-            val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked != false
-            if (unlocked) context.getSharedPreferences(FILE, Context.MODE_PRIVATE) else null
+            val storage = context.storageContext()
+            if (storage.isDeviceProtectedStorage) null
+            else storage.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         },
         clock = System::currentTimeMillis
     )
@@ -45,23 +47,40 @@ class SelectionMemory internal constructor(
     /** One result's decayed open count and last open. */
     data class Usage(val opens: Float, val lastMs: Long)
 
+    private class Snapshot(
+        val entries: Map<String, Entry>,
+        val frequentKeys: List<String>,
+        val maxLastMs: Long,
+        val allPositiveLastMs: Boolean,
+        val picksByQuery: Map<String, List<Pair<String, Pick>>>
+    )
+
     private val lock = Any()
-    @Volatile private var loaded: Map<String, Entry>? = null
+    @Volatile private var loaded: Snapshot? = null
 
     /** Warms the in-memory cache off the main thread so the first keystroke doesn't block on disk I/O. */
     fun preload() {
-        entries()
+        snapshot()
     }
 
-    /** Everything remembered, read once; empty (and read again later) while storage is still locked. */
-    private fun entries(): Map<String, Entry> {
+    /**
+     * The remembered entries if already loaded in memory, or empty without touching disk.
+     * Used on latency-critical Main-thread paths (Tier 0 keystrokes) so a cold cache never blocks on I/O.
+     */
+    fun entriesIfLoaded(): Map<String, Entry> = loaded?.entries.orEmpty()
+
+    /** Everything remembered, read once; null (and read again later) while storage is still locked. */
+    private fun snapshot(): Snapshot? {
         loaded?.let { return it }
         synchronized(lock) {
             loaded?.let { return it }
-            val prefs = store() ?: return emptyMap()
-            return decode(prefs.getString(KEY_ENTRIES, null)).also { loaded = it }
+            val prefs = store() ?: return null
+            return buildSnapshot(decode(prefs.getString(KEY_ENTRIES, null))).also { loaded = it }
         }
     }
+
+    /** Everything remembered, read once; empty (and read again later) while storage is still locked. */
+    private fun entries(): Map<String, Entry> = snapshot()?.entries.orEmpty()
 
     /**
      * Notes that the result [key] was opened, and picked for [query] when one was typed (null or blank when it wasn't,
@@ -91,8 +110,9 @@ class SelectionMemory internal constructor(
     }
 
     /** How often and how lately [key] was opened, or null when it never was. */
-    fun usage(key: String?, now: Long = clock()): Usage? {
-        val entry = key?.let { entries()[it] } ?: return null
+    fun usage(key: String?, now: Long = clock(), allowDiskRead: Boolean = true): Usage? {
+        val map = if (allowDiskRead) entries() else entriesIfLoaded()
+        val entry = key?.let { map[it] } ?: return null
         return Usage(decayed(entry.opens, entry.lastMs, now), entry.lastMs)
     }
 
@@ -101,9 +121,10 @@ class SelectionMemory internal constructor(
      * fully, picks after typing more of it ("chr" while "ch" is typed) half, and picks after typing less of it ("c"
      * while "ch" is typed) three quarters. 0 when nothing relates.
      */
-    fun learnedWeight(key: String?, normalizedQuery: String, now: Long = clock()): Float {
+    fun learnedWeight(key: String?, normalizedQuery: String, now: Long = clock(), allowDiskRead: Boolean = true): Float {
         if (normalizedQuery.isEmpty()) return 0f
-        val entry = key?.let { entries()[it] } ?: return 0f
+        val map = if (allowDiskRead) entries() else entriesIfLoaded()
+        val entry = key?.let { map[it] } ?: return 0f
         var total = 0f
         for (pick in entry.picks) {
             val share = when {
@@ -123,15 +144,31 @@ class SelectionMemory internal constructor(
      * call.
      */
     fun candidateKeys(normalizedQuery: String, frequent: Int = FREQUENT_CANDIDATES, now: Long = clock()): Set<String> {
-        val all = entries()
-        if (all.isEmpty()) return emptySet()
+        val snap = snapshot() ?: return emptySet()
+        if (snap.entries.isEmpty()) return emptySet()
         val keys = LinkedHashSet<String>()
         if (normalizedQuery.isNotEmpty()) {
-            for ((key, entry) in all) {
-                if (entry.picks.any { it.query.startsWith(normalizedQuery) || normalizedQuery.startsWith(it.query) }) keys += key
+            for ((pickQuery, pairs) in snap.picksByQuery) {
+                if (pickQuery.startsWith(normalizedQuery) || normalizedQuery.startsWith(pickQuery)) {
+                    for (i in pairs.indices) {
+                        keys += pairs[i].first
+                    }
+                }
             }
         }
-        all.entries.sortedByDescending { decayed(it.value.opens, it.value.lastMs, now) }.take(frequent).mapTo(keys) { it.key }
+        if (frequent > 0) {
+            if (snap.allPositiveLastMs && now >= snap.maxLastMs) {
+                val count = minOf(frequent, snap.frequentKeys.size)
+                for (i in 0 until count) {
+                    keys += snap.frequentKeys[i]
+                }
+            } else {
+                snap.entries.entries
+                    .sortedByDescending { decayed(it.value.opens, it.value.lastMs, now) }
+                    .take(frequent)
+                    .mapTo(keys) { it.key }
+            }
+        }
         return keys
     }
 
@@ -142,10 +179,11 @@ class SelectionMemory internal constructor(
     fun topPick(query: String, now: Long = clock()): String? {
         val normalized = normalizeQuery(query)
         if (normalized.isEmpty()) return null
+        val pairs = snapshot()?.picksByQuery?.get(normalized) ?: return null
         var best: String? = null
         var bestWeight = BEST_MATCH_MIN_PICKS
-        for ((key, entry) in entries()) {
-            val pick = entry.picks.firstOrNull { it.query == normalized } ?: continue
+        for (i in pairs.indices) {
+            val (key, pick) = pairs[i]
             val weight = decayed(pick.weight, pick.atMs, now)
             if (weight >= bestWeight) {
                 best = key
@@ -171,9 +209,9 @@ class SelectionMemory internal constructor(
         if (normalized.isEmpty()) return
         val prefs = store() ?: return
         synchronized(lock) {
-            val before = entries()
-            if (before.values.none { entry -> entry.picks.any { it.query == normalized } }) return
-            save(prefs, before.mapValues { (_, entry) -> entry.copy(picks = entry.picks.filterNot { it.query == normalized }) })
+            val snap = snapshot() ?: return
+            if (normalized !in snap.picksByQuery) return
+            save(prefs, snap.entries.mapValues { (_, entry) -> entry.copy(picks = entry.picks.filterNot { it.query == normalized }) })
         }
     }
 
@@ -205,8 +243,57 @@ class SelectionMemory internal constructor(
     }
 
     private fun save(prefs: SharedPreferences, entries: Map<String, Entry>) {
-        loaded = entries
+        loaded = buildSnapshot(entries)
         prefs.edit { putString(KEY_ENTRIES, encode(entries)) }
+    }
+
+    private fun buildSnapshot(entries: Map<String, Entry>): Snapshot {
+        if (entries.isEmpty()) {
+            return Snapshot(
+                entries = entries,
+                frequentKeys = emptyList(),
+                maxLastMs = Long.MIN_VALUE,
+                allPositiveLastMs = true,
+                picksByQuery = emptyMap()
+            )
+        }
+        var maxLastMs = Long.MIN_VALUE
+        var allPositiveLastMs = true
+        val picksByQuery = HashMap<String, MutableList<Pair<String, Pick>>>()
+        val scored = ArrayList<Pair<String, Double>>(entries.size)
+        for ((key, entry) in entries) {
+            if (entry.lastMs <= 0L) {
+                allPositiveLastMs = false
+            }
+            if (entry.lastMs > maxLastMs) {
+                maxLastMs = entry.lastMs
+            }
+            val logScore = if (entry.opens <= 0f) {
+                Double.NEGATIVE_INFINITY
+            } else {
+                ln(entry.opens.toDouble()) + (entry.lastMs.toDouble() / HALF_LIFE_MS) * LN_2
+            }
+            scored.add(key to logScore)
+            if (entry.picks.isNotEmpty()) {
+                val seenQueries = if (entry.picks.size > 1) HashSet<String>(entry.picks.size * 2) else null
+                for (pick in entry.picks) {
+                    if (seenQueries != null && !seenQueries.add(pick.query)) continue
+                    picksByQuery.getOrPut(pick.query) { ArrayList(2) }.add(key to pick)
+                }
+            }
+        }
+        scored.sortByDescending { it.second }
+        val frequentKeys = ArrayList<String>(scored.size)
+        for (i in scored.indices) {
+            frequentKeys.add(scored[i].first)
+        }
+        return Snapshot(
+            entries = entries,
+            frequentKeys = frequentKeys,
+            maxLastMs = maxLastMs,
+            allPositiveLastMs = allPositiveLastMs,
+            picksByQuery = picksByQuery
+        )
     }
 
     /** The [MAX_RESULTS] results opened most (by decayed count), so the file stays small. */
@@ -265,6 +352,7 @@ class SelectionMemory internal constructor(
 
         private const val TYPED_LESS_SHARE = 0.5f
         private const val TYPED_MORE_SHARE = 0.75f
+        private val LN_2 = ln(2.0)
 
         private val JSON = Json { ignoreUnknownKeys = true }
 

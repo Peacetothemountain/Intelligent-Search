@@ -20,6 +20,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
+import java.util.concurrent.ConcurrentHashMap
 
 /** One widget profile's whole design: the [design] the widget shows, and both designs' customization. */
 data class WidgetProfileDesign(
@@ -37,6 +38,19 @@ data class WidgetProfileDesign(
  * and every profile has a saved state its Reset returns to. The one place that knows how they're stored.
  */
 class WidgetProfiles(private val prefs: SharedPreferences, private val defaults: WidgetDefaults) {
+
+    private class ParsedProfile(
+        val design: WidgetDesign,
+        val system: WidgetDesignSettings?,
+        val material: WidgetDesignSettings?
+    )
+
+    private val decodedCache = ConcurrentHashMap<String, Pair<String, ParsedProfile?>>()
+    private val cachedDefaultDesign: WidgetProfileDesign by lazy(LazyThreadSafetyMode.NONE) {
+        val store = WidgetSettingsStore(EmptyPreferences)
+        val design = WidgetDesign.entries.firstOrNull { it.themeStyle == SettingsManager.WIDGET_THEME_STYLE.default } ?: WidgetDesign.SYSTEM
+        WidgetProfileDesign(design, store.load(WidgetDesign.SYSTEM, defaults), store.load(WidgetDesign.MATERIAL, defaults))
+    }
 
     val activeProfile: Int get() = prefs[SettingsManager.WIDGET_ACTIVE_PROFILE]
 
@@ -73,18 +87,27 @@ class WidgetProfiles(private val prefs: SharedPreferences, private val defaults:
     }
 
     /** A profile that has never been saved: both designs' defaults, showing the default design. */
-    fun defaultDesign(): WidgetProfileDesign {
-        val store = WidgetSettingsStore(EmptyPreferences)
-        val design = WidgetDesign.entries.firstOrNull { it.themeStyle == SettingsManager.WIDGET_THEME_STYLE.default } ?: WidgetDesign.SYSTEM
-        return WidgetProfileDesign(design, store.load(WidgetDesign.SYSTEM, defaults), store.load(WidgetDesign.MATERIAL, defaults))
-    }
+    fun defaultDesign(): WidgetProfileDesign = cachedDefaultDesign
 
     /** The profile stored under [key]; a design it doesn't hold is [live]'s. Unreadable or missing reads as null. */
     private fun read(key: StringSetting, live: WidgetProfileDesign): WidgetProfileDesign? {
-        val json = parse(prefs[key]) as? JsonObject ?: return null
+        val raw = prefs[key]
+        if (raw.isBlank()) return null
+        val cached = decodedCache[key.name]
+        val parsed = if (cached != null && cached.first == raw) {
+            cached.second
+        } else {
+            decodeProfile(raw).also { decodedCache[key.name] = raw to it }
+        } ?: return null
+        return WidgetProfileDesign(parsed.design, parsed.system ?: live.system, parsed.material ?: live.material)
+    }
+
+    private fun decodeProfile(raw: String): ParsedProfile? {
+        val json = parse(raw) as? JsonObject ?: return null
         val design = WidgetDesign.entries.firstOrNull { it.name == (json[DESIGN_FIELD] as? JsonPrimitive)?.contentOrNull } ?: return null
-        fun settings(of: WidgetDesign) = (json[of.name] as? JsonObject)?.let { settingsFrom(of, it, defaults) } ?: live.settings(of)
-        return WidgetProfileDesign(design, settings(WidgetDesign.SYSTEM), settings(WidgetDesign.MATERIAL))
+        val system = (json[WidgetDesign.SYSTEM.name] as? JsonObject)?.let { settingsFrom(WidgetDesign.SYSTEM, it, defaults) }
+        val material = (json[WidgetDesign.MATERIAL.name] as? JsonObject)?.let { settingsFrom(WidgetDesign.MATERIAL, it, defaults) }
+        return ParsedProfile(design, system, material)
     }
 
     /** One theme as the retired Saved Themes stored it: its name, its design and the design's own stored values. */
@@ -164,15 +187,17 @@ class WidgetProfiles(private val prefs: SharedPreferences, private val defaults:
 
         /** The settings [values] hold, read as [WidgetSettingsStore] reads a design it saved. */
         internal fun settingsFrom(design: WidgetDesign, values: JsonObject, defaults: WidgetDefaults): WidgetDesignSettings {
-            val stored = values.mapNotNull { (key, element) ->
-                val primitive = element as? JsonPrimitive ?: return@mapNotNull null
+            val stored = HashMap<String, Any>(values.size)
+            val prefix = "${design.prefix}_"
+            for ((key, element) in values) {
+                val primitive = element as? JsonPrimitive ?: continue
                 val value: Any = when {
                     primitive.isString -> primitive.content
                     primitive.booleanOrNull != null -> primitive.boolean
-                    else -> primitive.doubleOrNull?.toInt() ?: return@mapNotNull null
+                    else -> primitive.doubleOrNull?.toInt() ?: continue
                 }
-                "${design.prefix}_$key" to value
-            }.toMap()
+                stored[prefix + key] = value
+            }
             return WidgetSettingsStore(MapPreferences(stored)).load(design, defaults)
         }
     }

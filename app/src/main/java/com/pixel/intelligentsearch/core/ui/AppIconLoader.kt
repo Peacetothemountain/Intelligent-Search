@@ -46,11 +46,19 @@ private fun drawableToBitmap(drawable: Drawable): Bitmap {
             return bitmap.scale((bitmap.width * ratio).toInt().coerceAtLeast(1), (bitmap.height * ratio).toInt().coerceAtLeast(1))
         }
     }
-    val width = (if (drawable.intrinsicWidth > 0) drawable.intrinsicWidth else 100).coerceIn(1, MAX_ICON_PX)
-    val height = (if (drawable.intrinsicHeight > 0) drawable.intrinsicHeight else 100).coerceIn(1, MAX_ICON_PX)
+    val rawW = if (drawable.intrinsicWidth > 0) drawable.intrinsicWidth else 100
+    val rawH = if (drawable.intrinsicHeight > 0) drawable.intrinsicHeight else 100
+    val largest = maxOf(rawW, rawH)
+    val (width, height) = if (largest <= MAX_ICON_PX) {
+        rawW to rawH
+    } else {
+        val ratio = MAX_ICON_PX.toFloat() / largest
+        (rawW * ratio).toInt().coerceAtLeast(1) to (rawH * ratio).toInt().coerceAtLeast(1)
+    }
     val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    drawable.mutate().apply { setBounds(0, 0, canvas.width, canvas.height) }.draw(canvas)
+    drawable.setBounds(0, 0, canvas.width, canvas.height)
+    drawable.draw(canvas)
     return bitmap
 }
 
@@ -63,14 +71,17 @@ fun compactAppIcon(icon: Drawable, resources: android.content.res.Resources): Dr
     runCatching { drawableToBitmap(icon).toDrawable(resources) }.getOrDefault(icon)
 
 /** An app icon ready to draw; monochrome icons are tinted to the theme. */
+@Immutable
 data class AppIconResult(val bitmap: ImageBitmap, val isMonochrome: Boolean)
 
 private val themedIconCache = memoryLruCache<String, AppIconResult>(heapDivisor = 16) { it.bitmap.asAndroidBitmap().allocationByteCount }
+private val cachedIconPacks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 @Volatile
 private var cachedActivePack: String? = null
 
 fun clearThemedIconCache() {
     cachedActivePack = null
+    cachedIconPacks.clear()
     themedIconCache.evictAll()
 }
 
@@ -80,12 +91,21 @@ fun clearThemedIconCache() {
  * parsed appfilter) go instead.
  */
 fun evictThemedAppIcon(packageName: String) {
-    val keys = themedIconCache.snapshot().keys
-    if (keys.any { it.startsWith("$packageName:") }) {
+    IconPackManager.evictPack(packageName)
+    if (themedIconCache.size() == 0) return
+    if (packageName in cachedIconPacks) {
         IconPackManager.clearCache()
+        clearThemedIconCache()
         return
     }
-    keys.filter { it.endsWith(":$packageName") }.forEach { themedIconCache.remove(it) }
+    for (pack in cachedIconPacks) {
+        themedIconCache.remove("$pack:$packageName")
+    }
+}
+
+private fun putThemedIcon(activePack: String, cacheKey: String, result: AppIconResult) {
+    cachedIconPacks.add(activePack)
+    themedIconCache.put(cacheKey, result)
 }
 
 fun peekThemedAppIcon(packageName: String, activePackOverride: String? = null): AppIconResult? {
@@ -94,7 +114,12 @@ fun peekThemedAppIcon(packageName: String, activePackOverride: String? = null): 
 }
 
 /** The themed icon for [packageName]: icon pack, then monochrome, then Material outline, then the app icon. */
-fun getThemedAppIcon(context: Context, packageName: String, activePackOverride: String? = null): AppIconResult? {
+fun getThemedAppIcon(
+    context: Context,
+    packageName: String,
+    activePackOverride: String? = null,
+    appLabel: String? = null
+): AppIconResult? {
     try {
         val activePack = activePackOverride ?: cachedActivePack ?: run {
             context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)[SettingsManager.ACTIVE_ICON_PACK]
@@ -110,28 +135,25 @@ fun getThemedAppIcon(context: Context, packageName: String, activePackOverride: 
             val packDrawable = IconPackManager.getIconForPackage(context, activePack, packageName)
             if (packDrawable != null) {
                 val res = AppIconResult(drawableToBitmap(packDrawable).asImageBitmap(), isMonochrome = false)
-                themedIconCache.put(cacheKey, res)
+                putThemedIcon(activePack, cacheKey, res)
                 return res
             }
         }
 
         val pm = context.packageManager
+        com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
         val icon = pm.getApplicationIcon(packageName)
         
         if (icon is AdaptiveIconDrawable) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val monochrome = icon.monochrome
                 if (monochrome != null) {
-                    // An app that declared its full-color picture as its monochrome layer gets the logo cut out of it;
-                    // tinted as it is, it would be a blank plate.
-                    val bitmap = if (MaterialOutlineManager.isColorPicture(monochrome)) {
-                        MaterialOutlineManager.extractMonochromeSilhouette(monochrome)
-                    } else {
-                        drawableToBitmap(monochrome)
-                    }
+                    // An app that declared its full-color picture as its monochrome layer gets the logo cut out of it
+                    // from the same rendered pixel buffer; tinted as it is, it would be a blank plate.
+                    val bitmap = MaterialOutlineManager.resolveMonochromeLayer(monochrome, MAX_ICON_PX)
                     if (bitmap != null) {
                         val res = AppIconResult(bitmap.asImageBitmap(), isMonochrome = true)
-                        themedIconCache.put(cacheKey, res)
+                        putThemedIcon(activePack, cacheKey, res)
                         return res
                     }
                 }
@@ -139,23 +161,23 @@ fun getThemedAppIcon(context: Context, packageName: String, activePackOverride: 
         }
 
         if (activePack == "system_default") {
-            val appLabel = try {
+            val resolvedLabel = appLabel ?: try {
                 val info = pm.getApplicationInfo(packageName, 0)
                 pm.getApplicationLabel(info).toString()
-            } catch (e: Exception) { null }
+            } catch (_: Exception) { null }
 
             val outlineBitmap = MaterialOutlineManager.getMaterialOutlineIcon(
-                context, packageName, appLabel, icon
+                context, packageName, resolvedLabel, icon
             )
             if (outlineBitmap != null) {
                 val res = AppIconResult(outlineBitmap.asImageBitmap(), isMonochrome = true)
-                themedIconCache.put(cacheKey, res)
+                putThemedIcon(activePack, cacheKey, res)
                 return res
             }
         }
 
         val res = AppIconResult(drawableToBitmap(icon).asImageBitmap(), isMonochrome = false)
-        themedIconCache.put(cacheKey, res)
+        putThemedIcon(activePack, cacheKey, res)
         return res
     } catch (e: Exception) {
         return null
@@ -192,7 +214,8 @@ fun rememberAppIcon(
     iconPack: String?,
     otherProfile: Boolean = false,
     fallback: Drawable? = null,
-    sizePx: Int = 0
+    sizePx: Int = 0,
+    appLabel: String? = null
 ): AppIcon {
     val context = LocalContext.current
     val themed = remember(packageName, iconPack, otherProfile) {
@@ -201,16 +224,28 @@ fun rememberAppIcon(
     LaunchedEffect(packageName, iconPack, otherProfile) {
         if (themed.value == null && !otherProfile) {
             themed.value = withContext(Dispatchers.IO) {
-                getThemedAppIcon(context.applicationContext, packageName, activePackOverride = iconPack)
+                getThemedAppIcon(
+                    context.applicationContext,
+                    packageName,
+                    activePackOverride = iconPack,
+                    appLabel = appLabel
+                )
             }
         }
     }
     val loaded = themed.value
     // Rasterised only while the themed icon loads, at the size shown, and on the main thread so a cold cache never
-    // leaves the slot blank for a frame.
+    // leaves the slot blank for a frame. Reuse already-compacted BitmapDrawables directly without a Canvas copy.
     val fallbackBitmap = if (loaded == null && fallback != null && sizePx > 0) {
         remember(packageName, fallback, sizePx) {
-            runCatching { fallback.toBitmap(sizePx, sizePx).asImageBitmap() }.getOrNull()
+            runCatching {
+                val existing = (fallback as? BitmapDrawable)?.bitmap
+                if (existing != null && !existing.isRecycled && maxOf(existing.width, existing.height) <= MAX_ICON_PX) {
+                    existing.asImageBitmap()
+                } else {
+                    fallback.toBitmap(sizePx, sizePx).asImageBitmap()
+                }
+            }.getOrNull()
         }
     } else null
     return AppIcon(loaded, fallbackBitmap)
@@ -230,12 +265,15 @@ fun AppIconImage(
 ) {
     val themed = icon.themed
     val fallback = icon.fallback
+    val colorFilter = remember(tint, themed?.isMonochrome) {
+        if (themed?.isMonochrome == true) ColorFilter.tint(tint) else null
+    }
     when {
         themed != null -> Image(
             bitmap = themed.bitmap,
             contentDescription = contentDescription,
             modifier = modifier,
-            colorFilter = if (themed.isMonochrome) ColorFilter.tint(tint) else null
+            colorFilter = colorFilter
         )
         fallback != null -> Image(bitmap = fallback, contentDescription = contentDescription, modifier = modifier)
         else -> placeholder()

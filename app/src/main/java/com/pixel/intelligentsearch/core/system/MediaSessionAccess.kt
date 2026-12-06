@@ -5,8 +5,11 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import com.pixel.intelligentsearch.core.glance.NotificationAccess
@@ -16,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 
@@ -36,6 +40,17 @@ object MediaSessionAccess {
     /** How long a paused player stays: long enough to come back to, not hours later. */
     const val PAUSED_MEDIA_MS = 30 * 60 * 1000L
 
+    private val workerHandler: Handler by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val thread = HandlerThread("MediaSessionWorker", Process.THREAD_PRIORITY_BACKGROUND).apply {
+            isDaemon = true
+            start()
+        }
+        Handler(thread.looper)
+    }
+
+    private fun callbackHandler(): Handler =
+        if (Build.FINGERPRINT == "robolectric") Handler(Looper.getMainLooper()) else workerHandler
+
     /** The active media sessions, most relevant first (as Android orders them); empty without access. */
     fun activeControllers(context: Context): List<MediaController> {
         if (!NotificationAccess.isGranted(context)) return emptyList()
@@ -47,12 +62,36 @@ object MediaSessionAccess {
         }
     }
 
+    /** A controller paired with its callback-cached [metadata] and [playbackState] to avoid repeat IPCs per tick. */
+    data class SessionSnapshot(
+        val controller: MediaController,
+        val metadata: MediaMetadata?,
+        val playbackState: PlaybackState?
+    )
+
+    private class TrackedController(
+        val controller: MediaController,
+        var metadata: MediaMetadata?,
+        var playbackState: PlaybackState?
+    ) {
+        lateinit var callback: MediaController.Callback
+    }
+
     /**
      * The active sessions now and every time they change: a session starting or ending, or one's playback state or
      * track changing. Emits an empty list without access. Every listener and callback is removed when collection stops.
      */
     fun sessions(context: Context): Flow<List<MediaController>> = flow {
         if (NotificationAccess.isGranted(context)) emitAll(watch(context)) else emit(emptyList())
+    }
+
+    /**
+     * Like [sessions], but caches each [MediaController]'s latest [MediaMetadata] and [PlaybackState] directly from
+     * [MediaController.Callback] (seeded once when a session attaches), eliminating redundant multi-MB album-art
+     * Binder transfers on every playback tick.
+     */
+    fun sessionSnapshots(context: Context): Flow<List<SessionSnapshot>> = flow {
+        if (NotificationAccess.isGranted(context)) emitAll(watchSnapshots(context)) else emit(emptyList())
     }
 
     private fun watch(context: Context): Flow<List<MediaController>> = callbackFlow {
@@ -63,8 +102,8 @@ object MediaSessionAccess {
             return@callbackFlow
         }
         val component = NotificationAccess.component(context)
-        val handler = Handler(Looper.getMainLooper())
-        // Touched only on the main thread, where every callback below arrives.
+        val handler = callbackHandler()
+        // Touched only on [handler]'s thread, where every callback below arrives.
         var controllers: List<MediaController> = emptyList()
         val callback = object : MediaController.Callback() {
             override fun onPlaybackStateChanged(state: PlaybackState?) { trySend(controllers) }
@@ -72,9 +111,9 @@ object MediaSessionAccess {
             override fun onSessionDestroyed() { trySend(controllers) }
         }
         fun attach(found: List<MediaController>?) {
-            controllers.forEach { it.unregisterCallback(callback) }
+            controllers.forEach { runCatching { it.unregisterCallback(callback) } }
             controllers = found.orEmpty()
-            controllers.forEach { it.registerCallback(callback, handler) }
+            controllers.forEach { runCatching { it.registerCallback(callback, handler) } }
             trySend(controllers)
         }
         val listener = MediaSessionManager.OnActiveSessionsChangedListener { attach(it) }
@@ -91,11 +130,94 @@ object MediaSessionAccess {
         awaitClose {
             handler.post {
                 runCatching { manager.removeOnActiveSessionsChangedListener(listener) }
-                controllers.forEach { it.unregisterCallback(callback) }
+                controllers.forEach { runCatching { it.unregisterCallback(callback) } }
                 controllers = emptyList()
             }
         }
-    }
+    }.conflate()
+
+    private fun watchSnapshots(context: Context): Flow<List<SessionSnapshot>> = callbackFlow {
+        val manager = context.getSystemService(MediaSessionManager::class.java)
+        if (manager == null) {
+            trySend(emptyList())
+            awaitClose { }
+            return@callbackFlow
+        }
+        val component = NotificationAccess.component(context)
+        val handler = callbackHandler()
+        // Touched only on [handler]'s thread, where every callback below arrives.
+        var tracked: List<TrackedController> = emptyList()
+
+        fun emitSnapshots() {
+            trySend(tracked.map { SessionSnapshot(it.controller, it.metadata, it.playbackState) })
+        }
+
+        fun attach(found: List<MediaController>?) {
+            val nextControllers = found.orEmpty()
+            val byToken = tracked.associateBy { it.controller.sessionToken }
+            val nextTokens = nextControllers.mapTo(HashSet()) { it.sessionToken }
+            for (old in tracked) {
+                if (old.controller.sessionToken !in nextTokens) {
+                    runCatching { old.controller.unregisterCallback(old.callback) }
+                }
+            }
+            tracked = nextControllers.map { controller ->
+                byToken[controller.sessionToken] ?: run {
+                    val initialPlayback = runCatching { controller.playbackState }.getOrNull()
+                    // Seed metadata once per newly attached controller (only when it can actually show or on first play).
+                    val initialMetadata = if (playingState(initialPlayback?.state, initialPlayback?.lastPositionUpdateTime, SystemClock.elapsedRealtime()) != null) {
+                        runCatching { controller.metadata }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val entry = TrackedController(controller, initialMetadata, initialPlayback)
+                    val cb = object : MediaController.Callback() {
+                        override fun onPlaybackStateChanged(state: PlaybackState?) {
+                            entry.playbackState = state
+                            // If a previously inactive session starts playing without re-emitting metadata, seed once now.
+                            if (entry.metadata == null && playingState(state?.state, state?.lastPositionUpdateTime, SystemClock.elapsedRealtime()) != null) {
+                                entry.metadata = runCatching { controller.metadata }.getOrNull()
+                            }
+                            emitSnapshots()
+                        }
+
+                        override fun onMetadataChanged(metadata: MediaMetadata?) {
+                            entry.metadata = metadata
+                            emitSnapshots()
+                        }
+
+                        override fun onSessionDestroyed() {
+                            entry.playbackState = null
+                            emitSnapshots()
+                        }
+                    }
+                    entry.callback = cb
+                    runCatching { controller.registerCallback(cb, handler) }
+                    entry
+                }
+            }
+            emitSnapshots()
+        }
+
+        val listener = MediaSessionManager.OnActiveSessionsChangedListener { attach(it) }
+        handler.post {
+            try {
+                manager.addOnActiveSessionsChangedListener(listener, component, handler)
+                attach(manager.getActiveSessions(component))
+            } catch (e: SecurityException) {
+                // Notification access was revoked in between.
+                Log.w(TAG, "Media sessions aren't readable", e)
+                trySend(emptyList())
+            }
+        }
+        awaitClose {
+            handler.post {
+                runCatching { manager.removeOnActiveSessionsChangedListener(listener) }
+                tracked.forEach { runCatching { it.controller.unregisterCallback(it.callback) } }
+                tracked = emptyList()
+            }
+        }
+    }.conflate()
 
     /** The session's track title, or null when it has none to show. */
     fun titleOf(controller: MediaController): String? =
@@ -109,9 +231,21 @@ object MediaSessionAccess {
     /** What [pickIndex] looks at in a session: its title and playback state, and when its position last changed. */
     data class SessionState(val title: String?, val state: Int?, val lastUpdateElapsed: Long?)
 
-    private fun stateOf(controller: MediaController): SessionState {
+    private fun stateOf(controller: MediaController, nowElapsed: Long): SessionState {
         val playback = runCatching { controller.playbackState }.getOrNull()
+        // Check playback state before touching controller.metadata so non-shown sessions never transfer album art.
+        if (playingState(playback?.state, playback?.lastPositionUpdateTime, nowElapsed) == null) {
+            return SessionState(null, playback?.state, playback?.lastPositionUpdateTime)
+        }
         return SessionState(titleOf(controller), playback?.state, playback?.lastPositionUpdateTime)
+    }
+
+    private fun stateOf(snapshot: SessionSnapshot, nowElapsed: Long): SessionState {
+        val playback = snapshot.playbackState
+        if (playingState(playback?.state, playback?.lastPositionUpdateTime, nowElapsed) == null) {
+            return SessionState(null, playback?.state, playback?.lastPositionUpdateTime)
+        }
+        return SessionState(snapshot.metadata?.let(::titleOf), playback?.state, playback?.lastPositionUpdateTime)
     }
 
     /** Which of [sessions] shows (the first one playing, else one paused a short while ago), by index; null when none does. */
@@ -129,7 +263,11 @@ object MediaSessionAccess {
      * out, so a player left paused leaves on time even though nothing about it changes.
      */
     fun picked(sessions: Flow<List<MediaController>>, nowElapsed: () -> Long = SystemClock::elapsedRealtime): Flow<MediaController?> =
-        pickedBy(sessions, ::stateOf, nowElapsed)
+        pickedBy(sessions, { stateOf(it, nowElapsed()) }, nowElapsed)
+
+    /** Snapshot variant of [picked] that operates on callback-cached [SessionSnapshot]s without re-reading metadata IPC. */
+    fun pickedSnapshot(sessions: Flow<List<SessionSnapshot>>, nowElapsed: () -> Long = SystemClock::elapsedRealtime): Flow<SessionSnapshot?> =
+        pickedBy(sessions, { stateOf(it, nowElapsed()) }, nowElapsed)
 
     /** [picked] for sessions read through [stateOf], so tests can hand in plain states. */
     internal fun <T> pickedBy(sessions: Flow<List<T>>, stateOf: (T) -> SessionState, nowElapsed: () -> Long): Flow<T?> = channelFlow {
@@ -214,6 +352,8 @@ object MediaSessionAccess {
         val actions = runCatching { controller.playbackState?.actions }.getOrNull() ?: return
         if (!canSeek(actions)) return
         val length = durationOf(controller)
-        controller.transportControls.seekTo(if (length != null) positionMs.coerceIn(0L, length) else positionMs.coerceAtLeast(0L))
+        runCatching {
+            controller.transportControls.seekTo(if (length != null) positionMs.coerceIn(0L, length) else positionMs.coerceAtLeast(0L))
+        }
     }
 }

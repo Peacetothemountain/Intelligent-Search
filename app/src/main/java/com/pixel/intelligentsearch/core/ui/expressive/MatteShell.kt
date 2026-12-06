@@ -50,7 +50,7 @@ import kotlin.math.roundToInt
  * soft shade beneath it. Both are behind the container, never over it (transparent for an unlit shell).
  */
 @Immutable
-class MatteShellLook(
+data class MatteShellLook(
     val container: Color,
     val border: BorderStroke?,
     val grainAlpha: Float,
@@ -132,6 +132,24 @@ fun Modifier.matteShell(look: MatteShellLook, shape: Shape): Modifier =
         )
 
 /**
+ * Bounded cache of immutable native Skia [android.graphics.BlurMaskFilter]s keyed by blur radius pixel bits so
+ * card expand/collapse animations and sibling lit shells reuse the same filters instead of churning native heap at 120 Hz.
+ */
+private object ShellShadowBlurCache {
+    private const val MAX_ENTRIES = 16
+    private val filters = object : LinkedHashMap<Int, android.graphics.BlurMaskFilter>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, android.graphics.BlurMaskFilter>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun get(blurPx: Float): android.graphics.BlurMaskFilter =
+        filters.getOrPut(blurPx.toRawBits()) {
+            android.graphics.BlurMaskFilter(blurPx, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+}
+
+/**
  * A soft shadow (or light) of [color] behind the element in [shape], blurred by [radius] and moved by [offset]: the
  * same blurred shape Compose's dropShadow draws (a [android.graphics.BlurMaskFilter] of that radius), drawn straight
  * onto the canvas instead of into a bitmap. Compose's dropShadow renders and blurs a new bitmap on the main thread
@@ -139,33 +157,42 @@ fun Modifier.matteShell(look: MatteShellLook, shape: Shape): Modifier =
  * whole area every frame; drawn directly, a rounded rectangle's blur is Android's own fast path on the render thread
  * and a new height costs nothing.
  */
-fun Modifier.shellShadow(shape: Shape, radius: Dp, color: Color, offset: DpOffset = DpOffset.Zero): Modifier = drawWithCache {
-    val blur = radius.toPx()
-    val dx = offset.x.toPx()
-    val dy = offset.y.toPx()
-    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = color.toArgb()
-        if (blur > 0f) maskFilter = android.graphics.BlurMaskFilter(blur, android.graphics.BlurMaskFilter.Blur.NORMAL)
-    }
-    val outline = shape.createOutline(size, layoutDirection, this)
-    val rounded = (outline as? Outline.Rounded)?.roundRect
-    // A rounded rectangle with one radius all round draws as one; anything else as its path.
-    val uniform = rounded != null && rounded.topLeftCornerRadius == rounded.topRightCornerRadius &&
-        rounded.topLeftCornerRadius == rounded.bottomRightCornerRadius && rounded.topLeftCornerRadius == rounded.bottomLeftCornerRadius
-    val path = if (uniform || outline is Outline.Rectangle) null else when (outline) {
-        is Outline.Rounded -> androidx.compose.ui.graphics.Path().apply { addRoundRect(outline.roundRect) }
-        is Outline.Generic -> outline.path
-    }.asAndroidPath()
-    onDrawBehind {
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.withTranslation(dx, dy) {
-                when {
-                    uniform -> drawRoundRect(
-                        rounded.left, rounded.top, rounded.right, rounded.bottom,
-                        rounded.topLeftCornerRadius.x, rounded.topLeftCornerRadius.y, paint
-                    )
-                    path != null -> drawPath(path, paint)
-                    else -> drawRect(0f, 0f, size.width, size.height, paint)
+fun Modifier.shellShadow(shape: Shape, radius: Dp, color: Color, offset: DpOffset = DpOffset.Zero): Modifier {
+    val argb = color.toArgb()
+    var cachedBlur = Float.NaN
+    var cachedPaint: android.graphics.Paint? = null
+    return drawWithCache {
+        val blur = radius.toPx()
+        val dx = offset.x.toPx()
+        val dy = offset.y.toPx()
+        val paint = cachedPaint?.takeIf { blur == cachedBlur }
+            ?: android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = argb
+                if (blur > 0f) maskFilter = ShellShadowBlurCache.get(blur)
+            }.also {
+                cachedBlur = blur
+                cachedPaint = it
+            }
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val rounded = (outline as? Outline.Rounded)?.roundRect
+        // A rounded rectangle with one radius all round draws as one; anything else as its path.
+        val uniform = rounded != null && rounded.topLeftCornerRadius == rounded.topRightCornerRadius &&
+            rounded.topLeftCornerRadius == rounded.bottomRightCornerRadius && rounded.topLeftCornerRadius == rounded.bottomLeftCornerRadius
+        val path = if (uniform || outline is Outline.Rectangle) null else when (outline) {
+            is Outline.Rounded -> androidx.compose.ui.graphics.Path().apply { addRoundRect(outline.roundRect) }
+            is Outline.Generic -> outline.path
+        }.asAndroidPath()
+        onDrawBehind {
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.withTranslation(dx, dy) {
+                    when {
+                        uniform -> drawRoundRect(
+                            rounded.left, rounded.top, rounded.right, rounded.bottom,
+                            rounded.topLeftCornerRadius.x, rounded.topLeftCornerRadius.y, paint
+                        )
+                        path != null -> drawPath(path, paint)
+                        else -> drawRect(0f, 0f, size.width, size.height, paint)
+                    }
                 }
             }
         }
@@ -202,7 +229,10 @@ fun MatteShell(
 object MatteShellDefaults {
     /** The settings cards' outline: a 1dp hairline in the outline-variant colour at a fifth of its strength. */
     @Composable
-    fun border(): BorderStroke = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f))
+    fun border(): BorderStroke {
+        val outlineVariant = MaterialTheme.colorScheme.outlineVariant
+        return remember(outlineVariant) { BorderStroke(1.dp, outlineVariant.copy(alpha = 0.20f)) }
+    }
 }
 
 /**
@@ -216,6 +246,10 @@ object MatteGrain {
     private const val SEED = 0x5EED_6A1EL
     private val brushes = HashMap<Int, ShaderBrush>()
     private val tiles = HashMap<Int, ImageBitmap>()
+    private val defaultTile: ImageBitmap by lazy { bake(1) }
+    private val defaultBrush: ShaderBrush by lazy {
+        ShaderBrush(ImageShader(defaultTile, TileMode.Repeated, TileMode.Repeated))
+    }
 
     /**
      * Whether shells draw the grain. Screenshot tests turn it off (system property `intelligentsearch.matteGrain`
@@ -229,13 +263,13 @@ object MatteGrain {
     @Suppress("UNUSED_PARAMETER")
     fun cellPxFor(density: Float): Int = 1
 
-    @Synchronized
-    fun tile(cellPx: Int): ImageBitmap = tiles.getOrPut(cellPx) { bake(cellPx) }
+    fun tile(cellPx: Int): ImageBitmap =
+        if (cellPx == 1) defaultTile else synchronized(this) { tiles.getOrPut(cellPx) { bake(cellPx) } }
 
-    @Synchronized
-    fun brush(cellPx: Int): ShaderBrush = brushes.getOrPut(cellPx) {
-        ShaderBrush(ImageShader(tile(cellPx), TileMode.Repeated, TileMode.Repeated))
-    }
+    fun brush(cellPx: Int): ShaderBrush =
+        if (cellPx == 1) defaultBrush else synchronized(this) {
+            brushes.getOrPut(cellPx) { ShaderBrush(ImageShader(tile(cellPx), TileMode.Repeated, TileMode.Repeated)) }
+        }
 
     /** The speck colour for a uniform random [v]: lighter or darker by how far it is from the middle. */
     internal fun speck(v: Float): Int {

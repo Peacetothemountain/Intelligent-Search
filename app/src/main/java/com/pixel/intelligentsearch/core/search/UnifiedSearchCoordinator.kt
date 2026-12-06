@@ -14,7 +14,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -66,7 +65,9 @@ class UnifiedSearchCoordinator @Inject constructor(
     private val phoneAnswers = com.pixel.intelligentsearch.core.answers.PhoneAnswers(context)
 
     /** The last few calculations, which "ans" and the calculator card's Earlier row read. */
-    val calculatorMemory = CalculatorMemory(context.getSharedPreferences(CalculatorMemory.FILE, Context.MODE_PRIVATE))
+    val calculatorMemory = CalculatorMemory {
+        context.getSharedPreferences(CalculatorMemory.FILE, Context.MODE_PRIVATE)
+    }
 
     /**
      * The last chance answer drawn and the query it was drawn for. The same query runs again when the cursor moves, a
@@ -153,7 +154,8 @@ class UnifiedSearchCoordinator @Inject constructor(
     private val appPackageRadixTree = RadixTreeIndex<SearchItem>()
     private val contactRadixTree = RadixTreeIndex<SearchItem>()
     private val fileRadixTree = RadixTreeIndex<SearchItem>()
-    private val phoneticIndex = ConcurrentHashMap<String, MutableSet<SearchItem>>()
+    @Volatile private var appPhoneticIndex: Map<String, List<SearchItem>> = emptyMap()
+    @Volatile private var contactPhoneticIndex: Map<String, List<SearchItem>> = emptyMap()
     /**
      * Every indexed app, contact and file by its [SearchItem.shortcutKey]: the overlay finds pinned results here. Each
      * replace swaps its own domain's entries.
@@ -219,15 +221,16 @@ class UnifiedSearchCoordinator @Inject constructor(
      */
     fun replaceContacts(contacts: List<ContactItem>) {
         val keys = ArrayList<Pair<String, SearchItem>>(contacts.size * 4)
-        val fresh = identitySet(contacts.size * 2)
+        val items = ArrayList<SearchItem>(contacts.size)
+        val phoneticMap = HashMap<String, MutableList<SearchItem>>(contacts.size * 2)
         for (contact in contacts) {
             val item = newContactItem(contact)
-            collectContactKeys(contact, item, keys)
-            fresh.add(item)
+            collectContactKeys(contact, item, keys, phoneticMap)
+            items.add(item)
         }
+        contactPhoneticIndex = phoneticMap
         contactRadixTree.replaceAll(keys)
-        replaceShortcutItems(SearchScoringEngine.EntityDomain.CONTACT, fresh)
-        removeFromPhoneticIndex { it.domain == SearchScoringEngine.EntityDomain.CONTACT && it !in fresh }
+        replaceShortcutItems(SearchScoringEngine.EntityDomain.CONTACT, items)
     }
 
     /**
@@ -237,23 +240,27 @@ class UnifiedSearchCoordinator @Inject constructor(
     fun replaceFiles(files: List<FileItem>) {
         val keys = ArrayList<Pair<String, SearchItem>>(files.size * 3)
         val items = ArrayList<SearchItem>(files.size)
-        val typed = ArrayList<Pair<SearchItem, com.pixel.intelligentsearch.core.data.FileTypeGroup>>(files.size)
+        val byType = java.util.EnumMap<com.pixel.intelligentsearch.core.data.FileTypeGroup, MutableList<SearchItem>>(
+            com.pixel.intelligentsearch.core.data.FileTypeGroup::class.java
+        )
         for (file in files) {
             val item = newFileItem(file, file.lastModifiedMs)
             keys.add(file.name to item)
             // Each word of the name as well: "resume" finds "My Resume.pdf".
             for (word in QueryNormalizer.tokenize(file.name)) keys.add(word to item)
             items.add(item)
-            typed.add(item to com.pixel.intelligentsearch.core.data.FileTypes.groupOf(file))
+            byType.getOrPut(com.pixel.intelligentsearch.core.data.FileTypes.groupOf(file)) { ArrayList() }.add(item)
         }
         fileRadixTree.replaceAll(keys)
         replaceShortcutItems(SearchScoringEngine.EntityDomain.FILE, items)
-        filesByType = typed
+        filesByType = byType
     }
 
-    /** Every indexed file with its type, for searches limited to one type ([searchFilesOfType]). */
+    /** Every indexed file grouped by its type, for O(1) lookup in [searchFilesOfType]. */
     @Volatile
-    private var filesByType: List<Pair<SearchItem, com.pixel.intelligentsearch.core.data.FileTypeGroup>> = emptyList()
+    private var filesByType: Map<com.pixel.intelligentsearch.core.data.FileTypeGroup, List<SearchItem>> = emptyMap()
+
+    private class FileSortKey(val item: SearchItem, val pinned: Boolean, val lastUsedMs: Long)
 
     /**
      * Files of [group] matching [query], best first, for a query that names a type ("pdf invoice" searches PDFs for
@@ -265,34 +272,50 @@ class UnifiedSearchCoordinator @Inject constructor(
         group: com.pixel.intelligentsearch.core.data.FileTypeGroup,
         limit: Int = MAX_RESULTS_PER_DOMAIN
     ): List<FileItem> {
-        val ofType = filesByType.filter { it.second == group }.map { it.first }
+        val ofType = filesByType[group] ?: return emptyList()
+        if (ofType.isEmpty() || limit <= 0) return emptyList()
+        val shortcuts = resultShortcuts.current
+        val now = System.currentTimeMillis()
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
-            return ofType.sortedByDescending { it.metadata.lastUsedTimestampMs }.take(limit).mapNotNull { it.payload as? FileItem }
+            val keyed = ArrayList<FileSortKey>(ofType.size)
+            for (i in ofType.indices) {
+                val item = ofType[i]
+                val pinned = shortcuts.isPinned(item.shortcutKey)
+                val opened = selectionMemory.usage(item.shortcutKey, now)
+                val lastUsed = if (opened != null) maxOf(item.metadata.lastUsedTimestampMs, opened.lastMs) else item.metadata.lastUsedTimestampMs
+                keyed.add(FileSortKey(item, pinned, lastUsed))
+            }
+            keyed.sortWith(compareByDescending<FileSortKey> { it.pinned }.thenByDescending { it.lastUsedMs })
+            val takeCount = minOf(limit, keyed.size)
+            val result = ArrayList<FileItem>(takeCount)
+            for (i in 0 until takeCount) {
+                (keyed[i].item.payload as? FileItem)?.let { result.add(it) }
+            }
+            return result
         }
         val tokens = QueryNormalizer.tokenize(trimmed)
         if (tokens.isEmpty()) return emptyList()
-        val now = System.currentTimeMillis()
-        val queryMetaphone = DoubleMetaphone.encode(trimmed)
-        return ofType.asSequence()
-            .filter { QueryNormalizer.containsAllTokens("${it.title} ${it.subtitle.orEmpty()}", tokens) }
-            .map { item ->
-                item to SearchScoringEngine.evaluateScore(
-                    query = trimmed,
-                    targetTitle = item.title,
-                    metadata = item.metadata,
-                    currentTimeMs = now,
-                    precomputedQueryMetaphone = queryMetaphone,
-                    precomputedTargetMetaphone = item.precomputedMetaphone,
-                    targetSubtitle = item.subtitle
-                ).totalScore
-            }
-            .sortedByDescending { it.second }
-            .take(limit)
-            .mapNotNull { it.first.payload as? FileItem }
-            .toList()
+        val preparedQuery = SearchScoringEngine.prepareQuery(trimmed)
+        val learnedQuery = SelectionMemory.normalizeQuery(trimmed)
+        val scored = ArrayList<ScoredCandidate<FileItem>>()
+        for (i in ofType.indices) {
+            val item = ofType[i]
+            if (!QueryNormalizer.containsAllTokens("${item.title} ${item.subtitle.orEmpty()}", tokens)) continue
+            val file = item.payload as? FileItem ?: continue
+            val totalScore = scoreItem(preparedQuery, item, shortcuts, now, learnedQuery).totalScore
+            scored.add(ScoredCandidate(file, totalScore))
+        }
+        scored.sortByDescending { it.score }
+        val takeCount = minOf(limit, scored.size)
+        val result = ArrayList<FileItem>(takeCount)
+        for (i in 0 until takeCount) {
+            result.add(scored[i].item)
+        }
+        return result
     }
 
+    private val appIndexLock = Any()
     private val shortcutItemsLock = Any()
 
     /** Swaps [domain]'s entries in [itemsByShortcutKey] for [items], leaving the other domains' as they are. */
@@ -337,7 +360,7 @@ class UnifiedSearchCoordinator @Inject constructor(
                 lastUsedTimestampMs = modifiedMs,
                 domain = SearchScoringEngine.EntityDomain.FILE
             ),
-            precomputedMetaphone = DoubleMetaphone.encode(file.name),
+            precomputedMetaphone = null,
             shortcutKey = ResultKeys.file(file)
         )
     }
@@ -349,30 +372,33 @@ class UnifiedSearchCoordinator @Inject constructor(
      */
     fun bulkIndexApps(apps: List<AppItem>) {
         if (apps.isEmpty()) return
-        val keys = ArrayList<Pair<String, SearchItem>>(apps.size * 5)
-        val packageKeys = ArrayList<Pair<String, SearchItem>>(apps.size)
-        val fresh = identitySet(apps.size * 2)
-        for (app in apps) {
-            val item = newAppItem(
-                app,
-                SearchScoringEngine.ScoringMetadata(domain = SearchScoringEngine.EntityDomain.APPLICATION)
-            )
-            collectAppKeys(app, item, keys)
-            packageKeys.add(app.packageName to item)
-            fresh.add(item)
+        synchronized(appIndexLock) {
+            val isPrivateLocked = multiProfileManager.isPrivateSpaceLockedLive()
+            val allowedApps = if (isPrivateLocked) {
+                apps.filterNot { it.isPrivateProfile || it.profileType == com.pixel.intelligentsearch.core.data.ProfileType.PRIVATE }
+            } else {
+                apps
+            }
+            if (allowedApps.isEmpty()) return
+            val keys = ArrayList<Pair<String, SearchItem>>(allowedApps.size * 5)
+            val packageKeys = ArrayList<Pair<String, SearchItem>>(allowedApps.size)
+            val items = ArrayList<SearchItem>(allowedApps.size)
+            val phoneticMap = HashMap<String, MutableList<SearchItem>>(allowedApps.size * 2)
+            for (app in allowedApps) {
+                val item = newAppItem(
+                    app,
+                    SearchScoringEngine.ScoringMetadata(domain = SearchScoringEngine.EntityDomain.APPLICATION)
+                )
+                collectAppKeys(app, item, keys, phoneticMap)
+                packageKeys.add(app.packageName to item)
+                items.add(item)
+            }
+            appPhoneticIndex = phoneticMap
+            appRadixTree.replaceAll(keys)
+            appPackageRadixTree.replaceAll(packageKeys)
+            replaceShortcutItems(SearchScoringEngine.EntityDomain.APPLICATION, items)
         }
-        appRadixTree.replaceAll(keys)
-        appPackageRadixTree.replaceAll(packageKeys)
-        replaceShortcutItems(SearchScoringEngine.EntityDomain.APPLICATION, fresh)
-        removeFromPhoneticIndex { it.domain == SearchScoringEngine.EntityDomain.APPLICATION && it !in fresh }
     }
-
-    /**
-     * The items just indexed, by identity. Items compare equal by id, so an id-based set would keep a renamed
-     * contact's or app's old phonetic entry (old name, old number); only the instances indexed now survive cleanup.
-     */
-    private fun identitySet(capacity: Int): MutableSet<SearchItem> =
-        java.util.Collections.newSetFromMap(java.util.IdentityHashMap(capacity))
 
     /** Replaces the app usage that feeds frequency and recency into app ranking. */
     fun updateAppUsage(usage: Map<String, SystemDataProvider.AppUsage>) {
@@ -385,20 +411,26 @@ class UnifiedSearchCoordinator @Inject constructor(
      * have none, from how often and how lately they were opened from search, a file counting as used when it was
      * changed or opened, whichever is later.
      */
-    private fun metadataFor(item: SearchItem, shortcuts: ResultShortcuts, learnedQuery: String, now: Long): SearchScoringEngine.ScoringMetadata {
+    private fun metadataFor(
+        item: SearchItem,
+        shortcuts: ResultShortcuts,
+        learnedQuery: String,
+        now: Long,
+        nonBlocking: Boolean = false
+    ): SearchScoringEngine.ScoringMetadata {
         var metadata = item.metadata
         val appUsageNow = (item.payload as? AppItem)?.let { appUsage[it.packageName] }
         if (appUsageNow != null) {
             metadata = metadata.copy(launchCount = appUsageNow.daysUsed, lastUsedTimestampMs = appUsageNow.lastUsedMs)
         } else if (item.domain != SearchScoringEngine.EntityDomain.APPLICATION) {
-            selectionMemory.usage(item.shortcutKey, now)?.let { opened ->
+            selectionMemory.usage(item.shortcutKey, now, allowDiskRead = !nonBlocking)?.let { opened ->
                 metadata = metadata.copy(
                     launchCount = kotlin.math.round(opened.opens).toInt(),
                     lastUsedTimestampMs = maxOf(metadata.lastUsedTimestampMs, opened.lastMs)
                 )
             }
         }
-        val learned = selectionMemory.learnedWeight(item.shortcutKey, learnedQuery, now)
+        val learned = selectionMemory.learnedWeight(item.shortcutKey, learnedQuery, now, allowDiskRead = !nonBlocking)
         if (learned > 0f) metadata = metadata.copy(learnedWeight = learned)
         if (shortcuts.isPinned(item.shortcutKey)) metadata = metadata.copy(isPinned = true)
         return metadata
@@ -419,20 +451,19 @@ class UnifiedSearchCoordinator @Inject constructor(
         }
     }
 
-    /** Scores [item] for [query] with its usage, picks and pin, as every search pipeline here does. */
+    /** Scores [item] for [preparedQuery] with its usage, picks and pin, as every search pipeline here does. */
     private fun scoreItem(
-        query: String,
+        preparedQuery: SearchScoringEngine.PreparedQuery,
         item: SearchItem,
         shortcuts: ResultShortcuts,
         now: Long,
-        queryMetaphone: DoubleMetaphone.MetaphoneResult,
-        learnedQuery: String = SelectionMemory.normalizeQuery(query)
+        learnedQuery: String,
+        nonBlocking: Boolean = false
     ): SearchScoringEngine.ScoreBreakdown = SearchScoringEngine.evaluateScore(
-        query = query,
+        preparedQuery = preparedQuery,
         targetTitle = item.title,
-        metadata = metadataFor(item, shortcuts, learnedQuery, now),
+        metadata = metadataFor(item, shortcuts, learnedQuery, now, nonBlocking = nonBlocking),
         currentTimeMs = now,
-        precomputedQueryMetaphone = queryMetaphone,
         precomputedTargetMetaphone = item.precomputedMetaphone,
         targetSubtitle = item.subtitle
     )
@@ -456,25 +487,45 @@ class UnifiedSearchCoordinator @Inject constructor(
      * individual words) to [out] and registers its phonetic codes. The package name is indexed separately
      * in [appPackageRadixTree].
      */
-    private fun collectAppKeys(app: AppItem, item: SearchItem, out: MutableList<Pair<String, SearchItem>>) {
+    private fun collectAppKeys(
+        app: AppItem,
+        item: SearchItem,
+        out: MutableList<Pair<String, SearchItem>>,
+        phoneticMap: HashMap<String, MutableList<SearchItem>>
+    ) {
         out.add(app.name to item)
         val normalizedTitle = QueryNormalizer.normalize(app.name)
         if (normalizedTitle.isNotEmpty() && !normalizedTitle.equals(app.name, ignoreCase = true)) {
             out.add(normalizedTitle to item)
         }
 
-        // Acronym / initials (e.g. "yt" -> "YouTube", "gpm" -> "Google Play Music")
-        val initials = QueryNormalizer.extractInitials(app.name)
+        val tokens = if (normalizedTitle.isEmpty()) emptyList() else normalizedTitle.split(' ')
+        // Acronym / initials (e.g. "yt" -> "YouTube", "gpm" -> "Google Play Music",
+        // "ym" and "ytm" -> "YouTube Music", "wb" and "wab" -> "WhatsApp Business")
+        val initials = if (tokens.size > 1) {
+            buildString(tokens.size) {
+                for (token in tokens) {
+                    if (token.isNotEmpty()) append(token[0])
+                }
+            }
+        } else {
+            val capitals = app.name.filter { it.isUpperCase() }.lowercase(java.util.Locale.ROOT)
+            if (capitals.length in 2..5) capitals else ""
+        }
         if (initials.isNotEmpty()) {
             out.add(initials to item)
         }
-        for (word in QueryNormalizer.tokenize(app.name)) {
-            out.add(word to item)
+        val camelInitials = QueryNormalizer.extractCamelCaseInitials(app.name)
+        if (camelInitials.isNotEmpty() && camelInitials != initials) {
+            out.add(camelInitials to item)
+        }
+        for (word in tokens) {
+            if (word.isNotEmpty()) out.add(word to item)
         }
 
         item.precomputedMetaphone?.let {
-            addToPhoneticIndex(it.primary, item)
-            addToPhoneticIndex(it.alternate, item)
+            addToPhoneticMap(phoneticMap, it.primary, item)
+            addToPhoneticMap(phoneticMap, it.alternate, item)
         }
     }
 
@@ -501,7 +552,12 @@ class UnifiedSearchCoordinator @Inject constructor(
      * Appends every radix key under which a contact is reachable (full name, normalized name, phone
      * digits, individual name tokens) to [out] and registers its phonetic codes.
      */
-    private fun collectContactKeys(contact: ContactItem, item: SearchItem, out: MutableList<Pair<String, SearchItem>>) {
+    private fun collectContactKeys(
+        contact: ContactItem,
+        item: SearchItem,
+        out: MutableList<Pair<String, SearchItem>>,
+        phoneticMap: HashMap<String, MutableList<SearchItem>>
+    ) {
         out.add(contact.name to item)
         val normalizedContact = QueryNormalizer.normalize(contact.name)
         if (normalizedContact.isNotEmpty() && !normalizedContact.equals(contact.name, ignoreCase = true)) {
@@ -512,48 +568,35 @@ class UnifiedSearchCoordinator @Inject constructor(
         if (digits.isNotEmpty()) out.add(digits to item)
         // Lookup is prefix-only, so also index the number without its country / trunk code: "415555"
         // must find a contact saved as +1 415-555-1234.
-        for (localLength in intArrayOf(10, 7)) {
-            if (digits.length > localLength) out.add(digits.takeLast(localLength) to item)
-        }
+        if (digits.length > 10) out.add(digits.takeLast(10) to item)
+        if (digits.length > 7) out.add(digits.takeLast(7) to item)
 
         // Individual name tokens (first name, last name)
-        for (token in QueryNormalizer.tokenize(contact.name)) {
-            out.add(token to item)
-            val tokenMetaphone = DoubleMetaphone.encode(token)
-            addToPhoneticIndex(tokenMetaphone.primary, item)
-            addToPhoneticIndex(tokenMetaphone.alternate, item)
+        if (normalizedContact.isNotEmpty()) {
+            val tokens = normalizedContact.split(' ')
+            for (token in tokens) {
+                if (token.isEmpty()) continue
+                out.add(token to item)
+                val tokenMetaphone = DoubleMetaphone.encode(token)
+                addToPhoneticMap(phoneticMap, tokenMetaphone.primary, item)
+                addToPhoneticMap(phoneticMap, tokenMetaphone.alternate, item)
+            }
         }
 
         // Full name phonetics
-        item.precomputedMetaphone?.let { addToPhoneticIndex(it.primary, item) }
+        item.precomputedMetaphone?.let { addToPhoneticMap(phoneticMap, it.primary, item) }
     }
 
-    /**
-     * Publishes [item] under a phonetic [code]. The per-key atomic `compute` guarantees the entry can
-     * never land in a bucket that a concurrent [removeFromPhoneticIndex] has just discarded, and an
-     * already present equal item is replaced so its payload never goes stale.
-     */
-    private fun addToPhoneticIndex(code: String, item: SearchItem) {
+    private fun addToPhoneticMap(
+        map: HashMap<String, MutableList<SearchItem>>,
+        code: String,
+        item: SearchItem
+    ) {
         if (code.isEmpty()) return
-        phoneticIndex.compute(code) { _, existing ->
-            val bucket = existing ?: ConcurrentHashMap.newKeySet()
-            bucket.remove(item)
-            bucket.add(item)
-            bucket
-        }
-    }
-
-    /**
-     * Removes every phonetic entry matching [predicate], dropping buckets that become empty. Each bucket
-     * is mutated through an atomic per-key `computeIfPresent`, so it cannot race with [addToPhoneticIndex].
-     */
-    private fun removeFromPhoneticIndex(predicate: (SearchItem) -> Boolean) {
-        for (code in phoneticIndex.keys) {
-            phoneticIndex.computeIfPresent(code) { _, bucket ->
-                bucket.removeIf(predicate)
-                if (bucket.isEmpty()) null else bucket
-            }
-        }
+        val bucket = map.getOrPut(code) { ArrayList(2) }
+        if (bucket.isNotEmpty() && bucket[bucket.lastIndex] === item) return
+        val existing = bucket.indexOf(item)
+        if (existing >= 0) bucket[existing] = item else bucket.add(item)
     }
 
     /**
@@ -566,10 +609,20 @@ class UnifiedSearchCoordinator @Inject constructor(
                 else -> false
             }
         }
-        appRadixTree.removeIf(isPrivateItem)
-        appPackageRadixTree.removeIf(isPrivateItem)
-        synchronized(shortcutItemsLock) { itemsByShortcutKey = itemsByShortcutKey.filterValues { !isPrivateItem(it) } }
-        removeFromPhoneticIndex(isPrivateItem)
+        synchronized(appIndexLock) {
+            appRadixTree.removeIf(isPrivateItem)
+            appPackageRadixTree.removeIf(isPrivateItem)
+            synchronized(shortcutItemsLock) { itemsByShortcutKey = itemsByShortcutKey.filterValues { !isPrivateItem(it) } }
+            val currentPhonetic = appPhoneticIndex
+            if (currentPhonetic.isNotEmpty()) {
+                val filtered = HashMap<String, List<SearchItem>>(currentPhonetic.size)
+                for ((code, bucket) in currentPhonetic) {
+                    val kept = bucket.filterNot(isPrivateItem)
+                    if (kept.isNotEmpty()) filtered[code] = kept
+                }
+                appPhoneticIndex = filtered
+            }
+        }
     }
 
     private fun isPrivateSpaceItemBlocked(item: SearchItem, isPrivateLocked: Boolean): Boolean {
@@ -629,8 +682,8 @@ class UnifiedSearchCoordinator @Inject constructor(
 
         // If candidates are small and query has multiple words, search first token or initials
         if (candidates.size < 3) {
-            val tokens = QueryNormalizer.tokenize(query)
-            if (tokens.isNotEmpty()) {
+            val tokens = if (normalized.isEmpty()) emptyList() else normalized.split(' ')
+            if (tokens.isNotEmpty() && tokens[0].isNotEmpty()) {
                 val tokenMatches = appNameMatches(tokens[0])
                 candidates.addAll(tokenMatches)
             }
@@ -643,12 +696,13 @@ class UnifiedSearchCoordinator @Inject constructor(
         val shortcuts = resultShortcuts.current
 
         val now = System.currentTimeMillis()
-        val queryMetaphone = DoubleMetaphone.encode(query)
+        val preparedQuery = SearchScoringEngine.prepareQuery(query)
+        val learnedQuery = SelectionMemory.normalizeQuery(query)
         val isPrivateLocked = multiProfileManager.isPrivateSpaceLocked()
         val scoredApps = ArrayList<ScoredCandidate<AppItem>>(candidates.size)
         for (item in candidates) {
             if (isPrivateSpaceItemBlocked(item, isPrivateLocked)) continue
-            val score = scoreItem(query, item, shortcuts, now, queryMetaphone)
+            val score = scoreItem(preparedQuery, item, shortcuts, now, learnedQuery, nonBlocking = true)
             if (score.totalScore > 0f) {
                 scoredApps.add(ScoredCandidate(item.payload as AppItem, score.totalScore))
             }
@@ -684,12 +738,13 @@ class UnifiedSearchCoordinator @Inject constructor(
         val shortcuts = resultShortcuts.current
 
         val now = System.currentTimeMillis()
-        val queryMetaphone = DoubleMetaphone.encode(q)
+        val preparedQuery = SearchScoringEngine.prepareQuery(q)
+        val learnedQuery = SelectionMemory.normalizeQuery(q)
         val isPrivateLocked = multiProfileManager.isPrivateSpaceLocked()
         val scoredApps = ArrayList<ScoredCandidate<AppItem>>(candidates.size)
         for (item in candidates) {
             if (isPrivateSpaceItemBlocked(item, isPrivateLocked)) continue
-            val score = scoreItem(q, item, shortcuts, now, queryMetaphone)
+            val score = scoreItem(preparedQuery, item, shortcuts, now, learnedQuery)
             if (score.totalScore > 0f) {
                 scoredApps.add(ScoredCandidate(item.payload as AppItem, score.totalScore))
             }
@@ -716,7 +771,8 @@ class UnifiedSearchCoordinator @Inject constructor(
     private fun rankedContacts(query: String, prefixLimit: Int, keep: (ContactItem) -> Boolean = { true }): List<ContactItem> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        val kept = cutOrder(resultShortcuts.current)
+        val shortcuts = resultShortcuts.current
+        val kept = cutOrder(shortcuts)
         val candidates = mutableSetOf<SearchItem>()
         contactRadixTree.searchPrefix(q, limit = prefixLimit, kept).filterTo(candidates) { it.domain == SearchScoringEngine.EntityDomain.CONTACT }
 
@@ -725,20 +781,21 @@ class UnifiedSearchCoordinator @Inject constructor(
             contactRadixTree.searchPrefix(normalized, limit = prefixLimit, kept).filterTo(candidates) { it.domain == SearchScoringEngine.EntityDomain.CONTACT }
         }
 
-        addRemembered(candidates, SelectionMemory.normalizeQuery(q), SearchScoringEngine.EntityDomain.CONTACT)
+        val learnedQuery = SelectionMemory.normalizeQuery(q)
+        addRemembered(candidates, learnedQuery, SearchScoringEngine.EntityDomain.CONTACT)
 
         val queryMetaphone = DoubleMetaphone.encode(q)
         if (queryMetaphone.primary.isNotEmpty()) {
-            phoneticIndex[queryMetaphone.primary]?.filterTo(candidates) { it.domain == SearchScoringEngine.EntityDomain.CONTACT }
+            contactPhoneticIndex[queryMetaphone.primary]?.let { candidates.addAll(it) }
         }
-        val shortcuts = resultShortcuts.current
 
         val now = System.currentTimeMillis()
+        val preparedQuery = SearchScoringEngine.prepareQuery(q, queryMetaphone)
         val scoredContacts = ArrayList<ScoredCandidate<ContactItem>>(candidates.size)
         for (item in candidates) {
             val contact = item.payload as ContactItem
             if (!keep(contact)) continue
-            val score = scoreItem(q, item, shortcuts, now, queryMetaphone)
+            val score = scoreItem(preparedQuery, item, shortcuts, now, learnedQuery)
             if (score.totalScore > 0f) {
                 scoredContacts.add(ScoredCandidate(contact, score.totalScore))
             }
@@ -759,12 +816,25 @@ class UnifiedSearchCoordinator @Inject constructor(
         val named = rankedContacts(typed, prefixLimit = Int.MAX_VALUE) {
             it.phoneNumber.isNotBlank() && NaturalLanguageIntentParser.namesContact(typed, it.name)
         }.distinctBy { it.name.lowercase(java.util.Locale.ROOT) to it.phoneNumber.filter { c -> c.isDigit() } }
-        val whole = named.filter { QueryNormalizer.normalize(it.name).equals(QueryNormalizer.normalize(typed), ignoreCase = true) }
+        val normalizedTyped = QueryNormalizer.normalize(typed)
+        val whole = named.filter { QueryNormalizer.normalize(it.name).equals(normalizedTyped, ignoreCase = true) }
         return whole.singleOrNull() ?: named.singleOrNull()
     }
 
-    suspend fun executeSearch(rawQuery: String): UnifiedSearchResults = withContext(Dispatchers.Default) {
-        executeSearchInternal(rawQuery) { ensureActive() }
+    suspend fun executeSearch(
+        rawQuery: String,
+        is24Hour: Boolean? = null,
+        precomputedMath: MathematicalExpressionEngine.MathEvaluationResult? = null,
+        hasPrecomputedMath: Boolean = precomputedMath != null,
+        precomputedApps: List<AppItem>? = null
+    ): UnifiedSearchResults = withContext(Dispatchers.Default) {
+        executeSearchInternal(
+            rawQuery = rawQuery,
+            is24HourOverride = is24Hour,
+            precomputedMath = precomputedMath,
+            hasPrecomputedMath = hasPrecomputedMath,
+            precomputedApps = precomputedApps
+        ) { ensureActive() }
     }
 
     /** For the phone's own search: no earlier result of this app's calculator is ever shown there. */
@@ -785,6 +855,10 @@ class UnifiedSearchCoordinator @Inject constructor(
         rawQuery: String,
         resultsOnly: Boolean = false,
         forSystemSearch: Boolean = false,
+        is24HourOverride: Boolean? = null,
+        precomputedMath: MathematicalExpressionEngine.MathEvaluationResult? = null,
+        hasPrecomputedMath: Boolean = false,
+        precomputedApps: List<AppItem>? = null,
         cancellationCheck: (() -> Unit)? = null
     ): UnifiedSearchResults {
         val query = rawQuery.trim()
@@ -799,9 +873,13 @@ class UnifiedSearchCoordinator @Inject constructor(
         val systemAction = if (resultsOnly) null else systemActionRouter.matchAction(query)
 
         // 2. Instant Math, Scientific, & Unit Evaluator
-        val mathResult = if (resultsOnly) null else evaluateMath(query, memory = !forSystemSearch && calculatorMemoryInUse())
+        val mathResult = when {
+            resultsOnly -> null
+            hasPrecomputedMath -> precomputedMath
+            else -> evaluateMath(query, memory = !forSystemSearch && calculatorMemoryInUse())
+        }
         val dateAnswer = if (resultsOnly) null else dateMath.evaluate(query)
-        val is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+        val is24Hour = if (resultsOnly) false else (is24HourOverride ?: android.text.format.DateFormat.is24HourFormat(context))
         val answers = !resultsOnly && mathResult == null && dateAnswer == null
         val timeAnswer = if (answers) worldClock.evaluate(query, is24Hour) else null
         val randomAnswer = if (answers && timeAnswer == null) randomAnswer(query) else null
@@ -827,25 +905,26 @@ class UnifiedSearchCoordinator @Inject constructor(
         cancellationCheck?.invoke()
 
         // 4. Candidate Retrieval via Partitioned Radix Tree Prefix Search (< 0.5ms)
+        val searchApps = precomputedApps == null
         val shortcuts = resultShortcuts.current
         val kept = cutOrder(shortcuts)
         val candidates = mutableSetOf<SearchItem>()
-        candidates.addAll(appPrefixMatches(query, packageLimit = 40))
+        if (searchApps) candidates.addAll(appPrefixMatches(query, packageLimit = 40))
         candidates.addAll(contactRadixTree.searchPrefix(query, limit = 20, kept))
         candidates.addAll(fileRadixTree.searchPrefix(query, limit = 20, kept))
 
         val normalized = QueryNormalizer.normalize(query)
         if (normalized.isNotEmpty() && !normalized.equals(query, ignoreCase = true)) {
-            candidates.addAll(appPrefixMatches(normalized, packageLimit = 40))
+            if (searchApps) candidates.addAll(appPrefixMatches(normalized, packageLimit = 40))
             candidates.addAll(contactRadixTree.searchPrefix(normalized, limit = 20, kept))
             candidates.addAll(fileRadixTree.searchPrefix(normalized, limit = 20, kept))
         }
 
         // Multi-token lookup for multi-word queries (e.g. "goo chr")
-        val tokens = QueryNormalizer.tokenize(query)
+        val tokens = if (normalized.isEmpty()) emptyList() else normalized.split(' ')
         if (tokens.size > 1) {
             for (token in tokens) {
-                candidates.addAll(appNameMatches(token))
+                if (searchApps) candidates.addAll(appNameMatches(token))
                 candidates.addAll(contactRadixTree.searchPrefix(token, limit = 10, kept))
                 candidates.addAll(fileRadixTree.searchPrefix(token, limit = 10, kept))
             }
@@ -858,34 +937,40 @@ class UnifiedSearchCoordinator @Inject constructor(
         // 5. Phonetic Candidate Retrieval via Double Metaphone (< 0.2ms)
         cancellationCheck?.invoke()
         val queryMetaphone = DoubleMetaphone.encode(query)
+        val preparedQuery = SearchScoringEngine.prepareQuery(query, queryMetaphone)
+        val appPhonetic = if (searchApps) appPhoneticIndex else emptyMap()
+        val contactPhonetic = contactPhoneticIndex
         if (queryMetaphone.primary.isNotEmpty()) {
-            phoneticIndex[queryMetaphone.primary]?.let { candidates.addAll(it) }
+            if (searchApps) appPhonetic[queryMetaphone.primary]?.let { candidates.addAll(it) }
+            contactPhonetic[queryMetaphone.primary]?.let { candidates.addAll(it) }
         }
-        if (queryMetaphone.alternate.isNotEmpty()) {
-            phoneticIndex[queryMetaphone.alternate]?.let { candidates.addAll(it) }
+        if (queryMetaphone.alternate.isNotEmpty() && queryMetaphone.alternate != queryMetaphone.primary) {
+            if (searchApps) appPhonetic[queryMetaphone.alternate]?.let { candidates.addAll(it) }
+            contactPhonetic[queryMetaphone.alternate]?.let { candidates.addAll(it) }
         }
 
         // Phone number search normalization for contact lookups
         // In ASCII, as contacts are indexed: a number typed in Arabic-Indic or Persian digits finds them too.
-        val queryDigits = asciiDigits(query.filter { it.isDigit() })
+        val queryDigits = preparedQuery.queryDigits
         if (queryDigits.length >= 3) {
             candidates.addAll(contactRadixTree.searchPrefix(queryDigits, limit = 20, kept))
             // A number typed with its country code ("+1 415 555 2671") must find one saved without it
             // ("(415) 555-2671"). Contacts are also indexed under their last 10 and 7 digits, so look those up.
             if (queryDigits.length > 10) {
-                for (localLength in intArrayOf(10, 7)) {
-                    candidates.addAll(contactRadixTree.searchPrefix(queryDigits.takeLast(localLength), limit = 20, kept))
-                }
+                candidates.addAll(contactRadixTree.searchPrefix(queryDigits.takeLast(10), limit = 20, kept))
+                candidates.addAll(contactRadixTree.searchPrefix(queryDigits.takeLast(7), limit = 20, kept))
             }
         }
 
         // 6. Typo-Tolerant Fuzzy Search if App Candidate Pool is Small (< 1.5ms)
-        val appCandidateCount = candidates.count { it.domain == SearchScoringEngine.EntityDomain.APPLICATION }
-        if (prefs[SettingsManager.APP_FUZZY_SEARCH] && appCandidateCount < 8 && query.length >= 3) {
-            cancellationCheck?.invoke()
-            val fuzzyResults = appRadixTree.searchFuzzy(query, maxDistance = SearchScoringEngine.fuzzyEditsFor(query), limit = 20)
-            for (f in fuzzyResults) {
-                candidates.add(f.value)
+        if (searchApps) {
+            val appCandidateCount = candidates.count { it.domain == SearchScoringEngine.EntityDomain.APPLICATION }
+            if (prefs[SettingsManager.APP_FUZZY_SEARCH] && appCandidateCount < 8 && query.length >= 3) {
+                cancellationCheck?.invoke()
+                val fuzzyResults = appRadixTree.searchFuzzy(query, maxDistance = SearchScoringEngine.fuzzyEditsFor(query), limit = 20)
+                for (f in fuzzyResults) {
+                    candidates.add(f.value)
+                }
             }
         }
 
@@ -895,6 +980,9 @@ class UnifiedSearchCoordinator @Inject constructor(
         val learnedQuery = SelectionMemory.normalizeQuery(query)
         val remembered = mutableSetOf<SearchItem>()
         addRemembered(remembered, learnedQuery)
+        if (!searchApps) {
+            remembered.removeAll { it.domain == SearchScoringEngine.EntityDomain.APPLICATION }
+        }
         if (tokens.size > 1) {
             remembered.retainAll { item -> QueryNormalizer.containsAllTokens("${item.title} ${item.subtitle.orEmpty()}", tokens) }
         }
@@ -912,7 +1000,7 @@ class UnifiedSearchCoordinator @Inject constructor(
                 cancellationCheck?.invoke()
             }
             if (isPrivateSpaceItemBlocked(item, isPrivateLocked)) continue
-            val scoreBreakdown = scoreItem(query, item, shortcuts, now, queryMetaphone, learnedQuery)
+            val scoreBreakdown = scoreItem(preparedQuery, item, shortcuts, now, learnedQuery)
             if (scoreBreakdown.totalScore > 0f) {
                 rankedResults.add(RankedSearchResult(item, scoreBreakdown))
             }
@@ -921,14 +1009,16 @@ class UnifiedSearchCoordinator @Inject constructor(
         rankedResults.sortByDescending { it.scoreBreakdown.totalScore }
 
         // 8. Domain Separation & Output Filtering
-        val matchedApps = mutableListOf<AppItem>()
+        val computedApps = if (precomputedApps == null) mutableListOf<AppItem>() else null
         val matchedContacts = mutableListOf<ContactItem>()
         val matchedFiles = mutableListOf<FileItem>()
 
         for (ranked in rankedResults) {
             when (ranked.item.domain) {
                 SearchScoringEngine.EntityDomain.APPLICATION -> {
-                    (ranked.item.payload as? AppItem)?.let { if (matchedApps.size < 12) matchedApps.add(it) }
+                    if (computedApps != null) {
+                        (ranked.item.payload as? AppItem)?.let { if (computedApps.size < 12) computedApps.add(it) }
+                    }
                 }
                 SearchScoringEngine.EntityDomain.CONTACT -> {
                     (ranked.item.payload as? ContactItem)?.let { if (matchedContacts.size < MAX_RESULTS_PER_DOMAIN) matchedContacts.add(it) }
@@ -939,6 +1029,7 @@ class UnifiedSearchCoordinator @Inject constructor(
                 else -> {}
             }
         }
+        val matchedApps: List<AppItem> = precomputedApps ?: computedApps.orEmpty()
 
         return UnifiedSearchResults(
             query = query,

@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.core.data.settings
 
 import android.content.SharedPreferences
+import java.util.Collections
 
 /**
  * One app setting, declared once: its storage [name], type, [default], and the [legacyNames] older
@@ -13,7 +14,13 @@ sealed class SettingKey<T : Any>(
     val legacyNames: List<String>
 ) {
     /** Every name this setting may be stored under, canonical first. */
-    val allNames: List<String> = listOf(name) + legacyNames
+    val allNames: List<String> = if (legacyNames.isEmpty()) listOf(name) else listOf(name) + legacyNames
+
+    /** True when [readRaw] returns null for a missing key, so [SharedPreferences.get] can skip `contains`. */
+    internal open val missingReturnsNull: Boolean get() = false
+
+    /** True when [readRaw] on a missing canonical key returns [default] directly (when there are no legacy names). */
+    internal open val defaultNeedsNoContainsCheck: Boolean get() = false
 
     /** Reads the value stored under [storedName], or null if it is missing or of another type. */
     internal abstract fun readRaw(prefs: SharedPreferences, storedName: String): T?
@@ -27,6 +34,7 @@ sealed class SettingKey<T : Any>(
 
 class BooleanSetting(name: String, default: Boolean, vararg legacyNames: String) :
     SettingKey<Boolean>(name, default, legacyNames.toList()) {
+    override val defaultNeedsNoContainsCheck: Boolean get() = true
     override fun readRaw(prefs: SharedPreferences, storedName: String): Boolean? =
         readTyped { prefs.getBoolean(storedName, default) }
     override fun writeRaw(editor: SharedPreferences.Editor, value: Boolean) {
@@ -40,6 +48,7 @@ class IntSetting(
     val range: IntRange? = null,
     vararg legacyNames: String
 ) : SettingKey<Int>(name, default, legacyNames.toList()) {
+    override val defaultNeedsNoContainsCheck: Boolean = range == null || default in range
     override fun readRaw(prefs: SharedPreferences, storedName: String): Int? =
         readTyped { prefs.getInt(storedName, default) }?.let(::sanitize)
     override fun writeRaw(editor: SharedPreferences.Editor, value: Int) {
@@ -50,6 +59,7 @@ class IntSetting(
 
 class StringSetting(name: String, default: String, vararg legacyNames: String) :
     SettingKey<String>(name, default, legacyNames.toList()) {
+    override val missingReturnsNull: Boolean get() = true
     override fun readRaw(prefs: SharedPreferences, storedName: String): String? =
         readTyped { prefs.getString(storedName, null) }
     override fun writeRaw(editor: SharedPreferences.Editor, value: String) {
@@ -59,8 +69,12 @@ class StringSetting(name: String, default: String, vararg legacyNames: String) :
 
 class StringSetSetting(name: String, default: Set<String>, vararg legacyNames: String) :
     SettingKey<Set<String>>(name, default, legacyNames.toList()) {
+    override val missingReturnsNull: Boolean get() = true
     override fun readRaw(prefs: SharedPreferences, storedName: String): Set<String>? =
-        readTyped { prefs.getStringSet(storedName, null)?.toSet() }
+        readTyped {
+            val raw = prefs.getStringSet(storedName, null) ?: return@readTyped null
+            if (raw.javaClass == HashSet::class.java) Collections.unmodifiableSet(raw) else raw.toSet()
+        }
     override fun writeRaw(editor: SharedPreferences.Editor, value: Set<String>) {
         // SharedPreferences keeps a reference to the set it is given; store a copy.
         editor.putStringSet(name, HashSet(value))
@@ -76,7 +90,20 @@ private inline fun <T> readTyped(read: () -> T): T? = try {
 
 /** The setting's value: canonical name, then legacy spellings, then the default. Wrong types read as missing. */
 operator fun <T : Any> SharedPreferences.get(key: SettingKey<T>): T {
-    for (storedName in key.allNames) {
+    val legacy = key.legacyNames
+    if (key.missingReturnsNull) {
+        key.readRaw(this, key.name)?.let { return it }
+        for (i in legacy.indices) {
+            key.readRaw(this, legacy[i])?.let { return it }
+        }
+        return key.default
+    }
+    if (legacy.isEmpty() && key.defaultNeedsNoContainsCheck) {
+        return key.readRaw(this, key.name) ?: key.default
+    }
+    if (contains(key.name)) key.readRaw(this, key.name)?.let { return it }
+    for (i in legacy.indices) {
+        val storedName = legacy[i]
         if (contains(storedName)) key.readRaw(this, storedName)?.let { return it }
     }
     return key.default
@@ -85,6 +112,7 @@ operator fun <T : Any> SharedPreferences.get(key: SettingKey<T>): T {
 /** Writes [value] under the canonical name and drops any legacy spellings so they can't go stale. */
 fun <T : Any> SharedPreferences.Editor.put(key: SettingKey<T>, value: T): SharedPreferences.Editor {
     key.writeRaw(this, value)
-    key.legacyNames.forEach(::remove)
+    val legacy = key.legacyNames
+    for (i in legacy.indices) remove(legacy[i])
     return this
 }

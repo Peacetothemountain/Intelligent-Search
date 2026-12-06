@@ -1,6 +1,5 @@
 package com.pixel.intelligentsearch.core.search
 
-import com.pixel.intelligentsearch.core.util.Durations
 import android.app.SearchManager
 import android.content.Intent
 import android.net.Uri
@@ -71,7 +70,10 @@ object NaturalLanguageIntentParser {
         "set an alarm for ", "set an alarm at ", "set an alarm ", "set alarm for ", "set alarm at ", "set alarm ",
         "alarm for ", "alarm at ", "alarm ", "wake me up at ", "wake me up ", "wake me "
     )
-    private val HOME_NAVIGATION_PHRASES =setOf("directions home", "navigate home", "take me home", "route home")
+    private val CALENDAR_TRIGGERS = listOf("add meeting ", "new meeting ", "meeting ", "add event ", "schedule ", "new event ")
+    private val CALL_TRIGGERS = listOf("call ", "dial ", "phone ")
+    private val NAV_TRIGGERS = listOf("directions to ", "navigate to ", "route to ", "take me to ")
+    private val HOME_NAVIGATION_PHRASES = setOf("directions home", "navigate home", "take me home", "route home")
 
     // Recipient names are Unicode letters/digits so "text José hi" and "message Zoë saying ok" parse, with the marks
     // names and numbers are written with: "O'Brien", "Jean-Luc", "+1 (415) 555-0100".
@@ -166,7 +168,7 @@ object NaturalLanguageIntentParser {
     private val SPOKEN_CLOCK_REGEX = Regex("\\b(?:\\d{1,2}|quarter|half)\\s+(?:to|past|after|before)\\s+\\d", RegexOption.IGNORE_CASE)
     // An amount (a number or number words) and any unit of time, whether it can be read or not.
     private const val SPOKEN_DURATION =
-        "(?:(?:\\d+(?:[.,]\\d+)?|(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|" +
+        "(?:(?:\\d+(?:[.,]\\d+)?(?!\\d)|(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|" +
             "thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|" +
             "eighty|ninety|hundred|half|couple|few|several|and|of)\\b)[\\s-]*){1,4}" +
             "(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|fortnights?|months?|years?|yrs?)\\b"
@@ -204,6 +206,14 @@ object NaturalLanguageIntentParser {
     private val TOMORROW_REGEX = Regex("\\b(?:tomorrow|tmrw|tmr|tmw)\\b(?!['’]\\w)", RegexOption.IGNORE_CASE)
     private val TONIGHT_REGEX = Regex("\\btonight\\b(?!['’]\\w)", RegexOption.IGNORE_CASE)
     private val TODAY_REGEX = Regex("\\btoday\\b(?!['’]\\w)", RegexOption.IGNORE_CASE)
+    private val RELATIVE_DAY_REGEXES = listOf(
+        Triple(TOMORROW_REGEX, 1L, NamedDay.TOMORROW),
+        Triple(TONIGHT_REGEX, 0L, NamedDay.TONIGHT),
+        Triple(TODAY_REGEX, 0L, NamedDay.TODAY)
+    )
+    private val NAMED_DAY_PRIORITY = listOf(
+        NamedDay.TONIGHT, NamedDay.TOMORROW, NamedDay.TODAY, NamedDay.WEEKDAY, NamedDay.DATE
+    )
     // "at noon", "at 12 noon", "midnight".
     private val NOON_OR_MIDNIGHT_TIME_REGEX = Regex("\\b(?:at\\s+)?(?:12\\s+)?(noon|midday|midnight)\\b", RegexOption.IGNORE_CASE)
     // "this evening", "in the morning", "tomorrow night", "friday afternoon", "thanksgiving morning": the part of a
@@ -585,6 +595,8 @@ object NaturalLanguageIntentParser {
     // (Moved to NaturalLanguageTimerParser.)
 
     private const val MINUTES_PER_DAY = 24 * 60
+    /** Beyond this length a query is pasted text, not a short command; guards against backtracking on long input. */
+    private const val MAX_QUERY_LENGTH = 256
 
     sealed class ParsedIntent {
         /** [certain]: the day and time were said, not guessed (THE CERTAINTY RULE FOR ENTER). */
@@ -685,34 +697,36 @@ object NaturalLanguageIntentParser {
         is24Hour: Boolean = false
     ): ParsedIntent? {
         val query = rawQuery.trim()
-        if (query.isEmpty()) return null
+        if (query.isEmpty() || query.length > MAX_QUERY_LENGTH) return null
+        // Every natural-language command requires at least one whitespace separator.
+        if (!query.any(Char::isWhitespace)) return null
         val lower = query.lowercase(Locale.ROOT)
 
-        // 1. Timer Intent ("set timer 15m", "timer for 10 minutes", "timer 45s")
-        parseTimer(lower)?.let { return it }
-
-        // 2. Alarm Intent ("alarm 7am", "set alarm for 6:30 am", "wake me up at 8")
-        parseAlarm(lower, currentTimeMs, locale, is24Hour)?.let { return it }
-
-        // 3. Reminder Intent ("remind me to ...")
-        parseReminder(lower, query, currentTimeMs, locale, is24Hour)?.let { return it }
-
-        // 4. Calendar Meeting Intent ("meeting tomorrow at 3pm", "add event lunch on Friday at 1pm")
-        parseCalendar(lower, query, currentTimeMs, locale, is24Hour)?.let { return it }
-
-        // 5. Direct Messaging Intent ("message ...", "text ...")
-        parseDirectMessage(query, contactLookup)?.let { return it }
-
-        // 6. Direct Phone Call Intent ("call ...", "dial ...")
-        parsePhoneCall(lower, query, contactLookup)?.let { return it }
-
-        // 7. Direct Navigation Intent ("directions to ...", "navigate to ...")
-        parseNavigation(lower, query)?.let { return it }
-
-        // 8. Media Intent ("play ...", "play ... on spotify")
-        parseMediaPlay(query)?.let { return it }
-
-        return null
+        return when (lower[0]) {
+            's' -> parseTimer(lower)
+                ?: parseAlarm(lower, currentTimeMs, locale, is24Hour)
+                ?: parseCalendar(lower, query, currentTimeMs, locale, is24Hour)
+                ?: parseDirectMessage(lower, query, contactLookup)
+            't' -> parseTimer(lower)
+                ?: parseDirectMessage(lower, query, contactLookup)
+                ?: parseNavigation(lower, query)
+            'a' -> parseAlarm(lower, currentTimeMs, locale, is24Hour)
+                ?: parseCalendar(lower, query, currentTimeMs, locale, is24Hour)
+            'w' -> parseAlarm(lower, currentTimeMs, locale, is24Hour)
+                ?: parseDirectMessage(lower, query, contactLookup)
+            'r' -> parseReminder(lower, query, currentTimeMs, locale, is24Hour)
+                ?: parseNavigation(lower, query)
+            'm' -> parseCalendar(lower, query, currentTimeMs, locale, is24Hour)
+                ?: parseDirectMessage(lower, query, contactLookup)
+            'n' -> parseCalendar(lower, query, currentTimeMs, locale, is24Hour)
+                ?: parseNavigation(lower, query)
+            'c' -> parsePhoneCall(lower, query, contactLookup)
+            'd' -> parsePhoneCall(lower, query, contactLookup)
+                ?: parseNavigation(lower, query)
+            'p' -> parsePhoneCall(lower, query, contactLookup)
+                ?: parseMediaPlay(lower, query)
+            else -> null
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -797,7 +811,9 @@ object NaturalLanguageIntentParser {
     private fun ringsOnTheDayNamed(
         words: String, phrase: String, now: Calendar, rings: Calendar, locale: Locale, is24Hour: Boolean
     ): Boolean? {
-        val day = readDay(words, now, locale) ?: return null
+        // "730am" is 7:30 AM, as in extractTemporalInfo.
+        val expanded = words.replace(COMPACT_TIME_REGEX) { "${it.groupValues[1]}:${it.groupValues[2]}" }
+        val day = readDay(expanded, now, locale) ?: return null
         val time = extractTime(day.text) ?: return null
         // The whole-phrase rule: once the day and time are out, only plain words may be left ("alarm 7am for work"),
         // never another number or a word of when ("alarm 6:45 pm est", "alarm 7 30 45").
@@ -818,9 +834,9 @@ object NaturalLanguageIntentParser {
             day.period != null -> listOf(if (day.period != "morning" && typed != 12) typed + 12 else typed)
             else -> {
                 certain = false
-                val said = hourForWords(phrase, typed)
-                if (said == null && wordsDisagreeWithHour(phrase, typed)) return null
-                said?.let { listOf(it) } ?: listOf(typed % 12, typed % 12 + 12)
+                val half = halfOfDay(phrase, typed)
+                if (half == UNFIT_HOUR) return null
+                half?.let { listOf(it) } ?: listOf(typed % 12, typed % 12 + 12)
             }
         }
         val today = LocalDate.of(now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1, now.get(Calendar.DAY_OF_MONTH))
@@ -872,8 +888,7 @@ object NaturalLanguageIntentParser {
     // ---------------------------------------------------------------------------------------------
 
     private fun parseCalendar(lower: String, original: String, currentTimeMs: Long, locale: Locale, is24Hour: Boolean): ParsedIntent.CalendarEvent? {
-        val calendarTriggers = listOf("add meeting ", "new meeting ", "meeting ", "add event ", "schedule ", "new event ")
-        val matchedTrigger = calendarTriggers.firstOrNull { lower.startsWith(it) } ?: return null
+        val matchedTrigger = CALENDAR_TRIGGERS.firstOrNull { lower.startsWith(it) } ?: return null
 
         val rawBody = original.substring(matchedTrigger.length).trim()
         val temporalResult = extractTemporalInfo(rawBody, currentTimeMs, locale, is24Hour) ?: return null
@@ -911,9 +926,16 @@ object NaturalLanguageIntentParser {
     // ---------------------------------------------------------------------------------------------
 
     private fun parseDirectMessage(
+        lower: String,
         original: String,
         contactLookup: ((String) -> com.pixel.intelligentsearch.core.data.ContactItem?)?
     ): ParsedIntent.DirectMessage? {
+        if (!lower.startsWith("message") && !lower.startsWith("text") &&
+            !(lower.length > 4 && lower.startsWith("send") && lower[4].isWhitespace()) &&
+            !lower.startsWith("whatsapp")
+        ) {
+            return null
+        }
         // "text Sarah: hi", "message Dave saying ok": the words mark where the name ends. When that name finds no one
         // but a shorter one does ("text mom hello to everyone"), or nothing marks it ("text mom hello"), the name is
         // the most words that find a contact or make a number.
@@ -930,6 +952,7 @@ object NaturalLanguageIntentParser {
             typedName = split.name
             recipient = split.recipient
             body = split.body
+            onWhatsApp = split.onWhatsApp
         } else {
             separated ?: return null
             // "text editor, free" and "message saying sorry to her" name no one: no contact answers and the words are
@@ -985,7 +1008,15 @@ object NaturalLanguageIntentParser {
     private data class Recipient(val name: String, val number: String)
 
     /** A message with nothing marking where the name ends, split where the name finds someone. */
-    private data class SplitMessage(val verb: String, val name: String, val recipient: Recipient, val body: String)
+    private data class SplitMessage(
+        val verb: String,
+        val name: String,
+        val recipient: Recipient,
+        val body: String,
+        val onWhatsApp: Boolean = false
+    )
+
+    private val ON_WHATSAPP_PREFIX_REGEX = Regex("^(?:on|via)\\s+whatsapp\\b\\s*", RegexOption.IGNORE_CASE)
 
     // A word that joins one name to another: "mom and dad", "mom & dad", "sam or alex", "mom + dad". In a message's
     // words ([splitAtRecipient]) it counts only where they start ("text mom i love you and dad" is a message to Mom).
@@ -1013,7 +1044,13 @@ object NaturalLanguageIntentParser {
             val recipient = resolveRecipient(name, contactLookup) ?: continue
             // "text will not send", "message mark won't go through": a search for help with messages, whoever is in
             // contacts. "Text mom: not coming" still goes, its colon marking the message.
-            val body = rest.substring(words[count].range.first).trim()
+            var body = rest.substring(words[count].range.first).trim()
+            val whatsAppPrefix = ON_WHATSAPP_PREFIX_REGEX.find(body)
+            val onWhatsApp = whatsAppPrefix != null
+            if (whatsAppPrefix != null) {
+                body = body.substring(whatsAppPrefix.range.last + 1).trim()
+                if (body.isEmpty()) continue
+            }
             if (TROUBLESHOOTING.containsMatchIn(body.replace('’', '\''))) return null
             // "text mom and dad that i landed", "text mom & dad hi": more people than the one found. It was a message to
             // Mom alone, with "and dad that i landed" as its words.
@@ -1022,7 +1059,7 @@ object NaturalLanguageIntentParser {
             // someone else, not Will Smith with "smith's wife ..." as its words.
             val owner = POSSESSIVE_REGEX.matchEntire(words[count].value)?.groupValues?.get(1)
             if (owner != null && nameTokens(owner).all { it in nameTokens(recipient.name) }) return null
-            return SplitMessage(match.groupValues[1], name, recipient, body)
+            return SplitMessage(match.groupValues[1], name, recipient, body, onWhatsApp)
         }
         return null
     }
@@ -1068,8 +1105,7 @@ object NaturalLanguageIntentParser {
         original: String,
         contactLookup: ((String) -> com.pixel.intelligentsearch.core.data.ContactItem?)?
     ): ParsedIntent.PhoneCall? {
-        val callTriggers = listOf("call ", "dial ", "phone ")
-        val matchedTrigger = callTriggers.firstOrNull { lower.startsWith(it) } ?: return null
+        val matchedTrigger = CALL_TRIGGERS.firstOrNull { lower.startsWith(it) } ?: return null
         val target = original.substring(matchedTrigger.length).trim()
         if (target.isEmpty()) return null
 
@@ -1103,11 +1139,10 @@ object NaturalLanguageIntentParser {
 
     private fun parseNavigation(lower: String, original: String): ParsedIntent.Navigation? {
         // "directions home" has no "to"; Maps resolves "Home" to the user's saved home address.
-        val dest = if (lower.trim() in HOME_NAVIGATION_PHRASES) {
+        val dest = if (lower in HOME_NAVIGATION_PHRASES) {
             "Home"
         } else {
-            val navTriggers = listOf("directions to ", "navigate to ", "route to ", "take me to ")
-            val matchedTrigger = navTriggers.firstOrNull { lower.startsWith(it) } ?: return null
+            val matchedTrigger = NAV_TRIGGERS.firstOrNull { lower.startsWith(it) } ?: return null
             original.substring(matchedTrigger.length).trim()
         }
         if (dest.isEmpty()) return null
@@ -1141,7 +1176,8 @@ object NaturalLanguageIntentParser {
     // MEDIA PARSER
     // ---------------------------------------------------------------------------------------------
 
-    private fun parseMediaPlay(original: String): ParsedIntent.MediaPlay? {
+    private fun parseMediaPlay(lower: String, original: String): ParsedIntent.MediaPlay? {
+        if (lower.length <= PLAY.length || !lower.startsWith("play") || !lower[4].isWhitespace()) return null
         val collapsed = original.trim().replace(WHITESPACE_REGEX, " ")
         if (!collapsed.startsWith(PLAY, ignoreCase = true)) return null
         val named = PLAY_ON_APP_REGEX.matchEntire(collapsed)
@@ -1334,9 +1370,10 @@ object NaturalLanguageIntentParser {
             // Only "tonight" at 6 to 11 and a part of the day say the half outright; every other rule is a guess.
             var said: Int? = null
             if (amPm.isEmpty() && !asWritten && hour in 1..12) {
-                said = hourForWords(text, hour)
+                val half = halfOfDay(text, hour)
                 // "Pack lunch at 7": the words say a half of the day the hour isn't in.
-                if (said == null && wordsDisagreeWithHour(text, hour)) return null
+                if (half == UNFIT_HOUR) return null
+                said = half
                 when {
                     said != null -> hour = said
                     night -> hour = when (hour) {
@@ -1578,10 +1615,7 @@ object NaturalLanguageIntentParser {
             val date = if (year == null && month == today.monthValue) null else dateOn(today, month, 1, year)
             add(DayWords(listOf(match.range), date, NamedDay.DATE, strong = false))
         }
-        for ((regex, offset, named) in listOf(
-            Triple(TOMORROW_REGEX, 1L, NamedDay.TOMORROW), Triple(TONIGHT_REGEX, 0L, NamedDay.TONIGHT),
-            Triple(TODAY_REGEX, 0L, NamedDay.TODAY)
-        )) {
+        for ((regex, offset, named) in RELATIVE_DAY_REGEXES) {
             for (match in regex.findAll(scan).toList()) add(DayWords(listOf(match.range), today.plusDays(offset), named, strong = true))
         }
         val nextWeek = NEXT_WEEK_REGEX.find(scan)
@@ -1639,7 +1673,7 @@ object NaturalLanguageIntentParser {
         }
         if (hasUnreadDayLeft(scan)) return null
 
-        val namedDay = listOf(NamedDay.TONIGHT, NamedDay.TOMORROW, NamedDay.TODAY, NamedDay.WEEKDAY, NamedDay.DATE)
+        val namedDay = NAMED_DAY_PRIORITY
             .firstOrNull { kind -> chosen.any { it.namedDay == kind } } ?: NamedDay.NONE
         return DayReading(
             date = chosen.firstOrNull()?.date,
@@ -1754,29 +1788,23 @@ object NaturalLanguageIntentParser {
         if (TOMORROW_SHAPE_REGEX.matches(word)) return true
         val most = if (word.length <= 6) 1 else 2
         return TYPO_TARGETS.any { target ->
-            target[0] == word[0] && kotlin.math.abs(target.length - word.length) <= most && typoDistance(word, target) <= most
+            target[0] == word[0] &&
+                kotlin.math.abs(target.length - word.length) <= most &&
+                LevenshteinDistance.computeDistanceLowercase(word, target, maxDistance = most) <= most
         }
-    }
-
-    /** The fewest one-letter edits (add, drop, change, swap two side by side) that turn [a] into [b]. */
-    private fun typoDistance(a: String, b: String): Int {
-        val d = Array(a.length + 1) { IntArray(b.length + 1) }
-        for (i in 0..a.length) d[i][0] = i
-        for (j in 0..b.length) d[0][j] = j
-        for (i in 1..a.length) for (j in 1..b.length) {
-            val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-            d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
-            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d[i][j] = minOf(d[i][j], d[i - 2][j - 2] + 1)
-        }
-        return d[a.length][b.length]
     }
 
     /**
      * [text] with "@ 5" written "at 5", "6 in the am" written "6 am" and "at 5 sharp" "at 5", the clock times as the
      * reader reads them.
      */
-    internal fun spellClockTimes(text: String): String =
-        text.replace(AT_SIGN_REGEX, "at ").replace(IN_THE_MERIDIEM_REGEX, " $1m").replace(SHARP_REGEX, "$1")
+    internal fun spellClockTimes(text: String): String {
+        var out = text
+        if ('@' in out) out = out.replace(AT_SIGN_REGEX, "at ")
+        if (out.contains("in", ignoreCase = true)) out = out.replace(IN_THE_MERIDIEM_REGEX, " $1m")
+        if (out.contains("sharp", ignoreCase = true)) out = out.replace(SHARP_REGEX, "$1")
+        return out
+    }
 
     /**
      * The hour a bare [hour] (1 to 12, no am/pm and no leading zero) of an event or reminder means, on 12- and 24-hour
@@ -1885,10 +1913,10 @@ object NaturalLanguageIntentParser {
     internal fun wordsDisagreeWithHour(words: String, hour: Int): Boolean = halfOfDay(words, hour) == UNFIT_HOUR
 
     /** [halfOfDay]'s answer for a word that says the half of the day an hour isn't in. */
-    private const val UNFIT_HOUR = -1
+    internal const val UNFIT_HOUR = -1
 
     /** [hourForWords]' hour, [UNFIT_HOUR] when a word says a half of the day [hour] isn't in, or null with no such word. */
-    private fun halfOfDay(words: String, hour: Int): Int? {
+    internal fun halfOfDay(words: String, hour: Int): Int? {
         fun counts(word: MatchResult) = !describesNext(words, word.range.last + 1)
         fun fit(hour24: Int?) = hour24 ?: UNFIT_HOUR
         val meal = MEAL_REGEX.findAll(words).firstOrNull { counts(it) && wordBefore(words, it.range.first) != "for" }
@@ -2043,9 +2071,9 @@ object NaturalLanguageIntentParser {
     // ---------------------------------------------------------------------------------------------
 
     /** The clock's timer for [durationSeconds] (1..86400), shown to the user to start rather than started silently. */
-    internal fun timerIntent(durationSeconds: Int): Intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+    internal fun timerIntent(durationSeconds: Int, label: String = ""): Intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
         putExtra(AlarmClock.EXTRA_LENGTH, durationSeconds)
-        putExtra(AlarmClock.EXTRA_MESSAGE, "Intelligent Search Timer")
+        putExtra(AlarmClock.EXTRA_MESSAGE, label.trim().ifBlank { "Intelligent Search Timer" })
         putExtra(AlarmClock.EXTRA_SKIP_UI, false)
     }
 

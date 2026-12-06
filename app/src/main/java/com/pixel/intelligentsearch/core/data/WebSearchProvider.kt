@@ -9,9 +9,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 object WebSearchProvider {
     private val suggestionCache = LruCache<String, List<WebSuggestion>>(128)
+    private val clientsByTimeout = ConcurrentHashMap<Int, HttpsClient>()
 
     /** The longest suggestion answer read; real ones are a few KB. */
     private const val MAX_RESPONSE_BYTES = 64 * 1024
@@ -25,15 +27,16 @@ object WebSearchProvider {
 
     /** Drops every cached suggestion, so a test starts from an empty cache. */
     @androidx.annotation.VisibleForTesting
-    internal fun clearCacheForTests() = synchronized(suggestionCache) { suggestionCache.evictAll() }
+    internal fun clearCacheForTests() {
+        suggestionCache.evictAll()
+    }
 
     private fun suggestsFor(engine: String) = com.pixel.intelligentsearch.core.security.NetworkPolicy.engineSuggests(engine)
 
     fun getCachedSuggestions(query: String, engine: String = "Google"): List<WebSuggestion>? {
         val trimmed = query.trim().lowercase()
         if (trimmed.isBlank() || !suggestsFor(engine)) return null
-        val cacheKey = "$engine:$trimmed"
-        return synchronized(suggestionCache) { suggestionCache.get(cacheKey) }
+        return suggestionCache.get("$engine:$trimmed")
     }
 
     /**
@@ -68,27 +71,26 @@ object WebSearchProvider {
         if (!suggestsFor(engine)) return emptyList()
 
         val cacheKey = "$engine:${trimmed.lowercase()}"
-        synchronized(suggestionCache) {
-            val cached = suggestionCache.get(cacheKey)
-            if (cached != null) return cached
-        }
+        suggestionCache.get(cacheKey)?.let { return it }
 
         val encodedQuery = URLEncoder.encode(trimmed, "UTF-8")
         val body = http(timeoutMs).get(suggestUrl(engine, encodedQuery), MAX_RESPONSE_BYTES, call)
         val suggestions = body?.let { runCatching { WebSuggestionParser.parse(it.toString(Charsets.UTF_8)) }.getOrNull() }.orEmpty()
 
         if (suggestions.isNotEmpty()) {
-            synchronized(suggestionCache) {
-                suggestionCache.put(cacheKey, suggestions)
-            }
+            suggestionCache.put(cacheKey, suggestions)
         }
         return suggestions
     }
 
     private fun http(timeoutMs: Int): HttpsGet {
-        val totalTimeoutMs = timeoutMs * 3L
-        val open = openForTests ?: return HttpsClient(timeoutMs, totalTimeoutMs, HttpsClient.ACCEPT_JSON)
-        return HttpsClient(timeoutMs, totalTimeoutMs, open, System::nanoTime, HttpsClient.ACCEPT_JSON)
+        val open = openForTests
+        if (open == null) {
+            return clientsByTimeout.computeIfAbsent(timeoutMs) { t ->
+                HttpsClient(t, t * 3L, HttpsClient.ACCEPT_JSON, reuseConnections = true)
+            }
+        }
+        return HttpsClient(timeoutMs, timeoutMs * 3L, open, System::nanoTime, HttpsClient.ACCEPT_JSON, reuseConnections = true)
     }
 
     suspend fun getWebSuggestions(query: String, engine: String = "Google", timeoutMs: Int = 800): List<WebSuggestion> {

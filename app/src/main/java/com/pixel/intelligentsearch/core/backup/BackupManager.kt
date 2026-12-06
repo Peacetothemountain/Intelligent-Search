@@ -18,7 +18,6 @@ import com.pixel.intelligentsearch.core.data.widget.WidgetSettingsStore
 import com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -139,6 +138,7 @@ class BackupManager @Inject constructor(
                 key == "datastore_migration_v1_completed" ||
                 key == "profile_1_restored_to_default_v918" ||
                 key == "app_night_mode_override_cleared_v1" ||
+                key == SettingsManager.STORAGE_VERSION_KEY ||
                 key == SettingsManager.PILL_OPACITY_LINEAR_KEY ||
                 key == SettingsManager.QUICK_PANEL_CAPS_CHOSEN_APPS_KEY ||
                 key in SettingsManager.REMOVED_NAMES
@@ -239,10 +239,13 @@ class BackupManager @Inject constructor(
         private fun isValidCustomSearchUrl(url: String): Boolean =
             url.isBlank() || com.pixel.intelligentsearch.core.security.CustomSearchUrl.validate(url) is
                 com.pixel.intelligentsearch.core.security.CustomSearchUrl.Validation.Valid
+
+        private fun JSONObject.optNonNullString(key: String, fallback: String = ""): String =
+            if (isNull(key)) fallback else optString(key, fallback)
     }
 
     suspend fun createBackupPayload(): BackupContentPayload = withContext(Dispatchers.IO) {
-        val currentSettings = settingsManager.settingsFlow.first()
+        val currentSettings = settingsManager.getInitialSettings()
         val historyList = runCatching { historyDao.getSearchHistory().map { it.query } }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; emptyList<String>() }
 
         // 1. DataStore settings map for backward compatibility
@@ -281,7 +284,7 @@ class BackupManager @Inject constructor(
         val allCustomPrefs = sharedPrefs.all
         val spJsonObj = JSONObject()
         for ((k, v) in allCustomPrefs) {
-            if (v == null || k in BackupPreferenceSchema.DEVICE_LOCAL_KEYS) continue
+            if (v == null || k in BackupPreferenceSchema.DEVICE_LOCAL_KEYS || k == SettingsManager.STORAGE_VERSION_KEY) continue
             val itemObj = JSONObject()
             when (v) {
                 is Boolean -> {
@@ -359,10 +362,16 @@ class BackupManager @Inject constructor(
                 }
                 key to salt
             }
-            val withPasskey = backupPasskey.isSetUp && (passphraseKey == null || backupPasskey.canWrap)
-            val envelope = if (withPasskey) {
+            // Attempt single Keystore unwrap via slotFor directly (no separate canWrap pre-check).
+            val passkeyEnvelope = if (backupPasskey.isSetUp) {
+                tryKeySlotEnvelope(plainJson, hwInfo, passphraseKey)
+            } else {
+                null
+            }
+            val withPasskey = passkeyEnvelope != null
+            val envelope = if (passkeyEnvelope != null) {
                 // With a passkey set up, the backup opens with it, and with the passphrase too when one is given.
-                keySlotEnvelope(plainJson, hwInfo, passphraseKey)
+                passkeyEnvelope
             } else if (passphraseKey != null) {
                 // Passphrase backups are encrypted in software from the passphrase so they restore on
                 // any phone; the device Keystore is not involved, so they are not hardware backed.
@@ -423,9 +432,15 @@ class BackupManager @Inject constructor(
         backupResult("exportAutomatic") {
             val plainJson = serializePayload(createBackupPayload())
             val hwInfo = com.pixel.intelligentsearch.core.security.HardwareSecurityDetector.detect(context)
-            val withPasskey = backupPasskey.isSetUp && (passphraseKey == null || backupPasskey.canWrap)
+            // Single Keystore unwrap via slotFor: falls back to passphraseEnvelope cleanly when unreadable.
+            val passkeyEnvelope = if (backupPasskey.isSetUp) {
+                tryKeySlotEnvelope(plainJson, hwInfo, passphraseKey)
+            } else {
+                null
+            }
+            val withPasskey = passkeyEnvelope != null
             val envelope = when {
-                withPasskey -> keySlotEnvelope(plainJson, hwInfo, passphraseKey)
+                passkeyEnvelope != null -> passkeyEnvelope
                 passphraseKey != null -> passphraseEnvelope(plainJson, passphraseKey.first, passphraseKey.second, hwInfo)
                 else -> throw IllegalStateException("Automatic backup has no passkey or passphrase to encrypt with")
             }
@@ -437,16 +452,21 @@ class BackupManager @Inject constructor(
     /**
      * A schema 2 backup of [plainJson]: encrypted once with a random content key, which a passkey slot and, given
      * [passphraseKey] (a key derived from the passphrase, and its salt), a passphrase slot each wrap.
+     * Returns null if the passkey's kept key cannot be read AND [passphraseKey] is available for fallback;
+     * throws [PasskeyException] when the passkey is the only key and cannot be read.
      */
-    private fun keySlotEnvelope(
+    private fun tryKeySlotEnvelope(
         plainJson: String,
         hwInfo: com.pixel.intelligentsearch.core.security.SecurityHardwareInfo,
         passphraseKey: Pair<javax.crypto.SecretKey, ByteArray>?
-    ): EncryptedBackupEnvelope {
+    ): EncryptedBackupEnvelope? {
         val contentKey = BackupKeySlots.newContentKey()
         try {
             val passkeySlot = backupPasskey.slotFor(contentKey)
-                ?: throw PasskeyException(BackupPasskey.UNREADABLE)
+            if (passkeySlot == null) {
+                if (passphraseKey != null) return null
+                throw PasskeyException(BackupPasskey.UNREADABLE)
+            }
             val passphraseSlot = passphraseKey?.let { (key, salt) ->
                 val (iv, wrapped) = BackupKeySlots.wrap(contentKey, key, KeySlot.TYPE_PASSPHRASE)
                 KeySlot(
@@ -470,7 +490,7 @@ class BackupManager @Inject constructor(
                 keySlots = listOfNotNull(passkeySlot, passphraseSlot)
             )
         } finally {
-            contentKey.fill(0)
+            com.pixel.intelligentsearch.core.security.MemorySanitizer.wipe(contentKey)
         }
     }
 
@@ -509,6 +529,7 @@ class BackupManager @Inject constructor(
                     java.io.FileOutputStream(fd.fileDescriptor).use { fos ->
                         fos.write(bytes)
                         fos.flush()
+                        runCatching { fos.channel.truncate(bytes.size.toLong()) }
                         try { fd.fileDescriptor.sync() } catch (_: Throwable) {}
                     }
                 }
@@ -526,6 +547,9 @@ class BackupManager @Inject constructor(
             os.use { stream ->
                 stream.write(bytes)
                 stream.flush()
+                if (stream is java.io.FileOutputStream) {
+                    runCatching { stream.channel.truncate(bytes.size.toLong()) }
+                }
             }
         }
 
@@ -619,13 +643,17 @@ class BackupManager @Inject constructor(
             BackupKeySlots.unwrap(slot, kek)
         } catch (e: javax.crypto.AEADBadTagException) {
             throw SecurityException(wrongKey, e)
+        } catch (e: IllegalArgumentException) {
+            throw SecurityException(DAMAGED_BACKUP, e)
+        } catch (e: java.security.GeneralSecurityException) {
+            throw SecurityException(DAMAGED_BACKUP, e)
         }
         return try {
             BackupCryptoEngine.decryptPayload(backup.cipherBytes, javax.crypto.spec.SecretKeySpec(contentKey, "AES"), backup.iv, KEY_SLOT_PAYLOAD_AAD)
         } catch (e: Throwable) {
             throw SecurityException("This backup could not be decrypted. It may be corrupt.", e)
         } finally {
-            contentKey.fill(0)
+            com.pixel.intelligentsearch.core.security.MemorySanitizer.wipe(contentKey)
         }
     }
 
@@ -654,9 +682,10 @@ class BackupManager @Inject constructor(
                 if (passphrase.isNullOrBlank()) {
                     throw IllegalArgumentException("Passphrase required to decrypt this backup")
                 }
-                val salt = BackupCryptoEngine.decodeBase64(kdf.saltBase64)
-                require(salt.size >= 16) { "Backup KDF salt is too short (${salt.size} bytes)" }
-                require(kdf.iterations in 10_000..5_000_000) { "Backup KDF iteration count out of bounds: ${kdf.iterations}" }
+                val salt = runCatching { BackupCryptoEngine.decodeBase64(kdf.saltBase64) }
+                    .getOrElse { throw IllegalArgumentException(DAMAGED_BACKUP, it) }
+                require(salt.size >= 16) { DAMAGED_BACKUP }
+                require(kdf.iterations in 10_000..5_000_000) { DAMAGED_BACKUP }
                 val passChars = passphrase.toCharArray()
                 val key = try {
                     BackupCryptoEngine.deriveKeyFromPassphrase(passChars, salt, kdf.iterations)
@@ -668,11 +697,10 @@ class BackupManager @Inject constructor(
                 if (passphrase.isNullOrBlank()) {
                     throw IllegalArgumentException("Passphrase required to decrypt this backup")
                 }
-                val salt = BackupCryptoEngine.decodeBase64(envelope.kdf.saltBase64)
-                require(salt.size >= 16) { "Backup KDF salt is too short (${salt.size} bytes)" }
-                require(envelope.kdf.iterations in 10_000..5_000_000) {
-                    "Backup KDF iteration count out of bounds: ${envelope.kdf.iterations}"
-                }
+                val salt = runCatching { BackupCryptoEngine.decodeBase64(envelope.kdf.saltBase64) }
+                    .getOrElse { throw IllegalArgumentException(DAMAGED_BACKUP, it) }
+                require(salt.size >= 16) { DAMAGED_BACKUP }
+                require(envelope.kdf.iterations in 10_000..5_000_000) { DAMAGED_BACKUP }
                 val passChars = passphrase.toCharArray()
                 val key = try {
                     BackupCryptoEngine.deriveKeyFromPassphrase(passChars, salt, envelope.kdf.iterations)
@@ -717,17 +745,27 @@ class BackupManager @Inject constructor(
         }
     }
 
+    @android.annotation.SuppressLint("UseKtx") // Must inspect commit() boolean result to fail closed on disk write failure.
     private suspend fun restorePayload(payload: BackupContentPayload): Int = withContext(Dispatchers.IO) {
         var restoredCount = 0
         val sharedPrefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         // Read before anything is restored: a phone on Tor stays on Tor whatever the file says.
         val torHere = com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(sharedPrefs)
-        // Parse sharedPreferencesJson once so schema flags and typed preference restore share the same JSONObject.
+        // Validate sharedPreferencesJson and Step 2/3 payload bounds before mutating SharedPreferences.
         val parsedPrefsJson = if (payload.sharedPreferencesJson.isNotBlank() && payload.sharedPreferencesJson != "{}") {
-            runCatching { JSONObject(payload.sharedPreferencesJson) }
-                .onFailure { Log.w("BackupManager", "Failed to restore typed SharedPreferences", it) }
-                .getOrNull()
+            try {
+                JSONObject(payload.sharedPreferencesJson).also {
+                    require(it.length() <= BackupPreferenceSchema.MAX_KEYS) { DAMAGED_BACKUP }
+                }
+            } catch (e: org.json.JSONException) {
+                throw IllegalArgumentException(DAMAGED_BACKUP, e)
+            }
         } else null
+        require(payload.preferencesMap.size <= BackupPreferenceSchema.MAX_KEYS) { DAMAGED_BACKUP }
+        require(payload.customBangsJson.length <= BackupPreferenceSchema.MAX_STRING_LENGTH) { DAMAGED_BACKUP }
+        require(payload.hiddenApps.size <= BackupPreferenceSchema.MAX_STRING_SET_SIZE) { DAMAGED_BACKUP }
+        require(payload.hiddenApps.all { it.length <= BackupPreferenceSchema.MAX_STRING_LENGTH }) { DAMAGED_BACKUP }
+        require(payload.preferencesMap.values.all { it.length <= BackupPreferenceSchema.MAX_STRING_LENGTH }) { DAMAGED_BACKUP }
         // Files saved before the pill opacity became linear hold 50 for an opaque pill (schema 1 files never say).
         val pillOpacityIsLinear = parsedPrefsJson?.optJSONObject(SettingsManager.PILL_OPACITY_LINEAR_KEY)
             ?.optBoolean("value") == true
@@ -739,136 +777,138 @@ class BackupManager @Inject constructor(
 
         // 1. Restore all rich typed preferences from sharedPreferencesJson (Schema 2+)
         if (parsedPrefsJson != null) {
-            try {
-                val spObj = parsedPrefsJson
-                require(spObj.length() <= BackupPreferenceSchema.MAX_KEYS) { "Backup has too many settings" }
-                val editor = sharedPrefs.edit()
-                val localValues = sharedPrefs.all
-                var typedRestored = 0
-                val keys = spObj.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    if (isBlockedInternalKey(key) || BackupPreferenceSchema.isDebugKey(key)) continue
-                    // Older files carry several spellings of one setting: restore it under its canonical name,
-                    // taking the canonical entry when the file has one.
-                    val setting = SettingsManager.keyFor(key)
-                    if (setting != null && key != setting.name && spObj.has(setting.name)) continue
-                    val target = setting?.name ?: key
-                    runCatching {
-                        val itemObj = spObj.getJSONObject(key)
-                        val type = itemObj.optString("type")
-                        // Known keys (including per-shortcut custom actions and pill profiles) must carry the type
-                        // the app reads them with. Keys the schema doesn't name must match what is stored here now, and
-                        // a key neither names is left out: nothing here vouches for the type it would be read with.
-                        val expectedType = BackupPreferenceSchema.expectedType(key)
-                            ?: localValues[key]?.let { sharedPrefTypeName(it) }
-                        if (expectedType != type) {
-                            return@runCatching
-                        }
-                        when (type) {
-                            "BOOLEAN" -> {
-                                val boolVal = itemObj.getBoolean("value")
-                                if (boolVal && isPrivacyOptInKey(target)) return@runCatching
-                                editor.putBoolean(target, boolVal)
-                            }
-                            "INT" -> {
-                                val intVal = itemObj.getInt("value")
-                                val range = (setting as? IntSetting)?.range ?: BackupPreferenceSchema.intRange(key)
-                                if (range != null && intVal !in range) return@runCatching
-                                editor.putInt(target, restoredInt(setting, intVal))
-                            }
-                            "LONG" -> editor.putLong(target, itemObj.getLong("value"))
-                            "FLOAT" -> {
-                                val fVal = itemObj.getDouble("value").toFloat()
-                                if (fVal.isFinite()) editor.putFloat(target, fVal) else return@runCatching
-                            }
-                            "STRING" -> {
-                                val strVal = itemObj.getString("value")
-                                if (strVal.length > BackupPreferenceSchema.MAX_STRING_LENGTH) return@runCatching
-                                if (target == SettingsManager.CUSTOM_SEARCH_ENGINE_URL.name && !isValidCustomSearchUrl(strVal)) {
-                                    return@runCatching
-                                }
-                                if (!isValidRestoredCustomShortcut(target, strVal, spObj, localValues)) return@runCatching
-                                if (leavesTor(torHere, target, strVal)) return@runCatching
-                                // Gallery's looks from a newer version's format would read as nothing here and be
-                                // written over: this phone's own looks stay instead.
-                                if (target == SettingsManager.GALLERY_LOOKS.name && strVal.isNotBlank() &&
-                                    runCatching { JSONObject(strVal).optInt("version", 0) }.getOrDefault(0) > SettingsManager.GALLERY_LOOKS_VERSION
-                                ) return@runCatching
-                                editor.putString(target, strVal)
-                            }
-                            "STRING_SET" -> {
-                                val arr = itemObj.getJSONArray("value")
-                                if (arr.length() > BackupPreferenceSchema.MAX_STRING_SET_SIZE) return@runCatching
-                                val set = mutableSetOf<String>()
-                                for (i in 0 until arr.length()) {
-                                    set.add(arr.getString(i))
-                                }
-                                editor.putStringSet(target, set)
-                            }
-                            else -> return@runCatching
-                        }
-                        // The restored canonical value replaces any old spelling still stored locally.
-                        setting?.legacyNames?.forEach(editor::remove)
-                        typedRestored++
+            val spObj = parsedPrefsJson
+            val editor = sharedPrefs.edit()
+            val localValues = sharedPrefs.all
+            var typedRestored = 0
+            val keys = spObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (isBlockedInternalKey(key) || BackupPreferenceSchema.isDebugKey(key)) continue
+                // Older files carry several spellings of one setting: restore it under its canonical name,
+                // taking the canonical entry when the file has one.
+                val setting = SettingsManager.keyFor(key)
+                if (setting != null && key != setting.name && spObj.has(setting.name)) continue
+                val target = setting?.name ?: key
+                runCatching {
+                    val itemObj = spObj.getJSONObject(key)
+                    val type = itemObj.optNonNullString("type")
+                    // Known keys (including per-shortcut custom actions and pill profiles) must carry the type
+                    // the app reads them with. Keys the schema doesn't name must match what is stored here now, and
+                    // a key neither names is left out: nothing here vouches for the type it would be read with.
+                    val expectedType = BackupPreferenceSchema.expectedType(key)
+                        ?: localValues[key]?.let { sharedPrefTypeName(it) }
+                    if (expectedType != type) {
+                        return@runCatching
                     }
+                    when (type) {
+                        "BOOLEAN" -> {
+                            val boolVal = itemObj.getBoolean("value")
+                            if (boolVal && isPrivacyOptInKey(target)) return@runCatching
+                            editor.putBoolean(target, boolVal)
+                        }
+                        "INT" -> {
+                            val intVal = itemObj.getInt("value")
+                            val range = (setting as? IntSetting)?.range ?: BackupPreferenceSchema.intRange(key)
+                            if (range != null && intVal !in range) return@runCatching
+                            editor.putInt(target, restoredInt(setting, intVal))
+                        }
+                        "LONG" -> editor.putLong(target, itemObj.getLong("value"))
+                        "FLOAT" -> {
+                            val fVal = itemObj.getDouble("value").toFloat()
+                            if (fVal.isFinite()) editor.putFloat(target, fVal) else return@runCatching
+                        }
+                        "STRING" -> {
+                            val strVal = itemObj.getString("value")
+                            if (strVal.length > BackupPreferenceSchema.MAX_STRING_LENGTH) return@runCatching
+                            if (target == SettingsManager.CUSTOM_SEARCH_ENGINE_URL.name && !isValidCustomSearchUrl(strVal)) {
+                                return@runCatching
+                            }
+                            if (!isValidRestoredCustomShortcut(target, strVal, spObj, localValues)) return@runCatching
+                            if (leavesTor(torHere, target, strVal)) return@runCatching
+                            // Gallery's looks from a newer version's format would read as nothing here and be
+                            // written over: this phone's own looks stay instead.
+                            if (target == SettingsManager.GALLERY_LOOKS.name && strVal.isNotBlank() &&
+                                runCatching { JSONObject(strVal).optInt("version", 0) }.getOrDefault(0) > SettingsManager.GALLERY_LOOKS_VERSION
+                            ) return@runCatching
+                            editor.putString(target, strVal)
+                        }
+                        "STRING_SET" -> {
+                            val arr = itemObj.getJSONArray("value")
+                            if (arr.length() > BackupPreferenceSchema.MAX_STRING_SET_SIZE) return@runCatching
+                            val set = mutableSetOf<String>()
+                            for (i in 0 until arr.length()) {
+                                val item = arr.getString(i)
+                                if (item.length > BackupPreferenceSchema.MAX_STRING_LENGTH) return@runCatching
+                                set.add(item)
+                            }
+                            editor.putStringSet(target, set)
+                        }
+                        else -> return@runCatching
+                    }
+                    // The restored canonical value replaces any old spelling still stored locally.
+                    setting?.legacyNames?.forEach(editor::remove)
+                    typedRestored++
                 }
-                // A widget design's colour sliders from a file older than the HCT seed are HSV, so they mustn't be
-                // read as a seed because of a flag this phone set.
-                for (design in WidgetDesign.entries) {
-                    val flag = WidgetSettingsStore.hctFlagKey(design)
-                    val restoresSliders = listOf("hue", "saturation", "lightness").any { spObj.has("${design.prefix}_custom_$it") }
-                    if (restoresSliders && !spObj.has(flag)) editor.remove(flag)
-                    // A file from before the inner pill and circle had their own palette forces them, or not, without
-                    // a color: they take the default then, not whatever this phone had picked since.
-                    val pill = "${design.prefix}_lock_pill_color"
-                    if (spObj.has("${design.prefix}_lock_black") && !spObj.has(pill)) editor.remove(pill)
-                }
-                if (editor.commit()) {
-                    restoredCount += typedRestored
-                } else {
-                    // None of them reached storage, so none count as restored.
-                    Log.w("BackupManager", "Restored typed SharedPreferences could not be saved")
-                }
-            } catch (e: Throwable) {
-                android.util.Log.w("BackupManager", "Failed to restore typed SharedPreferences", e)
             }
+            // A widget design's colour sliders from a file older than the HCT seed are HSV, so they mustn't be
+            // read as a seed because of a flag this phone set.
+            for (design in WidgetDesign.entries) {
+                val flag = WidgetSettingsStore.hctFlagKey(design)
+                val restoresSliders = listOf("hue", "saturation", "lightness").any { spObj.has("${design.prefix}_custom_$it") }
+                if (restoresSliders && !spObj.has(flag)) editor.remove(flag)
+                // A file from before the inner pill and circle had their own palette forces them, or not, without
+                // a color: they take the default then, not whatever this phone had picked since.
+                val pill = "${design.prefix}_lock_pill_color"
+                if (spObj.has("${design.prefix}_lock_black") && !spObj.has(pill)) editor.remove(pill)
+            }
+            if (!editor.commit()) {
+                // Fail closed rather than continuing into a half-restored state if storage writes are failing.
+                Log.w("BackupManager", "Restored typed SharedPreferences could not be saved")
+                return@withContext 0
+            }
+            restoredCount += typedRestored
         }
 
         // 2 & 3. Batch the DataStore snapshot (schema 1), custom bangs, and hidden apps into a single commit
         // instead of queuing dozens of separate SharedPreferences apply() writes and listener notifications.
-        sharedPrefs.edit(commit = true) {
-            payload.preferencesMap.forEach { (k, v) ->
-                val restored = BOOLEAN_SETTING_KEYS[k]?.let { key ->
-                    v.toBooleanStrictOrNull()
-                        ?.takeUnless { it && isPrivacyOptInKey(key.name) }
-                        ?.also { put(key, it) }
-                } ?: INT_SETTING_KEYS[k]?.let { key ->
-                    v.toIntOrNull()
-                        ?.takeIf { value -> BackupPreferenceSchema.intRange(key.name)?.contains(value) ?: true }
-                        ?.also { put(key, restoredInt(key, it)) }
-                } ?: STRING_SETTING_KEYS[k]?.let { key ->
-                    if (key == SettingsManager.CUSTOM_SEARCH_ENGINE_URL && !isValidCustomSearchUrl(v)) {
-                        null
-                    } else if (leavesTor(torHere, key.name, v)) {
-                        null
-                    } else {
-                        put(key, v)
-                        v
-                    }
+        val snapshotEditor = sharedPrefs.edit()
+        var snapshotRestored = 0
+        payload.preferencesMap.forEach { (k, v) ->
+            val restored = BOOLEAN_SETTING_KEYS[k]?.let { key ->
+                v.toBooleanStrictOrNull()
+                    ?.takeUnless { it && isPrivacyOptInKey(key.name) }
+                    ?.also { snapshotEditor.put(key, it) }
+            } ?: INT_SETTING_KEYS[k]?.let { key ->
+                v.toIntOrNull()
+                    ?.takeIf { value -> BackupPreferenceSchema.intRange(key.name)?.contains(value) ?: true }
+                    ?.also { snapshotEditor.put(key, restoredInt(key, it)) }
+            } ?: STRING_SETTING_KEYS[k]?.let { key ->
+                if (key == SettingsManager.CUSTOM_SEARCH_ENGINE_URL && !isValidCustomSearchUrl(v)) {
+                    null
+                } else if (leavesTor(torHere, key.name, v)) {
+                    null
+                } else {
+                    snapshotEditor.put(key, v)
+                    v
                 }
-                if (restored != null) restoredCount++
             }
-
-            // Restore Custom Bangs & Section Configs (including empty "[]" or emptyList() so clean backups clear prior items)
-            if (payload.customBangsJson.isNotBlank()) {
-                put(SettingsManager.CUSTOM_BANGS_JSON, payload.customBangsJson)
-                restoredCount++
-            }
-
-            put(SettingsManager.HIDDEN_APPS, payload.hiddenApps.toSet())
-            restoredCount += payload.hiddenApps.size
+            if (restored != null) snapshotRestored++
         }
+
+        // Restore Custom Bangs & Section Configs (including empty "[]" or emptyList() so clean backups clear prior items)
+        if (payload.customBangsJson.isNotBlank()) {
+            snapshotEditor.put(SettingsManager.CUSTOM_BANGS_JSON, payload.customBangsJson)
+            snapshotRestored++
+        }
+
+        snapshotEditor.put(SettingsManager.HIDDEN_APPS, payload.hiddenApps.toSet())
+        snapshotRestored += payload.hiddenApps.size
+        if (!snapshotEditor.commit()) {
+            Log.w("BackupManager", "Restored snapshot SharedPreferences could not be saved")
+            return@withContext restoredCount
+        }
+        restoredCount += snapshotRestored
         if (!quickPanelCapsChosenApps) {
             sharedPrefs.edit(commit = true) { SettingsManager.fitQuickPanelToChosenApps(sharedPrefs, this) }
         }
@@ -885,9 +925,16 @@ class BackupManager @Inject constructor(
         }
 
         // 4. Restore Search History
-        if (payload.searchHistory.isNotEmpty()) {
+        val cleanedHistory = payload.searchHistory
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it.length <= BackupPreferenceSchema.MAX_STRING_LENGTH }
+            .distinct()
+            .take(HISTORY_LIMIT)
+            .toList()
+        if (cleanedHistory.isNotEmpty()) {
             val now = System.currentTimeMillis()
-            val entities = payload.searchHistory.mapIndexed { idx, q ->
+            val entities = cleanedHistory.mapIndexed { idx, q ->
                 HistoryEntity(query = q, timestamp = now - idx * 1000L)
             }
             historyDao.insertSearches(entities)
@@ -965,12 +1012,12 @@ class BackupManager @Inject constructor(
             exportTimestampMs = root.optLong("exportTimestampMs", System.currentTimeMillis()),
             appVersionCode = root.optInt("appVersionCode", 96),
             preferencesMap = prefsMap,
-            customBangsJson = root.optString("customBangsJson", "[]"),
-            sectionConfigsJson = root.optString("sectionConfigsJson", "[]"),
+            customBangsJson = root.optNonNullString("customBangsJson", "[]"),
+            sectionConfigsJson = root.optNonNullString("sectionConfigsJson", "[]"),
             searchHistory = history,
             hiddenApps = hidden,
-            sharedPreferencesJson = root.optString("sharedPreferencesJson", "{}"),
-            discoverJson = root.optString("discoverJson", "")
+            sharedPreferencesJson = root.optNonNullString("sharedPreferencesJson", "{}"),
+            discoverJson = root.optNonNullString("discoverJson", "")
         )
     }
 
@@ -1044,7 +1091,7 @@ class BackupManager @Inject constructor(
         val kdfObj = root.optJSONObject("kdf")
         val kdf = if (kdfObj != null) {
             KdfMetadata(
-                algorithm = kdfObj.optString("algorithm", "PBKDF2WithHmacSHA256"),
+                algorithm = kdfObj.optNonNullString("algorithm", "PBKDF2WithHmacSHA256"),
                 iterations = kdfObj.optInt("iterations", 65536),
                 saltBase64 = kdfObj.getString("saltBase64"),
                 keyLengthBits = kdfObj.optInt("keyLengthBits", 256)
@@ -1053,16 +1100,16 @@ class BackupManager @Inject constructor(
 
         val cipherObj = root.getJSONObject("cipher")
         val cipher = CipherMetadata(
-            algorithm = cipherObj.optString("algorithm", "AES/GCM/NoPadding"),
+            algorithm = cipherObj.optNonNullString("algorithm", "AES/GCM/NoPadding"),
             ivBase64 = cipherObj.getString("ivBase64"),
             tagLengthBits = cipherObj.optInt("tagLengthBits", 128)
         )
 
-        val hwChip = root.optString("hardwareChip").takeIf { it.isNotBlank() }
-        val devModel = root.optString("deviceModel").takeIf { it.isNotBlank() }
+        val hwChip = root.optNonNullString("hardwareChip").takeIf { it.isNotBlank() }
+        val devModel = root.optNonNullString("deviceModel").takeIf { it.isNotBlank() }
 
         return EncryptedBackupEnvelope(
-            format = root.optString("format", BACKUP_FORMAT),
+            format = root.optNonNullString("format", BACKUP_FORMAT),
             schemaVersion = root.optInt("schemaVersion", 1),
             timestampMs = root.optLong("timestampMs", System.currentTimeMillis()),
             isHardwareBacked = root.optBoolean("isHardwareBacked", false),
@@ -1081,11 +1128,11 @@ class BackupManager @Inject constructor(
         if (array == null) return emptyList()
         return (0 until minOf(array.length(), MAX_KEY_SLOTS)).mapNotNull { i ->
             val obj = array.optJSONObject(i) ?: return@mapNotNull null
-            val type = obj.optString("type")
+            val type = obj.optNonNullString("type")
             if (type != KeySlot.TYPE_PASSKEY && type != KeySlot.TYPE_PASSPHRASE) return@mapNotNull null
             val kdf = obj.optJSONObject("kdf")?.let { k ->
                 KdfMetadata(
-                    algorithm = k.optString("algorithm", "PBKDF2WithHmacSHA256"),
+                    algorithm = k.optNonNullString("algorithm", "PBKDF2WithHmacSHA256"),
                     iterations = k.optInt("iterations", BackupCryptoEngine.PBKDF2_ITERATIONS),
                     saltBase64 = k.getString("saltBase64"),
                     keyLengthBits = k.optInt("keyLengthBits", 256)
@@ -1095,9 +1142,9 @@ class BackupManager @Inject constructor(
                 type = type,
                 wrapIvBase64 = obj.getString("wrapIvBase64"),
                 wrappedKeyBase64 = obj.getString("wrappedKeyBase64"),
-                credentialId = obj.optString("credentialId").takeIf { it.isNotBlank() },
-                rpId = obj.optString("rpId").takeIf { it.isNotBlank() },
-                prfSaltBase64 = obj.optString("prfSaltBase64").takeIf { it.isNotBlank() },
+                credentialId = obj.optNonNullString("credentialId").takeIf { it.isNotBlank() },
+                rpId = obj.optNonNullString("rpId").takeIf { it.isNotBlank() },
+                prfSaltBase64 = obj.optNonNullString("prfSaltBase64").takeIf { it.isNotBlank() },
                 kdf = kdf
             )
         }

@@ -14,7 +14,7 @@ import kotlin.math.abs
  * - Frame-rate category (Android 15+, API 35): the window's decor view asks for a high, normal or low rate, and
  *   scrolling reports its velocity, so an LTPO panel rises with motion and falls back when it stops.
  * - Touch boost (Android 15+): the rate rises as soon as a finger lands, for the length of a gesture.
- * - Mode lock (before Android 14, API 34, which have no per-view hint): a gesture locks the window to the fastest
+ * - Mode lock (before Android 15, API 35, which have no per-view hint): a gesture locks the window to the fastest
  *   display mode at the current resolution, and the lock is released when it ends.
  */
 object WindowFramePacing {
@@ -47,10 +47,10 @@ object WindowFramePacing {
         if (activity == null) return
         setFrameRateCategory(activity, FRAME_RATE_CATEGORY_HIGH)
         enableHardwareTouchBoost(activity, true)
-        // On Android 14+ (API 34+), ARR and requested frame rate categories handle
+        // On Android 15+ (API 35+), ARR and requested frame rate categories handle
         // 120Hz/144Hz transitions seamlessly without mode renegotiation stutter.
-        // Only fallback to preferredDisplayModeId on legacy Android 13 (API 33).
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        // Fall back to preferredDisplayModeId on Android 12–14 (API 31–34).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             lockMaxDisplayRefreshRate(activity)
         }
     }
@@ -153,8 +153,31 @@ object WindowFramePacing {
             val window = activity.window ?: return
             val display = getDisplaySafely(activity) ?: return
 
-            fun Display.Mode.spec() = ModeSpec(modeId, physicalWidth, physicalHeight, refreshRate)
-            val modeId = pickHighRefreshMode(display.supportedModes.map { it.spec() }, display.mode.spec()) ?: return
+            val current = display.mode
+            val currentWidth = current.physicalWidth
+            val currentHeight = current.physicalHeight
+            val currentRate = current.refreshRate
+            var bestId = -1
+            var bestRate = currentRate
+            val supported = display.supportedModes
+            for (i in supported.indices) {
+                val mode = supported[i]
+                if (mode.physicalWidth == currentWidth &&
+                    mode.physicalHeight == currentHeight &&
+                    mode.refreshRate >= 90f &&
+                    mode.refreshRate > bestRate
+                ) {
+                    bestRate = mode.refreshRate
+                    bestId = mode.modeId
+                }
+            }
+            // Keep locking the current mode when it is already >= 90 Hz (e.g. during touch boost) so LTPO doesn't
+            // ramp down mid-gesture while preserving pickHighRefreshMode's "faster than current" contract.
+            val modeId = when {
+                bestId != -1 -> bestId
+                currentRate >= 90f -> current.modeId
+                else -> return
+            }
             val params = window.attributes
             if (params.preferredDisplayModeId != modeId) {
                 params.preferredDisplayModeId = modeId
@@ -171,10 +194,17 @@ object WindowFramePacing {
      * modes of the same size are considered: picking a mode by rate alone could switch the panel's resolution.
      */
     internal fun pickHighRefreshMode(modes: List<ModeSpec>, current: ModeSpec): Int? {
-        val fastest = modes
-            .filter { it.width == current.width && it.height == current.height }
-            .maxByOrNull { it.refreshRate } ?: return null
-        return fastest.id.takeIf { fastest.refreshRate >= 90f && fastest.refreshRate > current.refreshRate }
+        var fastest: ModeSpec? = null
+        for (i in modes.indices) {
+            val mode = modes[i]
+            if (mode.width == current.width && mode.height == current.height) {
+                if (fastest == null || mode.refreshRate > fastest.refreshRate) {
+                    fastest = mode
+                }
+            }
+        }
+        val best = fastest ?: return null
+        return best.id.takeIf { best.refreshRate >= 90f && best.refreshRate > current.refreshRate }
     }
 
     /**

@@ -1,10 +1,12 @@
 package com.pixel.intelligentsearch.core.glance
 
+import android.Manifest
 import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.media.MediaMetadata
@@ -15,6 +17,7 @@ import android.os.SystemClock
 import android.provider.CalendarContract
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.get
 import androidx.core.graphics.scale
 import com.pixel.intelligentsearch.core.data.CalendarEvent
 import com.pixel.intelligentsearch.core.data.SystemDataProvider
@@ -48,10 +51,18 @@ class AndroidGlanceSource(private val context: Context, private val index: Notif
 
     /** Today's birthdays from the last look, shown at once while the contacts are read again. */
     private val birthdayCache = Birthdays.DayCache()
+    @Volatile
+    private var lastContactsGranted = false
+    private val appLabels = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     override fun snapshots(toggles: GlanceToggles, hiddenApps: Set<String>): Flow<GlanceSnapshot> {
         if (!toggles.anyOn) return flowOf(GlanceSnapshot.EMPTY)
         val birthdays = if (toggles.birthdaysOn) {
+            val granted = context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+            if (granted != lastContactsGranted) {
+                lastContactsGranted = granted
+                birthdayCache.invalidate()
+            }
             Birthdays.upcoming({ Birthdays.load(context) }, birthdayCache).flowOn(Dispatchers.IO)
         } else flowOf(emptyList())
         val timers = if (toggles.timersOn) timerFlow(hiddenApps) else flowOf(emptyList())
@@ -107,26 +118,33 @@ class AndroidGlanceSource(private val context: Context, private val index: Notif
         awaitClose { runCatching { context.unregisterReceiver(receiver) } }
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
-    /** The media session At a Glance shows ([MediaSessionAccess.picked]), with its artwork and controls. */
+    /** The media session At a Glance shows ([MediaSessionAccess.pickedSnapshot]), with its artwork and controls. */
     private fun mediaFlow(hiddenApps: Set<String>): Flow<GlanceMedia?> {
         val artworks = ArtworkCache()
-        return MediaSessionAccess.picked(MediaSessionAccess.sessions(context).map { found -> found.filterNot { it.packageName in hiddenApps } })
+        return MediaSessionAccess.pickedSnapshot(
+            MediaSessionAccess.sessionSnapshots(context)
+                .map { found -> found.filterNot { it.controller.packageName in hiddenApps } }
+        )
             .map { picked -> picked?.let { glanceMedia(it, artworks) } }
             .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
     }
 
-    private fun glanceMedia(controller: MediaController, artworks: ArtworkCache): GlanceMedia? {
-        val metadata = runCatching { controller.metadata }.getOrNull() ?: return null
-        // Read once each and handed on: every read is a call to the player's app, and the metadata's carries the art.
+    private fun appLabelOf(packageName: String): String = appLabels.getOrPut(packageName) {
+        runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+        }.getOrDefault("")
+    }
+
+    private fun glanceMedia(snapshot: MediaSessionAccess.SessionSnapshot, artworks: ArtworkCache): GlanceMedia? {
+        val controller = snapshot.controller
+        val metadata = snapshot.metadata ?: return null
         val title = MediaSessionAccess.titleOf(metadata) ?: return null
-        val playback = runCatching { controller.playbackState }.getOrNull()
+        val playback = snapshot.playbackState
         val playing = MediaSessionAccess.playingState(playback?.state, playback?.lastPositionUpdateTime, SystemClock.elapsedRealtime()) == true
         val artist = glanceArtistOf(metadata)
-        val appLabel = runCatching {
-            val pm = context.packageManager
-            pm.getApplicationLabel(pm.getApplicationInfo(controller.packageName, 0)).toString()
-        }.getOrDefault("")
+        val appLabel = appLabelOf(controller.packageName)
         return GlanceMedia(
             title = title,
             artist = artist,
@@ -148,11 +166,42 @@ class AndroidGlanceSource(private val context: Context, private val index: Notif
             val bitmap = metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
                 ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-            val newKey = "$packageName|$title|${bitmap?.generationId}"
+            val album = metadata.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
+            val newKey = if (bitmap != null && !bitmap.isRecycled && bitmap.config == Bitmap.Config.HARDWARE) {
+                "$packageName|$title|$album|${bitmap.width}x${bitmap.height}:HARDWARE"
+            } else {
+                "$packageName|$title|$album|${bitmap?.let(::artworkFingerprint)}"
+            }
             if (newKey == key) return image
             key = newKey
             image = bitmap?.let { scaledGlanceArtwork(it, ARTWORK_PX) }?.asImageBitmap()
             return image
+        }
+
+        private fun artworkFingerprint(bitmap: Bitmap): String {
+            if (bitmap.isRecycled) return "recycled"
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 0 || h <= 0) return "0x0"
+            val sampleHash = if (bitmap.config == Bitmap.Config.HARDWARE) {
+                bitmap.generationId
+            } else {
+                runCatching {
+                    var hash = 17
+                    hash = 31 * hash + w
+                    hash = 31 * hash + h
+                    val steps = 8
+                    for (sy in 0 until steps) {
+                        val y = (sy * (h - 1)) / (steps - 1)
+                        for (sx in 0 until steps) {
+                            val x = (sx * (w - 1)) / (steps - 1)
+                            hash = 31 * hash + bitmap[x, y]
+                        }
+                    }
+                    hash
+                }.getOrDefault(bitmap.generationId)
+            }
+            return "${w}x${h}:${bitmap.config?.name}:$sampleHash"
         }
     }
 

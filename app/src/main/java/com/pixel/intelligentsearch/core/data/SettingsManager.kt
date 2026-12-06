@@ -20,9 +20,13 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -90,7 +94,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         internal const val LEGACY_DATASTORE_NAME = "intelligent_search_settings"
 
         /** Bumped when stored data needs a one-time migration. */
-        private const val STORAGE_VERSION_KEY = "settings_storage_version"
+        internal const val STORAGE_VERSION_KEY = "settings_storage_version"
         private const val CURRENT_STORAGE_VERSION = 1
 
         private const val DEFAULT_SEARCH_PILLS = "com.android.chrome,com.google.android.apps.maps," +
@@ -367,6 +371,21 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         /** The declared setting stored under [storedName] (canonical or legacy spelling), if any. */
         fun keyFor(storedName: String): SettingKey<*>? = BY_STORED_NAME[storedName]
 
+        /** Stored names (canonical + legacy) of the 44 keys read by [snapshotOf]. */
+        private val SNAPSHOT_STORED_NAMES: Set<String> = listOf<SettingKey<*>>(
+            THEME, SEARCH_APPS, SEARCH_CONTACTS, SEARCH_FILES, SEARCH_WEB, SEARCH_CALCULATOR,
+            BACKGROUND_BLUR, SHOW_WALLPAPER, BACKGROUND_TRANSPARENCY, PILL_OPACITY, SEARCH_ENGINE,
+            CUSTOM_SEARCH_ENGINE_URL, FILES_HIDDEN_FILES, FILES_THUMBNAILS, BOTTOM_SEARCH,
+            BOTTOM_SEARCH_RESULT, TUTORIAL_COMPLETED, FORCE_TUTORIAL, TUTORIAL_STEP,
+            WIDGET_SHOW_VOICE, SEARCH_PILLS, WIDGET_THEME_STYLE, HIDDEN_APPS, APP_QUICK_LAUNCH,
+            CONTACT_DIRECT_CALL, APP_FUZZY_SEARCH, QUICK_SEARCH_HORIZONTAL, WEB_RESULTS_COUNT,
+            CONTACT_RESULTS_COUNT, FILE_RESULTS_COUNT, SHORTCUT_RESULTS_COUNT,
+            CONTEXT_AWARE_QUICK_APPS, SMART_CLIPBOARD_SUGGESTIONS, ACTIVE_ICON_PACK,
+            SEARCH_OVERLAY_ENABLED, CUSTOM_ICON_PILLS, NEVER_SHOW_ICON_PACK_WARNING,
+            SEARCH_PREVIOUS_SEARCHES, CUSTOM_BANGS_JSON, WEB_SHORTCUT_TRIGGER_SYMBOL,
+            MATRIX_ANIMATION_ENABLED, BACK_TO_SEARCH_OVERLAY, DISABLED_WEB_SHORTCUTS, VIBRATION
+        ).flatMapTo(HashSet(64)) { it.allNames }
+
         /**
          * The settings file as it can be read right now, for code without a [SettingsManager] (widgets, receivers,
          * services): normal storage once the user has unlocked since boot, device-protected storage before that.
@@ -457,35 +476,128 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         }
     }
 
-    private class RevisionWatcher(
+    private class PrefsWatcher(
         val prefs: SharedPreferences,
-        private val counter: java.util.concurrent.atomic.AtomicLong
+        private val counter: java.util.concurrent.atomic.AtomicLong,
+        private val onSnapshotChanged: (SharedPreferences) -> Unit,
+        private val onKeyChanged: (SharedPreferences, String?) -> Unit
     ) : SharedPreferences.OnSharedPreferenceChangeListener {
         override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+            val sp = sharedPreferences ?: prefs
             counter.incrementAndGet()
+            // A null key means the file was cleared. Ignore unrelated keys (e.g., Gallery/AI/Today/Widget
+            // profiles) so their writes never rebuild all 44 fields or recompose settings consumers.
+            if (key == null || key in SNAPSHOT_STORED_NAMES) {
+                onSnapshotChanged(sp)
+            }
+            onKeyChanged(sp, key)
         }
     }
 
     private val revisionCounter = java.util.concurrent.atomic.AtomicLong(0L)
+    private val keyListenerLock = Any()
+    private val keyListeners = HashMap<String, MutableList<(SharedPreferences) -> Unit>>()
+    private val allKeyListeners = LinkedHashSet<(SharedPreferences) -> Unit>()
+    // Held in a wrapper whose `prefs` is read on every access, so R8 doesn't strip the field and drop the weak listener.
     @Volatile
-    private var revisionWatcher: RevisionWatcher? = null
+    private var prefsWatcher: PrefsWatcher? = null
+    @Volatile
+    private var sharedSettingsState: MutableStateFlow<IntelligentSearchSettings>? = null
+
+    private fun dispatchKeyChange(sp: SharedPreferences, key: String?) {
+        var single: ((SharedPreferences) -> Unit)? = null
+        var snapshot: Array<(SharedPreferences) -> Unit>? = null
+        synchronized(keyListenerLock) {
+            val targets: Collection<(SharedPreferences) -> Unit>? =
+                if (key == null) allKeyListeners else keyListeners[key]
+            if (targets != null && targets.isNotEmpty()) {
+                if (targets.size == 1) {
+                    single = targets.first()
+                } else {
+                    snapshot = targets.toTypedArray()
+                }
+            }
+        }
+        single?.invoke(sp)
+        snapshot?.forEach { it(sp) }
+    }
+
+    /**
+     * Registers an O(1) key-indexed listener routed through the single shared [PrefsWatcher] so screens
+     * with many controls do not fan out every unrelated preference write across N platform listeners.
+     */
+    internal fun registerKeyListener(
+        key: SettingKey<*>,
+        listener: (SharedPreferences) -> Unit
+    ): () -> Unit {
+        ensurePrefsWatcher()
+        synchronized(keyListenerLock) {
+            allKeyListeners.add(listener)
+            for (name in key.allNames) {
+                keyListeners.getOrPut(name) { ArrayList(2) }.add(listener)
+            }
+        }
+        return {
+            synchronized(keyListenerLock) {
+                allKeyListeners.remove(listener)
+                for (name in key.allNames) {
+                    val list = keyListeners[name]
+                    if (list != null) {
+                        list.remove(listener)
+                        if (list.isEmpty()) keyListeners.remove(name)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ensurePrefsWatcher(): SharedPreferences {
+        val current = prefs
+        if (prefsWatcher?.prefs !== current) {
+            var switched = false
+            synchronized(this) {
+                val old = prefsWatcher
+                if (old?.prefs !== current) {
+                    old?.prefs?.unregisterOnSharedPreferenceChangeListener(old)
+                    val next = PrefsWatcher(
+                        prefs = current,
+                        counter = revisionCounter,
+                        onSnapshotChanged = { sp -> sharedSettingsState?.value = snapshotOf(sp) },
+                        onKeyChanged = ::dispatchKeyChange
+                    )
+                    current.registerOnSharedPreferenceChangeListener(next)
+                    prefsWatcher = next
+                    revisionCounter.incrementAndGet()
+                    sharedSettingsState?.value = snapshotOf(current)
+                    switched = old != null
+                }
+            }
+            if (switched) dispatchKeyChange(current, null)
+        }
+        return current
+    }
+
+    private fun ensureSettingsState(refresh: Boolean): StateFlow<IntelligentSearchSettings> {
+        val current = ensurePrefsWatcher()
+        val existing = sharedSettingsState
+        if (existing != null) {
+            if (refresh) existing.value = snapshotOf(current)
+            return existing
+        }
+        return synchronized(this) {
+            val raced = sharedSettingsState
+            if (raced != null) {
+                if (refresh) raced.value = snapshotOf(current)
+                return raced
+            }
+            MutableStateFlow(snapshotOf(current)).also { sharedSettingsState = it }
+        }
+    }
 
     /** Monotonic counter bumped on every write to [prefs]; O(1) change check without copying all preferences. */
     val revision: Long
         get() {
-            val current = prefs
-            if (revisionWatcher?.prefs !== current) {
-                synchronized(this) {
-                    val old = revisionWatcher
-                    if (old?.prefs !== current) {
-                        old?.prefs?.unregisterOnSharedPreferenceChangeListener(old)
-                        val next = RevisionWatcher(current, revisionCounter)
-                        current.registerOnSharedPreferenceChangeListener(next)
-                        revisionWatcher = next
-                        revisionCounter.incrementAndGet()
-                    }
-                }
-            }
+            ensurePrefsWatcher()
             return revisionCounter.get()
         }
 
@@ -507,29 +619,27 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
 
     /** The current value of [key], then every change to it. */
     fun <T : Any> observe(key: SettingKey<T>): Flow<T> = callbackFlow {
-        val store = prefs
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, changed ->
-            if (changed == null || changed in key.allNames) trySend(sp[key])
-        }
-        store.registerOnSharedPreferenceChangeListener(listener)
-        trySend(store[key])
-        awaitClose { store.unregisterOnSharedPreferenceChangeListener(listener) }
+        val unregister = registerKeyListener(key) { sp -> trySend(sp[key]) }
+        trySend(prefs[key])
+        awaitClose(unregister)
     }.conflate().distinctUntilChanged()
 
-    /** The current settings snapshot, then a new one whenever a declared setting changes. */
-    val settingsFlow: Flow<IntelligentSearchSettings> = callbackFlow {
-        val store = prefs
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, changed ->
-            // A null key means the file was cleared.
-            if (changed == null || keyFor(changed) != null) trySend(snapshotOf(sp))
-        }
-        store.registerOnSharedPreferenceChangeListener(listener)
-        trySend(snapshotOf(store))
-        awaitClose { store.unregisterOnSharedPreferenceChangeListener(listener) }
-    }.conflate().distinctUntilChanged()
+    /**
+     * The current settings snapshot, then a new one whenever a key read by [snapshotOf] changes.
+     * Shared across all collectors through one [StateFlow] and one [PrefsWatcher] listener on the active
+     * [prefs] file (automatically re-attaching if Direct Boot unlocks into credential-encrypted storage).
+     */
+    val settingsFlow: Flow<IntelligentSearchSettings> = flow {
+        emitAll(ensureSettingsState(refresh = true))
+    }
 
     /** The settings right now, read synchronously (SharedPreferences keeps them in memory). */
-    fun getInitialSettings(): IntelligentSearchSettings = snapshotOf(prefs)
+    fun getInitialSettings(): IntelligentSearchSettings {
+        val current = ensurePrefsWatcher()
+        val snap = snapshotOf(current)
+        sharedSettingsState?.value = snap
+        return snap
+    }
 
     private fun snapshotOf(sp: SharedPreferences) = IntelligentSearchSettings(
         theme = sp[THEME],
@@ -578,37 +688,74 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         vibrationEnabled = sp[VIBRATION]
     )
 
+    private class DirectBootMirror(
+        val source: SharedPreferences,
+        private val target: SharedPreferences,
+        private val isMirrored: (String) -> Boolean,
+        private val copyAll: (SharedPreferences, SharedPreferences) -> Unit,
+        private val copyOne: (SharedPreferences, SharedPreferences, String) -> Unit
+    ) : SharedPreferences.OnSharedPreferenceChangeListener {
+        override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+            val sp = sharedPreferences ?: source
+            if (key == null) {
+                copyAll(sp, target)
+            } else if (isMirrored(key)) {
+                copyOne(sp, target, key)
+            }
+        }
+    }
+
     /**
      * Widgets can render before the user's first unlock, when only device-protected storage is readable.
      * Keeps a copy of the settings they draw with there: widget appearance keys plus a few app-wide ones.
      * Private data (hidden apps, chosen files) is never copied. Call once the user is unlocked.
      */
     fun startDirectBootMirror() {
-        if (directBootMirror != null) return
+        ensurePrefsWatcher()
         val credentialPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val deviceProtectedPrefs = context.createDeviceProtectedStorageContext()
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val mirror = SharedPreferences.OnSharedPreferenceChangeListener { sp, changed ->
-            if (changed != null && isMirroredForWidgets(changed)) copyEntry(sp, deviceProtectedPrefs, changed)
+        if (directBootMirror?.source === credentialPrefs) return
+        synchronized(this) {
+            val old = directBootMirror
+            if (old?.source === credentialPrefs) return
+            old?.source?.unregisterOnSharedPreferenceChangeListener(old)
+            val deviceProtectedPrefs = context.createDeviceProtectedStorageContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val mirror = DirectBootMirror(
+                source = credentialPrefs,
+                target = deviceProtectedPrefs,
+                isMirrored = ::isMirroredForWidgets,
+                copyAll = ::copyAllMirrored,
+                copyOne = ::copyEntry
+            )
+            // Full copy first, so the mirror is complete even for values changed by older versions.
+            copyAllMirrored(credentialPrefs, deviceProtectedPrefs)
+            credentialPrefs.registerOnSharedPreferenceChangeListener(mirror)
+            directBootMirror = mirror
         }
-        // Full copy first, so the mirror is complete even for values changed by older versions.
-        deviceProtectedPrefs.edit {
-            clear()
-            credentialPrefs.all.forEach { (name, value) -> if (isMirroredForWidgets(name)) putEntry(this, name, value) }
-        }
-        credentialPrefs.registerOnSharedPreferenceChangeListener(mirror)
-        directBootMirror = mirror
     }
 
-    // Held so SharedPreferences (which keeps listeners weakly) doesn't drop it.
+    // Held in a wrapper whose `source` is read on re-entry, so R8 doesn't strip the field and drop the weak listener.
     @Volatile
-    private var directBootMirror: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var directBootMirror: DirectBootMirror? = null
 
     private val widgetAppWideNames =
-        listOf(THEME, WIDGET_SHOW_VOICE, WIDGET_THEME_STYLE, SEARCH_OVERLAY_ENABLED)
+        listOf(THEME, WIDGET_SHOW_VOICE, WIDGET_THEME_STYLE, SEARCH_OVERLAY_ENABLED, SEARCH_ENGINE)
             .map { it.name }.toSet()
 
     private fun isMirroredForWidgets(name: String): Boolean = name.startsWith("widget") || name in widgetAppWideNames
+
+    private fun copyAllMirrored(from: SharedPreferences, to: SharedPreferences) {
+        val desired = HashMap<String, Any?>()
+        from.all.forEach { (name, value) -> if (isMirroredForWidgets(name)) desired[name] = value }
+        val existing = to.all
+        if (existing.size == desired.size && desired.all { (k, v) -> existing.containsKey(k) && existing[k] == v }) {
+            return
+        }
+        to.edit {
+            clear()
+            desired.forEach { (name, value) -> putEntry(this, name, value) }
+        }
+    }
 
     private fun copyEntry(from: SharedPreferences, to: SharedPreferences, name: String) {
         to.edit { if (from.contains(name)) putEntry(this, name, from.all[name]) else remove(name) }
@@ -636,7 +783,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
      * files. Safe to call repeatedly.
      */
     suspend fun migrateToSingleStore() = withContext(Dispatchers.IO) {
-        val sp = prefs
+        val sp = ensurePrefsWatcher()
         if (sp.getInt(STORAGE_VERSION_KEY, 0) < CURRENT_STORAGE_VERSION && !foldIntoSingleStore(sp)) return@withContext
         migratePillOpacity(sp)
         migrateQuickPanelMax(sp)
@@ -644,6 +791,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         if (sp.getBoolean(REMOVED_WEATHER_USE_DEVICE_LOCATION, false)) sp.edit { remove(WEATHER_HOME_LOCATION.name) }
         if (REMOVED_NAMES.any(sp::contains)) sp.edit { REMOVED_NAMES.forEach(::remove) }
         java.io.File(context.filesDir, REMOVED_SAVED_LINK_ICONS_DIR).takeIf { it.exists() }?.let { runCatching { it.deleteRecursively() } }
+        sharedSettingsState?.value = snapshotOf(sp)
     }
 
     /** The single-store move itself; false if it couldn't be saved, so it runs again at the next start. */

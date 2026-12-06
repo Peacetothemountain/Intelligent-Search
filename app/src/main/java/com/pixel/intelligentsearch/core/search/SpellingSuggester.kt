@@ -42,12 +42,13 @@ class SpellingSuggester(private val context: Context) : SpellCheckerSession.Spel
         val query = pendingQuery ?: return
         val callback = pendingCallback ?: return
         val info = results?.firstOrNull() ?: return callback(null)
-        val corrections = (0 until info.suggestionsCount).mapNotNull { i ->
-            val suggestion = info.getSuggestionsInfoAt(i) ?: return@mapNotNull null
-            // Answers for an older query arrive after newer typing; only the latest counts.
-            if (suggestion.sequence != sequence) return@mapNotNull null
-            if (!isTypo(suggestion.suggestionsAttributes) || suggestion.suggestionsCount == 0) return@mapNotNull null
-            Correction(info.getOffsetAt(i), info.getLengthAt(i), suggestion.getSuggestionAt(0))
+        val corrections = mutableListOf<Correction>()
+        for (i in 0 until info.suggestionsCount) {
+            val suggestion = info.getSuggestionsInfoAt(i) ?: continue
+            // Answers for an older query arrive after newer typing; ignore the stale response completely.
+            if (suggestion.sequence != sequence) return
+            if (!isTypo(suggestion.suggestionsAttributes) || suggestion.suggestionsCount == 0) continue
+            corrections.add(Correction(info.getOffsetAt(i), info.getLengthAt(i), suggestion.getSuggestionAt(0)))
         }
         callback(applyCorrections(query, corrections))
     }
@@ -59,6 +60,7 @@ class SpellingSuggester(private val context: Context) : SpellCheckerSession.Spel
         pendingQuery = null
         session?.close()
         session = null
+        sessionTried = false
     }
 
     private fun openSession(): SpellCheckerSession? {
@@ -111,7 +113,7 @@ class SpellingSuggester(private val context: Context) : SpellCheckerSession.Spel
             val result = StringBuilder(query)
             // From the end, so earlier offsets stay valid.
             for (c in corrections.sortedByDescending { it.offset }) {
-                if (c.offset < 0 || c.offset + c.length > result.length || c.replacement.isBlank()) continue
+                if (c.offset < 0 || c.length <= 0 || c.offset + c.length > result.length || c.replacement.isBlank()) continue
                 val original = result.substring(c.offset, c.offset + c.length)
                 if (isKnownTerm(original)) continue
                 result.replace(c.offset, c.offset + c.length, matchCase(original, c.replacement))

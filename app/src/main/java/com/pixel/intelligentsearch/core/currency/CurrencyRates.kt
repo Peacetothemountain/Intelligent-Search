@@ -27,12 +27,37 @@ data class CurrencyRates(val base: String, val perBase: Map<String, Double>, val
      * calculator writes every answer), so the card never mixes two kinds of digits. That includes digits in a month's
      * own name, as in Dzongkha's "ཟླ་༡༠".
      */
-    fun sourceLabel(locale: Locale = Locale.getDefault()): String = date?.let { date ->
-        val written = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).withDecimalStyle(DecimalStyle.STANDARD).format(date)
-        "Rates from " + written.map { if (it.isDigit()) '0' + Character.getNumericValue(it) else it }.joinToString("")
+    fun sourceLabel(locale: Locale = Locale.getDefault()): String = date?.let { d ->
+        val written = mediumDateFormatter(locale).format(d)
+        buildString(11 + written.length) {
+            append("Rates from ")
+            for (i in 0 until written.length) {
+                val ch = written[i]
+                append(
+                    when {
+                        ch in '0'..'9' -> ch
+                        ch.isDigit() -> '0' + Character.getNumericValue(ch)
+                        else -> ch
+                    }
+                )
+            }
+        }
     } ?: "Built-in rates"
 
     companion object {
+        @Volatile
+        private var cachedDateFormatter: Pair<Locale, DateTimeFormatter>? = null
+
+        private fun mediumDateFormatter(locale: Locale): DateTimeFormatter {
+            val cached = cachedDateFormatter
+            if (cached != null && cached.first == locale) return cached.second
+            val formatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                .withLocale(locale)
+                .withDecimalStyle(DecimalStyle.STANDARD)
+            cachedDateFormatter = locale to formatter
+            return formatter
+        }
+
         /** Approximate rates per US dollar, used until live rates have been fetched, or when they can't be read. */
         val BUILT_IN = CurrencyRates(
             base = "usd",

@@ -19,11 +19,9 @@ class DirectBootManager @Inject constructor(
         private const val TAG = "DirectBootManager"
     }
 
-    private val userManager = context.getSystemService(UserManager::class.java)
-
     private fun queryIsUserUnlocked(): Boolean {
         return try {
-            userManager?.isUserUnlocked ?: true
+            context.getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
         } catch (e: Exception) {
             Log.w(TAG, "Error checking isUserUnlocked, assuming unlocked", e)
             true
@@ -36,6 +34,7 @@ class DirectBootManager @Inject constructor(
     // USER_UNLOCKED is only delivered to runtime-registered receivers, never to the manifest one, so while
     // the user is locked we listen for it here. Otherwise a process started before first unlock (e.g. by
     // a widget update) stayed in "locked" mode until BOOT_COMPLETED, which can arrive much later.
+    @Volatile
     private var unlockReceiver: android.content.BroadcastReceiver? = null
 
     init {
@@ -75,15 +74,20 @@ class DirectBootManager @Inject constructor(
     }
 
     fun checkIsUserUnlocked(): Boolean {
+        // Once CE storage unlocks after boot, Android never re-locks it for this process.
+        if (_isUserUnlocked.value) return true
         val unlocked = queryIsUserUnlocked()
-        _isUserUnlocked.value = unlocked
+        if (unlocked) {
+            onUserUnlocked()
+        } else {
+            _isUserUnlocked.value = false
+        }
         return unlocked
     }
 
     fun onUserUnlocked() {
-        val wasLocked = !_isUserUnlocked.value
-        _isUserUnlocked.value = true
-        unregisterUnlockReceiver()
+        val wasLocked = _isUserUnlocked.compareAndSet(false, true)
+        if (unlockReceiver != null) unregisterUnlockReceiver()
         if (wasLocked) {
             Log.i(TAG, "Device Credential-Encrypted (CE) storage unlocked! Migrating or refreshing data.")
         }

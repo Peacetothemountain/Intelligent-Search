@@ -3,16 +3,23 @@ package com.pixel.intelligentsearch.core.wellbeing
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Process
+import androidx.core.content.ContextCompat
 import com.pixel.intelligentsearch.core.util.queryIntentActivitiesCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.lang.invoke.MethodHandle
+import java.lang.invoke.MethodHandles
+import java.lang.invoke.MethodType
+import java.lang.ref.WeakReference
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -69,16 +76,25 @@ class WellbeingRepository(context: Context) {
             store.clear()
             stored = null
             cache = null
+            labelsSynced = false
+            shortAfterRead.clear()
         }
     }
 
     private fun loadLocked(nowMs: Long, onProgress: (Int, Int) -> Unit, retry: Boolean = true): WellbeingData? {
         val zone = ZoneId.systemDefault()
+        if (cachedZone != null && cachedZone != zone) {
+            cache = null
+            shortAfterRead.clear()
+        }
+        cachedZone = zone
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
         val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
         val saved = stored ?: store.read().also { stored = it }
         // Only days before today can be whole. After a time zone or date change the summary can hold a "whole" day
-        // that is today or later here: it is worked out again from the records instead of kept frozen.
+        // that is today or later here: today is worked out again from the records instead of kept frozen, while entries
+        // strictly after today are preserved so a backward clock jump (e.g. before NTP sync) never wipes history.
+        val future = saved.days.filterKeys { it.isAfter(today) }
         val days = HashMap(saved.days.filterKeys { it.isBefore(today) })
         val keptBefore = days.keys.toSet()
         val labels = HashMap(saved.labels)
@@ -90,8 +106,12 @@ class WellbeingRepository(context: Context) {
         val c: EventCache
         val fresh = known == null
         // The phone's own day-long files: where each read has to begin, and the phone's own totals to check whole days
-        // against. After the first read only the last two days' are needed.
-        val filesFrom = if (fresh) readBackFrom.minusDays(1) else today.minusDays(2)
+        // against. After the first read cover back to the previous read in case the process lived across days.
+        val filesFrom = if (known == null) {
+            readBackFrom.minusDays(1)
+        } else {
+            minOf(today.minusDays(2), Instant.ofEpochMilli(known.readTo - OVERLAP_MS).atZone(zone).toLocalDate())
+        }
         val files = phoneFiles(usage, filesFrom.atStartOfDay(zone).toInstant().toEpochMilli(), nowMs)
         if (known == null) {
             // Read the phone's records a day at a time, so the page can show its progress: from the first day the phone
@@ -142,6 +162,7 @@ class WellbeingRepository(context: Context) {
         var redone = false
         var checked = 0
         val short = ArrayList<LocalDate>()
+        val updatedDays = ArrayList<DaySummary>()
         while (!d.isAfter(today)) {
             val have = days[d]
             if (have == null || !have.complete || have.rules < DayCalculator.RULES || d == today) {
@@ -176,6 +197,7 @@ class WellbeingRepository(context: Context) {
                         if (keep.complete || d == today || have == null || !have.complete) {
                             if (have != null && d != today) redone = true
                             days[d] = keep
+                            updatedDays += keep
                         }
                     }
                 }
@@ -201,10 +223,18 @@ class WellbeingRepository(context: Context) {
         }
 
         // Names for every app shown; an app removed since keeps the name it had.
+        // Scan all historical days once per process (or after a failed save); incremental loads only check newly computed days.
         val pm = app.packageManager
-        for (day in days.values) for (key in day.apps.keys + listOfNotNull(day.firstApp)) {
-            if (key in labels) continue
-            labels[key] = labelOf(pm, key) ?: continue
+        val labelDays = if (fresh || !labelsSynced) days.values else updatedDays
+        for (day in labelDays) {
+            for (key in day.apps.keys) {
+                if (key in labels) continue
+                labels[key] = labelOf(pm, key) ?: continue
+            }
+            val first = day.firstApp
+            if (first != null && first !in labels) {
+                labelOf(pm, first)?.let { labels[first] = it }
+            }
         }
         // Gemini's activities inside the Google app are Gemini even when the Gemini app isn't installed.
         labels.putIfAbsent(Attribution.GEMINI, "Gemini")
@@ -213,10 +243,17 @@ class WellbeingRepository(context: Context) {
         // repaired file): the page reads the records every minute while it is open.
         val whole = days.filterValues { it.complete && it.date.isBefore(today) }
         if (saved.changed || saved.version < HistoryStore.VERSION || redone || whole.keys != keptBefore || labels != saved.labels) {
-            // A save that fails (no space left) costs nothing shown now; the next load tries again.
-            runCatching { store.write(days.values, labels, today) }
+            val toSave = if (future.isEmpty()) whole else whole + future
+            // A save that fails (no space left) costs nothing shown now; keep `stored` unchanged so the next load retries.
+            if (runCatching { store.write(toSave.values, labels, today) }.isSuccess) {
+                stored = HistoryStore.Contents(toSave, labels)
+                labelsSynced = true
+            } else {
+                labelsSynced = false
+            }
+        } else {
+            labelsSynced = true
         }
-        stored = HistoryStore.Contents(whole, labels)
 
         // Keep only what today and yesterday still need in memory.
         val keepFrom = todayStart - 2 * 24 * 3_600_000L
@@ -224,7 +261,7 @@ class WellbeingRepository(context: Context) {
             c.events.removeAll { it.timeMs < keepFrom }
             c.readFrom = keepFrom
         }
-        val nowMin = (nowMs - todayStart) / 60_000.0
+        val nowMin = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalTime().toSecondOfDay() / 60.0
         return WellbeingData(days, today, nowMin, labels, firstRead)
     }
 
@@ -265,14 +302,49 @@ class WellbeingRepository(context: Context) {
          * under a system app with no icon). An app list that can't be read leaves out only the home screen and system UI.
          */
         fun countedPackages(context: Context): (String) -> Boolean {
-            val pm = context.packageManager
-            val home = runCatching { pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName }.getOrNull()
-            val excluded = setOfNotNull(home, "com.android.systemui")
-            val withIcons = runCatching {
-                pm.queryIntentActivitiesCompat(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
-                    .mapTo(HashSet()) { it.activityInfo.packageName }
-            }.getOrDefault(emptySet())
-            return if (withIcons.isEmpty()) { pkg -> pkg !in excluded } else { pkg -> pkg in withIcons && pkg !in excluded }
+            val app = context.applicationContext ?: context
+            countedCache?.let { cached ->
+                if (cached.app.get() === app) return cached.predicate
+            }
+            return synchronized(countedLock) {
+                countedCache?.let { cached ->
+                    if (cached.app.get() === app) return@synchronized cached.predicate
+                }
+                val pm = app.packageManager
+                val home = runCatching { pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName }.getOrNull()
+                val excluded = setOfNotNull(home, "com.android.systemui")
+                val withIcons = runCatching {
+                    pm.queryIntentActivitiesCompat(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
+                        .mapTo(HashSet()) { it.activityInfo.packageName }
+                }.getOrDefault(emptySet())
+                val predicate: (String) -> Boolean =
+                    if (withIcons.isEmpty()) { pkg -> pkg !in excluded } else { pkg -> pkg in withIcons && pkg !in excluded }
+                if (withIcons.isNotEmpty()) {
+                    ensurePackageReceiver(app)
+                    countedCache = CountedCache(WeakReference(app), predicate)
+                }
+                predicate
+            }
+        }
+
+        private fun ensurePackageReceiver(app: Context) {
+            if (packageReceiverApp?.get() === app) return
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    synchronized(countedLock) { countedCache = null }
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addAction(Intent.ACTION_PACKAGE_CHANGED)
+                addDataScheme("package")
+            }
+            runCatching {
+                ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+                packageReceiverApp = WeakReference(app)
+            }
         }
 
         /**
@@ -301,9 +373,11 @@ class WellbeingRepository(context: Context) {
                 when (e.eventType) {
                     EventKind.RESUMED, EventKind.PAUSED, EventKind.STOPPED, EventKind.ACTIVITY_DESTROYED ->
                         e.packageName?.let { out += UsageEvent(it, e.eventType, e.timeStamp, e.className, instanceOf(e)) }
-                    EventKind.NOTIFICATION, EventKind.SCREEN_ON, EventKind.SCREEN_OFF, EventKind.KEYGUARD_HIDDEN, EventKind.KEYGUARD_SHOWN,
-                    EventKind.SHUTDOWN, EventKind.STARTUP ->
+                    EventKind.NOTIFICATION ->
                         e.packageName?.let { out += UsageEvent(it, e.eventType, e.timeStamp, e.className) }
+                    EventKind.SCREEN_ON, EventKind.SCREEN_OFF, EventKind.KEYGUARD_HIDDEN, EventKind.KEYGUARD_SHOWN,
+                    EventKind.SHUTDOWN, EventKind.STARTUP ->
+                        out += UsageEvent(e.packageName.orEmpty(), e.eventType, e.timeStamp, e.className)
                 }
             }
         }
@@ -372,23 +446,41 @@ class WellbeingRepository(context: Context) {
             if (w < events.size) events.subList(w, events.size).clear()
         }
 
+        private class CountedCache(val app: WeakReference<Context>, val predicate: (String) -> Boolean)
+
         // One copy per process: the page opens and closes many times; the records are read once.
         @Volatile private var cache: EventCache? = null
         @Volatile private var stored: HistoryStore.Contents? = null
+        /** Whether all historical days in [stored] have already had their app labels resolved (under [lock]). */
+        private var labelsSynced: Boolean = false
+        /** Time zone [cache] and [shortAfterRead] were computed for (under [lock]). */
+        private var cachedZone: ZoneId? = null
         /** Past days found short of the phone's own totals right after a whole read of its records (under [lock]). */
         private val shortAfterRead = HashSet<LocalDate>()
         private val lock = Mutex()
+        private val countedLock = Any()
+        @Volatile private var countedCache: CountedCache? = null
+        private var packageReceiverApp: WeakReference<Context>? = null
 
         /**
          * The phone's own id for the screen an event is about. Android logs one with every activity event, and reads it
          * out through a method that isn't in the public SDK: where it can't be reached the id is 0, and the day is
          * worked out from class names instead ([DayCalculator]).
          */
-        private val instanceId: java.lang.reflect.Method? =
-            runCatching { UsageEvents.Event::class.java.getMethod("getInstanceId") }.getOrNull()
+        private val instanceId: MethodHandle? = runCatching {
+            MethodHandles.lookup()
+                .unreflect(UsageEvents.Event::class.java.getMethod("getInstanceId"))
+                .asType(MethodType.methodType(Any::class.java, UsageEvents.Event::class.java))
+        }.getOrNull()
 
-        private fun instanceOf(e: UsageEvents.Event): Int =
-            instanceId?.let { m -> runCatching { m.invoke(e) as? Int }.getOrNull() } ?: 0
+        private fun instanceOf(e: UsageEvents.Event): Int {
+            val handle = instanceId ?: return 0
+            return try {
+                (handle.invoke(e) as? Int) ?: 0
+            } catch (_: Throwable) {
+                0
+            }
+        }
 
         fun labelOf(pm: PackageManager, key: String): String? =
             runCatching { pm.getApplicationLabel(pm.getApplicationInfo(key, 0)).toString() }.getOrNull()

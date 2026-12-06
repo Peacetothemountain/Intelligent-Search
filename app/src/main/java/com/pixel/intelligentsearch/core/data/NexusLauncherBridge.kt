@@ -25,8 +25,19 @@ class NexusLauncherBridge @Inject constructor(@param:ApplicationContext private 
         private val PREDICTION_URI: Uri = "content://com.google.android.apps.nexuslauncher.prediction/predictions".toUri()
     }
 
+    @Volatile
+    private var cachedInstalled: Boolean? = null
+
+    @Volatile
+    private var predictionAccessDenied: Boolean = false
+
+    fun invalidateCache() {
+        cachedInstalled = null
+    }
+
     fun isNexusLauncherInstalled(): Boolean {
-        return try {
+        cachedInstalled?.let { return it }
+        val installed = try {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 context.packageManager.getPackageInfo(LAUNCHER_PKG, PackageManager.PackageInfoFlags.of(0))
             } else {
@@ -37,10 +48,12 @@ class NexusLauncherBridge @Inject constructor(@param:ApplicationContext private 
         } catch (e: PackageManager.NameNotFoundException) {
             false
         }
+        cachedInstalled = installed
+        return installed
     }
 
     fun getPredictedApps(): List<NexusPredictionApp> {
-        if (!isNexusLauncherInstalled()) return emptyList()
+        if (predictionAccessDenied || !isNexusLauncherInstalled()) return emptyList()
 
         val list = mutableListOf<NexusPredictionApp>()
         try {
@@ -58,6 +71,9 @@ class NexusLauncherBridge @Inject constructor(@param:ApplicationContext private 
                     list.add(NexusPredictionApp(packageName = pkg, className = cls, displayName = title))
                 }
             }
+        } catch (e: SecurityException) {
+            predictionAccessDenied = true
+            Log.w(TAG, "Nexus launcher prediction query denied; disabling for process lifetime: ${e.message}")
         } catch (e: Exception) {
             Log.w(TAG, "Nexus launcher prediction query fallback: ${e.message}")
         }

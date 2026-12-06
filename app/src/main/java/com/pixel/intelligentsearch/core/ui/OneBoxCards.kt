@@ -22,7 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.ArrowForward
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.MenuBook
 import com.pixel.intelligentsearch.core.ui.icons.filled.AccessTime
@@ -41,6 +41,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -72,6 +73,8 @@ import kotlinx.coroutines.delay
  * chromatic dual-tone border illumination, and 2.5D specular top reflections.
  */
 
+internal val DefaultOneBoxPadding = PaddingValues(20.dp)
+
 /**
  * Reusable Material 3 Expressive squircle card container for OneBox modules.
  * Supports both static cards and interactive clickable cards with dynamic 120Hz LTPO frame pacing,
@@ -87,21 +90,50 @@ internal fun ExpressiveOneBoxCard(
     pressedBorderColor: Color? = null,
     idleElevation: Dp = 2.dp,
     pressedElevation: Dp = 6.dp,
-    contentPadding: PaddingValues = PaddingValues(20.dp),
+    contentPadding: PaddingValues = DefaultOneBoxPadding,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val cardShape = remember(cornerRadius) {
+        if (cornerRadius == ExpressiveCornerTokens.ExtraLarge) ExpressiveCornerTokens.ShapeExtraLarge
+        else SquircleShape(cornerRadius)
+    }
+
+    if (onClick == null) {
+        val restingBorderColor = borderColor.copy(alpha = 0.20f)
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    shadowElevation = idleElevation.toPx()
+                    shape = cardShape
+                    clip = true
+                }
+                .background(containerColor, cardShape)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+                content = content
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .border(1.dp, restingBorderColor, cardShape)
+            )
+        }
+        return
+    }
+
     val context = LocalContext.current
     val view = LocalView.current
     val sensoryEngine = remember(context) { TactileSonicEngine.get(context) }
 
-    val isClickable = onClick != null
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
-    val cardShape = remember(cornerRadius) { SquircleShape(cornerRadius) }
-
-    LaunchedEffect(isPressed, isClickable) {
-        if (isPressed && isClickable) {
+    LaunchedEffect(isPressed) {
+        if (isPressed) {
             sensoryEngine.tick(view)
             WindowFramePacing.setDynamicLtpoPacing(view, isMoving = true)
             try {
@@ -115,8 +147,8 @@ internal fun ExpressiveOneBoxCard(
 
     val currentOnClick by rememberUpdatedState(onClick)
 
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && isClickable) ExpressiveMotionTokens.PRESS_SCALE_CARD else 1.0f,
+    val scaleState = animateFloatAsState(
+        targetValue = if (isPressed) ExpressiveMotionTokens.PRESS_SCALE_CARD else 1.0f,
         animationSpec = if (isPressed) {
             ExpressiveMotionTokens.Effects.FastSpatial()
         } else {
@@ -125,63 +157,72 @@ internal fun ExpressiveOneBoxCard(
         label = "oneBoxCard_press_scale"
     )
 
-    val currentElevation by animateDpAsState(
-        targetValue = if (isPressed && isClickable) pressedElevation else idleElevation,
+    val elevationState = animateDpAsState(
+        targetValue = if (isPressed) pressedElevation else idleElevation,
         animationSpec = ExpressiveMotionTokens.criticallyDampedSpring(),
         label = "oneBoxCard_elevation"
     )
 
     val resolvedPressedBorderColor = pressedBorderColor ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-    val animatedBorderColor by animateColorAsState(
-        targetValue = if (isPressed && isClickable) resolvedPressedBorderColor else borderColor,
+    val animatedBorderColorState = animateColorAsState(
+        targetValue = if (isPressed) {
+            resolvedPressedBorderColor.copy(alpha = 0.50f)
+        } else {
+            borderColor.copy(alpha = 0.20f)
+        },
         animationSpec = ExpressiveMotionTokens.Effects.ExpressiveDefault(),
         label = "oneBoxCard_border_color"
     )
-
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val tertiaryColor = MaterialTheme.colorScheme.tertiary
-
-    val resolvedBorder = remember(isPressed, isClickable, animatedBorderColor, resolvedPressedBorderColor) {
-        BorderStroke(
-            1.dp,
-            if (isPressed && isClickable) {
-                resolvedPressedBorderColor.copy(alpha = 0.50f)
-            } else {
-                animatedBorderColor.copy(alpha = 0.20f)
-            }
-        )
-    }
-
-    val clickModifier = if (onClick != null) {
-        Modifier.clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            role = Role.Button,
-            onClick = {
-                if (ClickDebouncer.canClick(120L)) {
-                    sensoryEngine.click(view)
-                    currentOnClick?.invoke()
-                }
-            }
-        )
-    } else Modifier
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                shadowElevation = currentElevation.toPx()
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+                shadowElevation = elevationState.value.toPx()
                 shape = cardShape
                 clip = true
             }
             .background(containerColor, cardShape)
-            .border(resolvedBorder, cardShape)
-            .then(clickModifier)
-            .padding(contentPadding),
-        content = content
-    )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    if (ClickDebouncer.canClick(120L)) {
+                        sensoryEngine.click(view)
+                        currentOnClick()
+                    }
+                }
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+            content = content
+        )
+        AnimatedCardBorder(
+            shape = cardShape,
+            colorState = animatedBorderColorState,
+            modifier = Modifier.matchParentSize()
+        )
+    }
+}
+
+/**
+ * Isolated 1 dp border overlay using Compose's standard [Modifier.border] so rounded-corner anti-aliasing matches
+ * `Surface(border = ...)` bit-for-bit while keeping card content out of border-color animation recompositions.
+ */
+@Composable
+internal fun AnimatedCardBorder(
+    shape: Shape,
+    colorState: State<Color>,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.border(1.dp, colorState.value, shape))
 }
 
 /**
@@ -197,16 +238,19 @@ fun AnimatedCopyChip(
     copiedLabel: String = "Copied",
     clipLabel: String = "Search Result"
 ) {
-    var isCopied by remember { mutableStateOf(false) }
+    var isCopied by remember(textToCopy) { mutableStateOf(false) }
     val context = LocalContext.current
     val view = LocalView.current
     val sensoryEngine = remember(context) { TactileSonicEngine.get(context) }
 
-    LaunchedEffect(isCopied) {
+    LaunchedEffect(isCopied, textToCopy) {
         if (isCopied) {
             WindowFramePacing.setDynamicLtpoPacing(view, isMoving = true)
             try {
-                delay(2000L)
+                // Release high-refresh pacing once the entrance spring settles instead of pinning 120 Hz for 2 s.
+                delay(300L)
+                WindowFramePacing.setDynamicLtpoPacing(view, isMoving = false)
+                delay(1700L)
                 isCopied = false
             } finally {
                 // Also runs if the card leaves composition mid-delay, so the view never stays at high refresh.
@@ -215,66 +259,49 @@ fun AnimatedCopyChip(
         }
     }
 
-    val animatedContainerColor by animateColorAsState(
+    val animatedContainerColorState = animateColorAsState(
         targetValue = if (isCopied) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
         animationSpec = ExpressiveMotionTokens.Effects.ExpressiveDefault(),
         label = "copyChipContainerColor"
     )
 
-    val animatedContentColor by animateColorAsState(
+    val animatedContentColorState = animateColorAsState(
         targetValue = if (isCopied) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         animationSpec = ExpressiveMotionTokens.Effects.ExpressiveDefault(),
         label = "copyChipContentColor"
     )
 
-    val animatedBorderColor by animateColorAsState(
+    val animatedBorderColorState = animateColorAsState(
         targetValue = if (isCopied) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
         animationSpec = ExpressiveMotionTokens.Effects.ExpressiveDefault(),
         label = "copyChipBorderColor"
     )
 
-    val chipShape = remember { ExpressiveCornerTokens.ShapeFull }
-    val chipBorder = remember(animatedBorderColor) {
-        BorderStroke(1.dp, animatedBorderColor)
-    }
-
-    AssistChip(
+    // Defer color-state reads into CopyChipShell and leaf Text/Icon scopes so color animation frames never
+    // recompose AnimatedCopyChip or either AnimatedContent subtree.
+    CopyChipShell(
+        containerColorState = animatedContainerColorState,
+        contentColorState = animatedContentColorState,
+        borderColorState = animatedBorderColorState,
         onClick = {
-            if (textToCopy.isBlank()) return@AssistChip
-            try {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val clip = ClipData.newPlainText(clipLabel, textToCopy)
-                cm?.setPrimaryClip(clip)
+            if (textToCopy.isBlank()) return@CopyChipShell
+            if (tryCopyAnswerText(context, textToCopy, clipLabel)) {
                 isCopied = true
                 sensoryEngine.click(view)
-                // On Android 13+ (API 33+), system displays its own native clipboard popup preview; suppress redundant Toast.
-                // The toast names what was copied ("Calculation copied"); the button's own label would read "Copy copied".
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                    Toast.makeText(context.applicationContext, "$clipLabel copied", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Throwable) {
-                android.util.Log.e("OneBoxCards", "Failed to set primary clip", e)
-                try {
-                    Toast.makeText(context.applicationContext, "Couldn’t copy.", Toast.LENGTH_SHORT).show()
-                } catch (_: Throwable) {}
             }
         },
         label = {
             AnimatedContent(
                 targetState = isCopied,
                 transitionSpec = {
-                    (fadeIn(ExpressiveMotionTokens.Spatial.FastSpatial()) + scaleIn(ExpressiveMotionTokens.Spatial.FastSpatial(), initialScale = 0.85f))
-                        .togetherWith(fadeOut(ExpressiveMotionTokens.Spatial.FastSpatial()) + scaleOut(ExpressiveMotionTokens.Spatial.FastSpatial(), targetScale = 0.85f))
+                    (fadeIn(ExpressiveMotionTokens.Effects.FastSpatial()) + scaleIn(ExpressiveMotionTokens.Spatial.FastSpatial(), initialScale = 0.85f))
+                        .togetherWith(fadeOut(ExpressiveMotionTokens.Effects.FastSpatial()) + scaleOut(ExpressiveMotionTokens.Spatial.FastSpatial(), targetScale = 0.85f))
                 },
                 label = "copyChipLabelAnimation"
             ) { copied ->
-                Text(
+                CopyChipLabelText(
                     text = if (copied) copiedLabel else label,
-                    fontFamily = GoogleSansFlex,
-                    fontWeight = FontWeight.Medium,
-                    color = animatedContentColor,
-                    // The chip's own description says it in full ("Copy Calculation"); TalkBack reads it once.
-                    modifier = Modifier.clearAndSetSemantics {}
+                    colorState = animatedContentColorState
                 )
             }
         },
@@ -282,31 +309,72 @@ fun AnimatedCopyChip(
             AnimatedContent(
                 targetState = isCopied,
                 transitionSpec = {
-                    (fadeIn(ExpressiveMotionTokens.Spatial.FastSpatial()) + scaleIn(ExpressiveMotionTokens.Spatial.FastSpatial(), initialScale = 0.8f))
-                        .togetherWith(fadeOut(ExpressiveMotionTokens.Spatial.FastSpatial()) + scaleOut(ExpressiveMotionTokens.Spatial.FastSpatial(), targetScale = 0.8f))
+                    (fadeIn(ExpressiveMotionTokens.Effects.FastSpatial()) + scaleIn(ExpressiveMotionTokens.Spatial.FastSpatial(), initialScale = 0.8f))
+                        .togetherWith(fadeOut(ExpressiveMotionTokens.Effects.FastSpatial()) + scaleOut(ExpressiveMotionTokens.Spatial.FastSpatial(), targetScale = 0.8f))
                 },
                 label = "copyChipIconAnimation"
             ) { copied ->
-                Icon(
+                CopyChipLeadingIcon(
                     imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-                    contentDescription = null,
-                    tint = animatedContentColor,
-                    modifier = Modifier.size(16.dp)
+                    colorState = animatedContentColorState
                 )
             }
         },
-        shape = chipShape,
-        colors = AssistChipDefaults.assistChipColors(
-            containerColor = animatedContainerColor,
-            labelColor = animatedContentColor,
-            leadingIconContentColor = animatedContentColor
-        ),
-        border = chipBorder,
         modifier = modifier.semantics {
             liveRegion = LiveRegionMode.Polite
             role = Role.Button
             contentDescription = if (isCopied) "$clipLabel copied" else "Copy $clipLabel"
         }
+    )
+}
+
+@Composable
+private fun CopyChipShell(
+    containerColorState: State<Color>,
+    contentColorState: State<Color>,
+    borderColorState: State<Color>,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    leadingIcon: @Composable () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val borderColor = borderColorState.value
+    val contentColor = contentColorState.value
+    val chipBorder = remember(borderColor) { BorderStroke(1.dp, borderColor) }
+    AssistChip(
+        onClick = onClick,
+        label = label,
+        leadingIcon = leadingIcon,
+        shape = ExpressiveCornerTokens.ShapeFull,
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = containerColorState.value,
+            labelColor = contentColor,
+            leadingIconContentColor = contentColor
+        ),
+        border = chipBorder,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun CopyChipLabelText(text: String, colorState: State<Color>) {
+    Text(
+        text = text,
+        fontFamily = GoogleSansFlex,
+        fontWeight = FontWeight.Medium,
+        color = colorState.value,
+        // The chip's own description says it in full ("Copy Calculation"); TalkBack reads it once.
+        modifier = Modifier.clearAndSetSemantics {}
+    )
+}
+
+@Composable
+private fun CopyChipLeadingIcon(imageVector: ImageVector, colorState: State<Color>) {
+    Icon(
+        imageVector = imageVector,
+        contentDescription = null,
+        tint = colorState.value,
+        modifier = Modifier.size(16.dp)
     )
 }
 
@@ -339,7 +407,7 @@ fun MathResultOneBox(
         containerColor = MaterialTheme.colorScheme.raisedContainer,
         borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
         idleElevation = 2.dp,
-        contentPadding = PaddingValues(20.dp)
+        contentPadding = DefaultOneBoxPadding
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -503,7 +571,7 @@ fun ConversionOneBox(
         containerColor = MaterialTheme.colorScheme.raisedContainer,
         borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
         idleElevation = 2.dp,
-        contentPadding = PaddingValues(20.dp)
+        contentPadding = DefaultOneBoxPadding
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -595,7 +663,7 @@ fun DictionaryOneBox(
         pressedBorderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f),
         idleElevation = 2.dp,
         pressedElevation = 6.dp,
-        contentPadding = PaddingValues(20.dp)
+        contentPadding = DefaultOneBoxPadding
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -681,7 +749,7 @@ fun UrlNavigationOneBox(
         pressedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
         idleElevation = 2.dp,
         pressedElevation = 6.dp,
-        contentPadding = PaddingValues(20.dp)
+        contentPadding = DefaultOneBoxPadding
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -760,15 +828,29 @@ private data class OneBoxCategoryConfig(
  * with [clipLabel] ("Address copied").
  */
 fun copyAnswerText(context: Context, text: String, clipLabel: String) {
-    try {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText(clipLabel, text))
+    tryCopyAnswerText(context, text, clipLabel)
+}
+
+private fun tryCopyAnswerText(context: Context, text: String, clipLabel: String): Boolean = try {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    if (clipboard == null) {
+        try {
+            Toast.makeText(context.applicationContext, "Couldn’t copy.", Toast.LENGTH_SHORT).show()
+        } catch (_: Throwable) {}
+        false
+    } else {
+        clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, text))
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(context.applicationContext, "$clipLabel copied", Toast.LENGTH_SHORT).show()
         }
-    } catch (e: Throwable) {
-        android.util.Log.e("OneBoxCards", "Failed to set primary clip", e)
+        true
     }
+} catch (e: Throwable) {
+    android.util.Log.e("OneBoxCards", "Failed to set primary clip", e)
+    try {
+        Toast.makeText(context.applicationContext, "Couldn’t copy.", Toast.LENGTH_SHORT).show()
+    } catch (_: Throwable) {}
+    false
 }
 
 @Composable
@@ -851,7 +933,7 @@ fun TimeWeatherOneBox(
         pressedBorderColor = categoryColor.copy(alpha = 0.55f),
         idleElevation = 2.dp,
         pressedElevation = 6.dp,
-        contentPadding = PaddingValues(20.dp)
+        contentPadding = DefaultOneBoxPadding
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

@@ -32,7 +32,9 @@ fun decodeSampledResource(resources: Resources, @DrawableRes id: Int, px: Int): 
 
 /** The largest power of two that keeps the short side of what [bounds] measured at least [px]. */
 private fun sampleSize(bounds: BitmapFactory.Options, px: Int): Int {
+    val target = px.coerceAtLeast(1)
+    val shortSide = minOf(bounds.outWidth, bounds.outHeight)
     var sample = 1
-    while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= px) sample *= 2
+    while (sample <= Int.MAX_VALUE / 2 && shortSide / (sample * 2) >= target) sample *= 2
     return sample
 }

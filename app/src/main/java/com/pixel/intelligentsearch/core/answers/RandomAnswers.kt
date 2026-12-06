@@ -22,7 +22,13 @@ class RandomAnswers(private val random: Random = Random.Default, private val loc
     fun evaluate(rawQuery: String): RandomAnswer? {
         val query = normalize(rawQuery) ?: return null
         if (query in COIN_PHRASES) return RandomAnswer(if (random.nextBoolean()) "Heads" else "Tails", "Coin flip")
-        return dice(query) ?: number(query)
+        if ("roll" in query || "throw" in query) {
+            dice(query)?.let { return it }
+        }
+        if ("random" in query || "rng" in query || "number" in query) {
+            number(query)?.let { return it }
+        }
+        return null
     }
 
     /** "roll a die", "roll 2 dice", "roll a d20", "roll 2d6": up to [MAX_DICE] dice of 2 to [MAX_SIDES] sides. */
@@ -57,8 +63,33 @@ class RandomAnswers(private val random: Random = Random.Default, private val loc
     private fun normalize(raw: String): String? {
         val text = raw.trim().trimEnd('?', '.', '!').trim()
         if (text.isEmpty() || text.length > MAX_QUERY_LENGTH) return null
-        return text.lowercase(Locale.ROOT).replace(WHITESPACE, " ")
+        if (!mayBeRandom(text)) return null
+        var needsWsCollapse = false
+        var prevWasSpace = false
+        for (i in 0 until text.length) {
+            val c = text[i]
+            if (c.isWhitespace()) {
+                if (c != ' ' || prevWasSpace) {
+                    needsWsCollapse = true
+                    break
+                }
+                prevWasSpace = true
+            } else {
+                prevWasSpace = false
+            }
+        }
+        val lower = text.lowercase(Locale.ROOT)
+        return if (needsWsCollapse) lower.replace(WHITESPACE, " ") else lower
     }
+
+    private fun mayBeRandom(text: String): Boolean =
+        text.contains("coin", ignoreCase = true) ||
+            text.contains("heads", ignoreCase = true) ||
+            text.contains("roll", ignoreCase = true) ||
+            text.contains("throw", ignoreCase = true) ||
+            text.contains("random", ignoreCase = true) ||
+            text.contains("rng", ignoreCase = true) ||
+            text.contains("number", ignoreCase = true)
 
     private companion object {
         const val MAX_QUERY_LENGTH = 60

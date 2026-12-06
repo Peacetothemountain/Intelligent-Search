@@ -42,8 +42,20 @@ class SearchPillProfiles(private val prefs: SharedPreferences) {
 
     /** Sets Max Quick Panel Apps to [max], removing the active profile's apps past it, from the bottom up. */
     fun setMaxQuickPanelApps(max: Int) {
-        if (appsRemovedByMax(max).isNotEmpty()) setPills(pills().take(max))
-        prefs.edit { put(SettingsManager.SHORTCUT_RESULTS_COUNT, max) }
+        val clampedMax = max.coerceAtLeast(0)
+        val trimmedValue = if (prefs[SettingsManager.CONTEXT_AWARE_QUICK_APPS]) {
+            null
+        } else {
+            val current = pills()
+            if (current.size > clampedMax) current.take(clampedMax).joinToString(",") else null
+        }
+        prefs.edit {
+            if (trimmedValue != null) {
+                putString(workingKey(activeProfile), trimmedValue)
+                put(SettingsManager.SEARCH_PILLS, trimmedValue)
+            }
+            put(SettingsManager.SHORTCUT_RESULTS_COUNT, max)
+        }
     }
 
     /**
@@ -83,7 +95,24 @@ class SearchPillProfiles(private val prefs: SharedPreferences) {
         prefs.getString(savedKey(id), if (id == 1) DEFAULT_PILLS else "") ?: ""
 
     // Trimmed and each app once, as the overlay reads them: the page keys and reorders its list by package name.
-    private fun split(value: String): List<String> = value.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    private fun split(value: String): List<String> {
+        if (value.isEmpty()) return emptyList()
+        val result = LinkedHashSet<String>()
+        var start = 0
+        val len = value.length
+        while (start <= len) {
+            val comma = value.indexOf(',', start)
+            val end = if (comma < 0) len else comma
+            var s = start
+            var e = end
+            while (s < e && value[s].isWhitespace()) s++
+            while (e > s && value[e - 1].isWhitespace()) e--
+            if (s < e) result.add(value.substring(s, e))
+            if (comma < 0) break
+            start = comma + 1
+        }
+        return if (result.isEmpty()) emptyList() else ArrayList(result)
+    }
 
     companion object {
         const val PROFILE_COUNT = 5

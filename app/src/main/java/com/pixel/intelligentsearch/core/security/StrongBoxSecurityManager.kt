@@ -134,7 +134,7 @@ class StrongBoxSecurityManager @Inject constructor(
         getOrCreateSymmetricKey(KEY_ALIAS_LEVEL_PROBE).second
 
     /** Deletes keys and stores left by removed features. Safe to call repeatedly. */
-    fun removeRetiredSecrets() {
+    @Synchronized fun removeRetiredSecrets() {
         for (alias in RETIRED_KEY_ALIASES) {
             try {
                 if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
@@ -148,13 +148,17 @@ class StrongBoxSecurityManager @Inject constructor(
         }
     }
 
-    fun isStrongBoxSupported(): Boolean {
-        if (strongBoxDisabledDueToFailure) return false
-        return try {
+    private val hasStrongBoxFeature: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        try {
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
         } catch (_: Exception) {
             false
         }
+    }
+
+    fun isStrongBoxSupported(): Boolean {
+        if (strongBoxDisabledDueToFailure) return false
+        return hasStrongBoxFeature
     }
 
     /**
@@ -291,7 +295,7 @@ class StrongBoxSecurityManager @Inject constructor(
         }
     }
 
-    fun deleteKey(alias: String): Boolean {
+    @Synchronized fun deleteKey(alias: String): Boolean {
         return try {
             if (keyStore.containsAlias(alias)) {
                 keyStore.deleteEntry(alias)

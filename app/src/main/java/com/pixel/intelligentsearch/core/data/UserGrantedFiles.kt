@@ -13,9 +13,16 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Files the user explicitly shared with Intelligent Search: folders picked with the system folder
@@ -62,6 +69,17 @@ object UserGrantedFiles {
      */
     private const val MAX_FOLDER_SCAN = 10_000
     private const val MAX_FOLDER_DEPTH = 8
+    private const val MAX_CONCURRENT_MEDIA_QUERIES = 4
+    private const val MAX_CONCURRENT_FOLDER_WALKS = 4
+
+    /** Cached picked-media display name & MIME metadata, pruned against active persisted read grants. */
+    private val pickedMediaCache = ConcurrentHashMap<String, FileItem>()
+
+    private val PICKED_MEDIA_PROJECTION = arrayOf(
+        OpenableColumns.DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE
+    )
+    private val PICKED_MEDIA_NAME_PROJECTION = arrayOf(OpenableColumns.DISPLAY_NAME)
 
     private val CHILD_PROJECTION = arrayOf(
         DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -150,9 +168,10 @@ object UserGrantedFiles {
         val current = mediaUris(prefs)
         val room = (MAX_PICKED_MEDIA - current.size).coerceAtLeast(0)
         val added = uris.asSequence()
+            .distinctBy { it.toString() }
             .filter { it.toString() !in current }
-            .take(room)
             .filter { takeReadGrant(context, it) }
+            .take(room)
             .map { it.toString() }
             .toList()
         prefs.edit {
@@ -166,6 +185,7 @@ object UserGrantedFiles {
 
     fun clearMedia(context: Context, prefs: SharedPreferences) {
         mediaUris(prefs).forEach { releaseReadGrant(context, it) }
+        pickedMediaCache.clear()
         prefs.edit {
             remove(KEY_MEDIA_URIS)
             remove(LEGACY_KEY_PHOTO_COUNT)
@@ -233,9 +253,20 @@ object UserGrantedFiles {
         )
         val picked = loadPickedMedia(context, mediaUris(prefs).filter { it in granted })
         val newest = NewestFiles(MAX_FOLDER_FILES - picked.size)
-        for (tree in folderUris(prefs)) {
-            if (tree !in granted) continue
-            loadFolder(context, tree, rules, newest)
+        val grantedFolders = folderUris(prefs).filter { it in granted }
+        if (grantedFolders.size <= 1) {
+            grantedFolders.firstOrNull()?.let { loadFolder(context, it, rules, newest) }
+        } else {
+            val semaphore = Semaphore(MAX_CONCURRENT_FOLDER_WALKS)
+            coroutineScope {
+                grantedFolders.map { tree ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            loadFolder(context, tree, rules, newest)
+                        }
+                    }
+                }.awaitAll()
+            }
         }
         picked + newest.newestFirst()
     }
@@ -243,20 +274,39 @@ object UserGrantedFiles {
     /**
      * The [keep] most recently changed files offered, held in a heap with the oldest on top, so each file is weighed
      * against that one alone and nothing beyond [keep] is held. On equal times the one offered first stays.
+     * Thread-safe for concurrent folder walks with a lock-free fast rejection floor once full.
      */
     private class NewestFiles(private val keep: Int) {
+        private val lock = Any()
         private val files = java.util.PriorityQueue<FileItem>(keep.coerceAtLeast(1), compareBy { it.lastModifiedMs })
+        @Volatile
+        private var floorModifiedMs: Long = Long.MIN_VALUE
 
         /** Whether a file changed at [modifiedMs] would be kept, so one that wouldn't isn't built at all. */
-        fun wants(modifiedMs: Long): Boolean = keep > 0 && (files.size < keep || modifiedMs > files.peek()!!.lastModifiedMs)
-
-        fun offer(file: FileItem) {
-            if (!wants(file.lastModifiedMs)) return
-            if (files.size >= keep) files.poll()
-            files.add(file)
+        fun wants(modifiedMs: Long): Boolean {
+            if (keep <= 0) return false
+            val floor = floorModifiedMs
+            if (floor != Long.MIN_VALUE && modifiedMs <= floor) return false
+            return synchronized(lock) {
+                files.size < keep || modifiedMs > files.peek()!!.lastModifiedMs
+            }
         }
 
-        fun newestFirst(): List<FileItem> = files.sortedByDescending { it.lastModifiedMs }
+        fun offer(file: FileItem) {
+            if (keep <= 0) return
+            synchronized(lock) {
+                if (files.size >= keep && file.lastModifiedMs <= files.peek()!!.lastModifiedMs) return
+                if (files.size >= keep) files.poll()
+                files.add(file)
+                if (files.size >= keep) {
+                    floorModifiedMs = files.peek()!!.lastModifiedMs
+                }
+            }
+        }
+
+        fun newestFirst(): List<FileItem> = synchronized(lock) {
+            files.sortedByDescending { it.lastModifiedMs }
+        }
     }
 
     /**
@@ -265,11 +315,46 @@ object UserGrantedFiles {
      */
     fun keepsOwnMedia(file: FileItem): Boolean = !FolderExclusions.isInAlwaysSkippedFolder(file.path)
 
-    /** What indexing a chosen folder leaves out. */
+    /** What indexing a chosen folder leaves out, with precomputed lowercased prefixes per provider authority. */
     private class FolderRules(
         val includeHidden: Boolean,
-        val excludedFolders: List<FolderExclusions.Excluded>
-    )
+        excludedFolders: List<FolderExclusions.Excluded>
+    ) {
+        private class CompiledExclusion(
+            val exactId: String,
+            val isPathLike: Boolean,
+            val lowerId: String,
+            val lowerPrefix: String
+        )
+
+        private val byAuthority: Map<String, List<CompiledExclusion>> =
+            if (excludedFolders.isEmpty()) emptyMap()
+            else excludedFolders.groupBy(
+                keySelector = { it.authority },
+                valueTransform = { ex ->
+                    val pathLike = ':' in ex.documentId
+                    val lower = if (pathLike) ex.documentId.lowercase(Locale.ROOT) else ex.documentId
+                    val prefix = if (pathLike) (if (lower.endsWith(':')) lower else "$lower/") else ""
+                    CompiledExclusion(ex.documentId, pathLike, lower, prefix)
+                }
+            )
+
+        fun isExcluded(authority: String, documentId: String): Boolean {
+            val rules = byAuthority[authority] ?: return false
+            val id = FolderExclusions.normalize(documentId)
+            val idPathLike = ':' in id
+            var lowerId: String? = null
+            for (ex in rules) {
+                if (!idPathLike || !ex.isPathLike) {
+                    if (id == ex.exactId) return true
+                } else {
+                    val a = lowerId ?: id.lowercase(Locale.ROOT).also { lowerId = it }
+                    if (a == ex.lowerId || a.startsWith(ex.lowerPrefix)) return true
+                }
+            }
+            return false
+        }
+    }
 
     private suspend fun loadFolder(
         context: Context,
@@ -295,19 +380,18 @@ object UserGrantedFiles {
                         val childId = c.getString(0) ?: continue
                         val name = c.getString(1) ?: continue
                         val mime = c.getString(2) ?: "application/octet-stream"
-                        val childPath = "$relativePath/$name"
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                             // Hidden folders, caches and excluded subfolders are skipped with everything in them.
                             if (FolderExclusions.isAlwaysSkipped(relativePath, name)) continue
-                            if (FolderExclusions.isExcluded(authority, childId, rules.excludedFolders)) continue
-                            if (depth < MAX_FOLDER_DEPTH) queue.add(Triple(childId, childPath, depth + 1))
+                            if (rules.isExcluded(authority, childId)) continue
+                            if (depth < MAX_FOLDER_DEPTH) queue.add(Triple(childId, "$relativePath/$name", depth + 1))
                         } else {
                             if (!rules.includeHidden && name.startsWith(".")) continue
                             val modified = if (c.isNull(3)) 0L else c.getLong(3)
                             // Older than every file kept so far, with no room left: it would only be let go.
                             if (!newest.wants(modified)) continue
                             val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
-                            newest.offer(FileItem(name, childPath, mime, documentUri.toString(), modified))
+                            newest.offer(FileItem(name, "$relativePath/$name", mime, documentUri.toString(), modified))
                         }
                     }
                 }
@@ -320,19 +404,56 @@ object UserGrantedFiles {
         }
     }
 
-    private fun loadPickedMedia(context: Context, uris: List<String>): List<FileItem> {
-        val resolver = context.contentResolver
-        return uris.mapNotNull { uriString ->
-            try {
-                val uri = uriString.toUri()
-                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                    ?: return@mapNotNull null
-                val mime = resolver.getType(uri) ?: "image/*"
-                FileItem(name, PICKED_MEDIA_LOCATION, mime, uriString)
-            } catch (e: Exception) {
-                null
+    private suspend fun loadPickedMedia(context: Context, uris: List<String>): List<FileItem> {
+        if (uris.isEmpty()) {
+            pickedMediaCache.clear()
+            return emptyList()
+        }
+        val active = uris.toHashSet()
+        pickedMediaCache.keys.retainAll(active)
+
+        val uncached = uris.filter { !pickedMediaCache.containsKey(it) }
+        if (uncached.isNotEmpty()) {
+            val resolver = context.contentResolver
+            val semaphore = Semaphore(MAX_CONCURRENT_MEDIA_QUERIES)
+            coroutineScope {
+                uncached.map { uriString ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            queryPickedMediaItem(resolver, uriString)?.also { item ->
+                                pickedMediaCache[uriString] = item
+                            }
+                        }
+                    }
+                }.awaitAll()
             }
+        }
+        return uris.mapNotNull { pickedMediaCache[it] }
+    }
+
+    private fun queryPickedMediaItem(resolver: android.content.ContentResolver, uriString: String): FileItem? {
+        return try {
+            val uri = uriString.toUri()
+            var name: String? = null
+            var mime: String? = null
+            try {
+                resolver.query(uri, PICKED_MEDIA_PROJECTION, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        name = c.getString(0)
+                        if (c.columnCount > 1) mime = c.getString(1)
+                    }
+                }
+            } catch (_: IllegalArgumentException) {
+                resolver.query(uri, PICKED_MEDIA_NAME_PROJECTION, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) name = c.getString(0)
+                }
+            }
+            val displayName = name ?: return null
+            val resolvedMime = mime?.takeIf { it.isNotBlank() } ?: resolver.getType(uri) ?: "image/*"
+            FileItem(displayName, PICKED_MEDIA_LOCATION, resolvedMime, uriString)
+        } catch (_: Exception) {
+            null
         }
     }
 

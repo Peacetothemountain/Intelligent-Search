@@ -10,8 +10,11 @@ import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import androidx.annotation.VisibleForTesting
+import androidx.core.graphics.drawable.toDrawable
 import com.pixel.intelligentsearch.core.ui.compactAppIcon
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -82,7 +85,9 @@ data class CalendarEvent(
     /** Where the event is, as typed in the calendar but without an online meeting's link or name; empty when it has no place. */
     val location: String = "",
     /** A phone number found in the event's place or notes, to call; empty when it has none. */
-    val phone: String = ""
+    val phone: String = "",
+    /** The instance's end time, or [beginMillis] when unknown. */
+    val endMillis: Long = beginMillis
 )
 
 @Immutable
@@ -115,8 +120,17 @@ data class FileItem(
 
 object SystemDataProvider {
 
+    private val APP_ITEM_COMPARATOR: Comparator<AppItem> =
+        compareBy<AppItem, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+            .thenBy { it.profileType.ordinal }
+
+    private val EMPTY_ICON: Drawable = android.graphics.Color.TRANSPARENT.toDrawable()
+
     @Volatile
     private var cachedApps: List<AppItem>? = null
+
+    /** Bumped on [invalidateAppsCache] so an in-flight scan or incremental update cannot publish stale pre-locale labels. */
+    private val cacheGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     /** Uses the Hilt singleton so only one LauncherApps callback and profile cache exist per process. */
     private fun getMultiProfileManager(context: Context): com.pixel.intelligentsearch.core.profile.MultiProfileManager =
@@ -125,6 +139,7 @@ object SystemDataProvider {
     fun invalidateAppsCache() {
         cachedApps = null
         changedApps.clear()
+        cacheGeneration.incrementAndGet()
     }
 
     /** Apps a package event named since the list was read, as (package, profile); [getAllApps] reads just these again. */
@@ -179,6 +194,7 @@ object SystemDataProvider {
     fun launchScreenName(context: Context, packageName: String): String? = runCatching {
         val pm = context.packageManager
         val launch = pm.getLaunchIntentForPackage(packageName) ?: return@runCatching null
+        com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
         pm.resolveActivity(launch, 0)?.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() }
     }.getOrNull()
 
@@ -194,12 +210,15 @@ object SystemDataProvider {
      */
     suspend fun getAllApps(context: Context, forceRefresh: Boolean = false): List<AppItem> = withContext(Dispatchers.IO) {
         if (!forceRefresh && changedApps.isEmpty()) {
-            cachedApps?.let { return@withContext it }
+            val generation = cacheGeneration.get()
+            cachedApps?.let { if (cacheGeneration.get() == generation) return@withContext it }
         }
 
         appsLock.withLock {
             // A caller that waited here usually finds the scan it was waiting on already cached.
-            if (!forceRefresh) cachedApps?.let { cached -> withChangedApps(context, cached)?.let { return@withLock it } }
+            val cachedGeneration = cacheGeneration.get()
+            if (!forceRefresh) cachedApps?.let { cached -> withChangedApps(context, cached, cachedGeneration)?.let { return@withLock it } }
+            val scanGeneration = cacheGeneration.get()
             // A full scan reads every change noted so far; one noted while it runs is read again after it.
             val noted = changedApps.toList()
             changedApps.removeAll(noted.toSet())
@@ -207,10 +226,10 @@ object SystemDataProvider {
                 appScanner(context, forceRefresh)
             } catch (t: Throwable) {
                 // A scan that was cancelled read none of them.
-                changedApps.addAll(noted)
+                if (cacheGeneration.get() == scanGeneration) changedApps.addAll(noted)
                 throw t
             }
-            if (finalApps.isNotEmpty() || cachedApps == null) {
+            if (cacheGeneration.get() == scanGeneration && (finalApps.isNotEmpty() || cachedApps == null)) {
                 cachedApps = finalApps
             }
             finalApps
@@ -218,34 +237,101 @@ object SystemDataProvider {
     }
 
     /**
+     * Fast metadata-only list of launchable apps (for callers such as AppFunctions that only read names, packages,
+     * and profile flags and never render icons). Reuses [cachedApps] when warm; otherwise queries
+     * `LauncherApps.getActivityList` directly without decoding icons or building actions.
+     */
+    suspend fun getAllAppMetadata(context: Context): List<AppItem> = withContext(Dispatchers.IO) {
+        if (changedApps.isEmpty()) {
+            val generation = cacheGeneration.get()
+            cachedApps?.let { if (cacheGeneration.get() == generation) return@withContext it }
+        }
+        val mergedMap = LinkedHashMap<String, AppItem>()
+        try {
+            val multiProfileManager = getMultiProfileManager(context)
+            val profileApps = multiProfileManager.getAllProfileAppMetadata(EMPTY_ICON)
+            for (app in profileApps) {
+                val activity = "${app.packageName}/${app.activityName.orEmpty()}"
+                val key = if (app.profileType != ProfileType.PERSONAL) "${activity}_${app.userHandle}" else activity
+                mergedMap[key] = app
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {}
+
+        val hasPersonalApps = mergedMap.values.any { it.profileType == ProfileType.PERSONAL }
+        if (!hasPersonalApps) {
+            val pm = context.packageManager
+            val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val resolveInfos = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(mainIntent, 0)
+                }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            resolveInfos.asSequence()
+                .distinctBy { it.activityInfo.packageName to it.activityInfo.name }
+                .forEach {
+                    try {
+                        val label = it.loadLabel(pm).toString()
+                        val packageName = it.activityInfo.packageName
+                        mergedMap["$packageName/${it.activityInfo.name}"] = AppItem(
+                            name = label,
+                            packageName = packageName,
+                            icon = EMPTY_ICON,
+                            activityName = it.activityInfo.name
+                        )
+                    } catch (_: Throwable) {}
+                }
+        }
+        mergedMap.values.sortedWith(APP_ITEM_COMPARATOR)
+    }
+
+    /**
      * [cached] with each package in [changedApps] read again in its profile, and caches it; [cached] itself when that
      * changed nothing. Null when a package can't be read, for a full scan instead. Like [scanApps], it keeps one entry
      * per launcher icon (a package can have several, such as Phone and Contacts) in each profile. Called under [appsLock].
      */
-    private suspend fun withChangedApps(context: Context, cached: List<AppItem>): List<AppItem>? {
-        if (changedApps.isEmpty()) return cached
+    private suspend fun withChangedApps(context: Context, cached: List<AppItem>, generation: Long): List<AppItem>? {
+        if (changedApps.isEmpty()) return if (cacheGeneration.get() == generation) cached else null
         val changed = changedApps.toList()
         changedApps.removeAll(changed.toSet())
         val me = android.os.Process.myUserHandle()
-        var apps = cached
+        var updated: MutableList<AppItem>? = null
         try {
             for ((packageName, user) in changed) {
                 val fresh = packageScanner(context, packageName, user) ?: run {
                     // The full scan that follows takes these with it, and puts them back if it is cancelled.
-                    changedApps.addAll(changed)
+                    if (cacheGeneration.get() == generation) changedApps.addAll(changed)
                     return null
                 }
                 // The personal profile's apps read through PackageManager carry no user.
                 fun sameApp(app: AppItem) = app.packageName == packageName && (app.userHandle ?: me) == user
+                val current = updated ?: cached
                 // A package that had no launcher icon here and still has none (most updates and component changes).
-                if (fresh.isEmpty() && apps.none(::sameApp)) continue
-                // In scanApps' order: by name, a personal app before its copies in other profiles.
-                apps = (apps.filterNot(::sameApp) + fresh).sortedWith(compareBy({ it.name.lowercase() }, { it.profileType.ordinal }))
+                if (fresh.isEmpty() && current.none(::sameApp)) continue
+                val list = updated ?: cached.toMutableList().also { updated = it }
+                list.removeAll(::sameApp)
+                list.addAll(fresh)
             }
         } catch (t: Throwable) {
             // A reindex cancelled by the next package event would lose these: noted again, they're read next time.
-            changedApps.addAll(changed)
+            if (cacheGeneration.get() == generation) changedApps.addAll(changed)
             throw t
+        }
+        if (cacheGeneration.get() != generation) return null
+        val apps = if (updated != null) {
+            // In scanApps' order: by name, a personal app before its copies in other profiles.
+            updated.sortWith(APP_ITEM_COMPARATOR)
+            updated
+        } else {
+            cached
         }
         if (apps !== cached) cachedApps = apps
         return apps
@@ -262,7 +348,7 @@ object SystemDataProvider {
         // 1. Discover multi-profile apps (Personal, Work Profile, Private Space, Dual Apps) first via LauncherApps
         try {
             val multiProfileManager = getMultiProfileManager(context)
-            val profileApps = multiProfileManager.getAllProfileApps(forceRefresh)
+            val profileApps = multiProfileManager.getAllProfileApps(forceRefresh, sorted = false)
             for (app in profileApps) {
                 val activity = "${app.packageName}/${app.activityName.orEmpty()}"
                 val key = if (app.profileType != ProfileType.PERSONAL) "${activity}_${app.userHandle}" else activity
@@ -295,6 +381,7 @@ object SystemDataProvider {
                 }
                 emptyList()
             }
+            if (resolveInfos.isNotEmpty()) com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
             resolveInfos.asSequence()
                 .distinctBy { it.activityInfo.packageName to it.activityInfo.name }
                 .forEach {
@@ -313,7 +400,7 @@ object SystemDataProvider {
                 }
         }
 
-        return mergedMap.values.sortedBy { it.name.lowercase() }
+        return mergedMap.values.sortedWith(APP_ITEM_COMPARATOR)
     }
 
     /** How much an app has been used lately: on how many of the last days, and when it was last in the foreground. */
@@ -358,49 +445,50 @@ object SystemDataProvider {
             emptyList()
         }
 
-        val pm = context.packageManager
         // The last 24 hours span two daily buckets, so an app used on both days comes back twice; only its latest
         // use counts, or the duplicates would take the slots of other apps.
         val sortedStats = stats.filter { it.totalTimeInForeground > 0 && !leftOut.contains(it.packageName) }
             .sortedByDescending { it.lastTimeUsed }
             .distinctBy { it.packageName }
 
-        val recentApps = mutableListOf<AppItem>()
-        for (stat in sortedStats) {
-            if (recentApps.size >= 8) break // Max 8 recent apps
-            try {
-                // Check if it's a launchable app
-                val intent = pm.getLaunchIntentForPackage(stat.packageName)
-                if (intent != null) {
-                    val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        pm.getApplicationInfo(stat.packageName, PackageManager.ApplicationInfoFlags.of(0))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        pm.getApplicationInfo(stat.packageName, 0)
-                    }
-                    val label = pm.getApplicationLabel(appInfo).toString()
-                    val packageName = stat.packageName
-                    val icon = compactAppIcon(pm.getApplicationIcon(appInfo), context.resources)
-                    recentApps.add(
-                        AppItem(
-                            name = label,
-                            packageName = packageName,
-                            icon = icon,
-                            actions = getAppActions(packageName)
-                        )
-                    )
+        if (sortedStats.isEmpty() && !fallbackToAll) {
+            return@withContext emptyList()
+        }
+
+        val allApps = getAllApps(context)
+        if (sortedStats.isNotEmpty()) {
+            val appByPackage = HashMap<String, AppItem>(allApps.size)
+            for (app in allApps) {
+                val existing = appByPackage[app.packageName]
+                if (existing == null || (existing.profileType != ProfileType.PERSONAL && app.profileType == ProfileType.PERSONAL)) {
+                    appByPackage[app.packageName] = app
                 }
-            } catch (_: Throwable) {
-                // Ignore package resolution failures
+            }
+            val recentApps = ArrayList<AppItem>(8)
+            val pm = context.packageManager
+            for (stat in sortedStats) {
+                if (recentApps.size >= 8) break // Max 8 recent apps
+                val app = appByPackage[stat.packageName] ?: run {
+                    if (pm.getLaunchIntentForPackage(stat.packageName) == null) null
+                    else try {
+                        val appInfo = pm.getApplicationInfo(stat.packageName, 0)
+                        val name = pm.getApplicationLabel(appInfo).toString()
+                        val icon = compactAppIcon(pm.getApplicationIcon(appInfo), context.resources)
+                        com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
+                        AppItem(name = name, packageName = stat.packageName, icon = icon, actions = getAppActions(stat.packageName))
+                    } catch (_: Exception) {
+                        null
+                    }
+                } ?: continue
+                recentApps.add(app)
+            }
+            if (recentApps.isNotEmpty()) {
+                return@withContext recentApps
             }
         }
-        
-        if (recentApps.isEmpty()) {
-            if (!fallbackToAll) return@withContext emptyList()
-            return@withContext getAllApps(context).filter { !leftOut.contains(it.packageName) }.take(8)
-        }
-        
-        recentApps.distinctBy { it.packageName }
+
+        if (!fallbackToAll) return@withContext emptyList()
+        allApps.filter { !leftOut.contains(it.packageName) }.take(8)
     }
 
     suspend fun getContextAwareQuickApps(context: Context, hiddenApps: Set<String> = emptySet()): List<AppItem> = withContext(Dispatchers.IO) {
@@ -419,6 +507,11 @@ object SystemDataProvider {
      * inside a link and a meeting's ID, passcode or PIN are not numbers to call.
      */
     internal fun phoneIn(text: String): String {
+        var digits = 0
+        for (i in 0 until text.length) {
+            if (text[i].isDigit() && ++digits >= 7) break
+        }
+        if (digits < 7) return ""
         val plain = android.util.Patterns.WEB_URL.matcher(text).replaceAll(" ")
         val matcher = android.util.Patterns.PHONE.matcher(plain)
         while (matcher.find()) {
@@ -436,10 +529,13 @@ object SystemDataProvider {
      * The places in an event's [location], as typed, without its online meeting: a link, or the name calendar apps put
      * there for one ("Microsoft Teams Meeting", "Zoom"). Empty when that is all it holds.
      */
-    internal fun placeIn(location: String): String = location.split(';')
-        .map { it.trim() }
-        .filter { it.isNotEmpty() && !ONLINE_MEETING.matches(it) && !android.util.Patterns.WEB_URL.matcher(it).matches() }
-        .joinToString("; ")
+    internal fun placeIn(location: String): String {
+        if (location.isBlank()) return ""
+        return location.split(';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !ONLINE_MEETING.matches(it) && !android.util.Patterns.WEB_URL.matcher(it).matches() }
+            .joinToString("; ")
+    }
 
     private val ONLINE_MEETING = Regex(
         """(microsoft teams|teams|zoom|google meet|webex|skype|skype for business)( meeting)?|online( meeting)?""",
@@ -459,15 +555,24 @@ object SystemDataProvider {
         try {
             val now = System.currentTimeMillis()
             val zone = java.time.ZoneId.systemDefault()
-            val tomorrow = java.time.LocalDate.now(zone).plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+            val today = java.time.LocalDate.now(zone)
+            val tomorrow = today.plusDays(1)
+            val tomorrowEnd = today.plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+            // All-day instances are stored at midnight UTC, so pad the query window to cover both local
+            // [now, tomorrowEnd] and UTC [todayUtcStart, todayUtcStart + 2 days) across all time zones.
+            val todayUtcStart = today.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+            val tomorrowUtcEnd = today.plusDays(2).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+            val queryStart = minOf(now, todayUtcStart)
+            val queryEnd = maxOf(tomorrowEnd, tomorrowUtcEnd)
 
             val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
-            android.content.ContentUris.appendId(builder, now)
-            android.content.ContentUris.appendId(builder, tomorrow)
+            android.content.ContentUris.appendId(builder, queryStart)
+            android.content.ContentUris.appendId(builder, queryEnd)
 
             val projection = arrayOf(
                 CalendarContract.Instances.TITLE,
                 CalendarContract.Instances.BEGIN,
+                CalendarContract.Instances.END,
                 CalendarContract.Instances.EVENT_ID,
                 CalendarContract.Instances.ALL_DAY,
                 CalendarContract.Instances.EVENT_LOCATION,
@@ -485,6 +590,7 @@ object SystemDataProvider {
             )?.use { cursor ->
                 val titleIndex = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
                 val dtStartIndex = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+                val dtEndIndex = cursor.getColumnIndex(CalendarContract.Instances.END)
                 val eventIdIndex = cursor.getColumnIndex(CalendarContract.Instances.EVENT_ID)
                 val allDayIndex = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
                 val locationIndex = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
@@ -501,14 +607,41 @@ object SystemDataProvider {
                     ) continue
                     val title = if (titleIndex >= 0) cursor.getString(titleIndex) else null
                     val startTimeMillis = if (dtStartIndex >= 0) cursor.getLong(dtStartIndex) else 0L
+                    val hasEnd = dtEndIndex >= 0 && !cursor.isNull(dtEndIndex)
+                    val endTimeMillis = if (hasEnd) cursor.getLong(dtEndIndex) else startTimeMillis
                     val eventId = if (eventIdIndex >= 0) cursor.getLong(eventIdIndex) else 0L
                     val allDay = allDayIndex >= 0 && cursor.getInt(allDayIndex) != 0
+                    if (hasEnd) {
+                        if (allDay) {
+                            val startDate = java.time.Instant.ofEpochMilli(startTimeMillis).atOffset(java.time.ZoneOffset.UTC).toLocalDate()
+                            val endDate = java.time.Instant.ofEpochMilli(endTimeMillis).atOffset(java.time.ZoneOffset.UTC).toLocalDate()
+                            val inRange = if (endTimeMillis > startTimeMillis) {
+                                !startDate.isAfter(tomorrow) && endDate.isAfter(today)
+                            } else {
+                                startDate in today..tomorrow
+                            }
+                            if (!inRange) continue
+                        } else {
+                            if (endTimeMillis <= now || startTimeMillis >= tomorrowEnd) continue
+                        }
+                    }
                     // An all-day event starts at midnight UTC, which local time would show as some odd hour.
                     val timeString = if (allDay) "All day" else timeFormat.format(java.util.Date(startTimeMillis))
 
                     val location = if (locationIndex >= 0) placeIn(cursor.getString(locationIndex).orEmpty()) else ""
                     val description = if (descriptionIndex >= 0) cursor.getString(descriptionIndex).orEmpty() else ""
-                    events.add(CalendarEvent(title ?: "Event", timeString, eventId, startTimeMillis, allDay, location, phoneIn(location + "\n" + description)))
+                    events.add(
+                        CalendarEvent(
+                            title = title ?: "Event",
+                            startTime = timeString,
+                            eventId = eventId,
+                            beginMillis = startTimeMillis,
+                            allDay = allDay,
+                            location = location,
+                            phone = phoneIn(location + "\n" + description),
+                            endMillis = endTimeMillis
+                        )
+                    )
                 }
             }
         } catch (_: Throwable) {}
@@ -520,12 +653,12 @@ object SystemDataProvider {
      * email addresses and chat numbers; callers that only want names and numbers skip those queries.
      */
     suspend fun getContacts(context: Context, query: String, forActions: Boolean = true): List<ContactItem> = withContext(Dispatchers.IO) {
-        val contacts = mutableListOf<ContactItem>()
-        val contactIds = mutableListOf<Long>()
         if (query.isEmpty() || context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            return@withContext contacts
+            return@withContext emptyList()
         }
 
+        val phoneRows = ArrayList<RawContact>(15)
+        val phoneIds = HashSet<Long>(15)
         try {
             val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI.buildUpon()
                 .appendPath(query)
@@ -549,7 +682,7 @@ object SystemDataProvider {
                 val lookupKeyIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY)
                 val idIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
 
-                while (cursor.moveToNext() && contacts.size < 15) {
+                while (cursor.moveToNext() && phoneRows.size < 15) {
                     val name = if (nameIndex >= 0) cursor.getString(nameIndex) ?: "" else ""
                     val number = if (numberIndex >= 0) cursor.getString(numberIndex) ?: "" else ""
                     val lookupKey = if (lookupKeyIndex >= 0) cursor.getString(lookupKeyIndex) ?: "" else ""
@@ -558,40 +691,84 @@ object SystemDataProvider {
                     val lookupUri = ContactsContract.Contacts.getLookupUri(id, lookupKey)?.toString() ?: ""
 
                     if (name.isNotBlank() || number.isNotBlank()) {
-                        contacts.add(ContactItem(name, number, lookupUri))
-                        contactIds.add(id)
+                        phoneRows.add(RawContact(id, name, number, lookupUri))
+                        phoneIds.add(id)
                     }
                 }
             }
         } catch (_: Throwable) {}
-        // Contacts with no number, which only an email address makes useful; not for callers that skip addresses.
-        val numberless = if (forActions && contacts.size < 15) {
-            val filter = ContactsContract.Contacts.CONTENT_FILTER_URI.buildUpon().appendPath(query).build()
-            contactsWithoutNumbers(context, filter, contactIds.toSet(), emptySet(), limit = 15 - contacts.size)
-        } else emptyList()
-        numberless.forEach { (id, contact) -> contacts.add(contact); contactIds.add(id) }
 
-        val found = if (forActions) {
-            withEmails(context, withChatNumbers(context, contacts, contactIds), contactIds, onlyThese = true)
-        } else contacts
-        withAddressIfNumberless(found, contactIds, numberless)
-            .distinctBy { it.lookupUri.ifEmpty { "${it.name}:${it.phoneNumber}" } }
+        if (!forActions) {
+            val seen = HashSet<String>(phoneRows.size)
+            val result = ArrayList<ContactItem>(phoneRows.size)
+            for (row in phoneRows) {
+                val key = row.lookupUri.ifEmpty { "${row.name}:${row.number}" }
+                if (seen.add(key)) result.add(ContactItem(row.name, row.number, row.lookupUri))
+            }
+            return@withContext result
+        }
+
+        // Contacts with no number, which only an email address makes useful; not for callers that skip addresses.
+        val numberless = if (phoneRows.size < 15) {
+            val filter = ContactsContract.Contacts.CONTENT_FILTER_URI.buildUpon().appendPath(query).build()
+            contactsWithoutNumbers(context, filter, phoneIds, limit = 15 - phoneRows.size)
+        } else emptyList()
+
+        val allIds = ArrayList<Long>(phoneIds.size + numberless.size).apply {
+            addAll(phoneIds)
+            for (row in numberless) add(row.id)
+        }
+        val (chatNumbers, emails) = coroutineScope {
+            // Exclude numberless IDs from phone chat-number lookup; run chat numbers and emails concurrently.
+            val chatDeferred = async {
+                if (phoneIds.isEmpty()) null else readChatNumbers(context, phoneIds.toList())
+            }
+            val emailDeferred = async {
+                if (allIds.isEmpty()) emptyMap() else readEmails(context, allIds, onlyThese = true)
+            }
+            chatDeferred.await() to emailDeferred.await()
+        }
+
+        val seen = HashSet<String>(phoneRows.size + numberless.size)
+        val result = ArrayList<ContactItem>(phoneRows.size + numberless.size)
+        for (row in phoneRows) {
+            val email = emails[row.id].orEmpty()
+            val chat = chatNumbers?.bestFor(row.id)?.takeIf { it != row.number }.orEmpty()
+            val key = row.lookupUri.ifEmpty { "${row.name}:${row.number}" }
+            if (seen.add(key)) {
+                result.add(ContactItem(row.name, row.number, row.lookupUri, email = email, chatNumber = chat))
+            }
+        }
+        for (row in numberless) {
+            val email = emails[row.id]
+            if (email.isNullOrBlank()) continue
+            val key = row.lookupUri.ifEmpty { "${row.name}:" }
+            if (seen.add(key)) {
+                result.add(ContactItem(row.name, "", row.lookupUri, email = email))
+            }
+        }
+        result
     }
+
+    private class RawContact(
+        val id: Long,
+        val name: String,
+        val number: String,
+        val lookupUri: String
+    )
 
     /**
      * Contacts saved with no phone number (often ones synced from Gmail with only an email address), which the phone
      * rows never list, by contact id: read from [uri] (every contact, or the ones matching a search), leaving out
-     * [phoneContactIds], at most [limit]. They come back with no number and no address; [withEmails] fills the
-     * address in and [withAddressIfNumberless] drops the ones that have none, as there's nothing to do with them.
+     * [phoneContactIds], at most [limit].
      */
     private fun contactsWithoutNumbers(
         context: Context,
         uri: android.net.Uri,
         phoneContactIds: Set<Long>,
-        starredIds: Set<Long>,
         limit: Int = Int.MAX_VALUE
-    ): List<Pair<Long, ContactItem>> {
-        val found = LinkedHashMap<Long, ContactItem>()
+    ): List<RawContact> {
+        val found = LinkedHashMap<Long, RawContact>()
         try {
             context.contentResolver.query(
                 uri,
@@ -608,37 +785,25 @@ object SystemDataProvider {
                     if (id <= 0L || id in phoneContactIds || id in found) continue
                     val name = cursor.getString(nameIndex)?.takeIf { it.isNotBlank() } ?: continue
                     val lookupUri = ContactsContract.Contacts.getLookupUri(id, cursor.getString(lookupKeyIndex).orEmpty())?.toString() ?: ""
-                    found[id] = ContactItem(name, "", lookupUri, starred = id in starredIds)
+                    found[id] = RawContact(id, name, "", lookupUri)
                 }
             }
         } catch (e: Exception) {
             android.util.Log.w("IntelligentSearch", "Contacts without numbers unreadable", e)
         }
-        return found.toList()
+        return found.values.toList()
     }
 
-    /** [contacts] (matched by [contactIds]) less the [numberless] ones that got no email address either. */
-    private fun withAddressIfNumberless(
-        contacts: List<ContactItem>,
-        contactIds: List<Long>,
-        numberless: List<Pair<Long, ContactItem>>
-    ): List<ContactItem> {
-        if (numberless.isEmpty()) return contacts
-        val ids = numberless.mapTo(HashSet()) { it.first }
-        return contacts.filterIndexed { i, contact -> contactIds[i] !in ids || contact.email.isNotBlank() }
-    }
-
-    /** The most phone rows [withChatNumbers] reads, however many numbers the found contacts have saved. */
+    /** The most phone rows [readChatNumbers] reads, however many numbers the found contacts have saved. */
     private const val CHAT_NUMBER_ROWS = 300
 
     /**
-     * [contacts] with each one's chat number, matched by [contactIds] (same order). All of those contacts' phone rows
-     * are read in a query of their own, so a mobile beyond the search's 15-row cut-off still counts, and the search's
-     * own query (which contacts it finds, their order, the number shown) stays as it was.
+     * Reads all phone rows for [contactIds] so a mobile beyond the search's 15-row cut-off still counts,
+     * while the search's own query (which contacts it finds, their order, the number shown) stays as it was.
      */
-    private fun withChatNumbers(context: Context, contacts: List<ContactItem>, contactIds: List<Long>): List<ContactItem> {
-        if (contacts.isEmpty()) return contacts
+    private fun readChatNumbers(context: Context, contactIds: List<Long>): ChatNumbers {
         val chatNumbers = ChatNumbers()
+        if (contactIds.isEmpty()) return chatNumbers
         val wanted = contactIds.distinct()
         try {
             context.contentResolver.query(
@@ -666,7 +831,7 @@ object SystemDataProvider {
         } catch (e: Exception) {
             android.util.Log.w("IntelligentSearch", "Contact chat numbers unreadable", e)
         }
-        return chatNumbers.applyTo(contacts, contactIds)
+        return chatNumbers
     }
 
     /**
@@ -692,10 +857,7 @@ object SystemDataProvider {
             if (current == null || rank > current.first) best[contactId] = rank to number
         }
 
-        fun applyTo(contacts: List<ContactItem>, contactIds: List<Long>): List<ContactItem> = contacts.mapIndexed { i, contact ->
-            val chat = best[contactIds[i]]?.second
-            if (chat != null && chat != contact.phoneNumber) contact.copy(chatNumber = chat) else contact
-        }
+        fun bestFor(contactId: Long): String? = best[contactId]?.second
 
         companion object {
             val COLUMNS = arrayOf(
@@ -710,13 +872,13 @@ object SystemDataProvider {
     }
 
     /**
-     * [contacts] with each one's email address filled in, matched by [contactIds] (same order). [onlyThese] asks for
-     * just those contacts' addresses rather than reading every address on the device.
+     * Reads default/primary email addresses by contact id. [onlyThese] asks for just [contactIds]'s addresses
+     * rather than reading every address on the device.
      */
-    private fun withEmails(context: Context, contacts: List<ContactItem>, contactIds: List<Long>, onlyThese: Boolean): List<ContactItem> {
-        if (contacts.isEmpty()) return contacts
+    private fun readEmails(context: Context, contactIds: List<Long> = emptyList(), onlyThese: Boolean): Map<Long, String> {
+        if (onlyThese && contactIds.isEmpty()) return emptyMap()
         val emails = HashMap<Long, String>()
-        val wanted = contactIds.distinct()
+        val wanted = if (onlyThese) contactIds.distinct() else emptyList()
         val selection = if (onlyThese) {
             "${ContactsContract.CommonDataKinds.Email.CONTACT_ID} IN (${wanted.joinToString(",") { "?" }})"
         } else null
@@ -739,8 +901,7 @@ object SystemDataProvider {
         } catch (e: Exception) {
             android.util.Log.w("IntelligentSearch", "Contact emails unreadable", e)
         }
-        if (emails.isEmpty()) return contacts
-        return contacts.mapIndexed { i, contact -> emails[contactIds[i]]?.let { contact.copy(email = it) } ?: contact }
+        return emails
     }
 
     /**
@@ -762,14 +923,10 @@ object SystemDataProvider {
         emptySet()
     }
 
-    suspend fun getAllContacts(context: Context): List<ContactItem> = withContext(Dispatchers.IO) {
-        val contacts = mutableListOf<ContactItem>()
-        val contactIds = mutableListOf<Long>()
+    private fun readAllPhoneContacts(context: Context): Triple<List<RawContact>, Set<Long>, ChatNumbers> {
+        val rows = ArrayList<RawContact>()
+        val phoneContactIds = HashSet<Long>()
         val chatNumbers = ChatNumbers()
-        if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            return@withContext contacts
-        }
-
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER,
@@ -777,8 +934,6 @@ object SystemDataProvider {
             ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
             *ChatNumbers.COLUMNS
         )
-        val starredIds = starredContactIds(context)
-
         try {
             context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -800,20 +955,74 @@ object SystemDataProvider {
                     val id = cursor.getLong(idIndex)
 
                     val lookupUri = ContactsContract.Contacts.getLookupUri(id, lookupKey)?.toString() ?: ""
-                    contacts.add(ContactItem(name, number, lookupUri, starred = id in starredIds))
-                    contactIds.add(id)
+                    rows.add(RawContact(id, name, number, lookupUri))
+                    phoneContactIds.add(id)
                     chatNumbers.offer(cursor, chatColumns, id, number)
                 }
             }
         } catch (e: Exception) {
             android.util.Log.w("IntelligentSearch", "Unexpected error", e)
         }
-        // Contacts with only an email address: the phone rows above never list them, so they were never found.
-        val numberless = contactsWithoutNumbers(context, ContactsContract.Contacts.CONTENT_URI, contactIds.toSet(), starredIds)
-        numberless.forEach { (id, contact) -> contacts.add(contact); contactIds.add(id) }
-        val withAddresses = withEmails(context, chatNumbers.applyTo(contacts, contactIds), contactIds, onlyThese = false)
-        withAddressIfNumberless(withAddresses, contactIds, numberless)
-            .distinctBy { it.lookupUri.ifEmpty { "${it.name}:${it.phoneNumber}" } }
+        return Triple(rows, phoneContactIds, chatNumbers)
+    }
+
+    suspend fun getAllContacts(context: Context): List<ContactItem> = withContext(Dispatchers.IO) {
+        if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return@withContext emptyList()
+        }
+
+        // Execute all 4 independent ContactsContract queries concurrently and merge in a single pass.
+        coroutineScope {
+            val starredDeferred = async { starredContactIds(context) }
+            val phoneDeferred = async { readAllPhoneContacts(context) }
+            val numberlessDeferred = async {
+                contactsWithoutNumbers(context, ContactsContract.Contacts.CONTENT_URI, emptySet())
+            }
+            val emailsDeferred = async { readEmails(context, onlyThese = false) }
+
+            val starredIds = starredDeferred.await()
+            val (phoneRows, phoneContactIds, chatNumbers) = phoneDeferred.await()
+            val numberlessRows = numberlessDeferred.await()
+            val emails = emailsDeferred.await()
+
+            val seen = HashSet<String>(phoneRows.size + numberlessRows.size)
+            val result = ArrayList<ContactItem>(phoneRows.size + numberlessRows.size)
+            for (row in phoneRows) {
+                val email = emails[row.id].orEmpty()
+                val chat = chatNumbers.bestFor(row.id)?.takeIf { it != row.number }.orEmpty()
+                val key = row.lookupUri.ifEmpty { "${row.name}:${row.number}" }
+                if (seen.add(key)) {
+                    result.add(
+                        ContactItem(
+                            name = row.name,
+                            phoneNumber = row.number,
+                            lookupUri = row.lookupUri,
+                            email = email,
+                            chatNumber = chat,
+                            starred = row.id in starredIds
+                        )
+                    )
+                }
+            }
+            for (row in numberlessRows) {
+                if (row.id in phoneContactIds) continue
+                val email = emails[row.id]
+                if (email.isNullOrBlank()) continue
+                val key = row.lookupUri.ifEmpty { "${row.name}:" }
+                if (seen.add(key)) {
+                    result.add(
+                        ContactItem(
+                            name = row.name,
+                            phoneNumber = "",
+                            lookupUri = row.lookupUri,
+                            email = email,
+                            starred = row.id in starredIds
+                        )
+                    )
+                }
+            }
+            result
+        }
     }
 
     suspend fun getAllRecentFiles(context: Context, limit: Int = 300, includeHidden: Boolean = false): List<FileItem> = withContext(Dispatchers.IO) {
@@ -843,8 +1052,9 @@ object SystemDataProvider {
                 )
             }
 
+            val externalFilesUri = MediaStore.Files.getContentUri("external")
             context.contentResolver.query(
-                MediaStore.Files.getContentUri("external"),
+                externalFilesUri,
                 projection,
                 queryArgs,
                 null
@@ -865,7 +1075,7 @@ object SystemDataProvider {
                         val id = if (idIndex != -1) cursor.getLong(idIndex) else 0L
                         val modifiedSec = if (modifiedIndex != -1) cursor.getLong(modifiedIndex) else 0L
                         val lastModifiedMs = if (modifiedSec > 0L) modifiedSec * 1000L else 0L
-                        val uri = android.content.ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), id).toString()
+                        val uri = android.content.ContentUris.withAppendedId(externalFilesUri, id).toString()
 
                         files.add(FileItem(name, path, mimeType, uri, lastModifiedMs))
                     }

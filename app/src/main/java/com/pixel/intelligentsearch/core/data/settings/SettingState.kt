@@ -1,6 +1,5 @@
 package com.pixel.intelligentsearch.core.data.settings
 
-import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
@@ -21,17 +20,16 @@ fun <T : Any> rememberSetting(key: SettingKey<T>, onChanged: () -> Unit = {}): M
     val context = LocalContext.current
     val settings = remember { context.appEntryPoint.settingsManager() }
     val currentOnChanged by rememberUpdatedState(onChanged)
+    val initialRevision = remember(key) { settings.revision }
     val state = remember(key) { mutableStateOf(settings[key]) }
 
     DisposableEffect(key) {
-        val prefs = settings.prefs
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, changed ->
-            if (changed == null || changed in key.allNames) state.value = sp[key]
+        val unregister = settings.registerKeyListener(key) { sp -> state.value = sp[key] }
+        // Pick up a change made between composition and registration without an extra read in the common case.
+        if (settings.revision != initialRevision) {
+            state.value = settings[key]
         }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        // Pick up a change made between composition and registration.
-        state.value = prefs[key]
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        onDispose(unregister)
     }
 
     return remember(key) {

@@ -89,11 +89,44 @@ object MaterialYouPaletteHelper {
         val contrast100: Int
     )
 
+    private data class WholeSeedCacheKey(val color: Int, val greyHueBits: Int)
+    private data class DarkenCacheKey(val color: Int, val targetToneBits: Long)
+    private data class ThreeTierCacheKey(val primary: Int, val secondary: Int, val isPillLight: Boolean)
+    private data class FourColorCacheKey(val primary: Int, val secondary: Int, val tertiary: Int, val isPillLight: Boolean)
+
     private val tonalColorsCache = object : LinkedHashMap<TonalCacheKey, MaterialTonalRoleColors>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TonalCacheKey, MaterialTonalRoleColors>?): Boolean {
             return size > 128
         }
     }
+
+    private val wholeSeedSlidersCache = object : LinkedHashMap<WholeSeedCacheKey, SeedSliders>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<WholeSeedCacheKey, SeedSliders>?): Boolean {
+            return size > 64
+        }
+    }
+
+    private val darkenForContrastCache = object : LinkedHashMap<DarkenCacheKey, Int>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<DarkenCacheKey, Int>?): Boolean {
+            return size > 128
+        }
+    }
+
+    private val threeTierPaletteCache = object : LinkedHashMap<ThreeTierCacheKey, ThreeTierAccentedPalette>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ThreeTierCacheKey, ThreeTierAccentedPalette>?): Boolean {
+            return size > 64
+        }
+    }
+
+    private val fourColorPaletteCache = object : LinkedHashMap<FourColorCacheKey, FourColorMaterialGPalette>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<FourColorCacheKey, FourColorMaterialGPalette>?): Boolean {
+            return size > 64
+        }
+    }
+
+    private val DH_OFFSETS = intArrayOf(0, 1, -1, 2, -2)
+    private val DS_OFFSETS = intArrayOf(0, 1, -1, 2, -2)
+    private val DL_OFFSETS = intArrayOf(0, 1, -1)
 
     /**
      * Clears all memoized tonal palettes.
@@ -101,6 +134,10 @@ object MaterialYouPaletteHelper {
     fun clearCache() {
         synchronized(cacheLock) {
             tonalColorsCache.clear()
+            wholeSeedSlidersCache.clear()
+            darkenForContrastCache.clear()
+            threeTierPaletteCache.clear()
+            fourColorPaletteCache.clear()
         }
     }
 
@@ -266,30 +303,70 @@ object MaterialYouPaletteHelper {
      * nudged a step or two where that lands closer, as a whole degree of hue moves the most colourful colours furthest.
      */
     fun wholeSeedSliders(@ColorInt color: Int, greyHue: Float = 0f): SeedSliders {
+        val key = WholeSeedCacheKey(color, (if (greyHue == 0f) 0f else greyHue).toBits())
+        synchronized(cacheLock) {
+            wholeSeedSlidersCache[key]?.let { return it }
+        }
+
         val exact = seedSliders(color, greyHue)
-        val start = SeedSliders(Math.round(exact.hue).toFloat(), Math.round(exact.saturation).toFloat(), Math.round(exact.lightness).toFloat())
-        fun distance(s: SeedSliders): Int {
-            val seed = seedColor(s.hue, s.saturation, s.lightness)
-            return listOf(16, 8, 0).sumOf { shift ->
-                val d = (seed shr shift and 0xFF) - (color shr shift and 0xFF)
-                d * d
+        val startHue = ((Math.round(exact.hue) % 360 + 360) % 360).toFloat()
+        val startSat = Math.round(exact.saturation).toFloat().coerceIn(0f, 100f)
+        val startLight = Math.round(exact.lightness).toFloat().coerceIn(0f, 100f)
+
+        val targetR = (color shr 16) and 0xFF
+        val targetG = (color shr 8) and 0xFF
+        val targetB = color and 0xFF
+
+        val hues = FloatArray(DH_OFFSETS.size) { i -> (startHue + DH_OFFSETS[i] + 360f) % 360f }
+        val normHues = DoubleArray(DH_OFFSETS.size) { i -> ((hues[i].toDouble() % 360.0) + 360.0) % 360.0 }
+        val lights = FloatArray(DL_OFFSETS.size) { i -> (startLight + DL_OFFSETS[i]).coerceIn(0f, 100f) }
+        val maxChromas = DoubleArray(DH_OFFSETS.size * DL_OFFSETS.size) { -1.0 }
+
+        fun seedDistance(hi: Int, sat: Float, li: Int): Int {
+            val idx = hi * DL_OFFSETS.size + li
+            var most = maxChromas[idx]
+            if (most < 0.0) {
+                most = maxChroma(hues[hi].toDouble(), lights[li].toDouble())
+                maxChromas[idx] = most
+            }
+            val share = (sat / 100.0).coerceIn(0.0, 1.0)
+            val seed = Hct.from(normHues[hi], share * most, lights[li].toDouble()).toInt() or 0xFF000000.toInt()
+            val dr = ((seed shr 16) and 0xFF) - targetR
+            val dg = ((seed shr 8) and 0xFF) - targetG
+            val db = (seed and 0xFF) - targetB
+            return dr * dr + dg * dg + db * db
+        }
+
+        var bestHue = startHue
+        var bestSat = startSat
+        var bestLight = startLight
+        var bestDistance = seedDistance(0, startSat, 0)
+
+        // Visit smaller |dh| first so ties (including greys) keep the original hue instead of drifting by -2 degrees.
+        if (bestDistance > 0) {
+            outer@ for (hi in DH_OFFSETS.indices) {
+                for (ds in DS_OFFSETS) {
+                    val candSat = (startSat + ds).coerceIn(0f, 100f)
+                    for (li in DL_OFFSETS.indices) {
+                        if (hi == 0 && ds == 0 && li == 0) continue
+                        val d = seedDistance(hi, candSat, li)
+                        if (d < bestDistance) {
+                            bestHue = hues[hi]
+                            bestSat = candSat
+                            bestLight = lights[li]
+                            bestDistance = d
+                            if (d == 0) break@outer
+                        }
+                    }
+                }
             }
         }
-        var best = start
-        var bestDistance = distance(start)
-        for (dh in -2..2) for (ds in -2..2) for (dl in -1..1) {
-            val candidate = SeedSliders(
-                ((start.hue + dh + 360f) % 360f),
-                (start.saturation + ds).coerceIn(0f, 100f),
-                (start.lightness + dl).coerceIn(0f, 100f)
-            )
-            val d = distance(candidate)
-            if (d < bestDistance) {
-                best = candidate
-                bestDistance = d
-            }
+
+        val result = SeedSliders(bestHue, bestSat, bestLight)
+        synchronized(cacheLock) {
+            wholeSeedSlidersCache[key] = result
         }
-        return best
+        return result
     }
 
     /**
@@ -343,14 +420,23 @@ object MaterialYouPaletteHelper {
      */
     @ColorInt
     fun darkenForContrast(@ColorInt color: Int, targetTone: Double = 24.0): Int {
+        val key = DarkenCacheKey(color, (if (targetTone == 0.0) 0.0 else targetTone).toBits())
+        synchronized(cacheLock) {
+            darkenForContrastCache[key]?.let { return it }
+        }
         val hct = Hct.fromInt(color)
         val darkTone = min(hct.tone, targetTone)
+        val chroma = if (hct.chroma < 4.0) hct.chroma else max(hct.chroma, 32.0)
         val darkened = Hct.from(
             hct.hue,
-            max(hct.chroma, 32.0),
+            chroma,
             darkTone.coerceIn(14.0, 30.0)
         )
-        return darkened.toInt() or 0xFF000000.toInt()
+        val result = darkened.toInt() or 0xFF000000.toInt()
+        synchronized(cacheLock) {
+            darkenForContrastCache[key] = result
+        }
+        return result
     }
 
     data class ThreeTierAccentedPalette(
@@ -372,7 +458,11 @@ object MaterialYouPaletteHelper {
         @ColorInt secondaryColor: Int = primaryColor,
         isPillLight: Boolean = false
     ): ThreeTierAccentedPalette {
-        return try {
+        val key = ThreeTierCacheKey(primaryColor, secondaryColor, isPillLight)
+        synchronized(cacheLock) {
+            threeTierPaletteCache[key]?.let { return it }
+        }
+        val result = try {
             val hctP = Hct.fromInt(primaryColor)
             val hctS = if (secondaryColor != primaryColor && secondaryColor != 0) Hct.fromInt(secondaryColor) else hctP
 
@@ -380,9 +470,9 @@ object MaterialYouPaletteHelper {
             val sTone = if (isPillLight) 46.0 else 64.0
             val tTone = if (isPillLight) 58.0 else 76.0
 
-            val pChroma = max(hctP.chroma, 32.0).coerceIn(24.0, 52.0)
-            val sChroma = max(hctS.chroma, 26.0).coerceIn(20.0, 44.0)
-            val tChroma = max(hctP.chroma * 0.8, 18.0).coerceIn(16.0, 36.0)
+            val pChroma = if (hctP.chroma < 4.0) hctP.chroma else max(hctP.chroma, 32.0).coerceIn(24.0, 52.0)
+            val sChroma = if (hctS.chroma < 4.0) hctS.chroma else max(hctS.chroma, 26.0).coerceIn(20.0, 44.0)
+            val tChroma = if (hctP.chroma < 4.0) hctP.chroma else max(hctP.chroma * 0.8, 18.0).coerceIn(16.0, 36.0)
 
             val p = Hct.from(hctP.hue, pChroma, pTone).toInt() or 0xFF000000.toInt()
             val s = Hct.from(hctS.hue, sChroma, sTone).toInt() or 0xFF000000.toInt()
@@ -396,6 +486,10 @@ object MaterialYouPaletteHelper {
                 ThreeTierAccentedPalette(0xFF00796B.toInt(), 0xFF009688.toInt(), 0xFF26A69A.toInt())
             }
         }
+        synchronized(cacheLock) {
+            threeTierPaletteCache[key] = result
+        }
+        return result
     }
 
     data class FourColorMaterialGPalette(
@@ -423,7 +517,11 @@ object MaterialYouPaletteHelper {
         @ColorInt tertiaryColor: Int = 0,
         isPillLight: Boolean = false
     ): FourColorMaterialGPalette {
-        return try {
+        val key = FourColorCacheKey(primaryColor, secondaryColor, tertiaryColor, isPillLight)
+        synchronized(cacheLock) {
+            fourColorPaletteCache[key]?.let { return it }
+        }
+        val result = try {
             val hctP = Hct.fromInt(primaryColor)
             val hctS = if (secondaryColor != primaryColor && secondaryColor != 0) Hct.fromInt(secondaryColor) else hctP
             val hctT = if (tertiaryColor != 0 && tertiaryColor != primaryColor) Hct.fromInt(tertiaryColor) else hctP
@@ -433,10 +531,10 @@ object MaterialYouPaletteHelper {
             val tTone = if (isPillLight) 52.0 else 74.0
             val qTone = if (isPillLight) 60.0 else 82.0
 
-            val pChroma = max(hctP.chroma, 30.0).coerceIn(24.0, 52.0)
-            val sChroma = max(hctS.chroma, 22.0).coerceIn(18.0, 44.0)
-            val tChroma = max(hctT.chroma, 20.0).coerceIn(16.0, 40.0)
-            val qChroma = max(hctP.chroma * 0.75, 18.0).coerceIn(16.0, 36.0)
+            val pChroma = if (hctP.chroma < 4.0) hctP.chroma else max(hctP.chroma, 30.0).coerceIn(24.0, 52.0)
+            val sChroma = if (hctS.chroma < 4.0) hctS.chroma else max(hctS.chroma, 22.0).coerceIn(18.0, 44.0)
+            val tChroma = if (hctT.chroma < 4.0) hctT.chroma else max(hctT.chroma, 20.0).coerceIn(16.0, 40.0)
+            val qChroma = if (hctP.chroma < 4.0) hctP.chroma else max(hctP.chroma * 0.75, 18.0).coerceIn(16.0, 36.0)
 
             // Quadrant 1: Primary anchor hue (Right Arc & Crossbar)
             val c1 = Hct.from(hctP.hue, pChroma, pTone).toInt() or 0xFF000000.toInt()
@@ -455,6 +553,10 @@ object MaterialYouPaletteHelper {
             val tier = getThreeTierAccentedPalette(primaryColor, secondaryColor, isPillLight)
             FourColorMaterialGPalette(tier.primaryDarker, tier.secondLighter, tier.thirdLighter, tier.primaryDarker)
         }
+        synchronized(cacheLock) {
+            fourColorPaletteCache[key] = result
+        }
+        return result
     }
 }
 

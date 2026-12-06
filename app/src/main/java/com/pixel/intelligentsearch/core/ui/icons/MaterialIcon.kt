@@ -10,6 +10,23 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
 /**
+ * Local Material Icons namespace replacing `androidx.compose.material:material-icons-core`, keeping all
+ * icon extensions (`Icons.Outlined.*`, `Icons.Filled.*`, `Icons.Rounded.*`, `Icons.AutoMirrored.*`) local
+ * without pulling 300+ unused library icon classes onto the classpath.
+ */
+object Icons {
+    object Filled
+    val Default: Filled = Filled
+    object Outlined
+    object Rounded
+    object AutoMirrored {
+        object Filled
+        val Default: Filled = Filled
+        object Outlined
+    }
+}
+
+/**
  * Builds one of the Material Icons the app draws (`Icons.Outlined.Search` and the rest, in the packages beside this
  * file) from its path data, the same vector the `material-icons-extended` library builds: same name, size, viewport,
  * fill and path nodes, so it draws the same pixels. The library writes each icon as builder calls, which cost about

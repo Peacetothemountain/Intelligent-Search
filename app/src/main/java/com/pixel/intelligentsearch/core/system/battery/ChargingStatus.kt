@@ -112,10 +112,9 @@ internal object ChargingStatus {
             else -> Source.Unknown
         }
 
-        val modes = if (source == Source.Computer) usbModes(usb, adbEnabled) else emptyList()
         val charge = chargePhrase(chargeState, chargingState, fastCharging)
-        if (modes.isNotEmpty()) {
-            return Status((modes + charge.short).joinToString(" · "), modes.first(), source)
+        if (source == Source.Computer) {
+            formatComputerModesStatus(usb, adbEnabled, charge.short, source)?.let { return it }
         }
 
         val label = when (source) {
@@ -162,48 +161,88 @@ internal object ChargingStatus {
         return Status(label, shortLabel, source)
     }
 
-    /** The USB modes the computer can use, most specific first; debugging comes last as it runs alongside the others. */
-    private fun usbModes(usb: UsbLink?, adbEnabled: Boolean): List<String> = buildList {
-        if (usb != null) {
-            if (usb.rndis || usb.ncm) add("USB Tethering")
-            if (usb.mtp) add("File Transfer")
-            if (usb.ptp) add("Photo Transfer")
-            if (usb.midi) add("MIDI")
-            if (usb.uvc) add("Webcam")
-            if (usb.accessory) add("USB Accessory")
-            if (usb.audioSource) add("USB Audio")
+    /**
+     * Formats the USB modes the computer can use (most specific first; debugging last as it runs alongside the others)
+     * plus [chargeShort] directly into a [StringBuilder], returning null when no mode is active.
+     */
+    private fun formatComputerModesStatus(
+        usb: UsbLink?,
+        adbEnabled: Boolean,
+        chargeShort: String,
+        source: Source
+    ): Status? {
+        val tethering = usb != null && (usb.rndis || usb.ncm)
+        val mtp = usb?.mtp == true
+        val ptp = usb?.ptp == true
+        val midi = usb?.midi == true
+        val uvc = usb?.uvc == true
+        val accessory = usb?.accessory == true
+        val audioSource = usb?.audioSource == true
+        val debugging = usb?.adb ?: adbEnabled
+        val firstMode = when {
+            tethering -> "USB Tethering"
+            mtp -> "File Transfer"
+            ptp -> "Photo Transfer"
+            midi -> "MIDI"
+            uvc -> "Webcam"
+            accessory -> "USB Accessory"
+            audioSource -> "USB Audio"
+            debugging -> "USB Debugging"
+            else -> return null
         }
-        if (usb?.adb ?: adbEnabled) add("USB Debugging")
+        val sb = StringBuilder(48)
+        if (tethering) appendPart(sb, "USB Tethering")
+        if (mtp) appendPart(sb, "File Transfer")
+        if (ptp) appendPart(sb, "Photo Transfer")
+        if (midi) appendPart(sb, "MIDI")
+        if (uvc) appendPart(sb, "Webcam")
+        if (accessory) appendPart(sb, "USB Accessory")
+        if (audioSource) appendPart(sb, "USB Audio")
+        if (debugging) appendPart(sb, "USB Debugging")
+        sb.append(" · ").append(chargeShort)
+        return Status(sb.toString(), firstMode, source)
+    }
+
+    private fun appendPart(sb: StringBuilder, part: String) {
+        if (sb.isNotEmpty()) sb.append(" · ")
+        sb.append(part)
     }
 
     private enum class ChargeKind { Adding, Full, Held, Unknown }
 
-    private class ChargePhrase(val short: String, val kind: ChargeKind)
+    private enum class ChargePhrase(val short: String, val kind: ChargeKind) {
+        ChargingTooHot("Charging Slowly, Too Warm", ChargeKind.Adding),
+        ChargingTooCold("Charging Slowly, Too Cold", ChargeKind.Adding),
+        AdaptiveCharging("Adaptive Charging", ChargeKind.Adding),
+        ChargingOptimized("Charging Optimized", ChargeKind.Adding),
+        FastCharging("Fast Charging", ChargeKind.Adding),
+        Charging("Charging", ChargeKind.Adding),
+        Full("Fully Charged", ChargeKind.Full),
+        PausedLongLife("Paused to Protect Battery", ChargeKind.Held),
+        PausedAdaptive("Paused by Adaptive Charging", ChargeKind.Held),
+        PausedTooHot("Paused, Too Warm", ChargeKind.Held),
+        PausedTooCold("Paused, Too Cold", ChargeKind.Held),
+        NotCharging("Not Charging", ChargeKind.Held),
+        PluggedIn("Plugged In", ChargeKind.Unknown)
+    }
 
     private fun chargePhrase(state: BatteryReadings.ChargeState, chargingState: Int, fast: Boolean): ChargePhrase = when (state) {
-        BatteryReadings.ChargeState.Charging -> ChargePhrase(
-            when (chargingState) {
-                CHARGING_STATE_TOO_HOT -> "Charging Slowly, Too Warm"
-                CHARGING_STATE_TOO_COLD -> "Charging Slowly, Too Cold"
-                CHARGING_STATE_ADAPTIVE -> "Adaptive Charging"
-                CHARGING_STATE_LONG_LIFE -> "Charging Optimized"
-                else -> if (fast) "Fast Charging" else "Charging"
-            },
-            ChargeKind.Adding
-        )
-        BatteryReadings.ChargeState.Full -> ChargePhrase("Fully Charged", ChargeKind.Full)
-        BatteryReadings.ChargeState.PluggedNotCharging -> ChargePhrase(
-            when (chargingState) {
-                CHARGING_STATE_LONG_LIFE -> "Paused to Protect Battery"
-                CHARGING_STATE_ADAPTIVE -> "Paused by Adaptive Charging"
-                CHARGING_STATE_TOO_HOT -> "Paused, Too Warm"
-                CHARGING_STATE_TOO_COLD -> "Paused, Too Cold"
-                else -> "Not Charging"
-            },
-            ChargeKind.Held
-        )
-        BatteryReadings.ChargeState.PluggedUnknown, BatteryReadings.ChargeState.Discharging ->
-            ChargePhrase("Plugged In", ChargeKind.Unknown)
+        BatteryReadings.ChargeState.Charging -> when (chargingState) {
+            CHARGING_STATE_TOO_HOT -> ChargePhrase.ChargingTooHot
+            CHARGING_STATE_TOO_COLD -> ChargePhrase.ChargingTooCold
+            CHARGING_STATE_ADAPTIVE -> ChargePhrase.AdaptiveCharging
+            CHARGING_STATE_LONG_LIFE -> ChargePhrase.ChargingOptimized
+            else -> if (fast) ChargePhrase.FastCharging else ChargePhrase.Charging
+        }
+        BatteryReadings.ChargeState.Full -> ChargePhrase.Full
+        BatteryReadings.ChargeState.PluggedNotCharging -> when (chargingState) {
+            CHARGING_STATE_LONG_LIFE -> ChargePhrase.PausedLongLife
+            CHARGING_STATE_ADAPTIVE -> ChargePhrase.PausedAdaptive
+            CHARGING_STATE_TOO_HOT -> ChargePhrase.PausedTooHot
+            CHARGING_STATE_TOO_COLD -> ChargePhrase.PausedTooCold
+            else -> ChargePhrase.NotCharging
+        }
+        BatteryReadings.ChargeState.PluggedUnknown, BatteryReadings.ChargeState.Discharging -> ChargePhrase.PluggedIn
     }
 
     /**

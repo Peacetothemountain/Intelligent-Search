@@ -4,7 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.util.Log
 import androidx.core.content.edit
+import com.pixel.intelligentsearch.core.security.MemorySanitizer
 import com.pixel.intelligentsearch.di.appEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -54,7 +57,9 @@ class BackupPasskey internal constructor(
         val userId = ByteArray(16).also(random::nextBytes)
         val prfSalt = ByteArray(32).also(random::nextBytes)
         val result = prf.create(activity, userId, prfSalt)
-        keep(result.credentialId, prfSalt, result.prfOutput)
+        withContext(Dispatchers.IO) {
+            keep(result.credentialId, prfSalt, result.prfOutput)
+        }
     }
 
     /** Forgets the passkey on this phone. Backups already made still restore with it. */
@@ -67,6 +72,7 @@ class BackupPasskey internal constructor(
 
     /** The key-slot for a new backup's [contentKey], or null when no passkey is set up (or its key can't be read). */
     fun slotFor(contentKey: ByteArray): KeySlot? {
+        if (!isSetUp) return null
         val credential = state.getString(KEY_CREDENTIAL, null) ?: return null
         val prfSalt = state.getString(KEY_PRF_SALT, null) ?: return null
         val kek = try {
@@ -92,47 +98,82 @@ class BackupPasskey internal constructor(
      */
     suspend fun unlock(activity: Activity, slot: KeySlot): SecretKey {
         val credential = slot.credentialId ?: throw PasskeyException("This backup's passkey details are missing.")
-        val prfSalt = slot.prfSaltBase64?.let(BackupCryptoEngine::decodeBase64) ?: throw PasskeyException("This backup's passkey details are missing.")
+        val prfSalt = try {
+            slot.prfSaltBase64?.let(BackupCryptoEngine::decodeBase64)
+        } catch (e: IllegalArgumentException) {
+            throw PasskeyException("This backup's passkey details are damaged.", cause = e)
+        } ?: throw PasskeyException("This backup's passkey details are missing.")
         if (slot.rpId != null && slot.rpId != RP_ID) throw PasskeyException("This backup was made with a passkey for ${slot.rpId.take(60)}.")
-        // This phone's own passkey: its key is already kept here, behind the page's own unlock.
-        if (credential == state.getString(KEY_CREDENTIAL, null)) {
-            runCatching { backupKey() }.getOrNull()?.let { return it }
+        // This phone's own passkey: its key is already kept here, behind the page's own unlock, when both credential and salt match.
+        val cached = withContext(Dispatchers.IO) {
+            if (credential == state.getString(KEY_CREDENTIAL, null)) {
+                val storedSalt = runCatching { state.getString(KEY_PRF_SALT, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
+                if (storedSalt != null && storedSalt.contentEquals(prfSalt)) {
+                    runCatching { backupKey() }.getOrNull()
+                } else null
+            } else null
         }
+        if (cached != null) return cached
         val result = prf.evaluate(activity, listOf(credential), prfSalt)
         val output = result.prfOutput
         return try {
             BackupKeySlots.passkeyKek(output)
+        } catch (e: IllegalArgumentException) {
+            throw PasskeyException("Your password manager didn't return a usable passkey key.", cause = e)
         } finally {
-            output.fill(0)
+            MemorySanitizer.wipe(output)
         }
     }
 
     private fun keep(credentialId: String, prfSalt: ByteArray, prfOutput: ByteArray) {
         val kek = try {
             BackupKeySlots.passkeyKek(prfOutput)
+        } catch (e: IllegalArgumentException) {
+            throw PasskeyException("Your password manager didn't return a usable passkey key.", cause = e)
         } finally {
-            prfOutput.fill(0)
+            MemorySanitizer.wipe(prfOutput)
         }
         val raw = kek.encoded
         // A Keystore key left by an earlier Remove, wrapping nothing now: one that exists but can't be loaded is never
         // replaced while it protects something, so it would refuse every new passkey.
         if (!state.contains(KEY_WRAPPED)) runCatching(forgetWrapKey)
         try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, wrapKey())
-            val wrapped = cipher.doFinal(raw)
+            val (iv, wrapped) = try {
+                encryptWithWrapKey(raw)
+            } catch (e: Exception) {
+                if (isTransientKeystoreFailure(e)) throw e
+                // Replacing a passkey whose old wrap key became unrecoverable: clear the broken alias and retry.
+                runCatching(forgetWrapKey)
+                encryptWithWrapKey(raw)
+            }
             state.edit {
                 putString(KEY_CREDENTIAL, credentialId)
                 putString(KEY_PRF_SALT, BackupCryptoEngine.encodeBase64(prfSalt))
                 putString(KEY_WRAPPED, BackupCryptoEngine.encodeBase64(wrapped))
-                putString(KEY_WRAP_IV, BackupCryptoEngine.encodeBase64(cipher.iv))
+                putString(KEY_WRAP_IV, BackupCryptoEngine.encodeBase64(iv))
                 putLong(KEY_CREATED, System.currentTimeMillis())
             }
         } catch (e: Exception) {
             throw PasskeyException("The passkey was made, but this phone couldn't protect its key. Try again.", cause = e)
         } finally {
-            raw.fill(0)
+            MemorySanitizer.wipe(raw)
         }
+    }
+
+    private fun encryptWithWrapKey(raw: ByteArray): Pair<ByteArray, ByteArray> {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, wrapKey())
+        return cipher.iv to cipher.doFinal(raw)
+    }
+
+    private fun isTransientKeystoreFailure(error: Throwable): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return false
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause is android.security.KeyStoreException && cause.isTransientFailure) return true
+            cause = cause.cause
+        }
+        return false
     }
 
     private fun backupKey(): SecretKey? {
@@ -141,7 +182,11 @@ class BackupPasskey internal constructor(
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, wrapKey(), GCMParameterSpec(128, iv))
         val raw = cipher.doFinal(wrapped)
-        return SecretKeySpec(raw, "AES").also { raw.fill(0) }
+        return try {
+            SecretKeySpec(raw, "AES")
+        } finally {
+            MemorySanitizer.wipe(raw)
+        }
     }
 
     companion object {

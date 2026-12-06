@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -47,6 +48,13 @@ class HttpsCall {
      * connected socket, or this sees it.
      */
     internal fun stillWanted(): Boolean = synchronized(this) { !isCancelled }
+
+    /** Releases the connection reference after a clean EOF so subsequent [cancel] won't tear down a pooled socket. */
+    internal fun detach() {
+        synchronized(this) {
+            connection = null
+        }
+    }
 
     /** Runs [action] once the call is cancelled (at once when it already is), for a stand-in transport in a test. */
     fun onCancel(action: () -> Unit) {
@@ -121,11 +129,23 @@ class HttpsClient internal constructor(
     private val totalTimeoutMs: Long,
     private val open: (URL) -> HttpURLConnection?,
     private val nanoTime: () -> Long,
-    private val accept: String = ACCEPT_XML
+    private val accept: String = ACCEPT_XML,
+    private val reuseConnections: Boolean = false
 ) : HttpsGet {
 
-    constructor(timeoutMs: Int = 15_000, totalTimeoutMs: Long = 30_000L, accept: String = ACCEPT_XML) :
-        this(timeoutMs, totalTimeoutMs, { it.openConnection() as? HttpsURLConnection }, System::nanoTime, accept)
+    constructor(
+        timeoutMs: Int = 15_000,
+        totalTimeoutMs: Long = 30_000L,
+        accept: String = ACCEPT_XML,
+        reuseConnections: Boolean = false
+    ) : this(
+        timeoutMs,
+        totalTimeoutMs,
+        { it.openConnection() as? HttpsURLConnection },
+        System::nanoTime,
+        accept,
+        reuseConnections
+    )
 
     override fun get(url: String, maxBytes: Int, call: HttpsCall): ByteArray? {
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs)
@@ -136,6 +156,7 @@ class HttpsClient internal constructor(
         if (remainingMs <= 0) return null.also { connection.disconnect() }
         // A read blocked past the deadline ends when the connection is closed under it.
         val watchdog = runCatching { WATCHDOG.schedule(connection::disconnect, remainingMs, TimeUnit.MILLISECONDS) }.getOrNull()
+        var cleanEof = false
         return try {
             connection.prepare(timeoutMs)
             connection.setRequestProperty("Accept", accept)
@@ -145,13 +166,24 @@ class HttpsClient internal constructor(
             when {
                 connection.responseCode != HttpURLConnection.HTTP_OK -> null
                 connection.contentLengthLong > maxBytes -> null
-                else -> connection.inputStream.use { readCapped(it, maxBytes) { call.isCancelled || nanoTime() - deadline > 0 } }
+                else -> {
+                    val expectedLength = connection.contentLengthLong
+                    val bytes = connection.inputStream.use {
+                        readCapped(it, maxBytes, expectedLength) { call.isCancelled || nanoTime() - deadline > 0 }
+                    }
+                    if (bytes != null && !call.isCancelled) cleanEof = true
+                    bytes
+                }
             }
         } catch (_: Exception) {
             null
         } finally {
             watchdog?.cancel(false)
-            connection.disconnect()
+            if (reuseConnections && cleanEof) {
+                call.detach()
+            } else {
+                connection.disconnect()
+            }
         }
     }
 
@@ -178,28 +210,76 @@ class HttpsClient internal constructor(
         if (!call.attach(connection)) throw IOException("Cancelled")
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs)
         val watchdog = runCatching { WATCHDOG.schedule(connection::disconnect, totalTimeoutMs, TimeUnit.MILLISECONDS) }.getOrNull()
+        var cleanEof = false
         try {
+            val bodyBytes = body.toByteArray(Charsets.UTF_8)
             connection.requestMethod = "POST"
             connection.doOutput = true
+            connection.setFixedLengthStreamingMode(bodyBytes.size)
             connection.prepare(timeoutMs, readTimeoutMs)
             for ((name, value) in headers) connection.setRequestProperty(name, value)
             connection.connect()
             if (!call.stillWanted()) throw IOException("Cancelled")
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            connection.outputStream.use { it.write(bodyBytes) }
             val code = connection.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
-                val error = runCatching { connection.errorStream?.use { readCapped(it, MAX_ERROR_BYTES) } }.getOrNull()
+                val error = runCatching {
+                    connection.errorStream?.use {
+                        readPrefix(it, MAX_ERROR_BYTES) { call.isCancelled || nanoTime() - deadline > 0 }
+                    }
+                }.getOrNull()
                 return HttpsResponse(code, error?.toString(Charsets.UTF_8).orEmpty())
             }
-            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                var answered = 0
-                while (true) {
+            InputStreamReader(connection.inputStream, Charsets.UTF_8).use { reader ->
+                val buffer = CharArray(8 * 1024)
+                val line = StringBuilder()
+                var totalChars = 0
+                var pendingCr = false
+                var limitExceeded = false
+                while (!limitExceeded) {
                     if (nanoTime() - deadline > 0) throw HttpsTimeoutException()
                     if (call.isCancelled) throw IOException("Cancelled")
-                    val line = reader.readLine() ?: break
-                    answered += line.length
-                    if (answered > maxStreamChars) break
-                    onLine(line)
+                    val read = reader.read(buffer)
+                    if (read < 0) {
+                        if (line.isNotEmpty()) {
+                            onLine(line.toString())
+                        }
+                        cleanEof = true
+                        break
+                    }
+                    for (i in 0 until read) {
+                        val ch = buffer[i]
+                        if (pendingCr) {
+                            pendingCr = false
+                            if (ch == '\n') {
+                                totalChars++
+                                if (totalChars > maxStreamChars) {
+                                    limitExceeded = true
+                                    break
+                                }
+                                continue
+                            }
+                        }
+                        if (ch == '\n' || ch == '\r') {
+                            if (ch == '\r') pendingCr = true
+                            if (nanoTime() - deadline > 0) throw HttpsTimeoutException()
+                            if (call.isCancelled) throw IOException("Cancelled")
+                            onLine(line.toString())
+                            line.setLength(0)
+                            totalChars++
+                            if (totalChars > maxStreamChars) {
+                                limitExceeded = true
+                                break
+                            }
+                            continue
+                        }
+                        totalChars++
+                        if (totalChars > maxStreamChars || line.length >= MAX_LINE_CHARS) {
+                            limitExceeded = true
+                            break
+                        }
+                        line.append(ch)
+                    }
                 }
             }
             return HttpsResponse(code)
@@ -210,7 +290,11 @@ class HttpsClient internal constructor(
             throw e
         } finally {
             watchdog?.cancel(false)
-            connection.disconnect()
+            if (reuseConnections && cleanEof && !call.isCancelled) {
+                call.detach()
+            } else {
+                connection.disconnect()
+            }
         }
     }
 
@@ -234,6 +318,7 @@ class HttpsClient internal constructor(
         const val ACCEPT_IMAGE = "image/*"
 
         private const val MAX_ERROR_BYTES = 8 * 1024
+        private const val MAX_LINE_CHARS = 256 * 1024
 
         /** Closes exchanges that outlive their deadline. One daemon thread, ended while idle. */
         private val WATCHDOG = ScheduledThreadPoolExecutor(1) { task -> Thread(task, "HttpsDeadline").apply { isDaemon = true } }.apply {
@@ -246,8 +331,18 @@ class HttpsClient internal constructor(
         fun readCapped(input: InputStream, maxBytes: Int): ByteArray? = readCapped(input, maxBytes) { false }
 
         /** As [readCapped], also giving up (null) once [stop] says the download has taken too long or was cancelled. */
-        internal fun readCapped(input: InputStream, maxBytes: Int, stop: () -> Boolean): ByteArray? {
-            val out = ByteArrayOutputStream()
+        internal fun readCapped(
+            input: InputStream,
+            maxBytes: Int,
+            expectedBytes: Long = -1L,
+            stop: () -> Boolean
+        ): ByteArray? {
+            val initialSize = if (expectedBytes in 1L..maxBytes.toLong()) {
+                expectedBytes.toInt()
+            } else {
+                minOf(8 * 1024, maxBytes.coerceAtLeast(32))
+            }
+            val out = ByteArrayOutputStream(initialSize)
             val buffer = ByteArray(8 * 1024)
             while (true) {
                 if (stop()) return null
@@ -256,6 +351,20 @@ class HttpsClient internal constructor(
                 if (out.size() + read > maxBytes) return null
                 out.write(buffer, 0, read)
             }
+        }
+
+        /** Up to the first [maxBytes] bytes of [input], stopping early once [maxBytes] is reached or [stop] returns true. */
+        internal fun readPrefix(input: InputStream, maxBytes: Int, stop: () -> Boolean = { false }): ByteArray {
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(minOf(8 * 1024, maxBytes.coerceAtLeast(1)))
+            while (out.size() < maxBytes) {
+                if (stop()) break
+                val remaining = maxBytes - out.size()
+                val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+                if (read < 0) break
+                out.write(buffer, 0, read)
+            }
+            return out.toByteArray()
         }
     }
 }

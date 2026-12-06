@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.core.glance
 
 import android.app.PendingIntent
+import androidx.compose.runtime.Immutable
 import com.pixel.intelligentsearch.core.search.QueryNormalizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +15,7 @@ import javax.inject.Singleton
  * [chronometer] is set for a clock app's running timer or stopwatch. [newest] is what it says now: a conversation's
  * newest message, where [text] holds its last few for search, or else all of [text].
  */
+@Immutable
 data class IndexedNotification(
     val key: String,
     val packageName: String,
@@ -27,6 +29,7 @@ data class IndexedNotification(
     val newest: String = text
 ) {
     /** A running chronometer: a timer counting down to [baseTime], or a stopwatch counting up from it (wall clock). */
+    @Immutable
     data class Chronometer(val countDown: Boolean, val baseTime: Long)
 
     /** The text search looks through, normalized once when the entry is made, as every other result is. */
@@ -47,17 +50,32 @@ class NotificationIndex @Inject constructor() {
     /** The indexed notifications, newest first. */
     val entries: StateFlow<List<IndexedNotification>> = _entries.asStateFlow()
 
-    /** Adds [entry] or replaces the one with the same key (an updated notification). */
+    /** Adds [entry] or replaces the one with the same key (an updated notification), maintaining descending [postedAt] order in O(N). */
     fun post(entry: IndexedNotification) {
         _entries.update { current ->
-            (listOf(entry) + current.filterNot { it.key == entry.key })
-                .sortedByDescending { it.postedAt }
-                .take(MAX_ENTRIES)
+            val next = ArrayList<IndexedNotification>((current.size + 1).coerceAtMost(MAX_ENTRIES))
+            var inserted = false
+            for (item in current) {
+                if (item.key == entry.key) continue
+                if (!inserted && entry.postedAt >= item.postedAt) {
+                    next.add(entry)
+                    inserted = true
+                    if (next.size >= MAX_ENTRIES) break
+                }
+                next.add(item)
+                if (next.size >= MAX_ENTRIES) break
+            }
+            if (!inserted && next.size < MAX_ENTRIES) {
+                next.add(entry)
+            }
+            next
         }
     }
 
     fun remove(key: String) {
-        _entries.update { current -> current.filterNot { it.key == key } }
+        _entries.update { current ->
+            if (current.none { it.key == key }) current else current.filterNot { it.key == key }
+        }
     }
 
     /** Replaces everything with [entries], as when the listener connects and reads what is already showing. */

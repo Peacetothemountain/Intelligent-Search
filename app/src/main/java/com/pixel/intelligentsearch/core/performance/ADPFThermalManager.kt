@@ -14,27 +14,61 @@ import android.os.HandlerThread
 import android.os.PerformanceHintManager
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
  * One frame's work split between CPU and GPU for the performance hint session, or null when a figure is missing
  * (zero): the session rejects a split without a start time with an exception, and a frame without GPU time is
- * better reported as a plain total. The CPU share is the total less the GPU time.
+ * better reported as a plain total.
  */
 @androidx.annotation.RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
-internal fun frameWorkDuration(startNanos: Long, totalNanos: Long, gpuNanos: Long): android.os.WorkDuration? {
+internal fun frameWorkDuration(
+    startNanos: Long,
+    totalNanos: Long,
+    gpuNanos: Long,
+    cpuNanos: Long = (totalNanos - gpuNanos).coerceAtLeast(0L),
+    reuse: android.os.WorkDuration? = null
+): android.os.WorkDuration? {
     if (startNanos <= 0L || totalNanos <= 0L || gpuNanos <= 0L) return null
-    return android.os.WorkDuration().apply {
+    return (reuse ?: android.os.WorkDuration()).apply {
         workPeriodStartTimestampNanos = startNanos
         actualTotalDurationNanos = totalNanos
-        actualCpuDurationNanos = (totalNanos - gpuNanos).coerceAtLeast(0L)
+        actualCpuDurationNanos = cpuNanos.coerceAtLeast(0L)
         actualGpuDurationNanos = gpuNanos
+    }
+}
+
+/** Holds a single reusable [android.os.WorkDuration] instance (API 35+) to eliminate per-frame allocations. */
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+private class ReusableWorkDurationReporter {
+    private var workDuration: android.os.WorkDuration? = null
+
+    fun report(
+        session: PerformanceHintManager.Session,
+        startNanos: Long,
+        totalNanos: Long,
+        gpuNanos: Long,
+        cpuNanos: Long
+    ): Boolean {
+        val work = frameWorkDuration(
+            startNanos = startNanos,
+            totalNanos = totalNanos,
+            gpuNanos = gpuNanos,
+            cpuNanos = cpuNanos,
+            reuse = workDuration
+        ) ?: return false
+        workDuration = work
+        session.reportActualWorkDuration(work)
+        return true
     }
 }
 
@@ -67,9 +101,12 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     private val _thermalThrottleLevel = MutableStateFlow(ThermalThrottleLevel.NORMAL)
     val thermalThrottleLevel: StateFlow<ThermalThrottleLevel> = _thermalThrottleLevel.asStateFlow()
 
-    // Written on the monitor thread and read from the frame-metrics thread.
-    @Volatile
+    // Guarded by `sessionLock` so rebuildHintSession never closes a session while reportFrameMetrics uses it.
+    private val sessionLock = Any()
     private var hintSession: PerformanceHintManager.Session? = null
+    // Guarded by `sessionLock`: lazily initialized on API 35+ so API 31-34 never loads android.os.WorkDuration.
+    private val workDurationReporter: Any? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) ReusableWorkDurationReporter() else null
     @Volatile
     private var targetDurationNanos = FRAME_60_FPS_NANOS
     /** Slowest-allowed frame target under heat: frames are never asked to be faster than this. 0 = no limit. */
@@ -77,22 +114,46 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     private var thermalMinDurationNanos = 0L
     @Volatile
     private var renderThreadTid: Int = -1
-
-    // Dedicated background handler for thermal polling and hint-session maintenance.
-    private val monitorThread = HandlerThread("ADPF-Thermal-Monitor").apply { start() }
-    private val monitorHandler = Handler(monitorThread.looper)
-
-    // Level reported by the thermal service, before the battery-saver floor is applied. Keeping it
-    // separate stops each headroom poll from resetting the published level to the raw value and the
-    // mitigation pass from immediately raising it again.
+    private val renderThreadLookupPending = AtomicBoolean(false)
+    private var renderThreadLookupAttempts = 0
     @Volatile
-    private var rawThrottleLevel = ThermalThrottleLevel.NORMAL
+    private var renderThreadSearchExhausted = false
+    @Volatile
+    private var nextRenderThreadLookupMs = 0L
+
+    // Dedicated background handler shared with FrameMetricsMonitor for thermal polling, frame metrics, and hint-session work.
+    private val monitorThread = HandlerThread("ADPF-Thermal-Monitor").apply {
+        isDaemon = true
+        start()
+    }
+    internal val monitorLooper: android.os.Looper get() = monitorThread.looper
+    internal val monitorHandler = Handler(monitorThread.looper)
+
+    // Guarded by `lifecycleLock` so foreground/background transitions never double-register or race teardown.
+    private val lifecycleLock = Any()
+    private var thermalListenerRegistered = false
+    private var powerSaveReceiverRegistered = false
+    private val isForeground = AtomicBoolean(true)
+
+    // Track PowerManager thermal status and headroom separately so headroom == 0.0f never clobbers a hot status.
+    @Volatile
+    private var statusLevel = ThermalThrottleLevel.NORMAL
+    @Volatile
+    private var headroomLevel = ThermalThrottleLevel.NORMAL
+
+    private val renderThreadLookupRunnable = Runnable {
+        renderThreadLookupPending.set(false)
+        ensureRenderThreadRegistered()
+    }
 
     private val headroomPoll = object : Runnable {
         override fun run() {
-            if (renderThreadTid == -1) ensureRenderThreadRegistered()
+            if (!isForeground.get()) return
+            if (renderThreadTid == -1 && !renderThreadSearchExhausted) ensureRenderThreadRegistered()
             updateThermalHeadroom()
-            monitorHandler.postDelayed(this, HEADROOM_POLL_INTERVAL_MS)
+            if (isForeground.get()) {
+                monitorHandler.postDelayed(this, HEADROOM_POLL_INTERVAL_MS)
+            }
         }
     }
 
@@ -100,7 +161,17 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         evaluateThermalState(status)
     }
 
+    private val powerSaveReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            monitorHandler.post { applyThermalMitigations() }
+        }
+    }
+
+    private val foregroundRunnable = Runnable { restoreForForeground() }
+    private val backgroundRunnable = Runnable { teardownForBackground() }
+
     init {
+        instanceRef = WeakReference(this)
         registerThermalListeners()
         monitorHandler.post { rebuildHintSession() }
         // Applies the battery-saver floor straight away instead of waiting for the first thermal event.
@@ -108,24 +179,101 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     }
 
     private fun registerThermalListeners() {
-        try {
-            powerManager?.addThermalStatusListener(context.mainExecutor, thermalStatusListener)
-        } catch (e: Throwable) {
-            Log.w(TAG, "Failed to register OnThermalStatusChangedListener: ${e.message}")
-        }
-        try {
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(context: Context?, intent: Intent?) {
-                    applyThermalMitigations()
+        synchronized(lifecycleLock) {
+            if (!thermalListenerRegistered) {
+                try {
+                    // Deliver thermal status callbacks on the ADPF background monitor thread so IPC and sessionLock stay off Main.
+                    powerManager?.addThermalStatusListener(monitorHandler::post, thermalStatusListener)
+                    thermalListenerRegistered = powerManager != null
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed to register OnThermalStatusChangedListener: ${e.message}")
                 }
             }
-            ContextCompat.registerReceiver(
-                context,
-                receiver,
-                IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
+            if (!powerSaveReceiverRegistered) {
+                try {
+                    ContextCompat.registerReceiver(
+                        context,
+                        powerSaveReceiver,
+                        IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                        ContextCompat.RECEIVER_NOT_EXPORTED
+                    )
+                    powerSaveReceiverRegistered = true
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun unregisterThermalListeners() {
+        synchronized(lifecycleLock) {
+            if (thermalListenerRegistered) {
+                try {
+                    powerManager?.removeThermalStatusListener(thermalStatusListener)
+                } catch (_: Throwable) {}
+                thermalListenerRegistered = false
+            }
+            if (powerSaveReceiverRegistered) {
+                try {
+                    context.unregisterReceiver(powerSaveReceiver)
+                } catch (_: Throwable) {}
+                powerSaveReceiverRegistered = false
+            }
+        }
+    }
+
+    private fun closeHintSession() {
+        val oldSession = synchronized(sessionLock) {
+            val prev = hintSession
+            hintSession = null
+            prev
+        }
+        try {
+            oldSession?.close()
         } catch (_: Throwable) {}
+    }
+
+    /** Restores thermal/power-save listeners and the ADPF hint session when an Activity enters the foreground. */
+    fun onAppForeground() {
+        if (!isForeground.compareAndSet(false, true)) return
+        monitorHandler.removeCallbacks(backgroundRunnable)
+        monitorHandler.removeCallbacks(foregroundRunnable)
+        monitorHandler.post(foregroundRunnable)
+    }
+
+    /**
+     * Releases the native ADPF hint session and unregisters thermal/power-save listeners while no Activity is
+     * started so the background process holds zero native hint sessions and receives zero wakeups.
+     */
+    fun onAppBackground() {
+        if (!isForeground.compareAndSet(true, false)) return
+        monitorHandler.removeCallbacks(foregroundRunnable)
+        monitorHandler.removeCallbacks(backgroundRunnable)
+        monitorHandler.removeCallbacks(headroomPoll)
+        monitorHandler.removeCallbacks(renderThreadLookupRunnable)
+        renderThreadLookupPending.set(false)
+        monitorHandler.post(backgroundRunnable)
+    }
+
+    private fun restoreForForeground() {
+        if (!isForeground.get()) return
+        registerThermalListeners()
+        try {
+            powerManager?.currentThermalStatus?.let(::evaluateThermalState)
+        } catch (_: Throwable) {}
+        applyThermalMitigations()
+        val hasSession = synchronized(sessionLock) { hintSession != null }
+        if (!hasSession) {
+            rebuildHintSession()
+        }
+    }
+
+    private fun teardownForBackground() {
+        if (isForeground.get()) return
+        monitorHandler.removeCallbacks(headroomPoll)
+        monitorHandler.removeCallbacks(renderThreadLookupRunnable)
+        renderThreadLookupPending.set(false)
+        closeHintSession()
+        unregisterThermalListeners()
+        headroomLevel = ThermalThrottleLevel.NORMAL
     }
 
     /**
@@ -141,21 +289,69 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         monitorHandler.removeCallbacks(headroomPoll)
     }
 
+    private fun scheduleRenderThreadLookup() {
+        if (renderThreadTid != -1 || renderThreadSearchExhausted) return
+        if (!renderThreadLookupPending.compareAndSet(false, true)) return
+        val delayMs = (nextRenderThreadLookupMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        if (delayMs > 0L) {
+            monitorHandler.postDelayed(renderThreadLookupRunnable, delayMs)
+        } else {
+            monitorHandler.post(renderThreadLookupRunnable)
+        }
+    }
+
     private fun ensureRenderThreadRegistered() {
-        if (renderThreadTid != -1 || performanceHintManager == null) return
-        renderThreadTid = findRenderThreadTid() ?: return
-        rebuildHintSession()
+        if (renderThreadTid != -1 || renderThreadSearchExhausted || performanceHintManager == null) return
+        if (SystemClock.elapsedRealtime() < nextRenderThreadLookupMs) return
+        if (tryFindRenderThreadTid()) {
+            rebuildHintSession()
+        }
+    }
+
+    /** Monitor thread only: bounded retries with exponential backoff so `/proc/self/task` is never scanned per frame. */
+    private fun tryFindRenderThreadTid(): Boolean {
+        if (renderThreadTid != -1 || renderThreadSearchExhausted) return false
+        val found = findRenderThreadTid()
+        if (found != null) {
+            renderThreadTid = found
+            return true
+        }
+        renderThreadLookupAttempts++
+        if (renderThreadLookupAttempts >= MAX_RENDER_THREAD_LOOKUP_ATTEMPTS) {
+            renderThreadSearchExhausted = true
+        } else {
+            val backoffMs = RENDER_THREAD_INITIAL_BACKOFF_MS shl (renderThreadLookupAttempts - 1)
+            nextRenderThreadLookupMs = SystemClock.elapsedRealtime() + backoffMs
+        }
+        return false
     }
 
     /** (Re)creates the hint session for the main thread plus the render thread once known. Monitor thread only. */
     private fun rebuildHintSession() {
+        if (!isForeground.get()) return
         val manager = performanceHintManager ?: return
         try {
-            if (renderThreadTid == -1) findRenderThreadTid()?.let { renderThreadTid = it }
+            if (renderThreadTid == -1 && !renderThreadSearchExhausted) tryFindRenderThreadTid()
             val mainTid = Process.myPid() // the main thread's tid equals the pid
             val tids = if (renderThreadTid != -1 && renderThreadTid != mainTid) intArrayOf(mainTid, renderThreadTid) else intArrayOf(mainTid)
-            val oldSession = hintSession
-            hintSession = manager.createHintSession(tids, targetDurationNanos)
+            val newSession = manager.createHintSession(tids, targetDurationNanos)
+            if (!isForeground.get()) {
+                try {
+                    newSession?.close()
+                } catch (_: Throwable) {}
+                return
+            }
+            val preferEfficiency = _thermalThrottleLevel.value >= ThermalThrottleLevel.MODERATE
+            val oldSession = synchronized(sessionLock) {
+                val prev = hintSession
+                hintSession = newSession
+                if (newSession != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    try {
+                        newSession.setPreferPowerEfficiency(preferEfficiency)
+                    } catch (_: Throwable) {}
+                }
+                prev
+            }
             try {
                 oldSession?.close()
             } catch (_: Throwable) {}
@@ -175,45 +371,55 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         deadlineNanos: Long = 0L,
         frameStartNanos: Long = 0L
     ) {
-        if (totalDurationNanos <= 0) return
-        if (renderThreadTid == -1) monitorHandler.post { ensureRenderThreadRegistered() }
-        val session = hintSession ?: return
-        if (deadlineNanos > 0) {
-            val target = maxOf(deadlineNanos, thermalMinDurationNanos)
-            // Ignore jitter; only real refresh-rate or thermal changes move the target.
-            if (abs(target - targetDurationNanos) > targetDurationNanos / 20) {
-                targetDurationNanos = target
+        if (totalDurationNanos <= 0 || !isForeground.get()) return
+        if (renderThreadTid == -1 && !renderThreadSearchExhausted) scheduleRenderThreadLookup()
+        synchronized(sessionLock) {
+            val session = hintSession ?: return
+            if (deadlineNanos > 0) {
+                val target = maxOf(deadlineNanos, thermalMinDurationNanos)
+                // Ignore jitter; only real refresh-rate or thermal changes move the target.
+                if (abs(target - targetDurationNanos) > targetDurationNanos / 20) {
+                    targetDurationNanos = target
+                    try {
+                        session.updateTargetWorkDuration(target)
+                    } catch (_: Throwable) {}
+                }
+            }
+            try {
+                // WorkDuration and Session.reportActualWorkDuration(WorkDuration) were added in API 35. Guarding
+                // on API 34 would throw NoClassDefFoundError on every frame report on Android 14.
+                // FrameMetrics.TOTAL_DURATION is the CPU frame duration and GPU_DURATION runs asynchronously, so
+                // pass CPU duration directly instead of subtracting async GPU time from it.
+                val reportedSplit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    (workDurationReporter as? ReusableWorkDurationReporter)?.report(
+                        session = session,
+                        startNanos = frameStartNanos,
+                        totalNanos = maxOf(totalDurationNanos, gpuDurationNanos),
+                        gpuNanos = gpuDurationNanos,
+                        cpuNanos = totalDurationNanos
+                    ) == true
+                } else {
+                    false
+                }
+                if (!reportedSplit) {
+                    session.reportActualWorkDuration(totalDurationNanos)
+                }
+            } catch (_: Throwable) {
                 try {
-                    session.updateTargetWorkDuration(target)
+                    session.reportActualWorkDuration(totalDurationNanos)
                 } catch (_: Throwable) {}
             }
-        }
-        try {
-            // WorkDuration and Session.reportActualWorkDuration(WorkDuration) were added in API 35. Guarding
-            // on API 34 would throw NoClassDefFoundError on every frame report on Android 14.
-            val work = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                frameWorkDuration(frameStartNanos, totalDurationNanos, gpuDurationNanos)
-            } else {
-                null
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && work != null) {
-                session.reportActualWorkDuration(work)
-            } else {
-                session.reportActualWorkDuration(totalDurationNanos)
-            }
-        } catch (_: Throwable) {
-            try {
-                session.reportActualWorkDuration(totalDurationNanos)
-            } catch (_: Throwable) {}
         }
     }
 
     /** Asks the scheduler to favour efficiency over speed for the session's threads (Android 15+). */
     private fun setPreferPowerEfficiency(preferEfficiency: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            try {
-                hintSession?.setPreferPowerEfficiency(preferEfficiency)
-            } catch (_: Throwable) {}
+            synchronized(sessionLock) {
+                try {
+                    hintSession?.setPreferPowerEfficiency(preferEfficiency)
+                } catch (_: Throwable) {}
+            }
         }
     }
 
@@ -245,8 +451,8 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
             headroom >= 0.75f -> ThermalThrottleLevel.LIGHT
             else -> ThermalThrottleLevel.NORMAL
         }
-        if (rawThrottleLevel != newLevel) {
-            rawThrottleLevel = newLevel
+        if (headroomLevel != newLevel) {
+            headroomLevel = newLevel
             applyThermalMitigations()
         }
     }
@@ -262,15 +468,15 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
             PowerManager.THERMAL_STATUS_SHUTDOWN -> ThermalThrottleLevel.CRITICAL
             else -> ThermalThrottleLevel.NORMAL
         }
-        if (rawThrottleLevel != newLevel) {
-            rawThrottleLevel = newLevel
+        if (statusLevel != newLevel) {
+            statusLevel = newLevel
             applyThermalMitigations()
         }
     }
 
     @Synchronized
     private fun applyThermalMitigations() {
-        val level = rawThrottleLevel
+        val level = maxOf(statusLevel, headroomLevel)
         val effectiveLevel = if (powerManager?.isPowerSaveMode == true && level < ThermalThrottleLevel.SEVERE) {
             ThermalThrottleLevel.SEVERE
         } else {
@@ -303,6 +509,14 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         private const val HEADROOM_POLL_INTERVAL_MS = 10_500L
         private const val FRAME_90_FPS_NANOS = 11_111_111L
         private const val FRAME_60_FPS_NANOS = 16_666_666L
+        private const val MAX_RENDER_THREAD_LOOKUP_ATTEMPTS = 5
+        private const val RENDER_THREAD_INITIAL_BACKOFF_MS = 500L
+
+        @Volatile
+        private var instanceRef: WeakReference<ADPFThermalManager>? = null
+
+        /** The already-created singleton instance, or null if nothing in this process has initialized ADPF yet. */
+        fun getInstanceIfCreated(): ADPFThermalManager? = instanceRef?.get()
 
         /** The app-wide instance, for places without injection. */
         fun getInstance(context: Context): ADPFThermalManager = context.appEntryPoint.adpfThermalManager()

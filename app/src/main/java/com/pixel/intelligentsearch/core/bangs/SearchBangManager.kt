@@ -10,10 +10,12 @@ import android.net.Uri
 import android.os.Build
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -172,30 +174,85 @@ class SearchBangManager @Inject constructor(
     fun activeTriggerSymbol(): String? = getTriggerSymbol().takeIf { quickShortcutsEnabled() }
 
     val bangsFlow: Flow<List<SearchBang>> = settingsManager.settingsFlow.map { settings ->
-        bangsFor(settings.webShortcutTriggerSymbol.ifBlank { "!" }, settings.customBangsJson, settings.disabledWebShortcuts)
+        builtBangsFor(
+            revision = settingsManager.revision,
+            trigger = settings.webShortcutTriggerSymbol.ifBlank { "!" },
+            customBangsJson = settings.customBangsJson,
+            disabled = settings.disabledWebShortcuts
+        ).bangs
     }
 
-    /** The shortcuts last built, with the stored values they were built from. */
-    private class BuiltBangs(val trigger: String, val customBangsJson: String, val disabled: Set<String>, val bangs: List<SearchBang>)
+    /** The shortcuts last built, with the settings revision, stored inputs, and O(1) lowercase token index. */
+    private class BuiltBangs(
+        val revision: Long,
+        val trigger: String,
+        val customBangsJson: String,
+        val disabled: Set<String>,
+        val bangs: List<SearchBang>,
+        val byToken: Map<String, SearchBang>
+    ) {
+        fun withRevision(newRevision: Long): BuiltBangs =
+            BuiltBangs(newRevision, trigger, customBangsJson, disabled, bangs, byToken)
+    }
 
     /**
-     * Kept with what it was built from and checked against the stored values at each use, not cleared by a change
-     * listener: SharedPreferences keeps its listeners weakly, and the release build's shrinker can drop the field that
-     * holds one, which left the trigger symbol and the shortcuts as they were when the app started.
+     * Keyed on [SettingsManager.revision] (which observes SharedPreferences without holding a listener on this class)
+     * and validated against the stored bang inputs when an unrelated setting bumps the revision.
      */
     @Volatile
     private var builtBangs: BuiltBangs? = null
     private val mutex = Mutex()
 
-    fun getAllBangsSync(): List<SearchBang> = getPrefs().let { prefs ->
-        bangsFor(getTriggerSymbol(), prefs[SettingsManager.CUSTOM_BANGS_JSON], prefs[SettingsManager.DISABLED_WEB_SHORTCUTS])
+    fun getAllBangsSync(): List<SearchBang> = getBuiltBangsSync().bangs
+
+    private fun getBuiltBangsSync(): BuiltBangs {
+        val rev = settingsManager.revision
+        builtBangs?.takeIf { it.revision == rev }?.let { return it }
+        val prefs = getPrefs()
+        val trigger = prefs[SettingsManager.WEB_SHORTCUT_TRIGGER_SYMBOL].ifBlank { "!" }
+        val customBangsJson = prefs[SettingsManager.CUSTOM_BANGS_JSON]
+        val disabled = prefs[SettingsManager.DISABLED_WEB_SHORTCUTS]
+        return builtBangsFor(rev, trigger, customBangsJson, disabled)
     }
 
-    private fun bangsFor(trigger: String, customBangsJson: String, disabled: Set<String>): List<SearchBang> {
-        builtBangs?.takeIf { it.trigger == trigger && it.customBangsJson == customBangsJson && it.disabled == disabled }
-            ?.let { return it.bangs }
-        return buildBangs(trigger, customBangsJson, disabled)
-            .also { builtBangs = BuiltBangs(trigger, customBangsJson, disabled, it) }
+    private fun builtBangsFor(
+        revision: Long,
+        trigger: String,
+        customBangsJson: String,
+        disabled: Set<String>
+    ): BuiltBangs {
+        val existing = builtBangs
+        if (existing != null &&
+            existing.trigger == trigger &&
+            existing.customBangsJson == customBangsJson &&
+            existing.disabled == disabled
+        ) {
+            if (existing.revision == revision) return existing
+            return existing.withRevision(revision).also { builtBangs = it }
+        }
+        val bangs = buildBangs(trigger, customBangsJson, disabled)
+        val byToken = buildTokenIndex(bangs, trigger)
+        return BuiltBangs(revision, trigger, customBangsJson, disabled, bangs, byToken).also { builtBangs = it }
+    }
+
+    private fun buildTokenIndex(bangs: List<SearchBang>, triggerSymbol: String): Map<String, SearchBang> {
+        val index = HashMap<String, SearchBang>(bangs.size * 3)
+        val lowerTrigger = triggerSymbol.lowercase()
+        for (bang in bangs) {
+            val p0 = bang.displayPrefix
+            if (p0.isNotBlank() && !p0[0].isLetterOrDigit()) {
+                index.putIfAbsent(p0, bang)
+            }
+            val bare = bang.prefix.trimStart { !it.isLetterOrDigit() }.lowercase()
+            if (bare.isNotBlank()) {
+                val pTrigger = "$lowerTrigger$bare"
+                if (pTrigger.isNotBlank() && !pTrigger[0].isLetterOrDigit()) {
+                    index.putIfAbsent(pTrigger, bang)
+                }
+                index.putIfAbsent("!$bare", bang)
+            }
+        }
+        return index
     }
 
     /** Custom bangs first, then the built-ins that aren't disabled, re-prefixed when the trigger isn't "!". */
@@ -210,35 +267,46 @@ class SearchBangManager @Inject constructor(
             .distinctBy { it.displayPrefix }
     }
 
-    fun parseBangQuery(query: String, availableBangs: List<SearchBang> = getAllBangsSync()): ParsedBangQuery? {
+    fun parseBangQuery(query: String, availableBangs: List<SearchBang>? = null): ParsedBangQuery? {
         val trimmed = query.trim()
-        if (trimmed.isEmpty() || !quickShortcutsEnabled()) return null
-        val triggerSymbol = getTriggerSymbol()
-
-        // Fast-path: Bangs strictly require the active trigger symbol or universal fallback '!'
-        if (!trimmed.contains(triggerSymbol) && !trimmed.contains("!")) {
-            return null
-        }
+        if (trimmed.isEmpty()) return null
 
         // A bang is a word of its own, ended by any space a keyboard types (a tab after "!g" too). The one typed first
         // wins over one at the end, whatever order the bangs are listed in: "!yt cats !g" searches YouTube, and the
         // second bang is dropped rather than searched for.
         val firstEnd = trimmed.indexOfFirst { it.isWhitespace() }.let { if (it < 0) trimmed.length else it }
-        bangNamed(trimmed.substring(0, firstEnd), availableBangs, triggerSymbol)?.let { bang ->
+        val lastStart = trimmed.indexOfLast { it.isWhitespace() } + 1
+        // Fast-path: a bang token always starts with a non-alphanumeric symbol (active trigger, '!', or a custom bang's symbol).
+        if (trimmed[0].isLetterOrDigit() && (lastStart == 0 || trimmed[lastStart].isLetterOrDigit())) {
+            return null
+        }
+        if (!quickShortcutsEnabled()) return null
+        val cached = getBuiltBangsSync()
+        val triggerSymbol = cached.trigger
+        val bangs: List<SearchBang>
+        val byToken: Map<String, SearchBang>?
+        if (availableBangs == null || availableBangs === cached.bangs) {
+            bangs = cached.bangs
+            byToken = cached.byToken
+        } else {
+            bangs = availableBangs
+            byToken = null
+        }
+
+        bangNamed(trimmed.substring(0, firstEnd), bangs, triggerSymbol, byToken)?.let { bang ->
             return ParsedBangQuery(
                 bang = bang,
                 rawQuery = trimmed,
-                extractedQuery = withoutBangs(trimmed.substring(firstEnd), availableBangs, triggerSymbol),
+                extractedQuery = withoutBangs(trimmed.substring(firstEnd), bangs, triggerSymbol, byToken),
                 isPrefix = true
             )
         }
-        val lastStart = trimmed.indexOfLast { it.isWhitespace() } + 1
         if (lastStart > 0) {
-            bangNamed(trimmed.substring(lastStart), availableBangs, triggerSymbol)?.let { bang ->
+            bangNamed(trimmed.substring(lastStart), bangs, triggerSymbol, byToken)?.let { bang ->
                 return ParsedBangQuery(
                     bang = bang,
                     rawQuery = trimmed,
-                    extractedQuery = withoutBangs(trimmed.substring(0, lastStart), availableBangs, triggerSymbol),
+                    extractedQuery = withoutBangs(trimmed.substring(0, lastStart), bangs, triggerSymbol, byToken),
                     isPrefix = false
                 )
             }
@@ -248,32 +316,60 @@ class SearchBangManager @Inject constructor(
     }
 
     /** The bang [word] calls, by any of the ways it can be typed, or null when it calls none. */
-    private fun bangNamed(word: String, availableBangs: List<SearchBang>, triggerSymbol: String): SearchBang? {
-        if (word.isEmpty() || word.first().isLetterOrDigit()) return null
+    private fun bangNamed(
+        word: String,
+        availableBangs: List<SearchBang>,
+        triggerSymbol: String,
+        byToken: Map<String, SearchBang>?
+    ): SearchBang? {
+        if (word.isEmpty() || word[0].isLetterOrDigit()) return null
+        if (byToken != null) {
+            return byToken[word.lowercase()]
+        }
         for (bang in availableBangs) {
-            val bare = bang.prefix.trimStart { !it.isLetterOrDigit() }
             val p0 = bang.displayPrefix
-            val p1 = bang.prefix.lowercase()
-            val p2 = if (bare.isNotBlank()) "$triggerSymbol$bare".lowercase() else null
-            val p3 = if (bare.isNotBlank()) "!$bare".lowercase() else null
-
-            for (p in arrayOf(p0, p1, p2, p3)) {
-                // A bang always starts with its trigger: a bare prefix ("wiki", from an older custom bang) would
-                // otherwise fire on ordinary words whenever the query happens to contain "!".
-                if (p.isNullOrBlank() || p.first().isLetterOrDigit()) continue
-                if (word.equals(p, ignoreCase = true)) return bang
+            if (p0.isNotBlank() && !p0[0].isLetterOrDigit() && word.equals(p0, ignoreCase = true)) {
+                return bang
+            }
+            val bare = bang.prefix.trimStart { !it.isLetterOrDigit() }
+            if (bare.isNotBlank()) {
+                val pTrigger = "$triggerSymbol$bare"
+                if (pTrigger.isNotBlank() && !pTrigger[0].isLetterOrDigit() && word.equals(pTrigger, ignoreCase = true)) {
+                    return bang
+                }
+                if (word.length == bare.length + 1 && word[0] == '!' &&
+                    word.regionMatches(1, bare, 0, bare.length, ignoreCase = true)
+                ) {
+                    return bang
+                }
             }
         }
         return null
     }
 
     /** [text] with any further bang words taken out, trimmed: what the chosen bang searches for. */
-    private fun withoutBangs(text: String, availableBangs: List<SearchBang>, triggerSymbol: String): String {
+    private fun withoutBangs(
+        text: String,
+        availableBangs: List<SearchBang>,
+        triggerSymbol: String,
+        byToken: Map<String, SearchBang>?
+    ): String {
         val trimmed = text.trim()
-        if (!trimmed.contains(triggerSymbol) && !trimmed.contains("!")) return trimmed
+        if (trimmed.isEmpty() || trimmed.all { it.isLetterOrDigit() || it.isWhitespace() }) return trimmed
         val words = trimmed.split(WHITESPACE)
-        if (words.none { bangNamed(it, availableBangs, triggerSymbol) != null }) return trimmed
-        return words.filter { bangNamed(it, availableBangs, triggerSymbol) == null }.joinToString(" ")
+        var kept: ArrayList<String>? = null
+        for (i in words.indices) {
+            val w = words[i]
+            if (bangNamed(w, availableBangs, triggerSymbol, byToken) != null) {
+                if (kept == null) {
+                    kept = ArrayList(words.size - 1)
+                    for (j in 0 until i) kept.add(words[j])
+                }
+            } else {
+                kept?.add(w)
+            }
+        }
+        return kept?.joinToString(" ") ?: trimmed
     }
 
     fun getBangSuggestions(partialToken: String, availableBangs: List<SearchBang> = getAllBangsSync()): List<SearchBang> {
@@ -378,7 +474,6 @@ class SearchBangManager @Inject constructor(
         replacing?.let { removeFrom(custom, disabled, it) }
         custom.removeAll { it.displayPrefix == bang.displayPrefix }
         custom.add(bang.copy(isBuiltIn = false))
-        disabled.remove(bang.displayPrefix)
     }
 
     /** Removes bangs in one write: built-ins are disabled, custom bangs are deleted. */
@@ -397,14 +492,17 @@ class SearchBangManager @Inject constructor(
 
     /** Read-modify-write of both bang settings under one lock, committed together so edits can't interleave. */
     private suspend fun editBangs(edit: (MutableList<SearchBang>, MutableSet<String>) -> Unit) {
-        mutex.withLock {
-            val prefs = getPrefs()
-            val custom = parseCustomBangs(prefs[SettingsManager.CUSTOM_BANGS_JSON]).toMutableList()
-            val disabled = prefs[SettingsManager.DISABLED_WEB_SHORTCUTS].toMutableSet()
-            edit(custom, disabled)
-            prefs.edit(commit = true) {
-                put(SettingsManager.CUSTOM_BANGS_JSON, serializeCustomBangs(custom))
-                put(SettingsManager.DISABLED_WEB_SHORTCUTS, disabled.toSet())
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val prefs = getPrefs()
+                val custom = parseCustomBangs(prefs[SettingsManager.CUSTOM_BANGS_JSON]).toMutableList()
+                val disabled = prefs[SettingsManager.DISABLED_WEB_SHORTCUTS].toMutableSet()
+                edit(custom, disabled)
+                prefs.edit(commit = true) {
+                    put(SettingsManager.CUSTOM_BANGS_JSON, serializeCustomBangs(custom))
+                    put(SettingsManager.DISABLED_WEB_SHORTCUTS, disabled.toSet())
+                }
+                builtBangs = null
             }
         }
     }

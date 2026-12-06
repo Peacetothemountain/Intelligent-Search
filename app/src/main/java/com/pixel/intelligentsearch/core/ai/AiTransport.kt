@@ -23,18 +23,30 @@ fun interface AiTransport {
  */
 class HttpsAiTransport internal constructor(private val client: HttpsClient) : AiTransport {
 
-    constructor() : this(HttpsClient(timeoutMs = CONNECT_TIMEOUT_MS.toInt(), totalTimeoutMs = CONNECT_TIMEOUT_MS))
+    constructor() : this(
+        HttpsClient(
+            timeoutMs = CONNECT_TIMEOUT_MS.toInt(),
+            totalTimeoutMs = CONNECT_TIMEOUT_MS,
+            reuseConnections = true
+        )
+    )
 
     override fun post(request: AiRequest, call: HttpsCall, onLine: (String) -> Unit): HttpsResponse =
         client.postStreaming(
-            request.url, request.headers, request.body, MAX_STREAM_CHARS, call,
+            request.url, request.headers, request.body, maxStreamChars(request.reasoning), call,
             readTimeoutMs = request.timeoutMs.toInt(), totalTimeoutMs = request.timeoutMs, onLine = onLine
         )
 
     companion object {
         const val CONNECT_TIMEOUT_MS = 30_000L
 
-        /** A full answer is a few kilobytes; a stream far past that isn't one. */
-        private const val MAX_STREAM_CHARS = 512 * 1024
+        /** Base stream budget; higher reasoning levels scale up with [AiRequests.outputLimit] up to [MAX_STREAM_CHARS]. */
+        private const val MIN_STREAM_CHARS = 512 * 1024
+        private const val MAX_STREAM_CHARS = 8 * 1024 * 1024
+
+        internal fun maxStreamChars(reasoning: AiReasoning): Int =
+            (AiRequests.outputLimit(reasoning).toLong() * 1024L)
+                .coerceIn(MIN_STREAM_CHARS.toLong(), MAX_STREAM_CHARS.toLong())
+                .toInt()
     }
 }

@@ -1,11 +1,12 @@
 package com.pixel.intelligentsearch.core.ui
 
-import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -13,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.toArgb
 import org.intellij.lang.annotations.Language
 
@@ -34,13 +34,20 @@ internal fun plateFlowsWhileIdle(query: String, listening: Boolean): Boolean = q
  * read only while drawing, so it never recomposes, and nothing is allocated per frame. Needs AGSL (API 33); below
  * that the plate is the drifting mesh already and this adds nothing. [alpha] is the plate's own alpha.
  */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object IdleFlowShaders {
+    val pool = RuntimeShaderPool(AGSL_PLATE_IDLE_FLOW)
+}
+
 @Composable
 fun Modifier.geminiPlateIdleFlow(idle: Boolean, alpha: Float = 1f, motion: IdleFlowMotion = IdleFlowMotion.Subtle): Modifier {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
-    val shader = remember { runCatching { RuntimeShader(AGSL_PLATE_IDLE_FLOW) }.getOrNull() } ?: return this
-    val brush = remember(shader) { ShaderBrush(shader) }
+    val pooled = rememberPooledRuntimeShader(IdleFlowShaders.pool) ?: return this
+    val shader = pooled.shader
+    val brush = pooled.brush
     val flow = rememberPlateIdleFlow(idle)
-    val color = geminiPlateBottomLiftColor(MaterialTheme.colorScheme).toArgb()
+    val scheme = MaterialTheme.colorScheme
+    val color = remember(scheme) { geminiPlateBottomLiftColor(scheme).toArgb() }
     val plateAlpha = alpha.coerceIn(0f, 1f)
 
     return this.drawWithCache {
@@ -64,6 +71,7 @@ fun Modifier.geminiPlateIdleFlow(idle: Boolean, alpha: Float = 1f, motion: IdleF
  * plate's height), and the breath's depth and speed. Every speed times 1000 is whole, so the mesh clock wraps without a
  * jump. The widget customization preview moves at about 2 and 0.23 high.
  */
+@Immutable
 class IdleFlowMotion internal constructor(
     val speed1: Float, val speed2: Float,
     val height1: Float, val height2: Float,
@@ -103,7 +111,7 @@ internal fun rememberPlateIdleFlow(idle: Boolean): PlateIdleFlow {
     val flowing = idle && animationsEnabled.value
     val strength = animateFloatAsState(
         targetValue = if (flowing) 1f else 0f,
-        animationSpec = tween(if (flowing) IDLE_FLOW_FADE_IN_MS else IDLE_FLOW_FADE_OUT_MS),
+        animationSpec = if (flowing) IDLE_FLOW_FADE_IN_SPEC else IDLE_FLOW_FADE_OUT_SPEC,
         label = "plate_idle_flow"
     )
     val flowingState = rememberUpdatedState(flowing)
@@ -115,6 +123,8 @@ internal fun rememberPlateIdleFlow(idle: Boolean): PlateIdleFlow {
 /** How long the flow takes to appear once the bar is idle, and to go once typing or listening starts. */
 private const val IDLE_FLOW_FADE_IN_MS = 1200
 private const val IDLE_FLOW_FADE_OUT_MS = 350
+private val IDLE_FLOW_FADE_IN_SPEC = tween<Float>(IDLE_FLOW_FADE_IN_MS)
+private val IDLE_FLOW_FADE_OUT_SPEC = tween<Float>(IDLE_FLOW_FADE_OUT_MS)
 
 /**
  * The widget preview's rippling bottom glow, reshaped for a plate: two counter-moving ripples ([IdleFlowMotion]'s

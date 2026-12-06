@@ -36,13 +36,34 @@ object Durations {
         return if (minutes == 0L) "Under 1 min" else short(minutes * 60)
     }
 
+    private val timeFormatters = java.util.concurrent.ConcurrentHashMap<Pair<Locale, Boolean>, DateTimeFormatter>()
+    private val dateFormatters = java.util.concurrent.ConcurrentHashMap<Pair<Locale, Boolean>, DateTimeFormatter>()
+    private val asciiDigitsByLocale = java.util.concurrent.ConcurrentHashMap<Locale, Boolean>()
+
+    private fun usesAsciiDigits(locale: Locale): Boolean = asciiDigitsByLocale.getOrPut(locale) {
+        java.text.DecimalFormatSymbols.getInstance(locale).zeroDigit == '0'
+    }
+
     /** A stopwatch-style reading: "0:05", "12:30", "1:02:03". */
     fun clock(ms: Long, locale: Locale = Locale.getDefault()): String {
         val total = ms.coerceAtLeast(0) / 1000
         val h = total / 3600
         val m = (total % 3600) / 60
         val s = total % 60
-        return if (h > 0) String.format(locale, "%d:%02d:%02d", h, m, s) else String.format(locale, "%d:%02d", m, s)
+        if (!usesAsciiDigits(locale)) {
+            return if (h > 0) String.format(locale, "%d:%02d:%02d", h, m, s) else String.format(locale, "%d:%02d", m, s)
+        }
+        val sb = StringBuilder(8)
+        if (h > 0) {
+            sb.append(h).append(':')
+            if (m < 10) sb.append('0')
+            sb.append(m).append(':')
+        } else {
+            sb.append(m).append(':')
+        }
+        if (s < 10) sb.append('0')
+        sb.append(s)
+        return sb.toString()
     }
 
     /** How long until something [ms] away, rounded up to the minute: "In 45 min", "In 2 hr", "In 6 hr 20 min". */
@@ -104,19 +125,21 @@ object Durations {
     }
 
     /** A weekday, month and day (and [withYear], the year) in the order and words [locale]'s region uses. */
-    private fun dateFormatter(withYear: Boolean, locale: Locale): DateTimeFormatter {
-        val pattern: String? = android.text.format.DateFormat.getBestDateTimePattern(locale, if (withYear) "EEEMMMdy" else "EEEMMMd")
-        return pattern?.let { runCatching { DateTimeFormatter.ofPattern(it, locale) }.getOrNull() }
-            ?: DateTimeFormatter.ofPattern(if (withYear) "EEE, MMM d, yyyy" else "EEE, MMM d", locale)
-    }
+    private fun dateFormatter(withYear: Boolean, locale: Locale): DateTimeFormatter =
+        dateFormatters.getOrPut(locale to withYear) {
+            val pattern: String? = android.text.format.DateFormat.getBestDateTimePattern(locale, if (withYear) "EEEMMMdy" else "EEEMMMd")
+            pattern?.let { runCatching { DateTimeFormatter.ofPattern(it, locale) }.getOrNull() }
+                ?: DateTimeFormatter.ofPattern(if (withYear) "EEE, MMM d, yyyy" else "EEE, MMM d", locale)
+        }
 
-    private fun formatter(is24Hour: Boolean, locale: Locale): DateTimeFormatter {
-        val localized = DateTimeFormatterBuilder.getLocalizedDateTimePattern(null, FormatStyle.SHORT, IsoChronology.INSTANCE, locale)
-        val usesTwelveHours = localized.contains('h') || localized.contains('K')
-        if (is24Hour != usesTwelveHours) return DateTimeFormatter.ofPattern(localized, locale)
-        return otherClockFormatter(is24Hour, locale)
-            ?: DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a", locale)
-    }
+    private fun formatter(is24Hour: Boolean, locale: Locale): DateTimeFormatter =
+        timeFormatters.getOrPut(locale to is24Hour) {
+            val localized = DateTimeFormatterBuilder.getLocalizedDateTimePattern(null, FormatStyle.SHORT, IsoChronology.INSTANCE, locale)
+            val usesTwelveHours = localized.contains('h') || localized.contains('K')
+            if (is24Hour != usesTwelveHours) DateTimeFormatter.ofPattern(localized.replace('\u202F', ' '), locale)
+            else otherClockFormatter(is24Hour, locale)
+                ?: DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a", locale)
+        }
 
     /**
      * The time on the clock [locale] doesn't use by default, as its region writes it: Japanese 12-hour time puts the

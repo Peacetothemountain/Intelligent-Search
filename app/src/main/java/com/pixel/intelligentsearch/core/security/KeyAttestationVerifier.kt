@@ -66,14 +66,18 @@ class KeyAttestationVerifier(private val context: Context) {
 
         private val TRUSTED_ROOT_FINGERPRINTS = TRUSTED_HARDWARE_ROOT_FINGERPRINTS + GOOGLE_SW_ROOT_SHA256
 
+        private val attestationLock = Any()
+
         @Volatile
         private var cachedResult: AttestationResult? = null
         @Volatile
         private var cacheTimestamp: Long = 0L
     }
 
-    private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply {
-        load(null)
+    private val keyStore: KeyStore by lazy {
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply {
+            load(null)
+        }
     }
 
     /**
@@ -81,22 +85,23 @@ class KeyAttestationVerifier(private val context: Context) {
      * queries the certificate chain, validates root signatures, parses the ASN.1 extension,
      * and returns the comprehensive hardware verification result.
      */
-    @Synchronized
-    fun generateAndVerifyAttestation(): AttestationResult {
+    fun generateAndVerifyAttestation(): AttestationResult = synchronized(attestationLock) {
         val now = System.currentTimeMillis()
         // Every attestation uses a fresh self-generated challenge, so a result cached within the last day is
         // returned as is.
         val cached = cachedResult
         if (cached != null && (now - cacheTimestamp < CACHE_TTL_MS)) {
-            return cached
+            return@synchronized cached
         }
 
         val actualChallenge = ByteArray(32).apply { SecureRandom().nextBytes(this) }
         val challengeDisplay = Base64.encodeToString(actualChallenge, Base64.NO_WRAP)
 
-        return try {
-            if (keyStore.containsAlias(ATTESTATION_ALIAS)) {
-                keyStore.deleteEntry(ATTESTATION_ALIAS)
+        var loadedKeyStore: KeyStore? = null
+        try {
+            val ks = keyStore.also { loadedKeyStore = it }
+            if (ks.containsAlias(ATTESTATION_ALIAS)) {
+                ks.deleteEntry(ATTESTATION_ALIAS)
             }
 
             val hasStrongBox = try {
@@ -117,16 +122,16 @@ class KeyAttestationVerifier(private val context: Context) {
                         "StrongBox attestation attempt encountered an unexpected exception"
                     }
                     Log.w(TAG, "$reason; falling back to TEE", e)
-                    if (keyStore.containsAlias(ATTESTATION_ALIAS)) keyStore.deleteEntry(ATTESTATION_ALIAS)
+                    if (ks.containsAlias(ATTESTATION_ALIAS)) ks.deleteEntry(ATTESTATION_ALIAS)
                     generateEcKeyPair(actualChallenge, isStrongBox = false)
                 }
             } else {
                 generateEcKeyPair(actualChallenge, isStrongBox = false)
             }
 
-            val certChain = keyStore.getCertificateChain(ATTESTATION_ALIAS)
+            val certChain = ks.getCertificateChain(ATTESTATION_ALIAS)
             if (certChain.isNullOrEmpty()) {
-                return AttestationResult(
+                return@synchronized AttestationResult(
                     isHardwareAttested = false,
                     securityLevel = HardwareSecurityLevel.SOFTWARE,
                     attestationChallenge = challengeDisplay,
@@ -138,20 +143,29 @@ class KeyAttestationVerifier(private val context: Context) {
                 )
             }
 
-            // Verify certificate chain continuity
+            // Verify certificate chain continuity (fail closed on non-X509 or non-CA intermediates)
             var isChainValid = true
             for (i in 0 until certChain.size - 1) {
                 val current = certChain[i] as? X509Certificate
                 val parent = certChain[i + 1] as? X509Certificate
-                if (current != null && parent != null) {
-                    try {
-                        current.verify(parent.publicKey)
-                        current.checkValidity()
-                    } catch (certEx: Exception) {
-                        Log.w(TAG, "Certificate verification failed at chain index $i: ${certEx.message}")
-                        isChainValid = false
-                        break
-                    }
+                if (current == null || parent == null) {
+                    Log.w(TAG, "Non-X509 certificate in attestation chain at index $i")
+                    isChainValid = false
+                    break
+                }
+                val parentKeyUsage = parent.keyUsage
+                if (parent.basicConstraints < 0 || (parentKeyUsage != null && (parentKeyUsage.size <= 5 || !parentKeyUsage[5]))) {
+                    Log.w(TAG, "Non-CA certificate in attestation chain at index ${i + 1}")
+                    isChainValid = false
+                    break
+                }
+                try {
+                    current.verify(parent.publicKey)
+                    current.checkValidity()
+                } catch (certEx: Exception) {
+                    Log.w(TAG, "Certificate verification failed at chain index $i: ${certEx.message}")
+                    isChainValid = false
+                    break
                 }
             }
 
@@ -223,8 +237,9 @@ class KeyAttestationVerifier(private val context: Context) {
             )
         } finally {
             try {
-                if (keyStore.containsAlias(ATTESTATION_ALIAS)) {
-                    keyStore.deleteEntry(ATTESTATION_ALIAS)
+                val ks = loadedKeyStore
+                if (ks != null && ks.containsAlias(ATTESTATION_ALIAS)) {
+                    ks.deleteEntry(ATTESTATION_ALIAS)
                 }
             } catch (cleanupEx: Exception) {
                 Log.w(TAG, "Failed to clean up attestation key", cleanupEx)
@@ -322,7 +337,8 @@ class KeyAttestationVerifier(private val context: Context) {
             if (parser.hasMore()) {
                 val hwSeqTag = parser.readTag()
                 if ((hwSeqTag and 0xFF) == 0x30) {
-                    val hwEnd = parser.offset + parser.readLength()
+                    val hwLen = parser.readLength()
+                    val hwEnd = parser.offset + hwLen
                     while (parser.offset < hwEnd && parser.hasMore()) {
                         val elementTag = parser.readTag()
                         val elementLen = parser.readLength()

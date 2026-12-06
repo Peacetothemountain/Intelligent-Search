@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 
 /**
@@ -14,5 +15,8 @@ import androidx.compose.ui.unit.dp
 object MenuStyle {
     val shape = RoundedCornerShape(24.dp)
     @Composable fun containerColor() = MaterialTheme.colorScheme.surfaceContainerHigh
-    @Composable fun border() = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+    @Composable fun border(): BorderStroke {
+        val outlineVariant = MaterialTheme.colorScheme.outlineVariant
+        return remember(outlineVariant) { BorderStroke(1.dp, outlineVariant.copy(alpha = 0.3f)) }
+    }
 }

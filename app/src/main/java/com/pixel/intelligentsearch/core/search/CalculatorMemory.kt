@@ -14,7 +14,9 @@ import java.text.DecimalFormatSymbols
  * after Android closes the app; with no store they last only while the app runs. A result is kept when its query ends
  * (the field is cleared or search closes), not on every keystroke.
  */
-class CalculatorMemory(private val store: SharedPreferences? = null) {
+class CalculatorMemory internal constructor(private val storeProvider: () -> SharedPreferences?) {
+
+    constructor(store: SharedPreferences? = null) : this({ store })
 
     /** One kept result: [shown] as the card wrote it ("1,234.5"), and [value] as a number. */
     @Immutable
@@ -23,15 +25,29 @@ class CalculatorMemory(private val store: SharedPreferences? = null) {
         val typed: String get() = plain(value).let { if (decimalComma()) it.replace('.', ',') else it }
     }
 
+    private val lock = Any()
+    private val store: SharedPreferences? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { storeProvider() }
+
     @Volatile
     private var loaded: List<Entry>? = null
 
-    private var entries: List<Entry>
-        get() = loaded ?: read().also { loaded = it }
-        set(value) {
-            loaded = value
-            store?.edit { if (value.isEmpty()) remove(KEY) else putString(KEY, value.joinToString(LINE) { "${it.shown}$FIELD${it.value}" }) }
+    /** Warms the in-memory cache off the main thread so the first calculation doesn't touch disk on Main. */
+    fun preload() {
+        entries()
+    }
+
+    private fun entries(): List<Entry> {
+        loaded?.let { return it }
+        synchronized(lock) {
+            loaded?.let { return it }
+            return read().also { loaded = it }
         }
+    }
+
+    private fun write(value: List<Entry>) {
+        loaded = value
+        store?.edit { if (value.isEmpty()) remove(KEY) else putString(KEY, value.joinToString(LINE) { "${it.shown}$FIELD${it.value}" }) }
+    }
 
     /** What [store] holds; anything it can't read is left out. */
     private fun read(): List<Entry> =
@@ -42,28 +58,32 @@ class CalculatorMemory(private val store: SharedPreferences? = null) {
         }.take(MAX)
 
     /** The kept results, newest first. */
-    val earlier: List<Entry> get() = entries
+    val earlier: List<Entry> get() = entries()
 
     /** The last result, which "ans" stands for. */
-    val ans: Entry? get() = entries.firstOrNull()
+    val ans: Entry? get() = entries().firstOrNull()
 
     /** Keeps a result as the newest. The same result again moves to the front rather than being listed twice. */
     fun keep(shown: String, value: Double) {
         if (value.isNaN() || value.isInfinite() || shown.isBlank()) return
-        entries = (listOf(Entry(shown, value)) + entries.filter { it.shown != shown }).take(MAX)
+        synchronized(lock) {
+            write((listOf(Entry(shown, value)) + entries().filter { it.shown != shown }).take(MAX))
+        }
     }
 
     fun clear() {
-        entries = emptyList()
+        synchronized(lock) {
+            write(emptyList())
+        }
     }
 
     /** Whether [query] has "ans" in it as a word of its own ("answer" and "cans" do not). */
-    fun usesAns(query: String): Boolean = ans != null && ANS.containsMatchIn(query)
+    fun usesAns(query: String): Boolean = ANS.containsMatchIn(query) && ans != null
 
     /** [query] with each "ans" replaced by the last result, or null when it has none or nothing has been kept. */
     fun withAns(query: String): String? {
-        val last = ans ?: return null
         if (!ANS.containsMatchIn(query)) return null
+        val last = ans ?: return null
         return ANS.replace(query) { "(${last.typed})" }
     }
 
@@ -75,6 +95,8 @@ class CalculatorMemory(private val store: SharedPreferences? = null) {
         private const val LINE = "\n"
         private const val FIELD = "\t"
         private val PLAIN_NUMBER = Regex("-?(?:\\d+(?:[.,]\\d*)?|[.,]\\d+)")
+        private val DOT_GROUPED_NUMBER = Regex("(?<![\\d.,])[1-9]\\d{0,2}(?:\\.\\d{3})+(?![\\d.])")
+        private val COMMA_GROUPED_NUMBER = Regex("(?<![\\d.,])[1-9]\\d{0,2}(?:,\\d{3})+(?![\\d,])")
         private val UNFINISHED = Regex("[-+*/x\u00d7\u00f7^(\\s]+$")
 
         /**
@@ -95,7 +117,12 @@ class CalculatorMemory(private val store: SharedPreferences? = null) {
         fun plainValue(text: String): Double? {
             val trimmed = text.trim()
             if (!PLAIN_NUMBER.matches(trimmed)) return null
-            return (if (decimalComma()) trimmed.replace(".", "").replace(',', '.') else trimmed.replace(",", "")).toDoubleOrNull()
+            val normalized = if (decimalComma()) {
+                trimmed.replace(DOT_GROUPED_NUMBER) { it.value.replace(".", "") }.replace(',', '.')
+            } else {
+                trimmed.replace(COMMA_GROUPED_NUMBER) { it.value.replace(",", "") }
+            }
+            return normalized.toDoubleOrNull()
         }
         private val ANS = Regex("(?<![\\p{L}\\p{N}_.])ans(?![\\p{L}\\p{N}_])", RegexOption.IGNORE_CASE)
         // A number at the end, with its decimal point or grouping, whichever the phone writes: "1,5" is one number.

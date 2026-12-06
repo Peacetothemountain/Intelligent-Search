@@ -20,30 +20,31 @@ class ParsedSetting<T>(
     private val decode: (String) -> T,
     private val encode: (T) -> String
 ) {
-    @Volatile private var parsedFrom: String? = null
-    @Volatile private var parsed: T? = null
+    @Volatile private var cache: Pair<String, T>? = null
+
+    private fun decodeCached(text: String): T {
+        val hit = cache
+        if (hit != null && hit.first == text) return hit.second
+        return decode(text).also { cache = text to it }
+    }
 
     /** What is stored right now. */
     val current: T
-        get() {
-            val text = prefs()[key]
-            val cached = parsed
-            if (text == parsedFrom && cached != null) return cached
-            return decode(text).also {
-                parsed = it
-                parsedFrom = text
-            }
-        }
+        get() = decodeCached(prefs()[key])
 
     /** Applies [change] to what is stored and saves the result when it differs; returns what is stored after. */
     fun update(change: (T) -> T): T = synchronized(this) {
         val before = current
         val after = change(before)
-        if (after != before) prefs().edit { put(key, encode(after)) }
+        if (after != before) {
+            val encoded = encode(after)
+            cache = encoded to after
+            prefs().edit { put(key, encoded) }
+        }
         after
     }
 
     /** What is stored now, then every change (from any screen, a widget or a restore). */
     fun observe(settingsManager: SettingsManager): Flow<T> =
-        settingsManager.observe(key).map(decode).distinctUntilChanged()
+        settingsManager.observe(key).map(::decodeCached).distinctUntilChanged()
 }

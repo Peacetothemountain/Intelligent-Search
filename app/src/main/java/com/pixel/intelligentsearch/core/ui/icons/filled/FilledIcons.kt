@@ -1,6 +1,6 @@
 package com.pixel.intelligentsearch.core.ui.icons.filled
 
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.pixel.intelligentsearch.core.ui.icons.icon
 

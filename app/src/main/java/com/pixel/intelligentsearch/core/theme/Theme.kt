@@ -11,9 +11,13 @@ import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -25,12 +29,16 @@ fun IntelligentSearchTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val colorScheme = appColorScheme(context, darkTheme)
+    val configuration = LocalConfiguration.current
+    val paletteVersion by DynamicThemeDetector.paletteVersion.collectAsState()
+    val colorScheme = remember(context, darkTheme, configuration, paletteVersion) {
+        appColorScheme(context, darkTheme)
+    }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
-        SideEffect {
-            val activity = view.context.findActivity() ?: return@SideEffect
+        LaunchedEffect(view, darkTheme) {
+            val activity = view.context.findActivity() ?: return@LaunchedEffect
             val window = activity.window
             val insetsController = WindowCompat.getInsetsController(window, view)
             insetsController.isAppearanceLightStatusBars = !darkTheme

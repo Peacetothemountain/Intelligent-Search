@@ -5,18 +5,22 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.blur.BlurRadiusSpec
 import androidx.compose.ui.graphics.blur.BlurStop
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -132,11 +136,11 @@ private class EdgeBlurEffectCache(
     private var lastWidth = -1f
     private var lastLayerHeight = -1f
     private var lastBlurred = -1f
+    private var hasCachedAttempt = false
     private var effect: androidx.compose.ui.graphics.RenderEffect? = null
 
     fun effectFor(width: Float, layerHeight: Float, blurred: Float): androidx.compose.ui.graphics.RenderEffect? {
-        val cached = effect
-        if (cached != null && width == lastWidth && layerHeight == lastLayerHeight && blurred == lastBlurred) return cached
+        if (hasCachedAttempt && width == lastWidth && layerHeight == lastLayerHeight && blurred == lastBlurred) return effect
         val safeH = layerHeight.coerceAtLeast(1f)
         val steps = 6
         val stops = buildList {
@@ -164,6 +168,7 @@ private class EdgeBlurEffectCache(
                 .createRenderEffect(Size(width.coerceAtLeast(1f), safeH), density, TileMode.Clamp)
         }.getOrNull()
         effect = rebuilt
+        hasCachedAttempt = true
         lastWidth = width
         lastLayerHeight = layerHeight
         lastBlurred = blurred
@@ -246,8 +251,12 @@ fun Modifier.progressiveEdgeBlur(
     val band = rememberGraphicsLayer()
 
     return this.drawWithContent {
-        val width = size.width.coerceAtLeast(1f)
-        val height = size.height.coerceAtLeast(1f)
+        if (size.width <= 0f || size.height <= 0f) {
+            drawContent()
+            return@drawWithContent
+        }
+        val width = size.width
+        val height = size.height
         val fromBottom = edge == ProgressiveBlurDirection.BottomToTop
         val blurred = edgePx.coerceAtMost(height)
         val layerHeight = (edgePx + blurPx).coerceAtMost(height)
@@ -263,6 +272,115 @@ fun Modifier.progressiveEdgeBlur(
         }
         clipRect(0f, bandTop, width, bandTop + blurred) {
             translate(top = layerTop) { drawLayer(band) }
+        }
+    }
+}
+
+/**
+ * Holds an on-demand [GraphicsLayer] created only on the first draw pass that actually needs it and released
+ * cleanly when the modifier leaves composition (or on abandoned composition), so single-edge or non-scrollable
+ * callers allocate zero unused GPU layers while still avoiding recomposition when scroll boundaries toggle.
+ */
+private class LazyGraphicsLayer(private val graphicsContext: GraphicsContext) : RememberObserver {
+    private var layer: GraphicsLayer? = null
+    private var disposed = false
+
+    fun get(): GraphicsLayer {
+        layer?.let { return it }
+        return graphicsContext.createGraphicsLayer().also { layer = it }
+    }
+
+    override fun onRemembered() = Unit
+
+    override fun onForgotten() = release()
+
+    override fun onAbandoned() = release()
+
+    private fun release() {
+        if (!disposed) {
+            disposed = true
+            layer?.let { graphicsContext.releaseGraphicsLayer(it) }
+            layer = null
+        }
+    }
+}
+
+/**
+ * Dual-edge Android 18 progressive blur for scrolling containers that independently blur top and bottom edges
+ * according to [topEnabled] and [bottomEnabled]. Both lambdas are read only during the draw phase, so crossing
+ * scroll boundaries never recomposes or tears down [GraphicsLayer] instances, each edge allocates its GPU layer
+ * only when first enabled, and the sharp interior is drawn once rather than nested across two chained modifiers.
+ * Below API 33 this is a no-op.
+ */
+@Composable
+fun Modifier.progressiveEdgeBlur(
+    topEnabled: () -> Boolean,
+    bottomEnabled: () -> Boolean,
+    edgeHeight: Dp = 36.dp,
+    maxBlur: Dp = 18.dp
+): Modifier {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
+
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val blurPx = with(density) { maxBlur.toPx().coerceAtLeast(1f) }
+    val edgePx = with(density) { edgeHeight.toPx().coerceAtLeast(1f) }
+
+    val topEffectCache = remember(maxBlur, density) {
+        EdgeBlurEffectCache(maxBlur, ProgressiveBlurDirection.TopToBottom, density)
+    }
+    val bottomEffectCache = remember(maxBlur, density) {
+        EdgeBlurEffectCache(maxBlur, ProgressiveBlurDirection.BottomToTop, density)
+    }
+    val graphicsContext = LocalGraphicsContext.current
+    val topBand = remember(graphicsContext) { LazyGraphicsLayer(graphicsContext) }
+    val bottomBand = remember(graphicsContext) { LazyGraphicsLayer(graphicsContext) }
+    val currentTopEnabled = androidx.compose.runtime.rememberUpdatedState(topEnabled)
+    val currentBottomEnabled = androidx.compose.runtime.rememberUpdatedState(bottomEnabled)
+
+    return this.drawWithContent {
+        val drawTop = currentTopEnabled.value()
+        val drawBottom = currentBottomEnabled.value()
+        if ((!drawTop && !drawBottom) || size.width <= 0f || size.height <= 0f) {
+            drawContent()
+            return@drawWithContent
+        }
+        val width = size.width
+        val height = size.height
+        val blurred = edgePx.coerceAtMost(height)
+        val layerHeight = (edgePx + blurPx).coerceAtMost(height)
+        val intWidth = kotlin.math.ceil(width).toInt()
+        val intLayerHeight = kotlin.math.ceil(layerHeight).toInt()
+
+        val sharpTop = if (drawTop) blurred else 0f
+        val sharpBottom = if (drawBottom) (height - blurred).coerceAtLeast(sharpTop) else height
+        if (sharpBottom > sharpTop) {
+            clipRect(0f, sharpTop, width, sharpBottom) {
+                this@drawWithContent.drawContent()
+            }
+        }
+
+        if (drawTop) {
+            val layer = topBand.get()
+            layer.renderEffect = topEffectCache.effectFor(width, layerHeight, blurred)
+            layer.record(IntSize(intWidth, intLayerHeight)) {
+                this@drawWithContent.drawContent()
+            }
+            clipRect(0f, 0f, width, blurred) {
+                drawLayer(layer)
+            }
+        }
+
+        if (drawBottom) {
+            val layerTop = height - layerHeight
+            val bandTop = height - blurred
+            val layer = bottomBand.get()
+            layer.renderEffect = bottomEffectCache.effectFor(width, layerHeight, blurred)
+            layer.record(IntSize(intWidth, intLayerHeight)) {
+                translate(top = -layerTop) { this@drawWithContent.drawContent() }
+            }
+            clipRect(0f, bandTop, width, bandTop + blurred) {
+                translate(top = layerTop) { drawLayer(layer) }
+            }
         }
     }
 }

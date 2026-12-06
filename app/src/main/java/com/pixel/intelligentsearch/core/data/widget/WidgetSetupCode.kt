@@ -133,13 +133,16 @@ object WidgetSetupCode {
 
     private fun deflate(bytes: ByteArray): ByteArray {
         val deflater = Deflater(Deflater.BEST_COMPRESSION)
-        deflater.setInput(bytes)
-        deflater.finish()
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(1024)
-        while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer))
-        deflater.end()
-        return out.toByteArray()
+        return try {
+            deflater.setInput(bytes)
+            deflater.finish()
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(1024)
+            while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer))
+            out.toByteArray()
+        } finally {
+            deflater.end()
+        }
     }
 
     /** What [packed] unpacks to, or null when it isn't packed data or would unpack to more than a setup ever is. */

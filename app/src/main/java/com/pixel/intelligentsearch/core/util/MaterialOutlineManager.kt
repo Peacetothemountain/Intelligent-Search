@@ -11,8 +11,9 @@ import android.graphics.RectF
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import androidx.core.graphics.PathParser
-import kotlin.math.sqrt
 import androidx.core.graphics.createBitmap
+import java.util.Locale
+import kotlin.math.sqrt
 
 /**
  * Provides official-grade Material outline & monochrome icons for Android applications.
@@ -32,7 +33,7 @@ object MaterialOutlineManager {
         fallbackDrawable: Drawable? = null
     ): Bitmap? {
         // 1. Check precision handcrafted vector registry
-        getPrecisionOutline(packageName.lowercase(), appLabel?.lowercase() ?: "")?.let { return it }
+        getPrecisionOutline(packageName.lowercase(Locale.ROOT), appLabel?.lowercase(Locale.ROOT) ?: "")?.let { return it }
 
         // 2. Algorithmic silhouette extraction from app drawable
         val sourceDrawable = fallbackDrawable ?: try {
@@ -44,10 +45,27 @@ object MaterialOutlineManager {
         return sourceDrawable?.let { extractMonochromeSilhouette(it) }
     }
 
+    private enum class PrecisionOutline {
+        GAME_2048, TEST_KITCHEN, APK_MIRROR, ARBYS, BURGER_KING, COVERAGE, FLOW
+    }
+
+    private fun matchPrecisionOutline(pkg: String, label: String): PrecisionOutline? = when {
+        pkg.contains("2048") || pkg.contains("twozerofoureight") || label.contains("2048") -> PrecisionOutline.GAME_2048
+        pkg.contains("tailwind") || pkg.contains("testkitchen") || label.contains("test kitchen") -> PrecisionOutline.TEST_KITCHEN
+        pkg.contains("apkmirror") || label.contains("apkmirror") -> PrecisionOutline.APK_MIRROR
+        pkg.contains("arbys") || label.contains("arby's") || label.contains("arbys") -> PrecisionOutline.ARBYS
+        pkg.contains("burgerking") || label.contains("burger king") || label.contains("burgerking") -> PrecisionOutline.BURGER_KING
+        pkg.endsWith(".coverage") || label == "coverage" -> PrecisionOutline.COVERAGE
+        // Exact names only: "flow" alone also matched Stack Overflow, Microsoft Flow, workflow apps...
+        pkg.contains("bigduckgames") || label == "flow" || label == "flow free" -> PrecisionOutline.FLOW
+        else -> null
+    }
+
     /**
      * High-fidelity Material You outline vector paths for popular and requested apps.
      */
     private fun getPrecisionOutline(pkg: String, label: String): Bitmap? {
+        val kind = matchPrecisionOutline(pkg, label) ?: return null
         val size = 108
         val bitmap = createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -65,9 +83,8 @@ object MaterialOutlineManager {
             style = Paint.Style.FILL
         }
 
-        when {
-            // 2048
-            pkg.contains("2048") || pkg.contains("twozerofoureight") || label.contains("2048") -> {
+        when (kind) {
+            PrecisionOutline.GAME_2048 -> {
                 // Outer rounded tile
                 canvas.drawRoundRect(RectF(22f, 22f, 86f, 86f), 16f, 16f, strokePaint)
                 // Internal grid 2x2 cells
@@ -78,11 +95,9 @@ object MaterialOutlineManager {
                 // Center accent dots representing dice/tiles
                 canvas.drawCircle(39.5f, 39.5f, 3f, fillPaint)
                 canvas.drawCircle(68.5f, 68.5f, 3f, fillPaint)
-                return bitmap
             }
 
-            // Test Kitchen (Google)
-            pkg.contains("tailwind") || pkg.contains("testkitchen") || label.contains("test kitchen") -> {
+            PrecisionOutline.TEST_KITCHEN -> {
                 // Erlenmeyer Chemistry Flask
                 val flaskPath = PathParser.createPathFromPathData(
                     "M 48 24 L 60 24 M 51 24 L 51 40 L 30 76 C 27 82 32 86 38 86 L 70 86 C 76 86 81 82 78 76 L 57 40 L 57 24"
@@ -96,11 +111,9 @@ object MaterialOutlineManager {
                     "M 74 24 L 76.5 31.5 L 84 34 L 76.5 36.5 L 74 44 L 71.5 36.5 L 64 34 L 71.5 31.5 Z"
                 )
                 canvas.drawPath(sparklePath, fillPaint)
-                return bitmap
             }
 
-            // APKMirror
-            pkg.contains("apkmirror") || label.contains("apkmirror") -> {
+            PrecisionOutline.APK_MIRROR -> {
                 // APK Package / Download Box with M & Down Arrow
                 val boxPath = PathParser.createPathFromPathData(
                     "M 30 40 L 54 26 L 78 40 L 78 72 L 54 86 L 30 72 Z"
@@ -111,11 +124,9 @@ object MaterialOutlineManager {
                     "M 54 36 L 54 64 M 44 54 L 54 64 L 64 54"
                 )
                 canvas.drawPath(arrowPath, strokePaint)
-                return bitmap
             }
 
-            // Arby's
-            pkg.contains("arbys") || label.contains("arby's") || label.contains("arbys") -> {
+            PrecisionOutline.ARBYS -> {
                 // Signature 10-Gallon Cowboy Hat Outline
                 val hatPath = PathParser.createPathFromPathData(
                     "M 24 76 C 36 78 46 80 54 80 C 62 80 72 78 84 76 C 88 74 86 68 80 70 C 72 72 64 74 54 74 C 44 74 36 72 28 70 C 22 68 20 74 24 76 Z"
@@ -125,11 +136,9 @@ object MaterialOutlineManager {
                     "M 38 72 C 34 56 36 40 42 28 C 46 22 50 26 54 32 C 58 26 62 22 66 28 C 72 40 74 56 70 72"
                 )
                 canvas.drawPath(crownPath, strokePaint)
-                return bitmap
             }
 
-            // Burger King
-            pkg.contains("burgerking") || label.contains("burger king") || label.contains("burgerking") -> {
+            PrecisionOutline.BURGER_KING -> {
                 // Top Bun dome
                 val topBun = PathParser.createPathFromPathData(
                     "M 26 48 C 26 30 38 24 54 24 C 70 24 82 30 82 48 Z"
@@ -145,11 +154,9 @@ object MaterialOutlineManager {
                     "M 34 57 L 74 57"
                 )
                 canvas.drawPath(pattyLine, strokePaint)
-                return bitmap
             }
 
-            // Coverage
-            pkg.endsWith(".coverage") || label == "coverage" -> {
+            PrecisionOutline.COVERAGE -> {
                 // Central antenna mast
                 canvas.drawLine(54f, 36f, 54f, 84f, strokePaint)
                 canvas.drawCircle(54f, 32f, 4f, fillPaint)
@@ -158,12 +165,9 @@ object MaterialOutlineManager {
                     "M 44 40 C 38 48 38 60 44 68 M 34 32 C 24 44 24 64 34 76 M 64 40 C 70 48 70 60 64 68 M 74 32 C 84 44 84 64 74 76"
                 )
                 canvas.drawPath(arcsPath, strokePaint)
-                return bitmap
             }
 
-            // Flow / Flow Free
-            // Exact names only: "flow" alone also matched Stack Overflow, Microsoft Flow, workflow apps...
-            pkg.contains("bigduckgames") || label == "flow" || label == "flow free" -> {
+            PrecisionOutline.FLOW -> {
                 // Connected terminal nodes and curved fluid pipe
                 val pipePath = PathParser.createPathFromPathData(
                     "M 32 36 L 64 36 C 74 36 76 46 76 56 L 76 72"
@@ -178,13 +182,10 @@ object MaterialOutlineManager {
                 )
                 canvas.drawPath(secPath, strokePaint)
                 canvas.drawCircle(36f, 72f, 5f, fillPaint)
-                return bitmap
             }
         }
 
-        // No precision outline matched: release the unused bitmap immediately
-        bitmap.recycle()
-        return null
+        return bitmap
     }
 
     /**
@@ -203,35 +204,93 @@ object MaterialOutlineManager {
             }
 
             val srcSize = 108
-            val srcBitmap = createBitmap(srcSize, srcSize, Bitmap.Config.ARGB_8888)
-            val srcCanvas = Canvas(srcBitmap)
-            // Draw without permanently altering the caller's drawable bounds
-            val savedBounds = Rect(sourceDrawable.bounds)
-            sourceDrawable.setBounds(0, 0, srcSize, srcSize)
-            sourceDrawable.draw(srcCanvas)
-            sourceDrawable.setBounds(savedBounds)
-
             val pixels = IntArray(srcSize * srcSize)
-            srcBitmap.getPixels(pixels, 0, srcSize, 0, 0, srcSize, srcSize)
-            srcBitmap.recycle()
+            val srcBitmap = renderSquareDrawable(sourceDrawable, srcSize)
+            try {
+                srcBitmap.getPixels(pixels, 0, srcSize, 0, 0, srcSize, srcSize)
+            } finally {
+                srcBitmap.recycle()
+            }
 
-            val silhouette = silhouetteFromPixels(pixels, srcSize) ?: return null
+            silhouetteBitmapFromPixels(pixels, srcSize)
+        } catch (e: Exception) {
+            null
+        }
+    }
 
-            val outBitmap = createBitmap(srcSize, srcSize, Bitmap.Config.ARGB_8888)
+    /**
+     * Evaluates an adaptive icon's monochrome layer in a single rasterization pass: if it is actually a full-color
+     * picture, extracts its silhouette directly from the rendered pixels; otherwise returns the rendered bitmap.
+     */
+    internal fun resolveMonochromeLayer(monochrome: Drawable, maxPx: Int = 192): Bitmap? = try {
+        val rawW = if (monochrome.intrinsicWidth > 0) monochrome.intrinsicWidth else 108
+        val rawH = if (monochrome.intrinsicHeight > 0) monochrome.intrinsicHeight else 108
+        val largest = maxOf(rawW, rawH)
+        val (width, height) = if (largest <= maxPx) {
+            rawW to rawH
+        } else {
+            val ratio = maxPx.toFloat() / largest
+            (rawW * ratio).toInt().coerceAtLeast(1) to (rawH * ratio).toInt().coerceAtLeast(1)
+        }
+        val rendered = createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val savedBounds = Rect(monochrome.bounds)
+        try {
+            monochrome.setBounds(0, 0, width, height)
+            monochrome.draw(Canvas(rendered))
+        } finally {
+            monochrome.setBounds(savedBounds)
+        }
+        val pixels = IntArray(width * height)
+        rendered.getPixels(pixels, 0, width, 0, 0, width, height)
+        if (isColorPicturePixels(pixels)) {
+            rendered.recycle()
+            if (width == height) {
+                silhouetteBitmapFromPixels(pixels, width)
+            } else {
+                extractMonochromeSilhouette(monochrome)
+            }
+        } else {
+            rendered
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun renderSquareDrawable(drawable: Drawable, size: Int): Bitmap {
+        val bitmap = createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val savedBounds = Rect(drawable.bounds)
+        try {
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+        } finally {
+            drawable.setBounds(savedBounds)
+        }
+        return bitmap
+    }
+
+    private fun silhouetteBitmapFromPixels(pixels: IntArray, srcSize: Int): Bitmap? {
+        val silhouette = silhouetteFromPixels(pixels, srcSize) ?: return null
+
+        val outBitmap = createBitmap(srcSize, srcSize, Bitmap.Config.ARGB_8888)
+        return try {
             outBitmap.setPixels(silhouette, 0, srcSize, 0, 0, srcSize, srcSize)
 
             // Scale to inner 72dp safe zone of standard 108dp canvas
-            val finalBitmap = createBitmap(srcSize, srcSize, Bitmap.Config.ARGB_8888)
-            val finalCanvas = Canvas(finalBitmap)
-            val matrix = Matrix().apply {
-                postScale(0.72f, 0.72f, srcSize / 2f, srcSize / 2f)
+            val scaled = createBitmap(srcSize, srcSize, Bitmap.Config.ARGB_8888)
+            try {
+                val finalCanvas = Canvas(scaled)
+                val matrix = Matrix().apply {
+                    postScale(0.72f, 0.72f, srcSize / 2f, srcSize / 2f)
+                }
+                finalCanvas.drawBitmap(outBitmap, matrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                scaled
+            } catch (t: Throwable) {
+                scaled.recycle()
+                throw t
             }
-            finalCanvas.drawBitmap(outBitmap, matrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        } finally {
             outBitmap.recycle()
-
-            finalBitmap
-        } catch (e: Exception) {
-            null
         }
     }
 
@@ -242,29 +301,55 @@ object MaterialOutlineManager {
      */
     fun isColorPicture(drawable: Drawable): Boolean = try {
         val size = 108
-        val bitmap = androidx.core.graphics.createBitmap(size, size)
-        val savedBounds = Rect(drawable.bounds)
-        drawable.setBounds(0, 0, size, size)
-        drawable.draw(Canvas(bitmap))
-        drawable.setBounds(savedBounds)
-        val pixels = IntArray(size * size).also { bitmap.getPixels(it, 0, size, 0, 0, size, size) }
-        bitmap.recycle()
-        val opaque = pixels.filter { Color.alpha(it) >= 128 }
-        if (opaque.isEmpty()) {
-            false
-        } else {
-            val buckets = opaque.groupBy { ((Color.red(it) shr 4) shl 8) or ((Color.green(it) shr 4) shl 4) or (Color.blue(it) shr 4) }
-            val main = buckets.values.maxBy { it.size }.first()
-            val far = opaque.count { p ->
-                val dr = (Color.red(p) - Color.red(main)).toFloat()
-                val dg = (Color.green(p) - Color.green(main)).toFloat()
-                val db = (Color.blue(p) - Color.blue(main)).toFloat()
-                sqrt(dr * dr + dg * dg + db * db) > 60f
-            }
-            far >= opaque.size * 0.08f
+        val pixels = IntArray(size * size)
+        val bitmap = renderSquareDrawable(drawable, size)
+        try {
+            bitmap.getPixels(pixels, 0, size, 0, 0, size, size)
+        } finally {
+            bitmap.recycle()
         }
+        isColorPicturePixels(pixels)
     } catch (e: Exception) {
         false
+    }
+
+    /** Primitive histogram check (zero boxing, integer squared distance > 60^2 = 3600). */
+    internal fun isColorPicturePixels(pixels: IntArray): Boolean {
+        val counts = IntArray(4096)
+        val firstPixel = IntArray(4096)
+        var opaqueCount = 0
+        var bestCount = 0
+        var bestBucket = -1
+        for (p in pixels) {
+            if ((p ushr 24) >= 128) {
+                opaqueCount++
+                val bucket = (((p ushr 20) and 0xF) shl 8) or (((p ushr 12) and 0xF) shl 4) or ((p ushr 4) and 0xF)
+                val nextCount = counts[bucket] + 1
+                if (nextCount == 1) firstPixel[bucket] = p
+                counts[bucket] = nextCount
+                if (nextCount > bestCount) {
+                    bestCount = nextCount
+                    bestBucket = bucket
+                }
+            }
+        }
+        if (opaqueCount == 0 || bestBucket < 0) return false
+        val main = firstPixel[bestBucket]
+        val mainR = (main ushr 16) and 0xFF
+        val mainG = (main ushr 8) and 0xFF
+        val mainB = main and 0xFF
+        var far = 0
+        for (p in pixels) {
+            if ((p ushr 24) >= 128) {
+                val dr = ((p ushr 16) and 0xFF) - mainR
+                val dg = ((p ushr 8) and 0xFF) - mainG
+                val db = (p and 0xFF) - mainB
+                if (dr * dr + dg * dg + db * db > 3600) {
+                    far++
+                }
+            }
+        }
+        return far >= opaqueCount * 0.08f
     }
 
     /**
@@ -311,77 +396,136 @@ object MaterialOutlineManager {
         val t = bounds[1] + (height * 0.1f).toInt().coerceAtLeast(1)
         val b = bounds[3] - (height * 0.1f).toInt().coerceAtLeast(1)
         if (r <= l || b <= t) return null
-        val ring = ArrayList<IntArray>()
+        // Pack (x, y) into a single primitive Int: (y shl 16) or x.
+        val ring = IntArray((r - l + 1) * 2 + (b - t + 1) * 2)
+        var ringCount = 0
         for (x in l..r) {
-            ring += intArrayOf(x, t)
-            ring += intArrayOf(x, b)
+            ring[ringCount++] = (t shl 16) or x
+            ring[ringCount++] = (b shl 16) or x
         }
         for (y in t..b) {
-            ring += intArrayOf(l, y)
-            ring += intArrayOf(r, y)
+            ring[ringCount++] = (y shl 16) or l
+            ring[ringCount++] = (y shl 16) or r
         }
-        val opaque = ring.filter { (x, y) -> Color.alpha(pixels[y * size + x]) >= 200 }
-        if (opaque.size < ring.size / 2) return null
+        val opaque = IntArray(ringCount)
+        var opaqueCount = 0
+        for (i in 0 until ringCount) {
+            val packed = ring[i]
+            val x = packed and 0xFFFF
+            val y = packed ushr 16
+            if ((pixels[y * size + x] ushr 24) >= 200) {
+                opaque[opaqueCount++] = packed
+            }
+        }
+        if (opaqueCount < ringCount / 2) return null
         // Fit, then fit again without what the logo put on the ring; most of the ring must match the plate.
-        val first = Plate.fit(opaque, pixels, size) ?: return null
-        val onPlate = opaque.filter { (x, y) -> first.distance(pixels[y * size + x], x, y) <= 48f }
-        val plate = Plate.fit(onPlate, pixels, size) ?: return null
-        val matching = opaque.count { (x, y) -> plate.distance(pixels[y * size + x], x, y) <= 36f }
-        return plate.takeIf { matching >= opaque.size * 0.7f }
+        val first = Plate.fit(opaque, opaqueCount, pixels, size) ?: return null
+        val onPlate = IntArray(opaqueCount)
+        var onPlateCount = 0
+        val thresh48Sq = 48f * 48f
+        for (i in 0 until opaqueCount) {
+            val packed = opaque[i]
+            val x = packed and 0xFFFF
+            val y = packed ushr 16
+            if (first.distanceSq(pixels[y * size + x], x, y) <= thresh48Sq) {
+                onPlate[onPlateCount++] = packed
+            }
+        }
+        val plate = Plate.fit(onPlate, onPlateCount, pixels, size) ?: return null
+        var matching = 0
+        val thresh36Sq = 36f * 36f
+        for (i in 0 until opaqueCount) {
+            val packed = opaque[i]
+            val x = packed and 0xFFFF
+            val y = packed ushr 16
+            if (plate.distanceSq(pixels[y * size + x], x, y) <= thresh36Sq) {
+                matching++
+            }
+        }
+        return plate.takeIf { matching >= opaqueCount * 0.7f }
     }
 
     /** A plate's color across the icon, per channel c(x, y) = a + b·x + d·y: a flat color, or a linear gradient. */
-    private class Plate(private val channels: Array<FloatArray>) {
-        fun distance(p: Int, x: Int, y: Int): Float {
-            val dr = Color.red(p) - at(0, x, y)
-            val dg = Color.green(p) - at(1, x, y)
-            val db = Color.blue(p) - at(2, x, y)
-            return sqrt(dr * dr + dg * dg + db * db)
+    private class Plate(
+        private val r0: Float, private val rx: Float, private val ry: Float,
+        private val g0: Float, private val gx: Float, private val gy: Float,
+        private val b0: Float, private val bx: Float, private val by: Float
+    ) {
+        fun distanceSq(p: Int, x: Int, y: Int): Float {
+            val dr = ((p ushr 16) and 0xFF) - (r0 + rx * x + ry * y)
+            val dg = ((p ushr 8) and 0xFF) - (g0 + gx * x + gy * y)
+            val db = (p and 0xFF) - (b0 + bx * x + by * y)
+            return dr * dr + dg * dg + db * db
         }
 
-        private fun at(channel: Int, x: Int, y: Int) = channels[channel].let { it[0] + it[1] * x + it[2] * y }
-
         companion object {
-            /** The least-squares plate through the colors at [points]; null when there are too few to fit. */
-            fun fit(points: List<IntArray>, pixels: IntArray, size: Int): Plate? {
-                if (points.size < 8) return null
-                var n = 0.0; var sx = 0.0; var sy = 0.0; var sxx = 0.0; var syy = 0.0; var sxy = 0.0
-                for ((x, y) in points) {
-                    n++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y
+            /** The least-squares plate through the colors at [points] (packed as `(y shl 16) or x`); null when too few to fit. */
+            fun fit(points: IntArray, count: Int, pixels: IntArray, size: Int): Plate? {
+                if (count < 8) return null
+                val n = count.toDouble()
+                var sx = 0.0; var sy = 0.0; var sxx = 0.0; var syy = 0.0; var sxy = 0.0
+                var sr = 0.0; var sxr = 0.0; var syr = 0.0
+                var sg = 0.0; var sxg = 0.0; var syg = 0.0
+                var sb = 0.0; var sxb = 0.0; var syb = 0.0
+                for (i in 0 until count) {
+                    val packed = points[i]
+                    val x = packed and 0xFFFF
+                    val y = packed ushr 16
+                    val p = pixels[y * size + x]
+                    val r = ((p ushr 16) and 0xFF).toDouble()
+                    val g = ((p ushr 8) and 0xFF).toDouble()
+                    val b = (p and 0xFF).toDouble()
+                    sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y
+                    sr += r; sxr += x * r; syr += y * r
+                    sg += g; sxg += x * g; syg += y * g
+                    sb += b; sxb += x * b; syb += y * b
                 }
-                val det = n * (sxx * syy - sxy * sxy) - sx * (sx * syy - sxy * sy) + sy * (sx * sxy - sxx * sy)
-                val channels = Array(3) { channel ->
-                    var sc = 0.0; var sxc = 0.0; var syc = 0.0
-                    for ((x, y) in points) {
-                        val p = pixels[y * size + x]
-                        val c = when (channel) { 0 -> Color.red(p); 1 -> Color.green(p); else -> Color.blue(p) }.toDouble()
-                        sc += c; sxc += x * c; syc += y * c
-                    }
-                    if (kotlin.math.abs(det) < 1e-6) {
-                        floatArrayOf((sc / n).toFloat(), 0f, 0f)
-                    } else {
-                        // Cramer's rule on the normal equations.
-                        val a = (sc * (sxx * syy - sxy * sxy) - sx * (sxc * syy - sxy * syc) + sy * (sxc * sxy - sxx * syc)) / det
-                        val b = (n * (sxc * syy - sxy * syc) - sc * (sx * syy - sxy * sy) + sy * (sx * syc - sxc * sy)) / det
-                        val d = (n * (sxx * syc - sxc * sxy) - sx * (sx * syc - sxc * sy) + sc * (sx * sxy - sxx * sy)) / det
-                        floatArrayOf(a.toFloat(), b.toFloat(), d.toFloat())
-                    }
+                val sxxSyyMinusSxy2 = sxx * syy - sxy * sxy
+                val det = n * sxxSyyMinusSxy2 - sx * (sx * syy - sxy * sy) + sy * (sx * sxy - sxx * sy)
+                if (kotlin.math.abs(det) < 1e-6) {
+                    return Plate(
+                        (sr / n).toFloat(), 0f, 0f,
+                        (sg / n).toFloat(), 0f, 0f,
+                        (sb / n).toFloat(), 0f, 0f
+                    )
                 }
-                return Plate(channels)
+                val invDet = 1.0 / det
+                val ra = (sr * sxxSyyMinusSxy2 - sx * (sxr * syy - sxy * syr) + sy * (sxr * sxy - sxx * syr)) * invDet
+                val rb = (n * (sxr * syy - sxy * syr) - sr * (sx * syy - sxy * sy) + sy * (sx * syr - sxr * sy)) * invDet
+                val rd = (n * (sxx * syr - sxr * sxy) - sx * (sx * syr - sxr * sy) + sr * (sx * sxy - sxx * sy)) * invDet
+                val ga = (sg * sxxSyyMinusSxy2 - sx * (sxg * syy - sxy * syg) + sy * (sxg * sxy - sxx * syg)) * invDet
+                val gb = (n * (sxg * syy - sxy * syg) - sg * (sx * syy - sxy * sy) + sy * (sx * syg - sxg * sy)) * invDet
+                val gd = (n * (sxx * syg - sxg * sxy) - sx * (sx * syg - sxg * sy) + sg * (sx * sxy - sxx * sy)) * invDet
+                val ba = (sb * sxxSyyMinusSxy2 - sx * (sxb * syy - sxy * syb) + sy * (sxb * sxy - sxx * syb)) * invDet
+                val bb = (n * (sxb * syy - sxy * syb) - sb * (sx * syy - sxy * sy) + sy * (sx * syb - sxb * sy)) * invDet
+                val bd = (n * (sxx * syb - sxb * sxy) - sx * (sx * syb - sxb * sy) + sb * (sx * sxy - sxx * sy)) * invDet
+                return Plate(
+                    ra.toFloat(), rb.toFloat(), rd.toFloat(),
+                    ga.toFloat(), gb.toFloat(), gd.toFloat(),
+                    ba.toFloat(), bb.toFloat(), bd.toFloat()
+                )
             }
         }
     }
 
     /** What differs from the [plate], in white, as opaque as it differs (and as the pixel itself is). */
-    private fun logoOnPlate(pixels: IntArray, size: Int, plate: Plate): IntArray = IntArray(pixels.size) { i ->
-        val p = pixels[i]
-        val a = Color.alpha(p)
-        val diff = plate.distance(p, i % size, i / size)
-        if (a >= 30 && diff > 42f) {
-            val alphaFactor = ((diff - 42f) / 30f).coerceIn(0f, 1f)
-            Color.argb((a * alphaFactor).toInt(), 255, 255, 255)
-        } else {
-            Color.TRANSPARENT
+    private fun logoOnPlate(pixels: IntArray, size: Int, plate: Plate): IntArray {
+        val threshSq = 42f * 42f
+        return IntArray(pixels.size) { i ->
+            val p = pixels[i]
+            val a = p ushr 24
+            if (a < 30) {
+                Color.TRANSPARENT
+            } else {
+                val distSq = plate.distanceSq(p, i % size, i / size)
+                if (distSq <= threshSq) {
+                    Color.TRANSPARENT
+                } else {
+                    val diff = sqrt(distSq)
+                    val alphaFactor = ((diff - 42f) / 30f).coerceIn(0f, 1f)
+                    Color.argb((a * alphaFactor).toInt(), 255, 255, 255)
+                }
+            }
         }
     }
 

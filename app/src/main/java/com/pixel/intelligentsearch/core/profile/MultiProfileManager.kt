@@ -1,9 +1,11 @@
 package com.pixel.intelligentsearch.core.profile
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
@@ -17,20 +19,29 @@ import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.pixel.intelligentsearch.core.data.AppItem
 import com.pixel.intelligentsearch.core.data.ProfileType
 import com.pixel.intelligentsearch.core.data.SystemDataProvider
 import com.pixel.intelligentsearch.core.ui.compactAppIcon
 import com.pixel.intelligentsearch.core.ui.evictThemedAppIcon
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -52,14 +63,22 @@ class MultiProfileManager @Inject constructor(
         private const val USER_TYPE_PRIVATE = "android.os.usertype.profile.PRIVATE"
         private const val USER_TYPE_MANAGED = "android.os.usertype.profile.MANAGED"
         private const val USER_TYPE_CLONE = "android.os.usertype.profile.CLONE"
+        private const val APP_LOAD_WORKERS = 4
+        private val PROFILE_APP_COMPARATOR: Comparator<AppItem> =
+            compareBy<AppItem> { it.profileType.ordinal }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
     }
 
     private val appContext = context.applicationContext ?: context
     private val userManager = appContext.getSystemService(Context.USER_SERVICE) as? UserManager
     private val launcherApps = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+    private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _profilesState = MutableStateFlow<List<ProfileDescriptor>>(emptyList())
     val profilesState: StateFlow<List<ProfileDescriptor>> = _profilesState.asStateFlow()
+
+    /** Cached Private Space lock state updated by profile broadcasts and background refreshes for lock-free Tier 0 reads. */
+    private val privateSpaceLockedCache = AtomicBoolean(false)
 
     private val _packageChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -69,67 +88,110 @@ class MultiProfileManager @Inject constructor(
      */
     val packageChanges: SharedFlow<Unit> = _packageChanges
 
+    /** Monotonic counter bumped on bulk package availability events so [com.pixel.intelligentsearch.core.search.CorpusIndexManager] triggers a full rescan. */
+    internal val fullRescanVersion = AtomicLong(0L)
+
     // An install, update or removal can change an app's icon, and nothing else drops a cached icon while the
     // process lives, so those events forget the package's icon along with its place in the app list. An event that
     // names one package (or a few) has only those read again ([SystemDataProvider.appChanged]); apps arriving or
     // leaving together (a profile turned on or off, an SD card) have the whole list read again.
     private val launcherCallback = object : LauncherApps.Callback() {
-        override fun onPackageRemoved(packageName: String, user: UserHandle) {
-            refreshProfiles()
-            SystemDataProvider.appChanged(packageName, user)
+        private fun notifyPackageChanged() {
+            com.pixel.intelligentsearch.core.system.GoogleApps.invalidateCache()
             _packageChanges.tryEmit(Unit)
+        }
+
+        override fun onPackageRemoved(packageName: String, user: UserHandle) {
+            SystemDataProvider.appChanged(packageName, user)
+            notifyPackageChanged()
             evictThemedAppIcon(packageName)
         }
 
         override fun onPackageAdded(packageName: String, user: UserHandle) {
-            refreshProfiles()
             SystemDataProvider.appChanged(packageName, user)
-            _packageChanges.tryEmit(Unit)
+            notifyPackageChanged()
             evictThemedAppIcon(packageName)
         }
 
         override fun onPackageChanged(packageName: String, user: UserHandle) {
-            refreshProfiles()
             SystemDataProvider.appChanged(packageName, user)
-            _packageChanges.tryEmit(Unit)
+            notifyPackageChanged()
             evictThemedAppIcon(packageName)
         }
 
         override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
-            refreshProfiles()
+            refreshProfilesAsync()
             SystemDataProvider.invalidateAppsCache()
-            _packageChanges.tryEmit(Unit)
+            fullRescanVersion.incrementAndGet()
+            notifyPackageChanged()
             packageNames.forEach(::evictThemedAppIcon)
         }
 
         override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
-            refreshProfiles()
+            refreshProfilesAsync()
             SystemDataProvider.invalidateAppsCache()
-            _packageChanges.tryEmit(Unit)
+            fullRescanVersion.incrementAndGet()
+            notifyPackageChanged()
             packageNames.forEach(::evictThemedAppIcon)
         }
 
         override fun onPackagesSuspended(packageNames: Array<out String>, user: UserHandle) {
-            refreshProfiles()
             packageNames.forEach { SystemDataProvider.appChanged(it, user) }
-            _packageChanges.tryEmit(Unit)
+            notifyPackageChanged()
         }
 
         override fun onPackagesUnsuspended(packageNames: Array<out String>, user: UserHandle) {
-            refreshProfiles()
             packageNames.forEach { SystemDataProvider.appChanged(it, user) }
-            _packageChanges.tryEmit(Unit)
+            notifyPackageChanged()
         }
     }
 
+    private val profileBroadcastReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            val isUnavailable = action == Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                    action == Intent.ACTION_PROFILE_UNAVAILABLE)
+            if (isUnavailable) {
+                val user = extractExtraUser(intent)
+                val privateUser = _profilesState.value.firstOrNull { it.profileType == ProfileType.PRIVATE }?.userHandle
+                if (privateUser != null && (user == null || user == privateUser)) {
+                    privateSpaceLockedCache.set(true)
+                }
+            }
+            refreshProfilesAsync()
+        }
+    }
+
+    private val registrationLock = Any()
     private var isCallbackRegistered = false
+    private var isReceiverRegistered = false
+    private val refreshLock = Any()
+    private val refreshInFlight = AtomicBoolean(false)
+    private val refreshAgain = AtomicBoolean(false)
 
     init {
         registerCallbackSafely()
-        refreshProfiles()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            refreshScope.launch {
+                registerProfileReceiverSafely()
+                refreshProfilesAsync()
+            }
+        } else {
+            registerProfileReceiverSafely()
+            refreshProfilesAsync()
+        }
     }
 
-    private fun registerCallbackSafely() {
+    private fun extractExtraUser(intent: Intent): UserHandle? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_USER, UserHandle::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_USER)
+        }
+
+    private fun registerCallbackSafely() = synchronized(registrationLock) {
         if (!isCallbackRegistered) {
             try {
                 launcherApps?.registerCallback(launcherCallback, Handler(Looper.getMainLooper()))
@@ -140,7 +202,55 @@ class MultiProfileManager @Inject constructor(
         }
     }
 
-    fun refreshProfiles(): List<ProfileDescriptor> {
+    private fun registerProfileReceiverSafely() = synchronized(registrationLock) {
+        if (!isReceiverRegistered) {
+            try {
+                val filter = IntentFilter().apply {
+                    addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE)
+                    addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
+                    addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
+                    addAction(Intent.ACTION_MANAGED_PROFILE_ADDED)
+                    addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        addAction(Intent.ACTION_PROFILE_ADDED)
+                        addAction(Intent.ACTION_PROFILE_REMOVED)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        addAction(Intent.ACTION_PROFILE_AVAILABLE)
+                        addAction(Intent.ACTION_PROFILE_UNAVAILABLE)
+                    }
+                }
+                ContextCompat.registerReceiver(appContext, profileBroadcastReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+                isReceiverRegistered = true
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to register profile BroadcastReceiver", e)
+            }
+        }
+    }
+
+    private fun refreshProfilesAsync() {
+        if (!refreshInFlight.compareAndSet(false, true)) {
+            refreshAgain.set(true)
+            return
+        }
+        refreshScope.launch {
+            try {
+                do {
+                    refreshAgain.set(false)
+                    refreshProfiles()
+                } while (refreshAgain.getAndSet(false))
+            } catch (e: Exception) {
+                Log.w(TAG, "Background profile refresh failed", e)
+            } finally {
+                refreshInFlight.set(false)
+                if (refreshAgain.getAndSet(false)) {
+                    refreshProfilesAsync()
+                }
+            }
+        }
+    }
+
+    fun refreshProfiles(): List<ProfileDescriptor> = synchronized(refreshLock) {
         val um = userManager ?: return emptyList()
         val la = launcherApps ?: return emptyList()
 
@@ -173,6 +283,7 @@ class MultiProfileManager @Inject constructor(
             )
         }
 
+        privateSpaceLockedCache.set(descriptors.any { it.profileType == ProfileType.PRIVATE && it.isLocked })
         _profilesState.value = descriptors
         return descriptors
     }
@@ -206,26 +317,88 @@ class MultiProfileManager @Inject constructor(
         }
     }
 
-    suspend fun getAllProfileApps(forceRefresh: Boolean = false): List<AppItem> = withContext(Dispatchers.IO) {
+    suspend fun getAllProfileApps(forceRefresh: Boolean = false, sorted: Boolean = true): List<AppItem> = withContext(Dispatchers.IO) {
         val la = launcherApps ?: return@withContext emptyList()
         val descriptors = if (forceRefresh || _profilesState.value.isEmpty()) refreshProfiles() else _profilesState.value
-        val appList = mutableListOf<AppItem>()
+        val rawActivities = ArrayList<Pair<LauncherActivityInfo, ProfileDescriptor>>()
 
         for (desc in descriptors) {
             // Cryptographic Biometric Isolation: If Private Space is locked, NEVER return apps into the active search index!
-            if (desc.profileType == ProfileType.PRIVATE && desc.isLocked) {
-                continue
+            if (desc.profileType == ProfileType.PRIVATE) {
+                val locked = isProfileLockedLive(desc)
+                privateSpaceLockedCache.set(locked)
+                if (locked) continue
             }
 
             try {
                 val activities: List<LauncherActivityInfo> = la.getActivityList(null, desc.userHandle)
-                for (activity in activities) appList.add(appItemOf(activity, desc))
+                for (activity in activities) rawActivities.add(activity to desc)
             } catch (e: Throwable) {
                 Log.w(TAG, "Failed to load apps for profile ${desc.userHandle}", e)
             }
         }
 
-        appList.sortedWith(compareBy({ it.profileType.ordinal }, { it.name.lowercase() }))
+        if (rawActivities.isEmpty()) return@withContext emptyList()
+        com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
+
+        fun safeAppItemOf(activity: LauncherActivityInfo, desc: ProfileDescriptor): AppItem? = try {
+            appItemOf(activity, desc)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to load app ${activity.applicationInfo.packageName} for profile ${desc.userHandle}", e)
+            null
+        }
+
+        val appList = if (rawActivities.size <= APP_LOAD_WORKERS * 2) {
+            rawActivities.mapNotNull { (activity, desc) -> safeAppItemOf(activity, desc) }
+        } else {
+            val chunkSize = (rawActivities.size + APP_LOAD_WORKERS - 1) / APP_LOAD_WORKERS
+            coroutineScope {
+                rawActivities.chunked(chunkSize).map { chunk ->
+                    async(Dispatchers.IO) {
+                        chunk.mapNotNull { (activity, desc) -> safeAppItemOf(activity, desc) }
+                    }
+                }.awaitAll().flatten()
+            }
+        }
+
+        if (sorted) appList.sortedWith(PROFILE_APP_COMPARATOR) else appList
+    }
+
+    /** Metadata-only profile app list without decoding icons or resolving actions (for AppFunctions). */
+    internal suspend fun getAllProfileAppMetadata(placeholderIcon: Drawable): List<AppItem> = withContext(Dispatchers.IO) {
+        val la = launcherApps ?: return@withContext emptyList()
+        val descriptors = if (_profilesState.value.isEmpty()) refreshProfiles() else _profilesState.value
+        val appList = ArrayList<AppItem>()
+
+        for (desc in descriptors) {
+            if (desc.profileType == ProfileType.PRIVATE) {
+                val locked = isProfileLockedLive(desc)
+                privateSpaceLockedCache.set(locked)
+                if (locked) continue
+            }
+            try {
+                val activities: List<LauncherActivityInfo> = la.getActivityList(null, desc.userHandle)
+                for (activity in activities) {
+                    appList.add(
+                        AppItem(
+                            name = activity.label.toString(),
+                            packageName = activity.applicationInfo.packageName,
+                            icon = placeholderIcon,
+                            userHandle = desc.userHandle,
+                            profileType = desc.profileType,
+                            isPrivateProfile = desc.profileType == ProfileType.PRIVATE,
+                            isQuietMode = desc.isQuietMode,
+                            activityName = activity.componentName.className
+                        )
+                    )
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed to load app metadata for profile ${desc.userHandle}", e)
+            }
+        }
+        appList
     }
 
     /**
@@ -240,9 +413,15 @@ class MultiProfileManager @Inject constructor(
             ?: refreshProfiles().firstOrNull { it.userHandle == user }
             ?: return@withContext emptyList()
         // As in getAllProfileApps: a locked Private Space's apps never enter the search index.
-        if (desc.profileType == ProfileType.PRIVATE && desc.isLocked) return@withContext emptyList()
+        if (desc.profileType == ProfileType.PRIVATE) {
+            val locked = isProfileLockedLive(desc)
+            privateSpaceLockedCache.set(locked)
+            if (locked) return@withContext emptyList()
+        }
         try {
-            la.getActivityList(packageName, user).map { appItemOf(it, desc) }
+            val list = la.getActivityList(packageName, user)
+            if (list.isNotEmpty()) com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
+            list.map { appItemOf(it, desc) }
         } catch (e: Throwable) {
             Log.w(TAG, "Failed to load $packageName for profile $user", e)
             null
@@ -267,17 +446,28 @@ class MultiProfileManager @Inject constructor(
         )
     }
 
+    private fun isProfileLockedLive(desc: ProfileDescriptor): Boolean = try {
+        userManager?.isQuietModeEnabled(desc.userHandle) ?: desc.isLocked
+    } catch (_: Exception) {
+        desc.isLocked
+    }
+
     /**
-     * Asked of the system each time rather than read from the snapshot: if Private Space locked after the last
-     * refresh, a stale "unlocked" would let its apps appear in search results.
+     * Lock-free cached Private Space lock state, kept fresh by profile broadcasts and background refreshes so
+     * latency-critical Main-thread paths (Tier 0 keystrokes) incur zero Binder IPC.
      */
-    fun isPrivateSpaceLocked(): Boolean {
-        val privateProfile = _profilesState.value.firstOrNull { it.profileType == ProfileType.PRIVATE } ?: return false
-        return try {
-            userManager?.isQuietModeEnabled(privateProfile.userHandle) ?: privateProfile.isLocked
-        } catch (_: Exception) {
-            privateProfile.isLocked
-        }
+    fun isPrivateSpaceLocked(): Boolean = privateSpaceLockedCache.get()
+
+    /**
+     * Live check against [UserManager.isQuietModeEnabled] for off-Main indexing and background search paths;
+     * also refreshes [privateSpaceLockedCache].
+     */
+    fun isPrivateSpaceLockedLive(): Boolean {
+        val privateProfile = _profilesState.value.firstOrNull { it.profileType == ProfileType.PRIVATE }
+            ?: return privateSpaceLockedCache.get()
+        val locked = isProfileLockedLive(privateProfile)
+        privateSpaceLockedCache.set(locked)
+        return locked
     }
 
     fun hasPrivateSpace(): Boolean {

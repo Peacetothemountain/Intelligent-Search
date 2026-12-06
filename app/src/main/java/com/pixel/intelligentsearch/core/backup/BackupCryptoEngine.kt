@@ -94,10 +94,18 @@ object BackupCryptoEngine {
         return String(decryptedBytes, Charsets.UTF_8)
     }
 
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
     fun calculateSha256(data: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val hash = digest.digest(data)
-        return hash.joinToString("") { "%02x".format(it) }
+        val out = CharArray(hash.size * 2)
+        for (i in hash.indices) {
+            val v = hash[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
     }
 
     /** Standard alphabet without line breaks, byte-identical to android.util.Base64.NO_WRAP. */

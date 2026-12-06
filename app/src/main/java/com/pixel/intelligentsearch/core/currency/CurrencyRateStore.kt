@@ -33,9 +33,9 @@ class CurrencyRateStore(private val file: File, private val clock: Clock = Clock
                 .associate { it.removePrefix(RATE_PREFIX) to props.getProperty(it) }
             // The rate pattern and range the feed must pass: no sign, exponent, hex or extreme values.
             val rates = rateTexts.mapNotNull { (code, text) -> EcbRatesParser.rateOrNull(text)?.let { code to it } }.toMap()
-            val valid = base != null && CODE.matches(base) && date != null && rates.isNotEmpty() &&
+            val valid = base != null && isCurrencyCode(base) && date != null && rates.isNotEmpty() &&
                 rates.size == rateTexts.size && rates.size <= MAX_RATES && rates[base] == 1.0 &&
-                rates.keys.all { CODE.matches(it) }
+                rates.keys.all(::isCurrencyCode)
             if (valid) CurrencyRates(base, rates, date) else null
         }
     } catch (_: Exception) {
@@ -73,7 +73,9 @@ class CurrencyRateStore(private val file: File, private val clock: Clock = Clock
         const val RATE_PREFIX = "rate."
         const val MAX_RATES = 200
         const val MAX_FILE_BYTES = 64L * 1024
-        val CODE = Regex("^[a-z]{3}$")
+
+        fun isCurrencyCode(code: String): Boolean =
+            code.length == 3 && code[0] in 'a'..'z' && code[1] in 'a'..'z' && code[2] in 'a'..'z'
 
         /** The first day the ECB set euro reference rates; no table of them is older. */
         val FIRST_ECB_DAY: LocalDate = LocalDate.of(1999, 1, 4)

@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.core.system
 
 import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.di.ApplicationScope
 import android.app.NotificationManager
 import android.app.UiModeManager
 import android.bluetooth.BluetoothAdapter
@@ -19,23 +20,38 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.nfc.NfcAdapter
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import androidx.core.net.toUri
 
 @Singleton
 class SystemToggleManager @Inject constructor(
-    @param:ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context,
+    @param:ApplicationScope private val observerScope: CoroutineScope
 ) {
+    /** For unit tests that build the toggle manager without Hilt. */
+    constructor(context: Context) : this(context, CoroutineScope(SupervisorJob() + Dispatchers.Default))
 
     companion object {
         private const val TAG = "SystemToggleManager"
@@ -68,96 +84,333 @@ class SystemToggleManager @Inject constructor(
         }
     }
 
-    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-    private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-    private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-    private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-    private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager?.adapter
-    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-    private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-    private val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private val nfcAdapter: NfcAdapter? = try { NfcAdapter.getDefaultAdapter(context) } catch (_: Exception) { null }
+    private val cameraManager by lazy(LazyThreadSafetyMode.PUBLICATION) { context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager }
+    private val wifiManager by lazy(LazyThreadSafetyMode.PUBLICATION) { context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager }
+    private val notificationManager by lazy(LazyThreadSafetyMode.PUBLICATION) { context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager }
+    private val bluetoothManager by lazy(LazyThreadSafetyMode.PUBLICATION) { context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager }
+    private val bluetoothAdapter: BluetoothAdapter? by lazy(LazyThreadSafetyMode.PUBLICATION) { runCatching { bluetoothManager?.adapter }.getOrNull() }
+    private val powerManager by lazy(LazyThreadSafetyMode.PUBLICATION) { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }
+    private val locationManager by lazy(LazyThreadSafetyMode.PUBLICATION) { context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager }
+    private val connectivityManager by lazy(LazyThreadSafetyMode.PUBLICATION) { context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager }
+    private val batteryManager by lazy(LazyThreadSafetyMode.PUBLICATION) { context.getSystemService(BatteryManager::class.java) }
+    private val nfcAdapter: NfcAdapter? by lazy(LazyThreadSafetyMode.PUBLICATION) { try { NfcAdapter.getDefaultAdapter(context) } catch (_: Exception) { null } }
+    private val mainHandler by lazy(LazyThreadSafetyMode.PUBLICATION) { Handler(Looper.getMainLooper()) }
+
+    private val observerLock = Any()
+    private var torchObserverCount = 0
+    private var wifiObserverCount = 0
+    private var broadcastObserverCount = 0
+    private var explicitObservingCount = 0
+    private val torchWatcherStarted = AtomicBoolean(false)
+    private val wifiWatcherStarted = AtomicBoolean(false)
+    private val broadcastWatcherStarted = AtomicBoolean(false)
 
     // 1. Live Flashlight State
     private val _isFlashlightOn = MutableStateFlow(false)
-    val isFlashlightOn: StateFlow<Boolean> = _isFlashlightOn.asStateFlow()
+    private val isFlashlightOnView = _isFlashlightOn.asStateFlow()
+    val isFlashlightOn: StateFlow<Boolean>
+        get() {
+            ensureTorchWatcher()
+            return isFlashlightOnView
+        }
 
+    @Volatile
     private var primaryCameraId: String? = null
+    @Volatile
+    private var cameraIdResolved: Boolean = false
 
     // 2. Live Bluetooth State
-    private val _isBluetoothEnabled = MutableStateFlow(checkBluetoothEnabled())
-    val isBluetoothEnabled: StateFlow<Boolean> = _isBluetoothEnabled.asStateFlow()
+    private val _isBluetoothEnabled = MutableStateFlow(false)
+    private val isBluetoothEnabledView = _isBluetoothEnabled.asStateFlow()
+    val isBluetoothEnabled: StateFlow<Boolean>
+        get() {
+            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+                _isBluetoothEnabled.value = checkBluetoothEnabled()
+            }
+            ensureBroadcastWatcher()
+            return isBluetoothEnabledView
+        }
 
     // 3. Live Wi-Fi State
+    private val _isWifiEnabled = MutableStateFlow(false)
+    private val isWifiEnabledView = _isWifiEnabled.asStateFlow()
+    val isWifiEnabled: StateFlow<Boolean>
+        get() {
+            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+                _isWifiEnabled.value = checkWifiEnabled()
+            }
+            ensureBroadcastWatcher()
+            return isWifiEnabledView
+        }
+
+    private val activeWifiNetworks = HashSet<Network>()
     private val _isWifiConnected = MutableStateFlow(false)
-    val isWifiConnected: StateFlow<Boolean> = _isWifiConnected.asStateFlow()
+    private val isWifiConnectedView = _isWifiConnected.asStateFlow()
+    val isWifiConnected: StateFlow<Boolean>
+        get() {
+            if (Build.FINGERPRINT == "robolectric" && networkCallback == null) {
+                seedWifiConnection()
+            }
+            ensureWifiWatcher()
+            return isWifiConnectedView
+        }
 
     // 4. Live DND State
-    private val _isDndEnabled = MutableStateFlow(checkDndEnabled())
-    val isDndEnabled: StateFlow<Boolean> = _isDndEnabled.asStateFlow()
+    private val _isDndEnabled = MutableStateFlow(false)
+    private val isDndEnabledView = _isDndEnabled.asStateFlow()
+    val isDndEnabled: StateFlow<Boolean>
+        get() {
+            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+                _isDndEnabled.value = checkDndEnabled()
+            }
+            ensureBroadcastWatcher()
+            return isDndEnabledView
+        }
 
     // 6. Live Location State
-    private val _isLocationEnabled = MutableStateFlow(checkLocationEnabled())
-    val isLocationEnabled: StateFlow<Boolean> = _isLocationEnabled.asStateFlow()
+    private val _isLocationEnabled = MutableStateFlow(false)
+    private val isLocationEnabledView = _isLocationEnabled.asStateFlow()
+    val isLocationEnabled: StateFlow<Boolean>
+        get() {
+            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+                _isLocationEnabled.value = checkLocationEnabled()
+            }
+            ensureBroadcastWatcher()
+            return isLocationEnabledView
+        }
 
     // 7. Live Battery Saver State
-    private val _isBatterySaverEnabled = MutableStateFlow(isBatterySaverEnabled())
-    val isBatterySaverEnabled: StateFlow<Boolean> = _isBatterySaverEnabled.asStateFlow()
+    private val _isBatterySaverEnabled = MutableStateFlow(false)
+    private val isBatterySaverEnabledView = _isBatterySaverEnabled.asStateFlow()
+    val isBatterySaverEnabled: StateFlow<Boolean>
+        get() {
+            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+                _isBatterySaverEnabled.value = isBatterySaverEnabled()
+            }
+            ensureBroadcastWatcher()
+            return isBatterySaverEnabledView
+        }
 
     // 8. Live Airplane Mode State
-    private val _isAirplaneModeEnabled = MutableStateFlow(isAirplaneModeEnabled())
-    val isAirplaneModeEnabled: StateFlow<Boolean> = _isAirplaneModeEnabled.asStateFlow()
+    private val _isAirplaneModeEnabled = MutableStateFlow(false)
+    private val isAirplaneModeEnabledView = _isAirplaneModeEnabled.asStateFlow()
+    val isAirplaneModeEnabled: StateFlow<Boolean>
+        get() {
+            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+                _isAirplaneModeEnabled.value = isAirplaneModeEnabled()
+            }
+            ensureBroadcastWatcher()
+            return isAirplaneModeEnabledView
+        }
 
+    @Volatile
     private var torchCallback: CameraManager.TorchCallback? = null
+    @Volatile
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
     private var toggleReceiver: BroadcastReceiver? = null
 
-    init {
-        registerListenersSafely()
+    /**
+     * Starts live camera torch, Wi-Fi network, and broadcast observers (ref-counted; pair with [stopObserving]).
+     * Safe to skip: query and toggle methods work on-demand even without active observers, and collecting any
+     * exposed [StateFlow] starts/stops its corresponding observer automatically.
+     */
+    fun startObserving() {
+        synchronized(observerLock) {
+            explicitObservingCount++
+            acquireTorchLocked()
+            acquireWifiLocked()
+            acquireBroadcastLocked()
+        }
+    }
+
+    /** Releases a prior [startObserving] reference, unregistering hardware/system listeners once no observers remain. */
+    fun stopObserving() {
+        synchronized(observerLock) {
+            if (explicitObservingCount <= 0) return
+            explicitObservingCount--
+            releaseTorchLocked()
+            releaseWifiLocked()
+            releaseBroadcastLocked()
+        }
     }
 
     fun registerListenersSafely() {
-        setupCameraTorch()
-        setupWifiCallback()
-        setupBroadcastReceivers()
+        synchronized(observerLock) {
+            if (explicitObservingCount == 0) {
+                explicitObservingCount++
+                acquireTorchLocked()
+                acquireWifiLocked()
+                acquireBroadcastLocked()
+            }
+        }
+    }
+
+    private fun ensureTorchWatcher() {
+        if (!torchWatcherStarted.compareAndSet(false, true)) return
+        observerScope.launch(Dispatchers.IO) {
+            var observing = false
+            _isFlashlightOn.subscriptionCount
+                .map { it > 0 }
+                .distinctUntilChanged()
+                .collect { active ->
+                    if (active && !observing) {
+                        observing = true
+                        synchronized(observerLock) { acquireTorchLocked() }
+                    } else if (!active && observing) {
+                        observing = false
+                        synchronized(observerLock) { releaseTorchLocked() }
+                    }
+                }
+        }
+    }
+
+    private fun ensureWifiWatcher() {
+        if (!wifiWatcherStarted.compareAndSet(false, true)) return
+        observerScope.launch(Dispatchers.IO) {
+            var observing = false
+            var initialSeeded = false
+            _isWifiConnected.subscriptionCount
+                .map { it > 0 }
+                .distinctUntilChanged()
+                .collect { active ->
+                    if (active && !observing) {
+                        observing = true
+                        initialSeeded = true
+                        synchronized(observerLock) { acquireWifiLocked() }
+                    } else if (!active && observing) {
+                        observing = false
+                        synchronized(observerLock) { releaseWifiLocked() }
+                    } else if (!active && !initialSeeded && Build.FINGERPRINT != "robolectric") {
+                        initialSeeded = true
+                        if (networkCallback == null) seedWifiConnection()
+                    }
+                }
+        }
+    }
+
+    private fun ensureBroadcastWatcher() {
+        if (!broadcastWatcherStarted.compareAndSet(false, true)) return
+        observerScope.launch(Dispatchers.IO) {
+            var observing = false
+            var initialSeeded = false
+            combine(
+                listOf(
+                    _isBluetoothEnabled.subscriptionCount,
+                    _isWifiEnabled.subscriptionCount,
+                    _isDndEnabled.subscriptionCount,
+                    _isLocationEnabled.subscriptionCount,
+                    _isBatterySaverEnabled.subscriptionCount,
+                    _isAirplaneModeEnabled.subscriptionCount
+                )
+            ) { counts -> counts.any { it > 0 } }
+                .distinctUntilChanged()
+                .collect { active ->
+                    if (active && !observing) {
+                        observing = true
+                        initialSeeded = true
+                        synchronized(observerLock) { acquireBroadcastLocked() }
+                    } else if (!active && observing) {
+                        observing = false
+                        synchronized(observerLock) { releaseBroadcastLocked() }
+                    } else if (!active && !initialSeeded && Build.FINGERPRINT != "robolectric") {
+                        initialSeeded = true
+                        if (toggleReceiver == null) seedBroadcastStates()
+                    }
+                }
+        }
+    }
+
+    private fun acquireTorchLocked() {
+        if (++torchObserverCount == 1) setupCameraTorch()
+    }
+
+    private fun releaseTorchLocked() {
+        if (torchObserverCount <= 0) return
+        if (--torchObserverCount == 0) teardownCameraTorch()
+    }
+
+    private fun acquireWifiLocked() {
+        if (++wifiObserverCount == 1) setupWifiCallback()
+    }
+
+    private fun releaseWifiLocked() {
+        if (wifiObserverCount <= 0) return
+        if (--wifiObserverCount == 0) teardownWifiCallback()
+    }
+
+    private fun acquireBroadcastLocked() {
+        if (++broadcastObserverCount == 1) setupBroadcastReceivers()
+    }
+
+    private fun releaseBroadcastLocked() {
+        if (broadcastObserverCount <= 0) return
+        if (--broadcastObserverCount == 0) teardownBroadcastReceivers()
+    }
+
+    private fun resolvePrimaryCameraId(): String? {
+        if (cameraIdResolved) return primaryCameraId
+        try {
+            val cm = cameraManager ?: return null
+            var fallbackFlashCameraId: String? = null
+            for (id in cm.cameraIdList) {
+                val characteristics = try {
+                    cm.getCameraCharacteristics(id)
+                } catch (_: Exception) {
+                    continue
+                }
+                val hasFlash = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                if (!hasFlash) continue
+                val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
+                if (facing == CameraCharacteristics.LENS_FACING_BACK) {
+                    primaryCameraId = id
+                    cameraIdResolved = true
+                    return id
+                }
+                if (fallbackFlashCameraId == null) {
+                    fallbackFlashCameraId = id
+                }
+            }
+            primaryCameraId = fallbackFlashCameraId
+            cameraIdResolved = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to query camera flash capability", e)
+        }
+        return primaryCameraId
     }
 
     private fun setupCameraTorch() {
         if (torchCallback != null) return
         try {
-            cameraManager?.let { cm ->
-                for (id in cm.cameraIdList) {
-                    val characteristics = cm.getCameraCharacteristics(id)
-                    val hasFlash = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-                    val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
-                    if (hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK) {
-                        primaryCameraId = id
-                        break
+            val cm = cameraManager ?: return
+            if (resolvePrimaryCameraId() == null) return
+
+            val callback = object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    if (cameraId == primaryCameraId) {
+                        _isFlashlightOn.value = enabled
                     }
-                }
-                if (primaryCameraId == null && cm.cameraIdList.isNotEmpty()) {
-                    primaryCameraId = cm.cameraIdList[0]
                 }
 
-                val callback = object : CameraManager.TorchCallback() {
-                    override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-                        if (cameraId == primaryCameraId) {
-                            _isFlashlightOn.value = enabled
-                        }
-                    }
-
-                    override fun onTorchModeUnavailable(cameraId: String) {
-                        if (cameraId == primaryCameraId) {
-                            _isFlashlightOn.value = false
-                        }
+                override fun onTorchModeUnavailable(cameraId: String) {
+                    if (cameraId == primaryCameraId) {
+                        _isFlashlightOn.value = false
                     }
                 }
-                cm.registerTorchCallback(callback, android.os.Handler(android.os.Looper.getMainLooper()))
-                torchCallback = callback
             }
+            cm.registerTorchCallback(callback, mainHandler)
+            torchCallback = callback
         } catch (e: Exception) {
             Log.w(TAG, "Failed to initialize camera torch callback", e)
         }
+    }
+
+    private fun teardownCameraTorch() {
+        val cb = torchCallback ?: return
+        torchCallback = null
+        try {
+            cameraManager?.unregisterTorchCallback(cb)
+        } catch (_: Throwable) {}
     }
 
     private fun setupWifiCallback() {
@@ -170,16 +423,28 @@ class SystemToggleManager @Inject constructor(
 
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    _isWifiConnected.value = true
-                    updateWifiInfo()
+                    synchronized(activeWifiNetworks) {
+                        activeWifiNetworks.add(network)
+                        _isWifiConnected.value = true
+                    }
                 }
 
                 override fun onLost(network: Network) {
-                    _isWifiConnected.value = false
+                    synchronized(activeWifiNetworks) {
+                        activeWifiNetworks.remove(network)
+                        _isWifiConnected.value = activeWifiNetworks.isNotEmpty()
+                    }
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    updateWifiInfo(networkCapabilities)
+                    synchronized(activeWifiNetworks) {
+                        if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                            activeWifiNetworks.add(network)
+                        } else {
+                            activeWifiNetworks.remove(network)
+                        }
+                        _isWifiConnected.value = activeWifiNetworks.isNotEmpty()
+                    }
                 }
             }
             cm.registerNetworkCallback(request, callback)
@@ -187,14 +452,38 @@ class SystemToggleManager @Inject constructor(
         } catch (e: Exception) {
             Log.w(TAG, "Failed to register network callback", e)
         }
-        updateWifiInfo()
+        seedWifiConnection()
+    }
+
+    private fun teardownWifiCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            connectivityManager?.unregisterNetworkCallback(cb)
+        } catch (_: Throwable) {}
+        synchronized(activeWifiNetworks) {
+            activeWifiNetworks.clear()
+        }
+    }
+
+    private fun seedBroadcastStates() {
+        _isBluetoothEnabled.value = checkBluetoothEnabled()
+        _isWifiEnabled.value = checkWifiEnabled()
+        _isDndEnabled.value = checkDndEnabled()
+        _isLocationEnabled.value = checkLocationEnabled()
+        _isBatterySaverEnabled.value = isBatterySaverEnabled()
+        _isAirplaneModeEnabled.value = isAirplaneModeEnabled()
     }
 
     private fun setupBroadcastReceivers() {
         if (toggleReceiver != null) return
+        // Seed live states upon activating broadcast observation.
+        seedBroadcastStates()
+
         val filter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
             addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
             addAction(LocationManager.MODE_CHANGED_ACTION)
@@ -207,6 +496,20 @@ class SystemToggleManager @Inject constructor(
                 when (intent.action) {
                     BluetoothAdapter.ACTION_STATE_CHANGED, BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED -> {
                         _isBluetoothEnabled.value = checkBluetoothEnabled()
+                    }
+                    WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                        val state = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)
+                        _isWifiEnabled.value = when (state) {
+                            WifiManager.WIFI_STATE_ENABLED -> true
+                            WifiManager.WIFI_STATE_DISABLED -> false
+                            else -> checkWifiEnabled()
+                        }
+                        if (state == WifiManager.WIFI_STATE_DISABLED) {
+                            synchronized(activeWifiNetworks) {
+                                activeWifiNetworks.clear()
+                                _isWifiConnected.value = false
+                            }
+                        }
                     }
                     NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
                         _isDndEnabled.value = checkDndEnabled()
@@ -237,6 +540,14 @@ class SystemToggleManager @Inject constructor(
         }
     }
 
+    private fun teardownBroadcastReceivers() {
+        val r = toggleReceiver ?: return
+        toggleReceiver = null
+        try {
+            context.unregisterReceiver(r)
+        } catch (_: Throwable) {}
+    }
+
     // ==========================================
     // 1. FLASHLIGHT / TORCH
     // ==========================================
@@ -244,10 +555,7 @@ class SystemToggleManager @Inject constructor(
 
     fun toggleTorch(enabled: Boolean) {
         try {
-            if (primaryCameraId == null) {
-                setupCameraTorch()
-            }
-            val camId = primaryCameraId ?: run {
+            val camId = resolvePrimaryCameraId() ?: run {
                 safeToast("Flashlight unavailable", Toast.LENGTH_SHORT)
                 return
             }
@@ -263,7 +571,7 @@ class SystemToggleManager @Inject constructor(
     }
 
     private fun safeToast(message: String, length: Int = Toast.LENGTH_SHORT) {
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
+        mainHandler.post {
             try {
                 Toast.makeText(context.applicationContext, message, length).show()
             } catch (_: Throwable) {}
@@ -295,7 +603,8 @@ class SystemToggleManager @Inject constructor(
         false
     }
 
-    fun isBluetoothEnabled(): Boolean = _isBluetoothEnabled.value
+    fun isBluetoothEnabled(): Boolean =
+        if (toggleReceiver == null) checkBluetoothEnabled().also { _isBluetoothEnabled.value = it } else _isBluetoothEnabled.value
 
     fun getBluetoothStatusText(enabled: Boolean): String {
         return if (enabled) "Bluetooth is on" else "Bluetooth is off"
@@ -308,9 +617,13 @@ class SystemToggleManager @Inject constructor(
     // ==========================================
     // 3. WI-FI
     // ==========================================
-    fun isWifiEnabled(): Boolean = try { wifiManager?.isWifiEnabled == true } catch (_: SecurityException) { false } catch (_: Exception) { false }
+    private fun checkWifiEnabled(): Boolean =
+        try { wifiManager?.isWifiEnabled == true } catch (_: SecurityException) { false } catch (_: Exception) { false }
 
-    fun toggleWifiDirect(enabled: Boolean) {
+    fun isWifiEnabled(): Boolean =
+        if (toggleReceiver == null) checkWifiEnabled().also { _isWifiEnabled.value = it } else _isWifiEnabled.value
+
+    fun toggleWifiDirect(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
         try {
             val intent = Intent(Settings.Panel.ACTION_WIFI).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             if (intent.resolveActivity(context.packageManager) != null) {
@@ -323,14 +636,25 @@ class SystemToggleManager @Inject constructor(
         }
     }
 
-    private fun updateWifiInfo(caps: NetworkCapabilities? = null) {
-        _isWifiConnected.value = try {
-            val effectiveCaps = caps ?: connectivityManager?.activeNetwork?.let { activeNet ->
-                connectivityManager.getNetworkCapabilities(activeNet)
+    private fun seedWifiConnection() {
+        try {
+            val cm = connectivityManager ?: return
+            val activeNet = cm.activeNetwork
+            val hasWifi = activeNet != null &&
+                cm.getNetworkCapabilities(activeNet)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            synchronized(activeWifiNetworks) {
+                if (networkCallback == null) {
+                    activeWifiNetworks.clear()
+                }
+                if (hasWifi) {
+                    activeWifiNetworks.add(activeNet)
+                }
+                _isWifiConnected.value = activeWifiNetworks.isNotEmpty()
             }
-            effectiveCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         } catch (_: Exception) {
-            false
+            synchronized(activeWifiNetworks) {
+                _isWifiConnected.value = activeWifiNetworks.isNotEmpty()
+            }
         }
     }
 
@@ -418,7 +742,8 @@ class SystemToggleManager @Inject constructor(
     // ==========================================
     private fun checkDndEnabled(): Boolean = DoNotDisturb.isOn(notificationManager)
 
-    fun isDndEnabled(): Boolean = _isDndEnabled.value
+    fun isDndEnabled(): Boolean =
+        if (toggleReceiver == null) checkDndEnabled().also { _isDndEnabled.value = it } else _isDndEnabled.value
 
     /** Switches Do Not Disturb, or opens the Android page that can when the app can't ([DoNotDisturb.switch]). */
     fun toggleDnd(enabled: Boolean) {
@@ -457,8 +782,8 @@ class SystemToggleManager @Inject constructor(
     }
 
     fun getBatterySaverStatusText(enabled: Boolean): String {
-        val battery = context.getSystemService(android.os.BatteryManager::class.java)
-        val level = runCatching { battery?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) }.getOrNull()
+        val battery = batteryManager
+        val level = runCatching { battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) }.getOrNull()
         val charging = runCatching { battery?.isCharging }.getOrNull() == true
         return batteryStatusText(level, charging, enabled)
     }
@@ -476,7 +801,8 @@ class SystemToggleManager @Inject constructor(
         } catch (_: Exception) { false }
     }
 
-    fun isLocationEnabled(): Boolean = _isLocationEnabled.value
+    fun isLocationEnabled(): Boolean =
+        if (toggleReceiver == null) checkLocationEnabled().also { _isLocationEnabled.value = it } else _isLocationEnabled.value
 
     fun getLocationStatusText(enabled: Boolean): String {
         return if (enabled) "Location is on" else "Location is off"

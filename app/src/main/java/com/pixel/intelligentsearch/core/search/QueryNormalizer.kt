@@ -69,15 +69,35 @@ object QueryNormalizer {
      * [text] with the letters that have no accent to take off written as they're typed without the key: "ß" as "ss",
      * "ø" as "o", "æ" as "a". NFD leaves them whole, so "strasse" would never find "Straße".
      */
-    fun foldLetters(text: String): String = text
-        .replace("ß", "ss").replace("ẞ", "ss")
-        .replace("œ", "oe").replace("Œ", "oe")
-        .replace('æ', 'a').replace('Æ', 'a')
-        .replace('ø', 'o').replace('Ø', 'o')
-        .replace('ł', 'l').replace('Ł', 'l')
-        .replace('đ', 'd').replace('Đ', 'd')
-        .replace('þ', 't').replace('Þ', 't')
-        .replace('ð', 'd').replace('Ð', 'd')
+    fun foldLetters(text: String): String {
+        var sb: StringBuilder? = null
+        for (i in 0 until text.length) {
+            val c = text[i]
+            val first: Char
+            var second = '\u0000'
+            when (c) {
+                'ß', 'ẞ' -> { first = 's'; second = 's' }
+                'œ', 'Œ' -> { first = 'o'; second = 'e' }
+                'æ', 'Æ' -> first = 'a'
+                'ø', 'Ø' -> first = 'o'
+                'ł', 'Ł' -> first = 'l'
+                'đ', 'Đ' -> first = 'd'
+                'þ', 'Þ' -> first = 't'
+                'ð', 'Ð' -> first = 'd'
+                else -> {
+                    sb?.append(c)
+                    continue
+                }
+            }
+            if (sb == null) {
+                sb = StringBuilder(text.length + 4)
+                sb.append(text, 0, i)
+            }
+            sb.append(first)
+            if (second != '\u0000') sb.append(second)
+        }
+        return sb?.toString() ?: text
+    }
 
     fun normalize(input: String?): String {
         if (input.isNullOrBlank()) return ""
@@ -112,6 +132,31 @@ object QueryNormalizer {
             return capitals
         }
         return ""
+    }
+
+    /**
+     * Extracts initials at both word boundaries and CamelCase transitions (e.g. "YouTube Music" -> "ytm",
+     * "WhatsApp Business" -> "wab"). Returns empty when fewer than 2 initials exist.
+     */
+    fun extractCamelCaseInitials(input: String?): String {
+        if (input.isNullOrBlank()) return ""
+        val trimmed = input.trim()
+        val sb = StringBuilder()
+        for (i in trimmed.indices) {
+            val c = trimmed[i]
+            if (i == 0 && c.isLetterOrDigit()) {
+                sb.append(c)
+            } else if (c.isLetterOrDigit()) {
+                val prev = trimmed[i - 1]
+                val isAfterDelimiter = !prev.isLetterOrDigit()
+                val isCamelCaseTransition = prev.isLowerCase() && c.isUpperCase()
+                if (isAfterDelimiter || isCamelCaseTransition) {
+                    sb.append(c)
+                }
+            }
+        }
+        val normalized = normalize(sb.toString()).replace(" ", "")
+        return if (normalized.length >= 2) normalized else ""
     }
 
     fun containsAllTokens(target: String?, queryTokens: List<String>): Boolean {

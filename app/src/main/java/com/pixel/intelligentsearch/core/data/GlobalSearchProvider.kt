@@ -26,6 +26,18 @@ class GlobalSearchProvider : ContentProvider() {
         const val AUTHORITY = "com.pixel.intelligentsearch.globalsearch"
         val CONTENT_URI: Uri = "content://$AUTHORITY/search".toUri()
         private const val SEARCH_PATH = "search"
+        private const val ICON_DRAWABLE_SUFFIX = "/drawable/ic_search_lens_expressive"
+        private val IGNORED_SEGMENTS = setOf(SEARCH_PATH.lowercase(), "search_suggest_query")
+        private val SUGGEST_COLUMNS = arrayOf(
+            BaseColumns._ID,
+            SearchManager.SUGGEST_COLUMN_TEXT_1,
+            SearchManager.SUGGEST_COLUMN_TEXT_2,
+            SearchManager.SUGGEST_COLUMN_ICON_1,
+            SearchManager.SUGGEST_COLUMN_INTENT_ACTION,
+            SearchManager.SUGGEST_COLUMN_INTENT_DATA,
+            SearchManager.SUGGEST_COLUMN_QUERY,
+            SearchManager.SUGGEST_COLUMN_SHORTCUT_ID
+        )
 
         /**
          * An app row's intent action, with the app's package as `package:` data and its launcher activity, when known,
@@ -63,17 +75,7 @@ class GlobalSearchProvider : ContentProvider() {
         queryArgs: Bundle?,
         cancellationSignal: CancellationSignal?
     ): Cursor {
-        val columns = arrayOf(
-            BaseColumns._ID,
-            SearchManager.SUGGEST_COLUMN_TEXT_1,
-            SearchManager.SUGGEST_COLUMN_TEXT_2,
-            SearchManager.SUGGEST_COLUMN_ICON_1,
-            SearchManager.SUGGEST_COLUMN_INTENT_ACTION,
-            SearchManager.SUGGEST_COLUMN_INTENT_DATA,
-            SearchManager.SUGGEST_COLUMN_QUERY,
-            SearchManager.SUGGEST_COLUMN_SHORTCUT_ID
-        )
-        val cursor = MatrixCursor(columns)
+        val cursor = MatrixCursor(SUGGEST_COLUMNS)
 
         if (cancellationSignal?.isCanceled == true) return cursor
 
@@ -101,7 +103,6 @@ class GlobalSearchProvider : ContentProvider() {
         var rowId = 1L
 
         val prefs = safeCtx?.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
-        val suggestionsEnabled = prefs?.get(SettingsManager.SEARCH_WEB_SUGGESTIONS) ?: true
         val engine = prefs?.get(SettingsManager.SEARCH_ENGINE) ?: "Google"
         val customUrl = prefs?.get(SettingsManager.CUSTOM_SEARCH_ENGINE_URL) ?: ""
         // Apps the user hid in-app must not resurface through system global search.
@@ -122,6 +123,9 @@ class GlobalSearchProvider : ContentProvider() {
             else -> "Google"
         }
 
+        val iconUri = "android.resource://${safeCtx?.packageName}$ICON_DRAWABLE_SUFFIX"
+        val searchSubtitle = "$providerName Search"
+
         fun buildWebSearchUrl(q: String): String {
             val encoded = Uri.encode(q)
             return when {
@@ -139,8 +143,8 @@ class GlobalSearchProvider : ContentProvider() {
             if (coordinator != null && cancellationSignal?.isCanceled != true) {
                 val results = coordinator.executeSearchSync(queryTerm)
 
-                // 1. Math calculation result if available (its row searches the web, so not for Tor)
-                results.mathResult?.takeUnless { isTorEngine || !calculatorOn }?.let { math ->
+                // 1. Math calculation result if available (its row searches the web, so not for Tor or with Web off)
+                results.mathResult?.takeUnless { isTorEngine || !calculatorOn || !webOn }?.let { math ->
                     val display = when (math) {
                         is MathematicalExpressionEngine.MathEvaluationResult.Computation -> math.formattedResult
                         is MathematicalExpressionEngine.MathEvaluationResult.UnitConversion -> math.formatted
@@ -150,7 +154,7 @@ class GlobalSearchProvider : ContentProvider() {
                         rowId++,
                         display,
                         "Calculation = $display",
-                        "android.resource://${safeCtx?.packageName}/drawable/ic_search_lens_expressive",
+                        iconUri,
                         Intent.ACTION_VIEW,
                         buildWebSearchUrl(display),
                         display,
@@ -172,7 +176,7 @@ class GlobalSearchProvider : ContentProvider() {
                         rowId++,
                         app.name,
                         "Application",
-                        "android.resource://${safeCtx?.packageName}/drawable/ic_search_lens_expressive",
+                        iconUri,
                         openAction,
                         openData,
                         app.name,
@@ -211,7 +215,7 @@ class GlobalSearchProvider : ContentProvider() {
                             rowId++,
                             contact.name,
                             contact.detail.ifBlank { "Contact" },
-                            "android.resource://${safeCtx.packageName}/drawable/ic_search_lens_expressive",
+                            iconUri,
                             Intent.ACTION_VIEW,
                             // The system parses this as a link: an encoded number keeps a '#' and what follows it.
                             contact.lookupUri.ifBlank { Uri.fromParts("tel", contact.phoneNumber, null).toString() },
@@ -233,8 +237,8 @@ class GlobalSearchProvider : ContentProvider() {
                 cursor.addRow(arrayOf<Any?>(
                     rowId++,
                     suggestion,
-                    "$providerName Search",
-                    "android.resource://${safeCtx?.packageName}/drawable/ic_search_lens_expressive",
+                    searchSubtitle,
+                    iconUri,
                     Intent.ACTION_VIEW,
                     suggestUrl,
                     suggestion,
@@ -253,8 +257,8 @@ class GlobalSearchProvider : ContentProvider() {
         cursor.addRow(arrayOf<Any?>(
             rowId++,
             "Search $providerName for '$queryTerm'",
-            "$providerName Search",
-            "android.resource://${safeCtx?.packageName}/drawable/ic_search_lens_expressive",
+            searchSubtitle,
+            iconUri,
             Intent.ACTION_VIEW,
             searchUrl,
             queryTerm,
@@ -274,8 +278,7 @@ class GlobalSearchProvider : ContentProvider() {
 
         // Fallback to path segment only if not matching root SEARCH_PATH or standard suggestion subpaths
         val lastSegment = uri.lastPathSegment ?: ""
-        val ignoredSegments = setOf(SEARCH_PATH.lowercase(), "search_suggest_query")
-        return if (lastSegment.lowercase() in ignoredSegments) "" else lastSegment.trim()
+        return if (lastSegment.lowercase() in IGNORED_SEGMENTS) "" else lastSegment.trim()
     }
 
     override fun getType(uri: Uri): String {

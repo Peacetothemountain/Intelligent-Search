@@ -12,7 +12,6 @@ import java.util.Locale
 object DoubleMetaphone {
 
     private const val MAX_CODE_LENGTH = 4
-    private val REGEX_COMBINING_MARKS = Regex("\\p{M}")
 
     data class MetaphoneResult(
         val primary: String,
@@ -32,21 +31,12 @@ object DoubleMetaphone {
             return MetaphoneResult("", "")
         }
 
-        // Map non-NFD characters to ASCII base approximations before NFD normalization
-        val preCleaned = rawInput.trim()
-            .replace("ß", "SS").replace("ẞ", "SS")
-            .replace("œ", "oe").replace("Œ", "OE")
-            .replace('Ł', 'L').replace('ł', 'l')
-            .replace('Ø', 'O').replace('ø', 'o')
-            .replace('Đ', 'D').replace('đ', 'd')
-            .replace('Æ', 'A').replace('æ', 'a')
-            .replace('Þ', 'T').replace('þ', 't')
-            .replace('Ð', 'D').replace('ð', 'd')
-            .replace('ı', 'i').replace('İ', 'I')
-
-        val input = Normalizer.normalize(preCleaned, Normalizer.Form.NFD)
-            .replace(REGEX_COMBINING_MARKS, "")
-            .uppercase(Locale.ROOT)
+        val trimmed = rawInput.trim()
+        val input = if (isPureAscii(trimmed)) {
+            toUpperAscii(trimmed)
+        } else {
+            foldNonAscii(trimmed)
+        }
         val length = input.length
         if (length == 0) return MetaphoneResult("", "")
 
@@ -503,13 +493,102 @@ object DoubleMetaphone {
         return MetaphoneResult(priStr, altStr)
     }
 
+    private fun isPureAscii(text: String): Boolean {
+        for (i in 0 until text.length) {
+            if (text[i].code >= 0x80) return false
+        }
+        return true
+    }
+
+    private fun toUpperAscii(text: String): String {
+        var needsChange = false
+        for (i in 0 until text.length) {
+            val c = text[i]
+            if (c in 'a'..'z') {
+                needsChange = true
+                break
+            }
+        }
+        if (!needsChange) return text
+        val chars = CharArray(text.length)
+        for (i in 0 until text.length) {
+            val c = text[i]
+            chars[i] = if (c in 'a'..'z') (c.code - 32).toChar() else c
+        }
+        return String(chars)
+    }
+
+    private fun foldNonAscii(trimmed: String): String {
+        var preCleanedSb: StringBuilder? = null
+        for (i in 0 until trimmed.length) {
+            val c = trimmed[i]
+            val r1: Char
+            var r2 = '\u0000'
+            when (c) {
+                'ß', 'ẞ' -> { r1 = 'S'; r2 = 'S' }
+                'œ' -> { r1 = 'o'; r2 = 'e' }
+                'Œ' -> { r1 = 'O'; r2 = 'E' }
+                'Ł' -> r1 = 'L'
+                'ł' -> r1 = 'l'
+                'Ø' -> r1 = 'O'
+                'ø' -> r1 = 'o'
+                'Đ' -> r1 = 'D'
+                'đ' -> r1 = 'd'
+                'Æ' -> r1 = 'A'
+                'æ' -> r1 = 'a'
+                'Þ' -> r1 = 'T'
+                'þ' -> r1 = 't'
+                'Ð' -> r1 = 'D'
+                'ð' -> r1 = 'd'
+                'ı' -> r1 = 'i'
+                'İ' -> r1 = 'I'
+                else -> {
+                    preCleanedSb?.append(c)
+                    continue
+                }
+            }
+            if (preCleanedSb == null) {
+                preCleanedSb = StringBuilder(trimmed.length + 4)
+                preCleanedSb.append(trimmed, 0, i)
+            }
+            preCleanedSb.append(r1)
+            if (r2 != '\u0000') preCleanedSb.append(r2)
+        }
+        val preCleaned = preCleanedSb?.toString() ?: trimmed
+        val normalized = Normalizer.normalize(preCleaned, Normalizer.Form.NFD)
+        val out = StringBuilder(normalized.length)
+        var i = 0
+        while (i < normalized.length) {
+            val cp = normalized.codePointAt(i)
+            val type = Character.getType(cp)
+            if (type != Character.NON_SPACING_MARK.toInt() &&
+                type != Character.COMBINING_SPACING_MARK.toInt() &&
+                type != Character.ENCLOSING_MARK.toInt()
+            ) {
+                out.appendCodePoint(cp)
+            }
+            i += Character.charCount(cp)
+        }
+        return out.toString().uppercase(Locale.ROOT)
+    }
+
     private fun isVowel(input: String, index: Int): Boolean {
         if (index < 0 || index >= input.length) return false
-        return input[index] in "AEIOUY"
+        return when (input[index]) {
+            'A', 'E', 'I', 'O', 'U', 'Y' -> true
+            else -> false
+        }
     }
 
     private fun isSlavoGermanic(input: String): Boolean {
-        return input.contains("W") || input.contains("K") || input.contains("CZ") || input.contains("WITZ")
+        val len = input.length
+        for (i in 0 until len) {
+            when (input[i]) {
+                'W', 'K' -> return true
+                'C' -> if (i + 1 < len && input[i + 1] == 'Z') return true
+            }
+        }
+        return false
     }
 
     private fun conditionSpanishLl(input: String, current: Int, length: Int): Boolean {
@@ -518,6 +597,41 @@ object DoubleMetaphone {
             stringAt(input, current - 1, 4, "ALLE")
         ) return true
         return false
+    }
+
+    private fun stringAt(input: String, start: Int, length: Int, t1: String): Boolean {
+        if (start < 0 || start + length > input.length) return false
+        return t1.length == length && input.regionMatches(start, t1, 0, length, ignoreCase = false)
+    }
+
+    private fun stringAt(input: String, start: Int, length: Int, t1: String, t2: String): Boolean {
+        if (start < 0 || start + length > input.length) return false
+        return (t1.length == length && input.regionMatches(start, t1, 0, length, ignoreCase = false)) ||
+            (t2.length == length && input.regionMatches(start, t2, 0, length, ignoreCase = false))
+    }
+
+    private fun stringAt(input: String, start: Int, length: Int, t1: String, t2: String, t3: String): Boolean {
+        if (start < 0 || start + length > input.length) return false
+        return (t1.length == length && input.regionMatches(start, t1, 0, length, ignoreCase = false)) ||
+            (t2.length == length && input.regionMatches(start, t2, 0, length, ignoreCase = false)) ||
+            (t3.length == length && input.regionMatches(start, t3, 0, length, ignoreCase = false))
+    }
+
+    private fun stringAt(input: String, start: Int, length: Int, t1: String, t2: String, t3: String, t4: String): Boolean {
+        if (start < 0 || start + length > input.length) return false
+        return (t1.length == length && input.regionMatches(start, t1, 0, length, ignoreCase = false)) ||
+            (t2.length == length && input.regionMatches(start, t2, 0, length, ignoreCase = false)) ||
+            (t3.length == length && input.regionMatches(start, t3, 0, length, ignoreCase = false)) ||
+            (t4.length == length && input.regionMatches(start, t4, 0, length, ignoreCase = false))
+    }
+
+    private fun stringAt(input: String, start: Int, length: Int, t1: String, t2: String, t3: String, t4: String, t5: String): Boolean {
+        if (start < 0 || start + length > input.length) return false
+        return (t1.length == length && input.regionMatches(start, t1, 0, length, ignoreCase = false)) ||
+            (t2.length == length && input.regionMatches(start, t2, 0, length, ignoreCase = false)) ||
+            (t3.length == length && input.regionMatches(start, t3, 0, length, ignoreCase = false)) ||
+            (t4.length == length && input.regionMatches(start, t4, 0, length, ignoreCase = false)) ||
+            (t5.length == length && input.regionMatches(start, t5, 0, length, ignoreCase = false))
     }
 
     private fun stringAt(input: String, start: Int, length: Int, vararg targets: String): Boolean {

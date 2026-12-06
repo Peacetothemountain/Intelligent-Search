@@ -31,9 +31,11 @@ object NotificationAccess {
         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
     ).map { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
 
-    /** Access was just granted (or something needs the listener): asks Android to connect it, if granted. */
+    /** Access was just granted (or something needs the listener): asks Android to connect it if granted and not already connected. */
     fun start(context: Context) {
-        if (isGranted(context)) runCatching { NotificationListenerService.requestRebind(component(context)) }
+        if (!NotificationAccessListener.isConnected && isGranted(context)) {
+            runCatching { NotificationListenerService.requestRebind(component(context)) }
+        }
     }
 
     /**

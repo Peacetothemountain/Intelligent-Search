@@ -139,7 +139,10 @@ internal object BatteryReadings {
 
             val ma = toMilliamps(magnitude) ?: return null
             if (unplugged && settled && ma >= 20f) learnSign(evidenceInverted = raw > 0)
-            return signed(raw, ma)
+            val result = signed(raw, ma)
+            // Never report charging current while unplugged before the vendor's sign convention is locked.
+            if (unplugged && !signLocked && result > 0f) return null
+            return result
         }
 
         /** Converts another reading (CURRENT_AVERAGE) with what CURRENT_NOW taught, without learning from it. */

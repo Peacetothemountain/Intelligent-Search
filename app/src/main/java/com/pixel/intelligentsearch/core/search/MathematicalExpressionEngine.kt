@@ -43,6 +43,7 @@ object MathematicalExpressionEngine {
      * it doesn't list is converted with the built-in rates instead.
      */
     fun evaluate(rawQuery: String, currencyRates: () -> CurrencyRates = { CurrencyRates.BUILT_IN }): MathEvaluationResult? {
+        if (!mayBeMathOrConversion(rawQuery)) return null
         val query = withoutQuestionWords(rawQuery)
         if (query.isEmpty()) return null
 
@@ -102,6 +103,44 @@ object MathematicalExpressionEngine {
     // SCIENTIFIC EXPRESSION PARSER
     // ---------------------------------------------------------------------------------------------
 
+    private const val MATH_TRIGGER_CHARS = "+-*/%^!()×÷√²³−~&|<>$€£¥₹°"
+
+    /**
+     * Cheap zero-regex early-out so plain app/contact searches like "chrome" or "google maps" skip all regex passes.
+     * Any query with digits or math/currency symbols passes immediately; multi-word queries without them pass only if
+     * they contain a conversion keyword ("to"/"in"/"into") or a spoken number word.
+     */
+    private fun mayBeMathOrConversion(raw: String): Boolean {
+        var hasWhitespace = false
+        for (i in 0 until raw.length) {
+            val c = raw[i]
+            if (c in '0'..'9' || c in MATH_TRIGGER_CHARS) return true
+            if (c.isWhitespace()) hasWhitespace = true
+        }
+        if (!hasWhitespace) return false
+        var wordStart = -1
+        for (i in 0..raw.length) {
+            val isLetter = i < raw.length && (raw[i] in 'a'..'z' || raw[i] in 'A'..'Z')
+            if (isLetter) {
+                if (wordStart < 0) wordStart = i
+            } else if (wordStart >= 0) {
+                val len = i - wordStart
+                if (len == 2 && (raw.regionMatches(wordStart, "to", 0, 2, ignoreCase = true) ||
+                        raw.regionMatches(wordStart, "in", 0, 2, ignoreCase = true))) {
+                    return true
+                }
+                if (len == 4 && raw.regionMatches(wordStart, "into", 0, 4, ignoreCase = true)) {
+                    return true
+                }
+                if (len in 3..9 && SpokenNumbers.isStarterWord(raw.substring(wordStart, i).lowercase(Locale.ROOT))) {
+                    return true
+                }
+                wordStart = -1
+            }
+        }
+        return false
+    }
+
     private val REGEX_QUESTION_PREFIX = Regex("^(?:what(?:'s|’s|s| is)|how much is|calculate|compute)\\s+", RegexOption.IGNORE_CASE)
 
     /** A sum's signs as they are said, by the words ([withSigns]). */
@@ -115,7 +154,7 @@ object MathematicalExpressionEngine {
     )
     private val REGEX_SPOKEN_POWER = Regex("(?<=[0-9)])\\s+(squared|cubed)\\b", RegexOption.IGNORE_CASE)
     private val REGEX_SPOKEN_PERCENT = Regex("(?<=[0-9])\\s*percent\\b", RegexOption.IGNORE_CASE)
-    private val REGEX_SPOKEN_ROOT = Regex("\\b(?:the\\s+)?square\\s+root\\s+of\\s+([0-9.]+)", RegexOption.IGNORE_CASE)
+    private val REGEX_SPOKEN_ROOT = Regex("\\b(?:the\\s+)?square\\s+root\\s+of\\s+([0-9.,]+)", RegexOption.IGNORE_CASE)
 
     private val REGEX_MULTIPLICATION_X = Regex("(?<=[0-9)])(?:(?<!(?<![0-9.])0)\\s*[xX]|\\s+[xX])\\s*(?=[0-9(])")
     private val REGEX_ALLOWED_CHARS = Regex("^[0-9a-zA-Z.+\\-*/%^!()_,]+$")
@@ -143,7 +182,7 @@ object MathematicalExpressionEngine {
     private val REGEX_CURRENCY_THOUSANDS = Regex("^([0-9.,]+)\\s*([km])\\s+([a-z]+)\\s+(?:to|in)\\s+([a-z]+)$", RegexOption.IGNORE_CASE)
     // The inches may go unnamed, as in "5'10 in cm" and "5 ft 10 to cm".
     private val REGEX_FEET_AND_INCHES = Regex(
-        "^(\\d+)\\s*(?:ft|feet|foot|')\\s*(\\d+(?:\\.\\d+)?)(?:\\s*(?:in|inch|inches|\"|''))?\\s+(?:to|in)\\s+([a-z_]+)$",
+        "^(\\d{1,12})\\s*(?:ft|feet|foot|')\\s*(\\d{1,12}(?:[.,]\\d{1,12})?)(?:\\s*(?:in|inch|inches|\"|''))?\\s+(?:to|in)\\s+([a-z_]+)$",
         RegexOption.IGNORE_CASE
     )
     // Units written in two words, joined into their table names: "fl oz", "sq ft", "square meters", "metric ton".
@@ -210,7 +249,7 @@ object MathematicalExpressionEngine {
     // "5 mod 3" is 5 % 3.
     private val REGEX_MOD_WORD = Regex("(?<=[0-9)])\\s*\\bmod\\b\\s*(?=[0-9(])", RegexOption.IGNORE_CASE)
     // "sin(30°)": an angle in degrees, worked out in radians as every function takes it.
-    private val REGEX_DEGREES = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*°(?![a-zA-Z])")
+    private val REGEX_DEGREES = Regex("([0-9]+(?:[.,][0-9]+)?)\\s*°(?![a-zA-Z])")
     // "15% of $80": a currency sign in a sum, which the answer leaves off.
     private val REGEX_CURRENCY_SIGN = Regex("[$€£¥₹]")
     // Where digits are grouped with a space ("1 000,5" in French), the space is a separator, not two numbers.
@@ -228,8 +267,8 @@ object MathematicalExpressionEngine {
     private val REGEX_CURRENCY_PREFIX = Regex("([$€£¥₹])\\s*([0-9.,]+(?:[kKmM](?!\\p{L}))?)")
     private val REGEX_WHITESPACE = Regex("\\s+")
     // "√16" is the square root of 16; the sign takes only the number right after it, as "sqrt" does.
-    private val REGEX_ROOT_OF_NUMBER = Regex("√\\s*([0-9.]+)")
-    private val REGEX_FUNC_NO_PAREN = Regex("^(sqrt|cbrt|sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|ln|log|log10|log2|abs|round|floor|ceil|rad|deg)\\s+([+-]?[0-9.]+(?:[eE][-+]?[0-9]+)?)$", RegexOption.IGNORE_CASE)
+    private val REGEX_ROOT_OF_NUMBER = Regex("√\\s*([0-9.,]+)")
+    private val REGEX_FUNC_NO_PAREN = Regex("^(sqrt|cbrt|sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|ln|log|log10|log2|abs|round|floor|ceil|rad|deg)\\s+([+-]?[0-9.,]+(?:[eE][-+]?[0-9]+)?)$", RegexOption.IGNORE_CASE)
 
     private fun evaluateScientific(input: String): MathEvaluationResult.Computation? {
         // "$5 + €5" adds two currencies, which the sum would add as plain numbers: no answer rather than a wrong one.
@@ -299,13 +338,37 @@ object MathematicalExpressionEngine {
             text.replace(REGEX_LAKH_GROUPED_NUMBER) { it.value.replace(",", "") }.replace(REGEX_THOUSANDS_SEPARATOR, "")
         }
 
+    private class CachedLocaleSymbols(
+        val locale: Locale,
+        val decimalComma: Boolean,
+        val spaceGroupsDigits: Boolean,
+        val latinSymbols: DecimalFormatSymbols
+    )
+
+    @Volatile
+    private var cachedLocaleSymbols: CachedLocaleSymbols? = null
+
+    private fun localeSymbols(): CachedLocaleSymbols {
+        val current = Locale.getDefault()
+        cachedLocaleSymbols?.takeIf { it.locale == current }?.let { return it }
+        val symbols = DecimalFormatSymbols.getInstance(current)
+        val decComma = symbols.decimalSeparator == ','
+        val grp = symbols.groupingSeparator
+        val spaceGroups = grp == ' ' || grp == '\u00A0' || grp == '\u202F'
+        val latin = try {
+            Locale.Builder().setLocale(current).setUnicodeLocaleKeyword("nu", "latn").build()
+        } catch (_: IllformedLocaleException) {
+            current
+        }
+        val latinSym = DecimalFormatSymbols.getInstance(latin).apply { zeroDigit = '0' }
+        return CachedLocaleSymbols(current, decComma, spaceGroups, latinSym).also { cachedLocaleSymbols = it }
+    }
+
     /** Whether the phone writes the decimal point as a comma ("1,5"), so answers are written that way too. */
-    private fun decimalComma(): Boolean = DecimalFormatSymbols.getInstance().decimalSeparator == ','
+    private fun decimalComma(): Boolean = localeSymbols().decimalComma
 
     /** Whether the phone groups thousands with a space, as French does ("1 000,5"). */
-    private fun spaceGroupsDigits(): Boolean = DecimalFormatSymbols.getInstance().groupingSeparator.let {
-        it == ' ' || it == ' ' || it == ' '
-    }
+    private fun spaceGroupsDigits(): Boolean = localeSymbols().spaceGroupsDigits
 
     /** A result this much smaller than what it was worked out from is binary rounding left over from a zero. */
     private const val NEAR_ZERO = 1e-12
@@ -377,7 +440,10 @@ object MathematicalExpressionEngine {
          * "(1e10000000+1)^0*1e16" written out in full took seconds.
          */
         private fun capped(x: BigDecimal): BigDecimal {
-            if (x.precision() - x.scale() > MAX_EXACT_DIGITS || x.scale() > MAX_EXACT_DIGITS) {
+            if (x.precision().toLong() - x.scale().toLong() > MAX_EXACT_DIGITS ||
+                x.scale() > MAX_EXACT_DIGITS ||
+                x.scale() < -MAX_EXACT_DIGITS
+            ) {
                 throw IllegalArgumentException("Too long")
             }
             return x
@@ -433,7 +499,7 @@ object MathematicalExpressionEngine {
                 pos++
                 // 0^4294967296 wrapped round to 0^0, which is 1.
                 val exponent = factor().toBigIntegerExact().intValueExact()
-                val wholeDigits = x.precision() - x.scale()
+                val wholeDigits = x.precision().toLong() - x.scale().toLong()
                 if (exponent !in 0..MAX_EXACT_DIGITS || (wholeDigits - 1L) * exponent > MAX_EXACT_DIGITS) {
                     throw IllegalArgumentException("Not exact")
                 }
@@ -737,6 +803,7 @@ object MathematicalExpressionEngine {
     // ---------------------------------------------------------------------------------------------
 
     private fun evaluateBaseConversion(query: String): MathEvaluationResult.Bitwise? {
+        if (!query.contains("to", ignoreCase = true) && !query.contains("in", ignoreCase = true)) return null
         val match = REGEX_BASE_CONVERSION.find(query.trim()) ?: return null
 
         val rawNum = match.groupValues[1]
@@ -767,21 +834,28 @@ object MathematicalExpressionEngine {
     }
 
     private fun evaluateBitwise(query: String): MathEvaluationResult.Bitwise? {
-        val notMatch = REGEX_BITWISE_NOT.find(query.trim())
-        if (notMatch != null) {
-            val operand = parseAnyRadix(notMatch.groupValues[1]) ?: return null
-            val resultVal = operand.inv()
-            val formattedHex = "0x" + java.lang.Long.toHexString(resultVal).uppercase()
-            val formattedBin = "0b" + java.lang.Long.toBinaryString(resultVal)
-            return MathEvaluationResult.Bitwise(
-                expression = "$query = $resultVal",
-                decimalValue = resultVal,
-                hexValue = formattedHex,
-                binaryValue = formattedBin
-            )
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return null
+        val startsNot = trimmed[0] == '~' ||
+            (trimmed.length > 3 && trimmed.startsWith("not", ignoreCase = true))
+        if (startsNot) {
+            val notMatch = REGEX_BITWISE_NOT.find(trimmed)
+            if (notMatch != null) {
+                val operand = parseAnyRadix(notMatch.groupValues[1]) ?: return null
+                val resultVal = operand.inv()
+                val formattedHex = "0x" + java.lang.Long.toHexString(resultVal).uppercase()
+                val formattedBin = "0b" + java.lang.Long.toBinaryString(resultVal)
+                return MathEvaluationResult.Bitwise(
+                    expression = "$query = $resultVal",
+                    decimalValue = resultVal,
+                    hexValue = formattedHex,
+                    binaryValue = formattedBin
+                )
+            }
         }
+        if (' ' !in trimmed && '\t' !in trimmed) return null
 
-        val match = REGEX_BITWISE.find(query.trim()) ?: return null
+        val match = REGEX_BITWISE.find(trimmed) ?: return null
 
         val op = match.groupValues[2].uppercase(Locale.ROOT)
         // "10 or 12" and "1 and 2" are words, not bit operations; the words count only beside a 0x, 0b or 0o number.
@@ -855,7 +929,7 @@ object MathematicalExpressionEngine {
         "oz" to 0.028349523125, "ounce" to 0.028349523125, "ounces" to 0.028349523125,
         "tonne" to 1000.0, "tonnes" to 1000.0, "t" to 1000.0,
         "short_ton" to 907.18474, "long_ton" to 1016.0469088,
-        "st" to 6.35029318, "stone" to 6.35029318
+        "st" to 6.35029318, "stone" to 6.35029318, "stones" to 6.35029318
     )
 
     // A "ton" is the 2,000 lb short ton in the US and the metric tonne elsewhere.
@@ -900,6 +974,7 @@ object MathematicalExpressionEngine {
         "tsp" to US_GALLON / 768, "teaspoon" to US_GALLON / 768, "teaspoons" to US_GALLON / 768,
         "m3" to 1000.0, "cu_m" to 1000.0, "cm3" to 0.001, "cu_cm" to 0.001, "cc" to 0.001,
         "ft3" to 28.316846592, "cu_ft" to 28.316846592, "in3" to 0.016387064, "cu_in" to 0.016387064,
+        "yd3" to 764.554857984, "cu_yd" to 764.554857984,
         // Named with their system ("us gallon", "imperial pint"), these are the same anywhere.
         "us_gal" to US_GALLON, "us_qt" to US_GALLON / 4, "us_pt" to US_GALLON / 8, "us_fl_oz" to US_GALLON / 128,
         "imp_gal" to 4.54609, "imp_qt" to 1.1365225, "imp_pt" to 0.56826125, "imp_fl_oz" to 0.0284130625
@@ -985,11 +1060,21 @@ object MathematicalExpressionEngine {
         "yr" to 31536000.0, "yrs" to 31536000.0, "year" to 31536000.0, "years" to 31536000.0
     )
 
+    private val UNIT_TABLES_US = listOf(
+        lengthUnits, massUnitsShortTon, speedUnits, digitalUnits, volumeUnits, areaUnits, timeUnits, pressureUnits, energyUnits
+    )
+    private val UNIT_TABLES_IMPERIAL = listOf(
+        lengthUnits, massUnitsMetricTon, speedUnits, digitalUnits, volumeUnitsImperial, areaUnits, timeUnits, pressureUnits, energyUnits
+    )
+    private val UNIT_TABLES_METRIC = listOf(
+        lengthUnits, massUnitsMetricTon, speedUnits, digitalUnits, volumeUnits, areaUnits, timeUnits, pressureUnits, energyUnits
+    )
+
     /** The unit tables for [locale]: what a plain "ton" and a plain "gallon" are depends on the country. */
-    private fun unitTables(locale: Locale): List<Map<String, Double>> {
-        val massTable = if (locale.country == "US") massUnitsShortTon else massUnitsMetricTon
-        val volumeTable = if (locale.country in imperialVolumeCountries) volumeUnitsImperial else volumeUnits
-        return listOf(lengthUnits, massTable, speedUnits, digitalUnits, volumeTable, areaUnits, timeUnits, pressureUnits, energyUnits)
+    private fun unitTables(locale: Locale): List<Map<String, Double>> = when (locale.country) {
+        "US" -> UNIT_TABLES_US
+        in imperialVolumeCountries -> UNIT_TABLES_IMPERIAL
+        else -> UNIT_TABLES_METRIC
     }
 
     /**
@@ -1004,6 +1089,8 @@ object MathematicalExpressionEngine {
     }
 
     private fun evaluateUnitConversion(query: String, currencyRates: () -> CurrencyRates): MathEvaluationResult.UnitConversion? {
+        if ('(' in query || ')' in query) return null
+        if (!query.contains("to", ignoreCase = true) && !query.contains("in", ignoreCase = true)) return null
         // Shift prefix currency symbols (e.g. "$100 to eur" -> "100 $ to eur")
         val prefixShifted = query.trim()
             .replace(REGEX_CURRENCY_PREFIX, "$2 $1")
@@ -1046,14 +1133,24 @@ object MathematicalExpressionEngine {
             val from = amount.groupValues[3].lowercase(Locale.ROOT)
             convertCurrency(value * times, from, amount.groupValues[4].lowercase(Locale.ROOT), currencyRates)?.let { return it }
         }
-        // "5 ft 10 in to cm": a height in feet and inches, converted as the inches it adds up to.
+        // "5 ft 10 in to cm": a height in feet and inches, converted directly via lengthUnits.
         REGEX_FEET_AND_INCHES.matchEntire(normalizedQuery)?.let { height ->
-            val feet = height.groupValues[1].toDouble()
-            val inches = height.groupValues[2].toDouble()
-            val total = BigDecimal.valueOf(feet * 12 + inches).stripTrailingZeros().toPlainString()
-            val converted = evaluateUnitConversion("$total in to ${height.groupValues[3]}", currencyRates) ?: return null
-            val result = converted.formatted.substring(converted.formatted.indexOf(" = ").takeIf { it >= 0 } ?: return null)
-            return converted.copy(formatted = "${formatNumber(feet)} ft ${formatNumber(inches)} in$result")
+            val feet = height.groupValues[1].toDoubleOrNull() ?: return null
+            val inches = localNumbers(height.groupValues[2]).toDoubleOrNull() ?: return null
+            val totalInches = feet * 12.0 + inches
+            if (!totalInches.isFinite()) return null
+            val toUnit = canonicalUnit(height.groupValues[3])
+            val toFactor = lengthUnits[toUnit] ?: return null
+            val result = totalInches * lengthUnits.getValue("in") / toFactor
+            if (!result.isFinite()) return null
+            val toLabel = unitLabel(toUnit)
+            return MathEvaluationResult.UnitConversion(
+                fromValue = totalInches,
+                fromUnit = "in",
+                toValue = result,
+                toUnit = toLabel,
+                formatted = "${formatNumber(feet)} ft ${formatNumber(inches)} in = ${formatConverted(result)} $toLabel"
+            )
         }
 
         val match = REGEX_UNIT_CONVERSION.find(normalizedQuery)
@@ -1172,15 +1269,7 @@ object MathematicalExpressionEngine {
         }
 
     /** The phone's number symbols as written with the digits 0 to 9 (Arabic's with Latin digits use "." and ","). */
-    private fun latinSymbols(): DecimalFormatSymbols {
-        val locale = Locale.getDefault()
-        val latin = try {
-            Locale.Builder().setLocale(locale).setUnicodeLocaleKeyword("nu", "latn").build()
-        } catch (_: IllformedLocaleException) {
-            locale
-        }
-        return DecimalFormatSymbols.getInstance(latin).apply { zeroDigit = '0' }
-    }
+    private fun latinSymbols(): DecimalFormatSymbols = localeSymbols().latinSymbols
 
     /** Three letters, the shape of an ISO 4217 code; nothing else is looked up in the rate tables. */
     private fun isCurrencyCode(u: String) = u.length == 3 && u.all { it in 'a'..'z' }
@@ -1297,7 +1386,9 @@ object MathematicalExpressionEngine {
     /** Absolute zero in Celsius, allowing for the rounding in -459.67 °F. */
     private const val ABSOLUTE_ZERO_C = -273.15 - 1e-9
 
-    private fun isTemperature(u: String) =u in listOf("c", "celsius", "f", "fahrenheit", "k", "kelvin")
+    private val TEMPERATURE_UNITS = setOf("c", "celsius", "f", "fahrenheit", "k", "kelvin")
+
+    private fun isTemperature(u: String) = u in TEMPERATURE_UNITS
 
     /** A temperature scale's symbol: °C, °F or K. */
     private fun temperatureLabel(u: String): String = when (u) {

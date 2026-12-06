@@ -47,7 +47,8 @@ object DynamicThemeDetector {
     @Volatile
     private var lastThemeStateCheckTime: Long = 0L
 
-    private const val CACHE_TTL_MS = 5000L
+    private const val CACHE_TTL_UNOBSERVED_MS = 5000L
+    private const val CACHE_TTL_OBSERVED_MS = 60_000L
 
     @Volatile
     private var cachedDarkWidgetColors: ResolvedWidgetColors? = null
@@ -58,26 +59,11 @@ object DynamicThemeDetector {
     @Volatile
     private var isObserverRegistered = false
 
-    /**
-     * Clears all cached theme states and resolved widget colors.
-     */
-    fun invalidateCache() {
-        synchronized(cacheLock) {
-            cachedThemeState = null
-            lastThemeStateCheckTime = 0L
-            cachedDarkWidgetColors = null
-            cachedLightWidgetColors = null
-        }
-    }
+    /** Monotonic version incremented whenever Monet/wallpaper palette invalidates, so Compose themes refresh immediately. */
+    private val _paletteVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val paletteVersion: kotlinx.coroutines.flow.StateFlow<Int> = _paletteVersion
 
-    @Volatile
-    var onThemeChangedCallback: ((Context) -> Unit)? = null
-
-    /**
-     * The phone's Material You palette as [context]'s resources read it now, in a few of its tones, so a new
-     * wallpaper's colors can be told from the ones the widgets were drawn in. Light and dark mode read the same.
-     */
-    fun paletteFingerprint(context: Context): String {
+    private val PALETTE_FINGERPRINT_TONES: IntArray = run {
         val tones = mutableListOf(
             android.R.color.system_accent1_500, android.R.color.system_accent2_500, android.R.color.system_accent3_500,
             android.R.color.system_neutral1_500, android.R.color.system_neutral2_500
@@ -91,7 +77,49 @@ object DynamicThemeDetector {
                 android.R.color.system_surface_container_dark
             )
         }
-        return tones.joinToString(",") { id -> runCatching { Integer.toHexString(context.getColor(id)) }.getOrDefault("") }
+        // Android 17 QPR2 / Android 18+ adds fixed & dim Material You system color roles.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+            Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2
+        ) {
+            tones += listOf(
+                android.R.color.system_primary_fixed_light,
+                android.R.color.system_primary_dim_dark,
+                android.R.color.system_secondary_fixed_light
+            )
+        }
+        tones.toIntArray()
+    }
+
+    /**
+     * Clears all cached theme states and resolved widget colors.
+     */
+    fun invalidateCache() {
+        synchronized(cacheLock) {
+            cachedThemeState = null
+            lastThemeStateCheckTime = 0L
+            cachedDarkWidgetColors = null
+            cachedLightWidgetColors = null
+        }
+        _paletteVersion.value = _paletteVersion.value + 1
+    }
+
+    @Volatile
+    var onThemeChangedCallback: ((Context) -> Unit)? = null
+
+    /**
+     * The phone's Material You palette as [context]'s resources read it now, in a few of its tones, so a new
+     * wallpaper's colors can be told from the ones the widgets were drawn in. Light and dark mode read the same.
+     */
+    fun paletteFingerprint(context: Context): String {
+        val tones = PALETTE_FINGERPRINT_TONES
+        val sb = StringBuilder(tones.size * 9)
+        for (i in tones.indices) {
+            if (i > 0) sb.append(',')
+            try {
+                sb.append(Integer.toHexString(context.getColor(tones[i])))
+            } catch (_: Throwable) {}
+        }
+        return sb.toString()
     }
 
     /**
@@ -108,10 +136,13 @@ object DynamicThemeDetector {
 
     private fun tryRegisterContentObserver(context: Context) {
         if (isObserverRegistered) return
+        var cr: android.content.ContentResolver? = null
+        var observer: ContentObserver? = null
         try {
             val appContext = context.applicationContext ?: context
-            val cr = appContext.contentResolver ?: return
-            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            val resolver = appContext.contentResolver ?: return
+            cr = resolver
+            val obs = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
                     invalidateCache()
                     try {
@@ -119,10 +150,12 @@ object DynamicThemeDetector {
                     } catch (_: Throwable) {}
                 }
             }
-            for (uri in paletteSettingUris()) cr.registerContentObserver(uri, false, observer)
+            observer = obs
+            for (uri in paletteSettingUris()) resolver.registerContentObserver(uri, false, obs)
             isObserverRegistered = true
         } catch (_: Throwable) {
-            // Ignored in restricted sandbox or unit-test environments
+            // Unregister any partially registered URIs so retries never accumulate leaked observers.
+            observer?.let { obs -> runCatching { cr?.unregisterContentObserver(obs) } }
         }
     }
 
@@ -139,10 +172,11 @@ object DynamicThemeDetector {
      * synchronous Binder IPC stalls during 120 FPS UI composition and rendering.
      */
     fun getThemeState(context: Context): ThemeState {
+        val ttl = if (isObserverRegistered) CACHE_TTL_OBSERVED_MS else CACHE_TTL_UNOBSERVED_MS
         val now = System.currentTimeMillis()
         val fastCached = cachedThemeState
         val fastTime = lastThemeStateCheckTime
-        if (fastCached != null && (now - fastTime in 0..CACHE_TTL_MS)) {
+        if (fastCached != null && (now - fastTime in 0..ttl)) {
             return fastCached
         }
 
@@ -150,7 +184,8 @@ object DynamicThemeDetector {
             val cached = cachedThemeState
             val time = lastThemeStateCheckTime
             val current = System.currentTimeMillis()
-            if (cached != null && (current - time in 0..CACHE_TTL_MS)) {
+            val lockTtl = if (isObserverRegistered) CACHE_TTL_OBSERVED_MS else CACHE_TTL_UNOBSERVED_MS
+            if (cached != null && (current - time in 0..lockTtl)) {
                 return@synchronized cached
             }
 
@@ -184,16 +219,22 @@ object DynamicThemeDetector {
 
         // 3. Samsung One UI (4.0 - 7.0+):
         // Samsung provides an explicit toggle in Settings -> Wallpaper and style -> Color palette.
-        // When OFF, "color_palette_enabled" is set to 0.
+        // When OFF, "color_palette_enabled" is set to 0; when ON, it is 1.
         if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
             try {
                 val paletteEnabled = Settings.System.getInt(cr, "color_palette_enabled", -1)
                 if (paletteEnabled == 0) {
                     return ThemeState.DYNAMIC_DISABLED
                 }
+                if (paletteEnabled == 1) {
+                    return ThemeState.DYNAMIC_ACTIVE
+                }
                 val colorThemeEnabled = Settings.System.getInt(cr, "colortheme_enabled", -1)
                 if (colorThemeEnabled == 0) {
                     return ThemeState.DYNAMIC_DISABLED
+                }
+                if (colorThemeEnabled == 1) {
+                    return ThemeState.DYNAMIC_ACTIVE
                 }
             } catch (_: Throwable) {}
         }
@@ -342,9 +383,13 @@ object DynamicThemeDetector {
             val onSurf = dynamicScheme?.onSurface?.toArgb() ?: (if (isDark) GoogleDarkOnSurface.toArgb() else GoogleLightOnSurface.toArgb())
             val outline = dynamicScheme?.outline?.toArgb() ?: (if (isDark) GoogleDarkOutline.toArgb() else GoogleLightOutline.toArgb())
 
-            val lockedPill = if (isDark) DEFAULT_LOCKED_PILL_COLOR else dynamicScheme?.surfaceBright?.toArgb() ?: (
-                try { context.getColor(android.R.color.system_neutral1_10) } catch (_: Throwable) { 0xFFFFFFFF.toInt() }
-            )
+            val lockedPill = when {
+                isDark -> DEFAULT_LOCKED_PILL_COLOR
+                isDynamicActive -> dynamicScheme?.surfaceBright?.toArgb() ?: (
+                    try { context.getColor(android.R.color.system_neutral1_10) } catch (_: Throwable) { 0xFFFFFFFF.toInt() }
+                )
+                else -> 0xFFFFFFFF.toInt()
+            }
 
             val resolved = ResolvedWidgetColors(
                 primary = p,

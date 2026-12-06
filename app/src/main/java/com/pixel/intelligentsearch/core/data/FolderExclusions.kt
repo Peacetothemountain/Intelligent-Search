@@ -76,8 +76,32 @@ object FolderExclusions {
      * over, e.g. "/storage/emulated/0/DCIM/.thumbnails/1.jpg".
      */
     fun isInAlwaysSkippedFolder(path: String): Boolean {
-        val folders = path.trimEnd('/').split('/').dropLast(1)
-        return folders.indices.any { i -> isAlwaysSkipped(folders.subList(0, i).joinToString("/"), folders[i]) }
+        var end = path.length
+        while (end > 0 && path[end - 1] == '/') end--
+        val lastSlash = path.lastIndexOf('/', end - 1)
+        if (lastSlash <= 0) return false
+        var segStart = 0
+        var prevStart = 0
+        var prevLen = 0
+        while (segStart < lastSlash) {
+            val nextSlash = path.indexOf('/', segStart)
+            val segEnd = if (nextSlash < 0 || nextSlash > lastSlash) lastSlash else nextSlash
+            val segLen = segEnd - segStart
+            if (segLen > 0) {
+                if (path[segStart] == '.') return true
+                if (segLen == 4 &&
+                    prevLen == 7 &&
+                    path.regionMatches(segStart, "data", 0, 4, ignoreCase = true) &&
+                    path.regionMatches(prevStart, "Android", 0, 7, ignoreCase = true)
+                ) {
+                    return true
+                }
+                prevStart = segStart
+                prevLen = segLen
+            }
+            segStart = segEnd + 1
+        }
+        return false
     }
 
     /** A short name for an excluded folder: its path within its volume ("Documents/Old"), else the last part of its ID. */

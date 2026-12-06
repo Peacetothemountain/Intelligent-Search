@@ -34,9 +34,13 @@ object WellbeingCatchUp {
         }
     }
 
-    /** At each start: arranged again while there is a summary to keep (a force stop cancels every job). */
+    /** At each start: arranged again while there is a summary to keep and Usage Access is granted (a force stop cancels every job). */
     fun syncSchedule(context: Context) {
-        if (File(context.filesDir, HistoryStore.FILE_NAME).isFile) schedule(context)
+        if (!WellbeingRepository.hasAccess(context)) {
+            cancel(context)
+        } else if (File(context.filesDir, HistoryStore.FILE_NAME).isFile) {
+            schedule(context)
+        }
     }
 
     fun cancel(context: Context) = AppJob.WELLBEING_CATCH_UP.cancel(context)

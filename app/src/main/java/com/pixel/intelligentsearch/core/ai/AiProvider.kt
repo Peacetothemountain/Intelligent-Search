@@ -91,9 +91,9 @@ enum class AiProvider(
         AiAssistants.GEMINI, "aistudio.google.com"
     );
 
-    val models: List<String> get() = specs.map { it.id }
+    val models: List<String> = specs.map { it.id }
 
-    val defaultModel: String get() = models.first()
+    val defaultModel: String = models.first()
 
     /** [stored] if it is one of this provider's models, otherwise the default (a blank or stale choice). */
     fun model(stored: String): String = stored.takeIf { it in models } ?: defaultModel

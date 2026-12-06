@@ -2,9 +2,11 @@ package com.pixel.intelligentsearch.core.ui
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -14,6 +16,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
@@ -45,10 +48,14 @@ fun Modifier.pageGlow(strength: () -> Float = { 1f }, clock: State<Float>? = nul
     val peak = if (dark) PAGE_GLOW_PEAK_DARK else PAGE_GLOW_PEAK_LIGHT
     val currentStrength by androidx.compose.runtime.rememberUpdatedState(strength)
     // A [clock] shared by two glows keeps them in step (a page and the picture of the page underneath it).
-    val ownTime = rememberMeshClock(isPaused = clock != null || strength() <= 0f, frameGapMs = PAGE_GLOW_FRAME_GAP_MS)
-    val time = clock ?: ownTime
+    val time = if (clock != null) {
+        clock
+    } else {
+        val hidden by remember { androidx.compose.runtime.derivedStateOf { currentStrength() <= 0f } }
+        rememberMeshClock(isPaused = hidden, frameGapMs = PAGE_GLOW_FRAME_GAP_MS)
+    }
     // The configuration block runs in the draw phase, so the clock only invalidates drawing.
-    val painter = remember(tones, peak) {
+    val painter = remember(tones, peak, time) {
         androidx.compose.ui.graphics.MeshGradientPainter(rows = 2, columns = 2, hasBicubicColor = true) {
             configurePageGlow(time.value * PAGE_GLOW_PACE, tones, peak)
         }
@@ -106,20 +113,20 @@ internal fun pageGlowTones(primary: Color): List<Color> {
  * the bottom row clear, so it fades out into the page.
  */
 private fun androidx.compose.ui.graphics.MeshGradientScope.configurePageGlow(t: Float, tones: List<Color>, peak: Float) {
-    val (left, middle, right) = tones
-    fun Color.at(strength: Float) = copy(alpha = peak * strength)
-    val o = { x: Float, y: Float -> androidx.compose.ui.geometry.Offset(x, y) }
-    setVertex(0, 0, o(0f, 0f), left.at(1f))
-    setVertex(0, 1, o(0.5f + 0.18f * kotlin.math.sin(t * 0.13f), 0f), middle.at(0.85f))
-    setVertex(0, 2, o(1f, 0f), right.at(0.9f))
+    val left = tones[0]
+    val middle = tones[1]
+    val right = tones[2]
+    setVertex(0, 0, Offset(0f, 0f), left.copy(alpha = peak))
+    setVertex(0, 1, Offset(0.5f + 0.18f * kotlin.math.sin(t * 0.13f), 0f), middle.copy(alpha = peak * 0.85f))
+    setVertex(0, 2, Offset(1f, 0f), right.copy(alpha = peak * 0.9f))
 
-    setVertex(1, 0, o(0f, 0.43f + 0.095f * kotlin.math.sin(t * 0.15f)), left.at(0.35f))
-    setVertex(1, 1, o(0.5f + 0.16f * kotlin.math.sin(t * 0.21f), 0.38f + 0.12f * kotlin.math.cos(t * 0.17f)), middle.at(0.45f))
-    setVertex(1, 2, o(1f, 0.43f + 0.095f * kotlin.math.cos(t * 0.19f)), right.at(0.32f))
+    setVertex(1, 0, Offset(0f, 0.43f + 0.095f * kotlin.math.sin(t * 0.15f)), left.copy(alpha = peak * 0.35f))
+    setVertex(1, 1, Offset(0.5f + 0.16f * kotlin.math.sin(t * 0.21f), 0.38f + 0.12f * kotlin.math.cos(t * 0.17f)), middle.copy(alpha = peak * 0.45f))
+    setVertex(1, 2, Offset(1f, 0.43f + 0.095f * kotlin.math.cos(t * 0.19f)), right.copy(alpha = peak * 0.32f))
 
-    setVertex(2, 0, o(0f, 1f), left.at(0f))
-    setVertex(2, 1, o(0.5f, 1f), middle.at(0f))
-    setVertex(2, 2, o(1f, 1f), right.at(0f))
+    setVertex(2, 0, Offset(0f, 1f), left.copy(alpha = 0f))
+    setVertex(2, 1, Offset(0.5f, 1f), middle.copy(alpha = 0f))
+    setVertex(2, 2, Offset(1f, 1f), right.copy(alpha = 0f))
 }
 
 /**
@@ -134,8 +141,9 @@ internal fun rememberMeshClock(
     isPaused: Boolean,
     extraPause: Boolean = false,
     stopsWithAnimationsRemoved: Boolean = true,
-    frameGapMs: Long = MESH_FRAME_GAP_MS
-): State<Float> = rememberSettableMeshClock(isPaused, extraPause, stopsWithAnimationsRemoved, frameGapMs)
+    frameGapMs: Long = MESH_FRAME_GAP_MS,
+    throttleLevelState: State<ADPFThermalManager.ThermalThrottleLevel>? = null
+): State<Float> = rememberSettableMeshClock(isPaused, extraPause, stopsWithAnimationsRemoved, frameGapMs, throttleLevelState)
 
 /** [rememberMeshClock] as a clock that can be set, to carry a drift on from a moment pictured earlier. */
 @Composable
@@ -143,12 +151,17 @@ internal fun rememberSettableMeshClock(
     isPaused: Boolean,
     extraPause: Boolean = false,
     stopsWithAnimationsRemoved: Boolean = true,
-    frameGapMs: Long = MESH_FRAME_GAP_MS
+    frameGapMs: Long = MESH_FRAME_GAP_MS,
+    throttleLevelState: State<ADPFThermalManager.ThermalThrottleLevel>? = null
 ): androidx.compose.runtime.MutableFloatState {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val adpfThermalManager = remember(context) { ADPFThermalManager.getInstance(context) }
-    val throttleLevel by adpfThermalManager.thermalThrottleLevel.collectAsStateWithLifecycle()
-    val isThermallyThrottled = throttleLevel >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    val resolvedThrottleState = if (throttleLevelState != null) {
+        throttleLevelState
+    } else {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val adpfThermalManager = remember(context) { ADPFThermalManager.getInstance(context) }
+        adpfThermalManager.thermalThrottleLevel.collectAsStateWithLifecycle()
+    }
+    val isThermallyThrottled = resolvedThrottleState.value >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val animationsEnabled by rememberAnimationsEnabled()
     val stoppedForAccessibility = stopsWithAnimationsRemoved && !animationsEnabled
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -203,9 +216,10 @@ fun Modifier.materialYouEdgeGlowMesh(
 ): Modifier {
     val scheme = MaterialTheme.colorScheme
     val deepState = androidx.compose.runtime.rememberUpdatedState(scheme.primaryContainer)
-    val interiorState = androidx.compose.runtime.rememberUpdatedState(
+    val interiorColor = remember(scheme.surfaceContainerLowest, scheme.primaryContainer) {
         androidx.compose.ui.graphics.lerp(scheme.surfaceContainerLowest, scheme.primaryContainer, 0.45f)
-    )
+    }
+    val interiorState = androidx.compose.runtime.rememberUpdatedState(interiorColor)
     val lightPrimaryState = androidx.compose.runtime.rememberUpdatedState(scheme.primary)
     val lightTertiaryState = androidx.compose.runtime.rememberUpdatedState(scheme.tertiary)
     val strengthState = androidx.compose.runtime.rememberUpdatedState(glowStrength.coerceIn(0f, 1.2f))
@@ -215,7 +229,11 @@ fun Modifier.materialYouEdgeGlowMesh(
     val throttleLevelState = adpfThermalManager.thermalThrottleLevel.collectAsStateWithLifecycle()
     // Unlike the other mesh backgrounds, this one keeps drifting with animations removed; the overlay screenshots
     // are recorded with it drifting.
-    val timeState = rememberMeshClock(isPaused, stopsWithAnimationsRemoved = false)
+    val timeState = rememberMeshClock(
+        isPaused = isPaused,
+        stopsWithAnimationsRemoved = false,
+        throttleLevelState = throttleLevelState
+    )
 
     val meshPainter = remember {
         androidx.compose.ui.graphics.MeshGradientPainter(rows = 3, columns = 3, hasBicubicColor = true) {
@@ -230,20 +248,38 @@ fun Modifier.materialYouEdgeGlowMesh(
         }
     }
 
-    return this.drawBehind {
-        if (throttleLevelState.value >= ADPFThermalManager.ThermalThrottleLevel.SEVERE) {
-            // ADPF severe thermal fallback: static deep tonal bar lit from the bottom
-            val deep = deepState.value
-            drawRect(
-                brush = Brush.verticalGradient(
+    val clampedAlpha = alpha.coerceIn(0f, 1f)
+    return this.drawWithCache {
+        var lastDeep = Color.Unspecified
+        var lastInterior = Color.Unspecified
+        var lastLightPrimary = Color.Unspecified
+        var lastStrength = Float.NaN
+        var thermalBrush: Brush? = null
+        onDrawBehind {
+            if (throttleLevelState.value >= ADPFThermalManager.ThermalThrottleLevel.SEVERE) {
+                // ADPF severe thermal fallback: static deep tonal bar lit from the bottom
+                val deep = deepState.value
+                val interior = interiorState.value
+                val lightPrimary = lightPrimaryState.value
+                val strength = strengthState.value
+                val brush = thermalBrush?.takeIf {
+                    deep == lastDeep && interior == lastInterior &&
+                        lightPrimary == lastLightPrimary && strength == lastStrength
+                } ?: Brush.verticalGradient(
                     0f to deep,
-                    0.45f to interiorState.value,
-                    1f to androidx.compose.ui.graphics.lerp(deep, lightPrimaryState.value, 0.6f * strengthState.value)
-                ),
-                alpha = alpha.coerceIn(0f, 1f)
-            )
-        } else {
-            with(meshPainter) { draw(size, alpha = alpha.coerceIn(0f, 1f)) }
+                    0.45f to interior,
+                    1f to androidx.compose.ui.graphics.lerp(deep, lightPrimary, 0.6f * strength)
+                ).also {
+                    lastDeep = deep
+                    lastInterior = interior
+                    lastLightPrimary = lightPrimary
+                    lastStrength = strength
+                    thermalBrush = it
+                }
+                drawRect(brush = brush, alpha = clampedAlpha)
+            } else {
+                with(meshPainter) { draw(size, alpha = clampedAlpha) }
+            }
         }
     }
 }
@@ -268,28 +304,37 @@ private fun androidx.compose.ui.graphics.MeshGradientScope.configureUnderLitMesh
     fun lit(base: Color, amount: Float): Color =
         androidx.compose.ui.graphics.lerp(base, light, (amount * intensity).coerceIn(0f, 1f))
 
-    val xs = floatArrayOf(0f, 0.16f + slide, 0.84f + slide, 1f)
-    val ys = floatArrayOf(0f, 0.38f, 0.72f, 1f)
+    val x1 = 0.16f + slide
+    val x2 = 0.84f + slide
+    val sideMid = androidx.compose.ui.graphics.lerp(interior, deep, 0.85f)
+    val row2Side = lit(deep, 0.40f)
+    val row2Mid = lit(interior, 0.16f)
+    val row3Side = lit(deep, 0.72f)
+    val row3Mid = lit(deep, 1.0f)
 
     // Row 0: top rim, deep material colour (no light reaches the top)
-    // Row 1: ends stay near the deep rim, interior sinks to the darker tone
-    // Row 2: light starts wrapping up the rounded ends, interior barely touched
-    // Row 3: bottom rim, brightest at the centre, rounding over the bottom corners
-    val grid = arrayOf(
-        arrayOf(deep, deep, deep, deep),
-        arrayOf(
-            androidx.compose.ui.graphics.lerp(interior, deep, 0.85f), interior,
-            interior, androidx.compose.ui.graphics.lerp(interior, deep, 0.85f)
-        ),
-        arrayOf(lit(deep, 0.40f), lit(interior, 0.16f), lit(interior, 0.16f), lit(deep, 0.40f)),
-        arrayOf(lit(deep, 0.72f), lit(deep, 1.0f), lit(deep, 1.0f), lit(deep, 0.72f))
-    )
+    setVertex(0, 0, androidx.compose.ui.geometry.Offset(0f, 0f), deep)
+    setVertex(0, 1, androidx.compose.ui.geometry.Offset(x1, 0f), deep)
+    setVertex(0, 2, androidx.compose.ui.geometry.Offset(x2, 0f), deep)
+    setVertex(0, 3, androidx.compose.ui.geometry.Offset(1f, 0f), deep)
 
-    for (r in 0..3) {
-        for (c in 0..3) {
-            setVertex(r, c, androidx.compose.ui.geometry.Offset(xs[c], ys[r]), grid[r][c])
-        }
-    }
+    // Row 1: ends stay near the deep rim, interior sinks to the darker tone
+    setVertex(1, 0, androidx.compose.ui.geometry.Offset(0f, 0.38f), sideMid)
+    setVertex(1, 1, androidx.compose.ui.geometry.Offset(x1, 0.38f), interior)
+    setVertex(1, 2, androidx.compose.ui.geometry.Offset(x2, 0.38f), interior)
+    setVertex(1, 3, androidx.compose.ui.geometry.Offset(1f, 0.38f), sideMid)
+
+    // Row 2: light starts wrapping up the rounded ends, interior barely touched
+    setVertex(2, 0, androidx.compose.ui.geometry.Offset(0f, 0.72f), row2Side)
+    setVertex(2, 1, androidx.compose.ui.geometry.Offset(x1, 0.72f), row2Mid)
+    setVertex(2, 2, androidx.compose.ui.geometry.Offset(x2, 0.72f), row2Mid)
+    setVertex(2, 3, androidx.compose.ui.geometry.Offset(1f, 0.72f), row2Side)
+
+    // Row 3: bottom rim, brightest at the centre, rounding over the bottom corners
+    setVertex(3, 0, androidx.compose.ui.geometry.Offset(0f, 1f), row3Side)
+    setVertex(3, 1, androidx.compose.ui.geometry.Offset(x1, 1f), row3Mid)
+    setVertex(3, 2, androidx.compose.ui.geometry.Offset(x2, 1f), row3Mid)
+    setVertex(3, 3, androidx.compose.ui.geometry.Offset(1f, 1f), row3Side)
 }
 
 /**
@@ -313,65 +358,145 @@ private fun androidx.compose.ui.graphics.MeshGradientScope.configureUnderLitMesh
 fun Modifier.materialYouGeminiPlate(
     cornerRadius: androidx.compose.ui.unit.Dp,
     alpha: Float = 1f
+): Modifier = materialYouGeminiPlate(cornerRadius = { cornerRadius }, alpha = alpha)
+
+/**
+ * Small checkout/return pool for compiled AGSL [RuntimeShader]s paired with their [ShaderBrush], so distinct mounted
+ * composables never alias uniforms in the same frame while remounts reuse compiled SkSL without main-thread recompilation.
+ */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+internal class PooledRuntimeShader(val shader: RuntimeShader, val brush: ShaderBrush)
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+internal class RuntimeShaderPool(private val source: String, private val maxSize: Int = 4) {
+    private val available = ArrayDeque<PooledRuntimeShader>(maxSize)
+
+    @Synchronized
+    fun acquire(): PooledRuntimeShader? {
+        available.removeLastOrNull()?.let { return it }
+        val shader = runCatching { RuntimeShader(source) }.getOrNull() ?: return null
+        return PooledRuntimeShader(shader, ShaderBrush(shader))
+    }
+
+    @Synchronized
+    fun release(entry: PooledRuntimeShader) {
+        if (available.size < maxSize) available.addLast(entry)
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+internal fun rememberPooledRuntimeShader(pool: RuntimeShaderPool): PooledRuntimeShader? {
+    val lease = remember(pool) {
+        object : RememberObserver {
+            val entry: PooledRuntimeShader? = pool.acquire()
+            private var returned = false
+            override fun onRemembered() = Unit
+            override fun onForgotten() = returnOnce()
+            override fun onAbandoned() = returnOnce()
+            private fun returnOnce() {
+                if (!returned && entry != null) {
+                    returned = true
+                    pool.release(entry)
+                }
+            }
+        }
+    }
+    return lease.entry
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object GeminiPlateShaders {
+    val pool = RuntimeShaderPool(AGSL_GEMINI_PLATE)
+}
+
+private data class GeminiPlateColors(
+    val centerArgb: Int,
+    val outerArgb: Int,
+    val bottomLiftArgb: Int,
+    val topRimArgb: Int
+)
+
+/**
+ * Draw-phase corner-radius overload of [materialYouGeminiPlate]: reads [cornerRadius] inside `onDrawBehind`
+ * so animating the pill's corner radius updates `uRadius` without recomposing the bar.
+ */
+@Composable
+fun Modifier.materialYouGeminiPlate(
+    cornerRadius: () -> androidx.compose.ui.unit.Dp,
+    alpha: Float = 1f
 ): Modifier {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         return this.materialYouEdgeGlowMesh(alpha = alpha)
     }
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.5f
+    val plateColors = remember(scheme) {
+        val isDark = scheme.surface.luminance() < 0.5f
 
-    // 1. Center: "The dark purple is suppose to be way way darker. It's as close to purple black as you can get it"
-    val centerColor = if (isDark) {
-        androidx.compose.ui.graphics.lerp(
-            Color(0xFF060305),
-            scheme.primaryContainer,
-            0.025f
+        // 1. Center: "The dark purple is suppose to be way way darker. It's as close to purple black as you can get it"
+        val centerColor = if (isDark) {
+            androidx.compose.ui.graphics.lerp(
+                Color(0xFF060305),
+                scheme.primaryContainer,
+                0.025f
+            )
+        } else {
+            scheme.surfaceContainerLowest
+        }
+
+        // 2. Outer: soft, dark muted material color (#160E15 to #1E141D)
+        val outerColor = if (isDark) {
+            androidx.compose.ui.graphics.lerp(
+                Color(0xFF090608),
+                scheme.primaryContainer,
+                0.24f
+            )
+        } else {
+            scheme.surfaceContainerHigh
+        }
+
+        // 3. Bottom lift: defined upward light along bottom edge matching #1E1319 reference
+        val bottomLiftColor = geminiPlateBottomLiftColor(scheme)
+
+        // 4. Top rim: defined subtle highlight along top edge (#181016)
+        val topRimColor = if (isDark) {
+            androidx.compose.ui.graphics.lerp(
+                Color(0xFF0B070A),
+                scheme.primaryContainer,
+                0.32f
+            )
+        } else {
+            outerColor
+        }
+
+        GeminiPlateColors(
+            centerArgb = centerColor.toArgb(),
+            outerArgb = outerColor.toArgb(),
+            bottomLiftArgb = bottomLiftColor.toArgb(),
+            topRimArgb = topRimColor.toArgb()
         )
-    } else {
-        scheme.surfaceContainerLowest
     }
 
-    // 2. Outer: soft, dark muted material color (#160E15 to #1E141D)
-    val outerColor = if (isDark) {
-        androidx.compose.ui.graphics.lerp(
-            Color(0xFF090608),
-            scheme.primaryContainer,
-            0.24f
-        )
-    } else {
-        scheme.surfaceContainerHigh
-    }
-
-    // 3. Bottom lift: defined upward light along bottom edge matching #1E1319 reference
-    val bottomLiftColor = geminiPlateBottomLiftColor(scheme)
-
-    // 4. Top rim: defined subtle highlight along top edge (#181016)
-    val topRimColor = if (isDark) {
-        androidx.compose.ui.graphics.lerp(
-            Color(0xFF0B070A),
-            scheme.primaryContainer,
-            0.32f
-        )
-    } else {
-        outerColor
-    }
-
-    val shader = remember { runCatching { RuntimeShader(AGSL_GEMINI_PLATE) }.getOrNull() }
+    val pooled = rememberPooledRuntimeShader(GeminiPlateShaders.pool)
         ?: return this.materialYouEdgeGlowMesh(alpha = alpha)
-    val brush = remember(shader) { ShaderBrush(shader) }
+    val shader = pooled.shader
+    val brush = pooled.brush
     val density = androidx.compose.ui.platform.LocalDensity.current
     val dpPx = density.density
-    val radiusPx = with(density) { cornerRadius.toPx() }
+    val cornerRadiusProvider = androidx.compose.runtime.rememberUpdatedState(cornerRadius)
+    val clampedAlpha = alpha.coerceIn(0f, 1f)
 
     return this.drawWithCache {
         shader.setFloatUniform("uSize", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-        shader.setFloatUniform("uRadius", radiusPx)
         shader.setFloatUniform("uDp", dpPx)
-        shader.setColorUniform("uCenterColor", centerColor.toArgb())
-        shader.setColorUniform("uOuterColor", outerColor.toArgb())
-        shader.setColorUniform("uBottomLiftColor", bottomLiftColor.toArgb())
-        shader.setColorUniform("uTopRimColor", topRimColor.toArgb())
-        onDrawBehind { drawRect(brush = brush, alpha = alpha.coerceIn(0f, 1f)) }
+        shader.setColorUniform("uCenterColor", plateColors.centerArgb)
+        shader.setColorUniform("uOuterColor", plateColors.outerArgb)
+        shader.setColorUniform("uBottomLiftColor", plateColors.bottomLiftArgb)
+        shader.setColorUniform("uTopRimColor", plateColors.topRimArgb)
+        onDrawBehind {
+            shader.setFloatUniform("uRadius", cornerRadiusProvider.value().toPx())
+            drawRect(brush = brush, alpha = clampedAlpha)
+        }
     }
 }
 

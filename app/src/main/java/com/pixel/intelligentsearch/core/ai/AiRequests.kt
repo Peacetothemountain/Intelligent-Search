@@ -12,7 +12,8 @@ class AiRequest(
     val url: String,
     val headers: Map<String, String>,
     val body: String,
-    val timeoutMs: Long = AiRequests.timeoutMs(AiReasoning.OFF)
+    val timeoutMs: Long = AiRequests.timeoutMs(AiReasoning.OFF),
+    val reasoning: AiReasoning = AiReasoning.OFF
 ) {
     /** Never prints the headers: they carry the user's key. */
     override fun toString(): String = "AiRequest($url)"
@@ -131,7 +132,7 @@ object AiRequests {
             body.put("fallbacks", "default")
             headers["anthropic-beta"] = ANTHROPIC_FALLBACK_BETA
         }
-        return AiRequest("https://api.anthropic.com/v1/messages", headers, body.toString(), timeoutMs(reasoning))
+        return AiRequest("https://api.anthropic.com/v1/messages", headers, body.toString(), timeoutMs(reasoning), reasoning)
     }
 
     private fun openAi(model: String, apiKey: String, question: String, reasoning: AiReasoning, fast: Boolean): AiRequest {
@@ -154,7 +155,7 @@ object AiRequests {
             "content-type" to "application/json",
             "accept" to "text/event-stream"
         )
-        return AiRequest("https://api.openai.com/v1/chat/completions", headers, body.toString(), timeoutMs(reasoning))
+        return AiRequest("https://api.openai.com/v1/chat/completions", headers, body.toString(), timeoutMs(reasoning), reasoning)
     }
 
     private fun gemini(model: String, apiKey: String, question: String, reasoning: AiReasoning, fast: Boolean): AiRequest {
@@ -181,9 +182,14 @@ object AiRequests {
             "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse",
             headers,
             body.toString(),
-            timeoutMs(reasoning)
+            timeoutMs(reasoning),
+            reasoning
         )
     }
+
+    private val ANTHROPIC_REFUSAL_REASONS = setOf("refusal")
+    private val OPENAI_REFUSAL_REASONS = setOf("content_filter")
+    private val GEMINI_REFUSAL_REASONS = setOf("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION")
 
     /**
      * What one line of [provider]'s server-sent events says, in order (one chunk can carry the last words and why the
@@ -194,42 +200,50 @@ object AiRequests {
         val data = line.removePrefix("data:").trim()
         if (data.isEmpty() || data == "[DONE]") return emptyList()
         val json = runCatching { JSONObject(data) }.getOrNull() ?: return emptyList()
-        json.optJSONObject("error")?.let { return listOf(AiEvent.Error(it.optString("message").ifBlank { "The provider reported an error." })) }
+        json.optJSONObject("error")?.let { return listOf(AiEvent.Error(it.nonNullString("message").ifBlank { "The provider reported an error." })) }
         return when (provider) {
-            AiProvider.ANTHROPIC -> when (json.optString("type")) {
+            AiProvider.ANTHROPIC -> when (json.nonNullString("type")) {
                 "content_block_delta" -> listOfNotNull(
-                    json.optJSONObject("delta")?.takeIf { it.optString("type") == "text_delta" }
-                        ?.optString("text")?.takeIf { it.isNotEmpty() }?.let(AiEvent::Text)
+                    json.optJSONObject("delta")?.takeIf { it.nonNullString("type") == "text_delta" }
+                        ?.nonNullString("text")?.takeIf { it.isNotEmpty() }?.let(AiEvent::Text)
                 )
-                "message_delta" -> listOfNotNull(endOf(json.optJSONObject("delta")?.optString("stop_reason"), "max_tokens", setOf("refusal")))
+                "message_delta" -> listOfNotNull(endOf(json.optJSONObject("delta")?.nonNullString("stop_reason"), "max_tokens", ANTHROPIC_REFUSAL_REASONS))
                 else -> emptyList()
             }
             AiProvider.OPENAI -> {
                 val choice = json.optJSONArray("choices")?.optJSONObject(0) ?: return emptyList()
-                val text = choice.optJSONObject("delta")?.optString("content").orEmpty()
+                val delta = choice.optJSONObject("delta")
+                val text = delta?.nonNullString("content").orEmpty()
+                val refusal = delta?.nonNullString("refusal").orEmpty()
+                val end = endOf(choice.nonNullString("finish_reason"), "length", OPENAI_REFUSAL_REASONS)
                 listOfNotNull(
                     text.takeIf { it.isNotEmpty() }?.let(AiEvent::Text),
-                    endOf(choice.optString("finish_reason"), "length", setOf("content_filter"))
+                    AiEvent.Refused.takeIf { refusal.isNotEmpty() && end != AiEvent.Refused },
+                    end
                 )
             }
             AiProvider.GEMINI -> {
                 // A question Google blocks before answering comes back with only the reason, and no answer to read.
-                if (json.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty().isNotEmpty()) return listOf(AiEvent.Refused)
+                if (json.optJSONObject("promptFeedback")?.nonNullString("blockReason").orEmpty().isNotEmpty()) return listOf(AiEvent.Refused)
                 val candidate = json.optJSONArray("candidates")?.optJSONObject(0) ?: return emptyList()
                 val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
-                val text = buildString {
-                    for (i in 0 until (parts?.length() ?: 0)) {
+                val partCount = parts?.length() ?: 0
+                val text = if (partCount == 0) "" else buildString {
+                    for (i in 0 until partCount) {
                         val part = parts?.optJSONObject(i) ?: continue
-                        if (!part.optBoolean("thought")) append(part.optString("text"))
+                        if (!part.optBoolean("thought")) append(part.nonNullString("text"))
                     }
                 }
                 listOfNotNull(
                     text.takeIf { it.isNotEmpty() }?.let(AiEvent::Text),
-                    endOf(candidate.optString("finishReason"), "MAX_TOKENS", setOf("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"))
+                    endOf(candidate.nonNullString("finishReason"), "MAX_TOKENS", GEMINI_REFUSAL_REASONS)
                 )
             }
         }
     }
+
+    /** Returns [key]'s string value, or "" when absent or JSON null (avoiding org.json's literal "null"). */
+    private fun JSONObject.nonNullString(key: String): String = if (isNull(key)) "" else optString(key, "")
 
     /**
      * The end that stop reason [reason] means: [truncated], one of [refused], a normal finish, or none yet (no

@@ -10,18 +10,28 @@ import com.pixel.intelligentsearch.core.net.HttpsGet
 import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -68,6 +78,11 @@ class LiveAnswerEngine internal constructor(
     /** The answers that keep what they fetched on the phone. */
     enum class Feature { DICTIONARY, WEATHER }
 
+    private val clearGeneration = AtomicLong(0L)
+
+    private fun canPersistSince(generation: Long): Boolean =
+        clearGeneration.get() == generation && NetworkPolicy.webAnswersKept(prefs())
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -76,7 +91,7 @@ class LiveAnswerEngine internal constructor(
     ) : this(
         context = context.applicationContext,
         settingsManager = settingsManager,
-        http = HttpsClient(timeoutMs = 8_000, totalTimeoutMs = 12_000L, accept = HttpsClient.ACCEPT_JSON),
+        http = HttpsClient(timeoutMs = 8_000, totalTimeoutMs = 12_000L, accept = HttpsClient.ACCEPT_JSON, reuseConnections = true),
         ioDispatcher = ioDispatcher
     )
 
@@ -109,29 +124,44 @@ class LiveAnswerEngine internal constructor(
 
     private suspend fun FlowCollector<LiveAnswer>.define(question: LiveAnswerQuery.Define, query: String) {
         if (!NetworkPolicy.webAnswersAllowed(prefs())) return
-        val cached = dictionary.peek(question.word) ?: dictionary.cached(question.word)
-        if (cached != null) return emit(LiveAnswer.Definition(query, cached))
+        val generation = clearGeneration.get()
+        val cached = dictionary.cached(question.word)
+        if (cached != null) {
+            if (NetworkPolicy.webAnswersAllowed(prefs()) && clearGeneration.get() == generation) {
+                emit(LiveAnswer.Definition(query, cached))
+            }
+            return
+        }
         if (dictionary.recentlyMissed(question.word)) return
         delay(debounceMs)
-        dictionary.fetch(question.word)?.let { emit(LiveAnswer.Definition(query, it)) }
+        if (!NetworkPolicy.webAnswersAllowed(prefs()) || clearGeneration.get() != generation) return
+        val entry = dictionary.fetch(question.word) { canPersistSince(generation) } ?: return
+        if (NetworkPolicy.webAnswersAllowed(prefs()) && clearGeneration.get() == generation) {
+            emit(LiveAnswer.Definition(query, entry))
+        }
     }
 
     private suspend fun FlowCollector<LiveAnswer>.weather(question: LiveAnswerQuery.Weather, query: String) {
         val settings = prefs()
         if (!NetworkPolicy.webAnswersAllowed(settings)) return
+        val generation = clearGeneration.get()
         val unit = question.unit ?: TemperatureUnit.chosen(settings[SettingsManager.TEMPERATURE_UNIT], locale())
         var debounced = false
-        suspend fun once() {
+        suspend fun once(): Boolean {
             if (!debounced) delay(debounceMs)
             debounced = true
+            return NetworkPolicy.webAnswersAllowed(prefs()) && clearGeneration.get() == generation
         }
 
         // The phone's own location is never written to disk: its forecast is kept in memory only.
         var onDisk = true
         val place: GeoPlace = if (question.place != null) {
             val language = locale().language
-            val found = weather.peekPlaces(question.place, language) ?: weather.cachedPlaces(question.place, language)
-                ?: run { once(); weather.fetchPlaces(question.place, language) }
+            val found = weather.cachedPlaces(question.place, language)
+                ?: run {
+                    if (!once()) return
+                    weather.fetchPlaces(question.place, language) { canPersistSince(generation) }
+                }
             // "Weather in Paris" means the Paris most people mean: the most populous of the places by that name.
             found?.maxByOrNull { it.population } ?: return
         } else {
@@ -140,10 +170,13 @@ class LiveAnswerEngine internal constructor(
                 ?: deviceLocation()?.also { onDisk = false }
                 ?: return emit(LiveAnswer.WeatherNeedsLocation(query))
         }
-        val forecast = weather.peekForecast(place.latitude, place.longitude, unit)
-            ?: (if (onDisk) weather.cachedForecast(place.latitude, place.longitude, unit) else null)
-            ?: run { once(); weather.fetchForecast(place.latitude, place.longitude, unit, onDisk) }
+        val forecast = (if (onDisk) weather.cachedForecast(place.latitude, place.longitude, unit) else weather.peekForecast(place.latitude, place.longitude, unit))
+            ?: run {
+                if (!once()) return
+                weather.fetchForecast(place.latitude, place.longitude, unit, onDisk) { canPersistSince(generation) }
+            }
             ?: return
+        if (!NetworkPolicy.webAnswersAllowed(prefs()) || clearGeneration.get() != generation) return
         WeatherReport.from(forecast, place.shortName, unit, question.day)
             ?.let { emit(LiveAnswer.Weather(query, it, here = question.place == null)) }
     }
@@ -156,6 +189,7 @@ class LiveAnswerEngine internal constructor(
     suspend fun weatherHere(): Pair<WeatherReport, WeatherReport?>? = withContext(ioDispatcher) {
         val settings = prefs()
         if (!NetworkPolicy.webAnswersAllowed(settings)) return@withContext null
+        val generation = clearGeneration.get()
         val unit = TemperatureUnit.chosen(settings[SettingsManager.TEMPERATURE_UNIT], locale())
         var onDisk = true
         val place = HomeLocationCodec.decode(settings[SettingsManager.WEATHER_HOME_LOCATION])
@@ -163,10 +197,10 @@ class LiveAnswerEngine internal constructor(
                 ?.let { (latitude, longitude) -> GeoPlace(YOUR_LOCATION, null, null, latitude, longitude) }
                 ?.also { onDisk = false }
             ?: return@withContext null
-        val forecast = weather.peekForecast(place.latitude, place.longitude, unit)
-            ?: (if (onDisk) weather.cachedForecast(place.latitude, place.longitude, unit) else null)
-            ?: weather.fetchForecast(place.latitude, place.longitude, unit, onDisk)
+        val forecast = (if (onDisk) weather.cachedForecast(place.latitude, place.longitude, unit) else weather.peekForecast(place.latitude, place.longitude, unit))
+            ?: weather.fetchForecast(place.latitude, place.longitude, unit, onDisk) { canPersistSince(generation) }
             ?: return@withContext null
+        if (!NetworkPolicy.webAnswersAllowed(prefs()) || clearGeneration.get() != generation) return@withContext null
         val today = WeatherReport.from(forecast, place.shortName, unit, ForecastDay.TODAY) ?: return@withContext null
         today to WeatherReport.from(forecast, place.shortName, unit, ForecastDay.TOMORROW)
     }
@@ -189,6 +223,7 @@ class LiveAnswerEngine internal constructor(
     suspend fun clearCache(feature: Feature) = withContext(ioDispatcher) { clearNow(feature) }
 
     private fun clearNow(feature: Feature) {
+        clearGeneration.incrementAndGet()
         when (feature) {
             Feature.DICTIONARY -> dictionary.clear()
             Feature.WEATHER -> weather.clear()
@@ -219,6 +254,7 @@ class LiveAnswerEngine internal constructor(
         // A null key means every setting was cleared.
         val relevant = key == null || key in SettingsManager.SEARCH_WEB.allNames || key in SettingsManager.SEARCH_WEB_SUGGESTIONS.allNames
         if (relevant && !NetworkPolicy.webAnswersKept(changed)) {
+            clearGeneration.incrementAndGet()
             runCatching { cacheCleaner.execute { Feature.entries.forEach(::clearNow) } }
         }
     }
@@ -230,8 +266,10 @@ class LiveAnswerEngine internal constructor(
     /** Places called [name], for setting the weather's location; null when the lookup failed or isn't allowed. */
     suspend fun findPlaces(name: String): List<GeoPlace>? = withContext(ioDispatcher) {
         if (!NetworkPolicy.webAnswersAllowed(prefs()) || name.isBlank()) return@withContext null
+        val generation = clearGeneration.get()
         val language = locale().language
-        weather.cachedPlaces(name, language) ?: weather.fetchPlaces(name, language)
+        weather.cachedPlaces(name, language)
+            ?: weather.fetchPlaces(name, language) { canPersistSince(generation) }
     }
 
     companion object {
@@ -244,5 +282,89 @@ class LiveAnswerEngine internal constructor(
         private const val ENGLISH = "en"
 
         private fun cacheDir(context: Context, name: String) = File(File(context.cacheDir, "answers"), name)
+    }
+}
+
+/**
+ * Shares one in-flight suspend request across concurrent callers for the same key.
+ * Cancelling one caller detaches only that caller; the underlying request is cancelled as soon as
+ * the last waiting caller cancels, so keystroke cancellation still terminates the socket immediately
+ * while concurrent Discover + Search fetches share one network request.
+ */
+internal class SingleFlight<V> {
+    private class Flight<V>(
+        val result: CompletableDeferred<V>,
+        val job: Job,
+        var waiters: Int = 0,
+        var finished: Boolean = false
+    )
+
+    private val lock = Any()
+    private val active = HashMap<String, Flight<V>>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    suspend fun run(key: String, block: suspend () -> V): V {
+        currentCoroutineContext().ensureActive()
+        val flight: Flight<V>
+        var startJob: Job? = null
+        synchronized(lock) {
+            val existing = active[key]
+            if (existing != null && !existing.finished && existing.job.isActive) {
+                existing.waiters++
+                flight = existing
+            } else {
+                val deferred = CompletableDeferred<V>()
+                lateinit var created: Flight<V>
+                val job = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        val value = block()
+                        synchronized(lock) {
+                            created.finished = true
+                            if (active[key] === created) active.remove(key)
+                        }
+                        deferred.complete(value)
+                    } catch (e: CancellationException) {
+                        synchronized(lock) {
+                            created.finished = true
+                            if (active[key] === created) active.remove(key)
+                        }
+                        deferred.cancel(e)
+                        throw e
+                    } catch (t: Throwable) {
+                        synchronized(lock) {
+                            created.finished = true
+                            if (active[key] === created) active.remove(key)
+                        }
+                        deferred.completeExceptionally(t)
+                    }
+                }
+                created = Flight(deferred, job, waiters = 1)
+                active[key] = created
+                flight = created
+                startJob = job
+            }
+        }
+        startJob?.start()
+        return try {
+            flight.result.await()
+        } catch (e: CancellationException) {
+            var cancelFlight: Job? = null
+            synchronized(lock) {
+                flight.waiters--
+                if (!flight.finished && flight.waiters <= 0) {
+                    if (active[key] === flight) active.remove(key)
+                    cancelFlight = flight.job
+                }
+            }
+            cancelFlight?.cancel()
+            throw e
+        }
+    }
+
+    /** Detaches active keys so subsequent lookups after a privacy clear start fresh. */
+    fun clear() {
+        synchronized(lock) {
+            active.clear()
+        }
     }
 }

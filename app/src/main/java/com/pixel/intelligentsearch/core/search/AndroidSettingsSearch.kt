@@ -61,14 +61,70 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         val initials: String = words.joinToString("") { it.take(1) }
     }
 
-    private class IndexedPage(val page: AndroidSettingsCatalog.Page, val terms: List<Term>)
+    private class BucketEntry(val page: AndroidSettingsCatalog.Page, val terms: List<Term>)
 
-    private val index: List<IndexedPage> = (AndroidSettingsCatalog.pages + AppSettingsCatalog.pages).map { page ->
-        val texts = (listOf(page.title) + page.keywords).map(QueryNormalizer::normalize).filter { it.isNotEmpty() }
-        IndexedPage(page, texts.distinct().map { Term(it, isTitle = it == QueryNormalizer.normalize(page.title)) })
+    private class SearchIndex(
+        val pagesById: Map<String, AndroidSettingsCatalog.Page>,
+        val exactBuckets: Map<String, List<BucketEntry>>,
+        val firstCharBuckets: Map<Char, List<BucketEntry>>
+    )
+
+    private val searchIndex: SearchIndex by lazy {
+        val allPages = AndroidSettingsCatalog.pages + AppSettingsCatalog.pages
+        val pagesById = HashMap<String, AndroidSettingsCatalog.Page>(allPages.size * 2)
+        val exactMap = HashMap<String, MutableList<BucketEntry>>()
+        val charMap = HashMap<Char, MutableList<BucketEntry>>()
+        for (page in allPages) {
+            pagesById[page.id] = page
+            val titleNormalized = QueryNormalizer.normalize(page.title)
+            val texts = LinkedHashSet<String>(page.keywords.size + 1)
+            if (titleNormalized.isNotEmpty()) texts.add(titleNormalized)
+            for (kw in page.keywords) {
+                val norm = QueryNormalizer.normalize(kw)
+                if (norm.isNotEmpty()) texts.add(norm)
+            }
+            val terms = ArrayList<Term>(texts.size)
+            for (t in texts) terms.add(Term(t, isTitle = t == titleNormalized))
+
+            val termsByChar = HashMap<Char, MutableList<Term>>()
+            for (term in terms) {
+                exactMap.getOrPut(term.text) { ArrayList(2) }.add(BucketEntry(page, listOf(term)))
+                var seenCharsMask = 0L
+                var extraChars: MutableSet<Char>? = null
+                for (w in term.words) {
+                    if (w.isEmpty()) continue
+                    val ch = w[0]
+                    val bit = when (ch) {
+                        in 'a'..'z' -> 1L shl (ch - 'a')
+                        in '0'..'9' -> 1L shl (26 + (ch - '0'))
+                        else -> 0L
+                    }
+                    if (bit != 0L) {
+                        if ((seenCharsMask and bit) != 0L) continue
+                        seenCharsMask = seenCharsMask or bit
+                    } else {
+                        val set = extraChars ?: HashSet<Char>(2).also { extraChars = it }
+                        if (!set.add(ch)) continue
+                    }
+                    termsByChar.getOrPut(ch) { ArrayList(2) }.add(term)
+                }
+            }
+            for ((ch, matchingTerms) in termsByChar) {
+                charMap.getOrPut(ch) { ArrayList() }.add(BucketEntry(page, matchingTerms))
+            }
+        }
+        SearchIndex(pagesById, exactMap, charMap)
     }
 
-    private val unlisted: Set<String> = AndroidSettingsCatalog.unlisted.map(QueryNormalizer::normalize).toSet()
+    private val unlisted: Set<String> by lazy {
+        AndroidSettingsCatalog.unlisted.map(QueryNormalizer::normalize).toSet()
+    }
+
+    /** Warms the lazy catalog index off the main thread so the first search never stalls on Metaphone encoding. */
+    fun preload() {
+        searchIndex
+        unlisted
+    }
 
     private val resolvable = ConcurrentHashMap<String, Boolean>()
 
@@ -112,25 +168,43 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
 
     /** Catalogue page [id] as a result, if it opens on this phone: for pinned pages. */
     fun page(id: String): AndroidSettingResult? {
-        val page = index.firstOrNull { it.page.id == id }?.page ?: return null
+        val page = searchIndex.pagesById[id] ?: return null
         if (!isAvailable(page)) return null
         return resultFor(page, isStrongMatch = false)
     }
 
     private fun pageResults(typed: String): List<AndroidSettingResult> {
         val query = withoutSwitchWords(typed)
-        if (query in unlisted || query in TOO_GENERIC) return emptyList()
+        if (query.isEmpty() || query in unlisted || query in TOO_GENERIC) return emptyList()
+        val idx = searchIndex
+        val bucket = if (query.length < MIN_PARTIAL_QUERY) {
+            idx.exactBuckets[query]
+        } else {
+            idx.firstCharBuckets[query[0]]
+        } ?: return emptyList()
         val queryWords = query.split(' ')
         val queryMetaphone = DoubleMetaphone.encode(query)
-        return index
-            .mapNotNull { indexed -> score(query, queryWords, queryMetaphone, indexed)?.let { indexed to it } }
-            .sortedByDescending { it.second }
-            .asSequence()
-            .map { it.first }
-            .filter { isAvailable(it.page) }
-            .take(MAX_PAGES)
-            .map { indexed -> resultFor(indexed.page, isStrongMatch = indexed.terms.any { namesOutright(query, it) }) }
-            .toList()
+        val preparedQuery = SearchScoringEngine.prepareQuery(query, queryMetaphone)
+        val queryWordMetaphones = if (queryWords.size > 1) arrayOfNulls<DoubleMetaphone.MetaphoneResult>(queryWords.size) else null
+        val scored = ArrayList<Pair<BucketEntry, Float>>(bucket.size)
+        for (i in bucket.indices) {
+            val entry = bucket[i]
+            val pageScore = score(query, queryWords, preparedQuery, queryMetaphone, queryWordMetaphones, entry)
+            if (pageScore != null) {
+                scored.add(entry to pageScore)
+            }
+        }
+        if (scored.isEmpty()) return emptyList()
+        scored.sortByDescending { it.second }
+        val results = ArrayList<AndroidSettingResult>(minOf(MAX_PAGES, scored.size))
+        for (i in scored.indices) {
+            val entry = scored[i].first
+            if (!isAvailable(entry.page)) continue
+            val strong = entry.terms.any { namesOutright(query, it) }
+            results.add(resultFor(entry.page, isStrongMatch = strong))
+            if (results.size >= MAX_PAGES) break
+        }
+        return results
     }
 
     /**
@@ -172,17 +246,24 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         term.text == query && (term.isTitle || term.words.size > 1 || query in UNAMBIGUOUS_KEYWORDS)
 
     /** The page's best score over its title and keywords, or null when nothing matches well enough. */
-    private fun score(query: String, queryWords: List<String>, queryMetaphone: DoubleMetaphone.MetaphoneResult, indexed: IndexedPage): Float? {
+    private fun score(
+        query: String,
+        queryWords: List<String>,
+        preparedQuery: SearchScoringEngine.PreparedQuery,
+        queryMetaphone: DoubleMetaphone.MetaphoneResult,
+        queryWordMetaphones: Array<DoubleMetaphone.MetaphoneResult?>?,
+        entry: BucketEntry
+    ): Float? {
         var best = 0f
-        for (term in indexed.terms) {
+        val slips = entry.page.appRoute == null
+        for (term in entry.terms) {
             // Under three letters only a whole keyword counts ("bt", "dnd" is three): "b" alone would list half the catalogue.
             if (query.length < MIN_PARTIAL_QUERY && term.text != query) continue
-            if (!isPlausible(query, queryWords, term, slips = indexed.page.appRoute == null)) continue
+            if (!isPlausible(query, queryWords, queryMetaphone, queryWordMetaphones, term, slips = slips)) continue
             val match = SearchScoringEngine.evaluateScore(
-                query = query,
+                preparedQuery = preparedQuery,
                 targetTitle = term.text,
                 metadata = SETTINGS_METADATA,
-                precomputedQueryMetaphone = queryMetaphone,
                 precomputedTargetMetaphone = term.metaphone
             ).matchScore
             // The page's own name beats a page that merely lists the word ("display" -> Display, then Display Over Other Apps).
@@ -202,11 +283,18 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
      * - a multi-word query must match the term word for word, so "system update" isn't "system language" for
      *   sharing its first word, and a slip or sound-alike counts only within its own word;
      * - the app's own pages get no typos or sound-alikes at all;
- * - a single word gets typos and sound-alikes against titles from five letters, but against keywords, which are
+     * - a single word gets typos and sound-alikes against titles from five letters, but against keywords, which are
      *   often everyday words, only one slip in seven letters or more ("hotpsot"), or in five for a settings word
      *   nobody types for anything else ("wifii"), and no sound-alikes.
      */
-    private fun isPlausible(query: String, queryWords: List<String>, term: Term, slips: Boolean = true): Boolean {
+    private fun isPlausible(
+        query: String,
+        queryWords: List<String>,
+        queryMetaphone: DoubleMetaphone.MetaphoneResult,
+        queryWordMetaphones: Array<DoubleMetaphone.MetaphoneResult?>?,
+        term: Term,
+        slips: Boolean = true
+    ): Boolean {
         if (term.text == query) return true
         if (term.text.startsWith(query) && (term.isTitle || query.length >= MIN_WORD_PREFIX)) return true
         if (query.length >= MIN_WORD_PREFIX && term.words.any { it.startsWith(query) }) return true
@@ -217,17 +305,26 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
             queryWords.indices.all { i -> term.words[i] == queryWords[i] || (i == queryWords.lastIndex && term.words[i].startsWith(queryWords[i])) }
         if (queryWords.size > 1) {
             if (queryWords.size != term.words.size) return false
-            return queryWords.indices.all { i ->
+            for (i in queryWords.indices) {
                 val typed = queryWords[i]
                 val word = term.words[i]
-                typed == word || (i == queryWords.lastIndex && word.startsWith(typed)) ||
-                    isSlipOf(typed, word, term.wordMetaphones[i], strict = false)
+                if (typed == word || (i == queryWords.lastIndex && word.startsWith(typed))) continue
+                val typedMetaphone = if (queryWordMetaphones != null) {
+                    queryWordMetaphones[i] ?: DoubleMetaphone.encode(typed).also { queryWordMetaphones[i] = it }
+                } else null
+                if (!isSlipOf(typed, word, term.wordMetaphones[i], typedMetaphone, strict = false)) return false
             }
+            return true
         }
         // One word: a slip of the whole term or of one of its words; sounding alike only against a one-word term.
         val strict = !term.isTitle
-        if (term.words.size > 1 && isSlipOf(query, term.text, null, strict)) return true
-        return term.words.indices.any { i -> isSlipOf(query, term.words[i], term.wordMetaphones[i].takeIf { term.words.size == 1 }, strict) }
+        if (term.words.size > 1 && isSlipOf(query, term.text, null, queryMetaphone, strict)) return true
+        for (i in term.words.indices) {
+            if (isSlipOf(query, term.words[i], term.wordMetaphones[i].takeIf { term.words.size == 1 }, queryMetaphone, strict)) {
+                return true
+            }
+        }
+        return false
     }
 
     /**
@@ -235,18 +332,24 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
      * letter. [strict] is for keywords: seven letters (five for [UNAMBIGUOUS_KEYWORDS]) and a single slip, and no
      * sound-alikes.
      */
-    private fun isSlipOf(typed: String, word: String, wordMetaphone: DoubleMetaphone.MetaphoneResult?, strict: Boolean): Boolean {
+    private fun isSlipOf(
+        typed: String,
+        word: String,
+        wordMetaphone: DoubleMetaphone.MetaphoneResult?,
+        typedMetaphone: DoubleMetaphone.MetaphoneResult?,
+        strict: Boolean
+    ): Boolean {
         if (word.isEmpty() || typed[0] != word[0]) return false
         if (strict) {
             // A settings word nobody types for anything else may be slipped on from five letters ("wifii").
             val minLength = if (word in UNAMBIGUOUS_KEYWORDS) MIN_TYPO_QUERY else MIN_KEYWORD_TYPO_QUERY
             return typed.length >= minLength &&
-                LevenshteinDistance.computeDistance(typed, word, maxDistance = 1) <= 1
+                LevenshteinDistance.computeDistanceLowercase(typed, word, maxDistance = 1) <= 1
         }
         if (typed.length < MIN_TYPO_QUERY || word.length < MIN_TYPO_QUERY) return false
         val edits = SearchScoringEngine.fuzzyEditsFor(typed.length)
-        if (LevenshteinDistance.computeDistance(typed, word, maxDistance = edits) <= edits) return true
-        return wordMetaphone != null && DoubleMetaphone.encode(typed).matches(wordMetaphone)
+        if (LevenshteinDistance.computeDistanceLowercase(typed, word, maxDistance = edits) <= edits) return true
+        return wordMetaphone != null && (typedMetaphone ?: DoubleMetaphone.encode(typed)).matches(wordMetaphone)
     }
 
     /** App Info pages for [apps]: those named by "app info chrome" and the like, or by the query itself. */

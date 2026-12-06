@@ -10,12 +10,48 @@ import com.pixel.intelligentsearch.core.data.settings.put
 import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper
 import kotlin.reflect.KClass
 
+/** Precomputed SharedPreferences key names for one [WidgetDesign], avoiding per-load string interpolations. */
+internal class DesignKeys(prefix: String, isSystem: Boolean) {
+    val savedFlag = "${prefix}_design_saved"
+    val subtheme = "${prefix}_subtheme"
+    val customColorInt = "${prefix}_custom_color_int"
+    val legacySavedCheck = if (isSystem) "widget_custom_hue" else "${prefix}_lock_black"
+    val materialGIcon = "${prefix}_material_g_icon"
+    val customGIconColor = "${prefix}_custom_g_icon_color"
+    val customMicColor = "${prefix}_custom_mic_color"
+    val customShortcut1Color = "${prefix}_custom_shortcut1_color"
+    val customShortcut2Color = "${prefix}_custom_shortcut2_color"
+    val customShortcut3Color = "${prefix}_custom_shortcut3_color"
+    val customActionIconColor = "${prefix}_custom_action_icon_color"
+    val customShortcutsColor = "${prefix}_custom_shortcuts_color"
+    val customSyncColors = "${prefix}_custom_sync_colors"
+    val customKeepSystemG = "${prefix}_custom_keep_system_g"
+    val customColorHct = "${prefix}_custom_color_hct"
+    val customHue = "${prefix}_custom_hue"
+    val customSaturation = "${prefix}_custom_saturation"
+    val customLightness = "${prefix}_custom_lightness"
+    val customColorOpacity = "${prefix}_custom_color_opacity"
+    val backgroundTransparency = "${prefix}_background_transparency"
+    val showGIcon = "${prefix}_show_g_icon"
+    val showDoodles = "${prefix}_show_doodles"
+    val showVoice = "${prefix}_show_voice"
+    val shortcut1 = "${prefix}_shortcut_1"
+    val shortcut2 = "${prefix}_shortcut_2"
+    val shortcut3 = "${prefix}_shortcut_3"
+    val shortcutOrder = "${prefix}_shortcut_order"
+    val lockBlack = "${prefix}_lock_black"
+    val lockPillColor = "${prefix}_lock_pill_color"
+    val actionIcon = "${prefix}_action_icon"
+}
+
 /** The two widget designs, each with its own saved customization under its own key prefix. */
 enum class WidgetDesign(val prefix: String, val themeStyle: String) {
     SYSTEM("widget_system", "System Default"),
     MATERIAL("widget_material", "Material You (Minimal)");
 
-    val savedFlagKey: String get() = "${prefix}_design_saved"
+    internal val keys: DesignKeys = DesignKeys(prefix, isSystem = prefix == "widget_system")
+
+    val savedFlagKey: String get() = keys.savedFlag
 
     /** The design's outline and corner settings. */
     val outlineThicknessKey: IntSetting
@@ -74,9 +110,10 @@ data class WidgetDesignSettings(
      * The custom pill color these settings produce (what the widget draws for the "Custom" subtheme): the HCT seed
      * Hue, Saturation and Lightness pick ([MaterialYouPaletteHelper.seedColor]), as opaque as Color Opacity says.
      */
-    val customColorInt: Int
-        get() = (MaterialYouPaletteHelper.seedColor(hue, saturation, lightness) and 0xFFFFFF) or
+    val customColorInt: Int by lazy(LazyThreadSafetyMode.NONE) {
+        (MaterialYouPaletteHelper.seedColor(hue, saturation, lightness) and 0xFFFFFF) or
             ((colorOpacity / 100f * 255).toInt().coerceIn(0, 255) shl 24)
+    }
 }
 
 /**
@@ -102,50 +139,49 @@ class WidgetSettingsStore(private val prefs: SharedPreferences) {
      * design, the shared custom hue). Until then the design shows its defaults.
      */
     fun isSaved(design: WidgetDesign): Boolean {
-        val p = design.prefix
-        return prefs.getBoolean(design.savedFlagKey, false) ||
-            prefs.contains("${p}_subtheme") ||
-            prefs.contains("${p}_custom_color_int") ||
-            prefs.contains(if (design == WidgetDesign.SYSTEM) "widget_custom_hue" else "${p}_lock_black")
+        val k = design.keys
+        return prefs.getBoolean(k.savedFlag, false) ||
+            prefs.contains(k.subtheme) ||
+            prefs.contains(k.customColorInt) ||
+            prefs.contains(k.legacySavedCheck)
     }
 
     fun load(design: WidgetDesign, defaults: WidgetDefaults): WidgetDesignSettings {
-        val p = design.prefix
+        val k = design.keys
         val saved = isSaved(design)
         val isSystem = design == WidgetDesign.SYSTEM
 
-        fun string(key: String, legacy: String, default: String): String =
-            prefs.getString("${p}_$key", if (saved) prefs.getString(legacy, default) else default) ?: default
-        fun int(key: String, legacy: String, default: Int): Int =
-            prefs.getInt("${p}_$key", if (saved) prefs.getInt(legacy, default) else default)
+        fun string(perDesign: String, legacy: String, default: String): String =
+            prefs.getString(perDesign, if (saved) prefs.getString(legacy, default) else default) ?: default
+        fun int(perDesign: String, legacy: String, default: Int): Int =
+            prefs.getInt(perDesign, if (saved) prefs.getInt(legacy, default) else default)
         // Element colors: per-design key, else the old shared key, else the fallback. The old builds wrote
         // Google blue as a placeholder; an unsaved placeholder means "use the fallback". For the slots the
         // fallback is the old single "all shortcuts" color when one was stored, else the theme color.
-        fun color(key: String, fallback: Int = defaults.primaryColor): Int {
-            val perDesign = "${p}_custom_${key}_color"
-            val value = prefs.getInt(perDesign, prefs.getInt("widget_custom_${key}_color", fallback))
+        fun color(perDesign: String, legacy: String, fallback: Int = defaults.primaryColor): Int {
+            val value = prefs.getInt(perDesign, prefs.getInt(legacy, fallback))
             return if (value == GOOGLE_BLUE_PLACEHOLDER && !prefs.contains(perDesign)) fallback else value
         }
         val slotFallback = when {
-            prefs.contains("${p}_custom_shortcuts_color") -> prefs.getInt("${p}_custom_shortcuts_color", defaults.primaryColor)
+            prefs.contains(k.customShortcutsColor) -> prefs.getInt(k.customShortcutsColor, defaults.primaryColor)
             prefs.contains("widget_custom_shortcuts_color") -> prefs.getInt("widget_custom_shortcuts_color", defaults.primaryColor)
             else -> defaults.primaryColor
         }
         // Hue 277 / saturation 51 were the old hard-coded defaults; when not saved for this design, use the theme's.
-        fun themed(key: String, legacy: String, oldDefault: Int, themeDefault: Int): Int {
-            val value = int(key, legacy, themeDefault)
-            return if (value == oldDefault && !prefs.contains("${p}_$key")) themeDefault else value
+        fun themed(perDesign: String, legacy: String, oldDefault: Int, themeDefault: Int): Int {
+            val value = int(perDesign, legacy, themeDefault)
+            return if (value == oldDefault && !prefs.contains(perDesign)) themeDefault else value
         }
-        fun shortcut(n: Int, default: String): String =
-            string("shortcut_$n", "widget_shortcut_$n", default).let { if (it == "Voice Search") "None" else it }
+        fun shortcut(perDesign: String, legacy: String, default: String): String =
+            string(perDesign, legacy, default).let { if (it == "Voice Search") "None" else it }
 
         // Hue, Saturation and Lightness pick an HCT seed. Versions before the seed's flag read them as HSV, so values
         // they left (or none, for the defaults they showed) are read as the color they showed, in the whole numbers
         // the sliders hold.
-        val hue = themed("custom_hue", "widget_custom_hue", 277, defaults.hue)
-        val saturation = themed("custom_saturation", "widget_custom_saturation", 51, defaults.saturation)
-        val lightness = int("custom_lightness", "widget_custom_lightness", 100)
-        val seed = if (prefs.getBoolean(hctFlagKey(design), false)) {
+        val hue = themed(k.customHue, "widget_custom_hue", 277, defaults.hue)
+        val saturation = themed(k.customSaturation, "widget_custom_saturation", 51, defaults.saturation)
+        val lightness = int(k.customLightness, "widget_custom_lightness", 100)
+        val seed = if (prefs.getBoolean(k.customColorHct, false)) {
             MaterialYouPaletteHelper.SeedSliders(hue.toFloat(), saturation.toFloat(), lightness.toFloat())
         } else {
             val shown = Color.HSVToColor(floatArrayOf(hue.toFloat(), (saturation / 100f).coerceIn(0f, 1f), (lightness / 100f).coerceIn(0f, 1f)))
@@ -157,90 +193,90 @@ class WidgetSettingsStore(private val prefs: SharedPreferences) {
         } else "Material G Icon"
 
         return WidgetDesignSettings(
-            subtheme = string("subtheme", "widget_subtheme", if (isSystem) "System" else "Material"),
-            gIconTheme = string("material_g_icon", "widget_material_g_icon", defaultGIcon),
+            subtheme = string(k.subtheme, "widget_subtheme", if (isSystem) "System" else "Material"),
+            gIconTheme = string(k.materialGIcon, "widget_material_g_icon", defaultGIcon),
             elementColors = WidgetElementColors(
-                gIcon = color("g_icon"),
-                mic = color("mic", slotFallback),
-                shortcut1 = color("shortcut1", slotFallback),
-                shortcut2 = color("shortcut2", slotFallback),
-                shortcut3 = color("shortcut3", slotFallback),
-                action = color("action_icon")
+                gIcon = color(k.customGIconColor, "widget_custom_g_icon_color"),
+                mic = color(k.customMicColor, "widget_custom_mic_color", slotFallback),
+                shortcut1 = color(k.customShortcut1Color, "widget_custom_shortcut1_color", slotFallback),
+                shortcut2 = color(k.customShortcut2Color, "widget_custom_shortcut2_color", slotFallback),
+                shortcut3 = color(k.customShortcut3Color, "widget_custom_shortcut3_color", slotFallback),
+                action = color(k.customActionIconColor, "widget_custom_action_icon_color")
             ),
-            syncColors = prefs.getBoolean("${p}_custom_sync_colors", prefs.getBoolean("widget_custom_sync_colors", false)),
-            keepSystemG = prefs.getBoolean("${p}_custom_keep_system_g", prefs.getBoolean("widget_custom_keep_system_g", false)),
+            syncColors = prefs.getBoolean(k.customSyncColors, prefs.getBoolean("widget_custom_sync_colors", false)),
+            keepSystemG = prefs.getBoolean(k.customKeepSystemG, prefs.getBoolean("widget_custom_keep_system_g", false)),
             hue = seed.hue,
             saturation = seed.saturation,
             lightness = seed.lightness,
-            colorOpacity = int("custom_color_opacity", "widget_custom_color_opacity", 100).toFloat(),
-            transparency = int("background_transparency", "widget.background.transparency", if (isSystem) 0 else 28).toFloat(),
-            showGIcon = showsGIcon(design),
-            showVoice = if (saved) prefs.getBoolean("${p}_show_voice", prefs[SettingsManager.WIDGET_SHOW_VOICE]) else true,
-            shortcut1 = shortcut(1, "Google Lens"),
-            shortcut2 = shortcut(2, "None"),
-            shortcut3 = shortcut(3, "None"),
-            slotOrder = string("shortcut_order", "widget_shortcut_order", DEFAULT_SLOT_ORDER),
-            lockBlack = prefs.getBoolean("${p}_lock_black", true),
-            lockedPillColor = prefs.getInt("${p}_lock_pill_color", DEFAULT_LOCKED_PILL_COLOR) or 0xFF000000.toInt(),
-            actionIcon = string("action_icon", "widget_action_icon", "Search"),
-            showDoodles = prefs.getBoolean("${p}_show_doodles", true),
+            colorOpacity = int(k.customColorOpacity, "widget_custom_color_opacity", 100).toFloat(),
+            transparency = int(k.backgroundTransparency, "widget.background.transparency", if (isSystem) 0 else 28).toFloat(),
+            showGIcon = showsGIcon(design, saved),
+            showVoice = if (saved) prefs.getBoolean(k.showVoice, prefs[SettingsManager.WIDGET_SHOW_VOICE]) else true,
+            shortcut1 = shortcut(k.shortcut1, "widget_shortcut_1", "Google Lens"),
+            shortcut2 = shortcut(k.shortcut2, "widget_shortcut_2", "None"),
+            shortcut3 = shortcut(k.shortcut3, "widget_shortcut_3", "None"),
+            slotOrder = string(k.shortcutOrder, "widget_shortcut_order", DEFAULT_SLOT_ORDER),
+            lockBlack = prefs.getBoolean(k.lockBlack, true),
+            lockedPillColor = prefs.getInt(k.lockPillColor, DEFAULT_LOCKED_PILL_COLOR) or 0xFF000000.toInt(),
+            actionIcon = string(k.actionIcon, "widget_action_icon", "Search"),
+            showDoodles = prefs.getBoolean(k.showDoodles, true),
             outlineThickness = prefs[design.outlineThicknessKey],
             cornerRadius = prefs[design.cornerRadiusKey]
         )
     }
 
-    private fun showsGIcon(design: WidgetDesign): Boolean =
-        if (isSaved(design)) prefs.getBoolean("${design.prefix}_show_g_icon", prefs.getBoolean("widget_show_g_icon", true)) else true
+    private fun showsGIcon(design: WidgetDesign, saved: Boolean = isSaved(design)): Boolean =
+        if (saved) prefs.getBoolean(design.keys.showGIcon, prefs.getBoolean("widget_show_g_icon", true)) else true
 
     /** Whether [design] draws the day's doodle with its G: the G is shown and doodles are on. */
     fun showsDoodle(design: WidgetDesign): Boolean =
-        showsGIcon(design) && prefs.getBoolean("${design.prefix}_show_doodles", true)
+        showsGIcon(design) && prefs.getBoolean(design.keys.showDoodles, true)
 
     /**
      * Turns [design]'s doodles on or off straight away, leaving the rest of the design as last saved: the editor's
      * Doodles switch applies at once rather than waiting for Save.
      */
     fun saveShowDoodles(design: WidgetDesign, show: Boolean) {
-        prefs.edit { putBoolean("${design.prefix}_show_doodles", show) }
+        prefs.edit { putBoolean(design.keys.showDoodles, show) }
     }
 
     /** Writes [settings] for [design] into [editor] and marks the design saved; the caller applies the edit. */
     fun save(design: WidgetDesign, settings: WidgetDesignSettings, editor: SharedPreferences.Editor) {
-        val p = design.prefix
+        val k = design.keys
         val c = settings.elementColors
         editor
-            .putBoolean(design.savedFlagKey, true)
-            .putString("${p}_subtheme", settings.subtheme)
-            .putString("${p}_material_g_icon", settings.gIconTheme)
-            .putInt("${p}_custom_g_icon_color", c.gIcon)
-            .putInt("${p}_custom_mic_color", c.mic)
-            .putInt("${p}_custom_shortcut1_color", c.shortcut1)
-            .putInt("${p}_custom_shortcut2_color", c.shortcut2)
-            .putInt("${p}_custom_shortcut3_color", c.shortcut3)
-            .putInt("${p}_custom_action_icon_color", c.action)
-            .putBoolean("${p}_custom_sync_colors", settings.syncColors)
-            .putBoolean("${p}_custom_keep_system_g", settings.keepSystemG)
-            .putBoolean(hctFlagKey(design), true)
-            .putInt("${p}_custom_hue", settings.hue.toInt())
-            .putInt("${p}_custom_saturation", settings.saturation.toInt())
-            .putInt("${p}_custom_lightness", settings.lightness.toInt())
-            .putInt("${p}_custom_color_opacity", settings.colorOpacity.toInt())
-            .putInt("${p}_custom_color_int", settings.customColorInt)
+            .putBoolean(k.savedFlag, true)
+            .putString(k.subtheme, settings.subtheme)
+            .putString(k.materialGIcon, settings.gIconTheme)
+            .putInt(k.customGIconColor, c.gIcon)
+            .putInt(k.customMicColor, c.mic)
+            .putInt(k.customShortcut1Color, c.shortcut1)
+            .putInt(k.customShortcut2Color, c.shortcut2)
+            .putInt(k.customShortcut3Color, c.shortcut3)
+            .putInt(k.customActionIconColor, c.action)
+            .putBoolean(k.customSyncColors, settings.syncColors)
+            .putBoolean(k.customKeepSystemG, settings.keepSystemG)
+            .putBoolean(k.customColorHct, true)
+            .putInt(k.customHue, settings.hue.toInt())
+            .putInt(k.customSaturation, settings.saturation.toInt())
+            .putInt(k.customLightness, settings.lightness.toInt())
+            .putInt(k.customColorOpacity, settings.colorOpacity.toInt())
+            .putInt(k.customColorInt, settings.customColorInt)
             .put(design.outlineThicknessKey, settings.outlineThickness)
             .put(design.cornerRadiusKey, settings.cornerRadius)
-            .putInt("${p}_background_transparency", settings.transparency.toInt())
-            .putBoolean("${p}_show_g_icon", settings.showGIcon)
-            .putBoolean("${p}_show_doodles", settings.showDoodles)
-            .putBoolean("${p}_show_voice", settings.showVoice)
-            .putString("${p}_shortcut_1", settings.shortcut1)
-            .putString("${p}_shortcut_2", settings.shortcut2)
-            .putString("${p}_shortcut_3", settings.shortcut3)
-            .putString("${p}_shortcut_order", settings.slotOrder)
+            .putInt(k.backgroundTransparency, settings.transparency.toInt())
+            .putBoolean(k.showGIcon, settings.showGIcon)
+            .putBoolean(k.showDoodles, settings.showDoodles)
+            .putBoolean(k.showVoice, settings.showVoice)
+            .putString(k.shortcut1, settings.shortcut1)
+            .putString(k.shortcut2, settings.shortcut2)
+            .putString(k.shortcut3, settings.shortcut3)
+            .putString(k.shortcutOrder, settings.slotOrder)
         if (design == WidgetDesign.MATERIAL) {
             editor
-                .putBoolean("${p}_lock_black", settings.lockBlack)
-                .putInt("${p}_lock_pill_color", settings.lockedPillColor)
-                .putString("${p}_action_icon", settings.actionIcon)
+                .putBoolean(k.lockBlack, settings.lockBlack)
+                .putInt(k.lockPillColor, settings.lockedPillColor)
+                .putString(k.actionIcon, settings.actionIcon)
         }
     }
 
@@ -248,7 +284,7 @@ class WidgetSettingsStore(private val prefs: SharedPreferences) {
         const val DEFAULT_SLOT_ORDER = "shortcut1,mic,shortcut2,shortcut3"
 
         /** Set once [design]'s Hue, Saturation and Lightness are stored as an HCT seed rather than as HSV. */
-        fun hctFlagKey(design: WidgetDesign): String = "${design.prefix}_custom_color_hct"
+        fun hctFlagKey(design: WidgetDesign): String = design.keys.customColorHct
         private const val GOOGLE_BLUE_PLACEHOLDER = 0xFF4285F4.toInt()
 
         /**

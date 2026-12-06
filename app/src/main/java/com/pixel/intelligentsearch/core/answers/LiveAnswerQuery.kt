@@ -306,29 +306,82 @@ object LiveAnswerParser {
     fun parse(rawQuery: String): LiveAnswerQuery? {
         val trimmed = rawQuery.trim()
         if (trimmed.isEmpty() || trimmed.length > MAX_TRANSLATE_CHARS + 40) return null
+
+        var hasWhitespace = false
+        var needsWsCollapse = false
+        var hasCurlyQuote = false
+        var prevWasSpace = false
+        for (i in 0 until trimmed.length) {
+            val c = trimmed[i]
+            if (c.isWhitespace()) {
+                hasWhitespace = true
+                if (c != ' ' || prevWasSpace) needsWsCollapse = true
+                prevWasSpace = true
+            } else {
+                prevWasSpace = false
+                if (c == '’' || c == '‘') hasCurlyQuote = true
+            }
+        }
+
+        // Single-word fast-path: only "weather", "forecast", "screentime", or a bare "word?" can match.
+        if (!hasWhitespace) {
+            val endsQuestion = trimmed[trimmed.length - 1] == '?'
+            val lowerSingle = if (hasCurlyQuote) {
+                trimmed.lowercase(Locale.ROOT).replace('’', '\'').replace('‘', '\'')
+            } else {
+                trimmed.lowercase(Locale.ROOT)
+            }
+            val sentenceSingle = lowerSingle.trimEnd('?', '.', '!').trim()
+            if (sentenceSingle.isEmpty()) return null
+            if (sentenceSingle == "screentime") return LiveAnswerQuery.ScreenTime
+            if (sentenceSingle == "weather" || sentenceSingle == "forecast") {
+                return LiveAnswerQuery.Weather(null, ForecastDay.TODAY, null)
+            }
+            if (endsQuestion) {
+                BARE_QUESTION_WORD.matchEntire(lowerSingle)?.let { match ->
+                    return definition(match.groupValues[1], explicit = false, strict = true)
+                }
+            }
+            return null
+        }
+
         // "What’s the weather", as voice search and some keyboards write it, is "what's the weather".
-        val lower = trimmed.lowercase(Locale.ROOT).replace('’', '\'').replace('‘', '\'').replace(WHITESPACE, " ")
+        var lower = trimmed.lowercase(Locale.ROOT)
+        if (hasCurlyQuote) lower = lower.replace('’', '\'').replace('‘', '\'')
+        if (needsWsCollapse) lower = lower.replace(WHITESPACE, " ")
         // A trailing question mark or full stop is punctuation, except on a bare "word?", which it marks.
         val sentence = lower.trimEnd('?', '.', '!').trim()
         if (sentence.isEmpty()) return null
 
-        if (SCREEN_TIME_PATTERNS.any { it.matches(sentence) }) return LiveAnswerQuery.ScreenTime
+        if (("screen" in sentence || "phone" in sentence) && SCREEN_TIME_PATTERNS.any { it.matches(sentence) }) {
+            return LiveAnswerQuery.ScreenTime
+        }
 
-        DEFINE_PREFIXES.firstOrNull { sentence.startsWith(it) }?.let { prefix ->
-            return definition(sentence.removePrefix(prefix), explicit = true, strict = false)
+        val first = sentence[0]
+        if (first == 'd' || first == 'm' || first == 'w') {
+            DEFINE_PREFIXES.firstOrNull { sentence.startsWith(it) }?.let { prefix ->
+                return definition(sentence.removePrefix(prefix), explicit = true, strict = false)
+            }
         }
         // "weather meaning" asks what a word means, so these come before the weather forms.
-        DEFINE_SUFFIX.matchEntire(sentence)?.let { return definition(it.groupValues[1], explicit = true, strict = false) }
-        (WHAT_DOES_MEAN.matchEntire(sentence) ?: WHATS_MEAN.matchEntire(sentence))?.let { match ->
-            definition(match.groupValues[1], explicit = true, strict = true)?.let { return it }
+        if (sentence.endsWith("meaning") || sentence.endsWith("definition") ||
+            sentence.endsWith("define") || sentence.endsWith("defined")
+        ) {
+            DEFINE_SUFFIX.matchEntire(sentence)?.let { return definition(it.groupValues[1], explicit = true, strict = false) }
+        }
+        if (first == 'w' && sentence.endsWith(" mean")) {
+            (WHAT_DOES_MEAN.matchEntire(sentence) ?: WHATS_MEAN.matchEntire(sentence))?.let { match ->
+                definition(match.groupValues[1], explicit = true, strict = true)?.let { return it }
+            }
         }
 
-        parseTranslation(trimmed, sentence)?.let { return it }
-        parseWeather(sentence)?.let { return it }
-
-        BARE_QUESTION_WORD.matchEntire(lower)?.let { match ->
-            return definition(match.groupValues[1], explicit = false, strict = true)
+        if (sentence.startsWith("translate ") || " in " in sentence) {
+            parseTranslation(trimmed, sentence)?.let { return it }
         }
+        if ("weather" in sentence || "forecast" in sentence) {
+            parseWeather(sentence)?.let { return it }
+        }
+
         return null
     }
 
@@ -345,32 +398,41 @@ object LiveAnswerParser {
     // ---------------------------------------------------------------------------------------------
 
     private fun parseTranslation(original: String, sentence: String): LiveAnswerQuery.Translate? {
-        TRANSLATE_FROM_TO.matchEntire(sentence)?.let { match ->
-            val source = TranslationLanguages.codeFor(match.groupValues[2])
-            val target = TranslationLanguages.codeFor(match.groupValues[3])
-            if (source != null && target != null) return translation(original, match.groups[1]!!.range, target, source)
+        if (sentence.startsWith("translate ")) {
+            TRANSLATE_FROM_TO.matchEntire(sentence)?.let { match ->
+                val source = TranslationLanguages.codeFor(match.groupValues[2])
+                val target = TranslationLanguages.codeFor(match.groupValues[3])
+                if (source != null && target != null) return translation(original, match.groups[1]!!.range, target, source)
+            }
+            TRANSLATE_TO.matchEntire(sentence)?.let { match ->
+                val target = TranslationLanguages.codeFor(match.groupValues[2])
+                if (target != null) return translation(original, match.groups[1]!!.range, target, null)
+            }
+            TRANSLATE_ONLY.matchEntire(sentence)?.let { match ->
+                return translation(original, match.groups[1]!!.range, null, null)
+            }
         }
-        TRANSLATE_TO.matchEntire(sentence)?.let { match ->
-            val target = TranslationLanguages.codeFor(match.groupValues[2])
-            if (target != null) return translation(original, match.groups[1]!!.range, target, null)
+        if (" in " !in sentence) return null
+        if (sentence.startsWith("how ") && " say " in sentence) {
+            HOW_DO_YOU_SAY.matchEntire(sentence)?.let { match ->
+                val target = TranslationLanguages.codeFor(match.groupValues[2])
+                if (target != null) return translation(original, match.groups[1]!!.range, target, null)
+            }
         }
-        TRANSLATE_ONLY.matchEntire(sentence)?.let { match ->
-            return translation(original, match.groups[1]!!.range, null, null)
+        if (" meaning in " in sentence || " translation in " in sentence) {
+            MEANING_IN.matchEntire(sentence)?.let { match ->
+                val target = TranslationLanguages.codeFor(match.groupValues[2])
+                if (target != null) return translation(original, match.groups[1]!!.range, target, null)
+            }
         }
-        HOW_DO_YOU_SAY.matchEntire(sentence)?.let { match ->
-            val target = TranslationLanguages.codeFor(match.groupValues[2])
-            if (target != null) return translation(original, match.groups[1]!!.range, target, null)
-        }
-        MEANING_IN.matchEntire(sentence)?.let { match ->
-            val target = TranslationLanguages.codeFor(match.groupValues[2])
-            if (target != null) return translation(original, match.groups[1]!!.range, target, null)
-        }
-        WHAT_IS_IN.matchEntire(sentence)?.let { match ->
-            val target = TranslationLanguages.codeFor(match.groupValues[2])
-            // "what is love in spanish" asks for "love"; "what is your name in japanese" is the question to be said.
-            val asked = match.groups[1]!!.range
-            val whole = match.groupValues[1].split(' ').any { it in PRONOUNS }
-            if (target != null) return translation(original, if (whole) 0..asked.last else asked, target, null)
+        if (sentence.startsWith("what")) {
+            WHAT_IS_IN.matchEntire(sentence)?.let { match ->
+                val target = TranslationLanguages.codeFor(match.groupValues[2])
+                // "what is love in spanish" asks for "love"; "what is your name in japanese" is the question to be said.
+                val asked = match.groups[1]!!.range
+                val whole = match.groupValues[1].split(' ').any { it in PRONOUNS }
+                if (target != null) return translation(original, if (whole) 0..asked.last else asked, target, null)
+            }
         }
         BARE_IN.matchEntire(sentence)?.let { match ->
             val target = TranslationLanguages.codeFor(match.groupValues[2])
@@ -412,7 +474,7 @@ object LiveAnswerParser {
             .trim().trim(*QUOTES).trim()
         if (text.isEmpty() || text.length > MAX_TRANSLATE_CHARS) return null
         // "translate english" or "spanish in english" name languages, not text.
-        if (target == null && TranslationLanguages.codeFor(text) != null) return null
+        if (source == null && TranslationLanguages.codeFor(text) != null) return null
         return LiveAnswerQuery.Translate(text, target, source)
     }
 
@@ -437,7 +499,7 @@ object LiveAnswerParser {
             return LiveAnswerQuery.Weather(null, dayOf(match.groupValues[1]), unit)
         }
         WEATHER_DAY_IN.matchEntire(q)?.let { match ->
-            return place(match.groupValues[2])?.let { LiveAnswerQuery.Weather(it, dayOf(match.groupValues[1]), unit) }
+            return place(match.groupValues[2], afterIn = true)?.let { LiveAnswerQuery.Weather(it, dayOf(match.groupValues[1]), unit) }
         }
         WEATHER_IN.matchEntire(q)?.let { match ->
             return place(match.groupValues[1], afterIn = true)?.let { LiveAnswerQuery.Weather(it, dayOf(match.groupValues[2]), unit) }

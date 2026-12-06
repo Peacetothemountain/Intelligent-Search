@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.LocalDate
@@ -53,21 +54,30 @@ class HistoryStore(private val file: File) {
         return Contents(days, labels, changed = damaged, version = root.optInt("v", 1))
     }
 
-    /** Saves the whole days before [today] (a day dated today or later can't be whole, whatever the clock did). */
+    /** Saves whole days except [today] (still running); entries after [today] are preserved across backward clock jumps. */
     fun write(days: Collection<DaySummary>, labels: Map<String, String>, today: LocalDate) {
         if (blocked) return
-        val kept = days.filter { it.complete && it.date.isBefore(today) }.sortedBy { it.date }.takeLast(KEEP_DAYS)
+        val kept = days.filter { it.complete && it.date != today }.sortedBy { it.date }.takeLast(KEEP_DAYS)
         val used = kept.flatMap { it.apps.keys + listOfNotNull(it.firstApp) }.toSet()
         val root = JSONObject()
         root.put("v", VERSION)
         root.put("labels", JSONObject().apply { labels.filterKeys { it in used }.forEach { (k, v) -> put(k, v) } })
         root.put("days", JSONArray().apply { kept.forEach { put(toJson(it)) } })
         val tmp = File(file.parentFile, file.name + ".tmp")
-        FileOutputStream(tmp).use { out ->
-            out.write(root.toString().toByteArray(Charsets.UTF_8))
-            out.fd.sync()
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(root.toString().toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            try {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
         }
-        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
     /** Keeps the file as it is under another name, once per kind of damage, so nothing in it is lost. */
@@ -152,7 +162,7 @@ class HistoryStore(private val file: File) {
             }
             val firstOwn = HashMap<String, Int>()
             o.optJSONObject("fo")?.let { f -> f.keys().forEach { firstOwn[it] = f.getInt(it) } }
-            fun optInt(name: String): Int? = if (o.has(name)) o.getInt(name) else null
+            fun optInt(name: String): Int? = if (!o.isNull(name)) o.getInt(name) else null
             return DaySummary(
                 date = LocalDate.parse(o.getString("d")),
                 totalSec = o.optInt("t"),
@@ -163,7 +173,7 @@ class HistoryStore(private val file: File) {
                 unlocksAfterNotification = o.optInt("ua"),
                 firstAfterOwnUnlock = firstOwn,
                 firstUseMin = optInt("fu"),
-                firstApp = if (o.has("fa")) o.getString("fa") else null,
+                firstApp = if (!o.isNull("fa")) o.getString("fa") else null,
                 lastUseMin = optInt("lu"),
                 phoneDownStartMin = optInt("pd"),
                 awayStartMin = optInt("as"),

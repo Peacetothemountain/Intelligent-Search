@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.core.bangs
 
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import androidx.core.net.toUri
 
 @Immutable
@@ -20,8 +21,8 @@ data class SearchBang(
         require(prefix.length >= 2) { "Bang prefix must have at least 2 characters" }
     }
 
-    val displayPrefix: String
-        get() = prefix.lowercase()
+    @Transient
+    val displayPrefix: String = prefix.lowercase()
 
     fun buildAppUri(query: String): android.net.Uri? {
         val template = appIntentUriTemplate ?: return null
@@ -35,6 +36,7 @@ data class SearchBang(
     }
 }
 
+@Immutable
 data class ParsedBangQuery(
     val bang: SearchBang,
     val rawQuery: String,

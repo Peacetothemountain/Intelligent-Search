@@ -9,10 +9,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
+import com.pixel.intelligentsearch.core.ui.icons.Icons
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.MenuBook
 import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.OpenInNew
 import com.pixel.intelligentsearch.core.ui.icons.filled.AcUnit
@@ -57,7 +55,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -107,54 +104,94 @@ internal enum class AnswerTone { Primary, Secondary, Tertiary }
 @Composable
 internal fun AnswerHeader(icon: ImageVector, label: String, title: String, subtitle: String? = null, tone: AnswerTone) {
     val scheme = MaterialTheme.colorScheme
-    val (container, onContainer, accent) = when (tone) {
-        AnswerTone.Primary -> Triple(scheme.primaryContainer, scheme.onPrimaryContainer, scheme.primary)
-        AnswerTone.Secondary -> Triple(scheme.secondaryContainer, scheme.onSecondaryContainer, scheme.secondary)
-        AnswerTone.Tertiary -> Triple(scheme.tertiaryContainer, scheme.onTertiaryContainer, scheme.tertiary)
+    val container = when (tone) {
+        AnswerTone.Primary -> scheme.primaryContainer
+        AnswerTone.Secondary -> scheme.secondaryContainer
+        AnswerTone.Tertiary -> scheme.tertiaryContainer
     }
-    val iconBox = @Composable {
-        Box(
-            modifier = Modifier.size(48.dp).background(container, ExpressiveCornerTokens.ShapeMedium),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = onContainer, modifier = Modifier.size(24.dp))
-        }
+    val onContainer = when (tone) {
+        AnswerTone.Primary -> scheme.onPrimaryContainer
+        AnswerTone.Secondary -> scheme.onSecondaryContainer
+        AnswerTone.Tertiary -> scheme.onTertiaryContainer
     }
-    // Titles wrap rather than being cut off; nothing in them is worth losing.
-    val texts = @Composable { textModifier: Modifier ->
-        Column(modifier = textModifier) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = accent,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            WholeWordText(
-                text = title,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, color = scheme.onSurface),
-                modifier = Modifier.semantics { heading() }
-            )
-            if (subtitle != null) {
-                Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+    val accent = when (tone) {
+        AnswerTone.Primary -> scheme.primary
+        AnswerTone.Secondary -> scheme.secondary
+        AnswerTone.Tertiary -> scheme.tertiary
+    }
+    Layout(
+        modifier = Modifier.fillMaxWidth(),
+        content = {
+            Box(
+                modifier = Modifier.size(48.dp).background(container, ExpressiveCornerTokens.ShapeMedium),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = icon, contentDescription = null, tint = onContainer, modifier = Modifier.size(24.dp))
+            }
+            // Titles wrap rather than being cut off; nothing in them is worth losing.
+            Column {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                WholeWordText(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, color = scheme.onSurface),
+                    modifier = Modifier.semantics { heading() }
+                )
+                if (subtitle != null) {
+                    Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                }
             }
         }
-    }
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val iconPlaceable = measurables[0].measure(loose)
+        val maxWidthDp = if (constraints.hasBoundedWidth) constraints.maxWidth.toDp() else Dp.Infinity
         // On a narrow screen or at large text sizes the icon goes above the text, which then gets the full width.
-        val roomy = maxWidth / LocalDensity.current.fontScale >= HEADER_SIDE_BY_SIDE_MIN_WIDTH
+        val roomy = maxWidthDp / fontScale >= HEADER_SIDE_BY_SIDE_MIN_WIDTH
         if (roomy) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                iconBox()
-                Spacer(modifier = Modifier.width(16.dp))
-                texts(Modifier.weight(1f))
+            val gapPx = 16.dp.roundToPx()
+            val textConstraints = if (constraints.hasBoundedWidth) {
+                val textWidth = (constraints.maxWidth - iconPlaceable.width - gapPx).coerceAtLeast(0)
+                loose.copy(minWidth = textWidth, maxWidth = textWidth)
+            } else {
+                loose
+            }
+            val textPlaceable = measurables[1].measure(textConstraints)
+            val width = if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                (iconPlaceable.width + gapPx + textPlaceable.width).coerceIn(constraints.minWidth, constraints.maxWidth)
+            }
+            val height = maxOf(iconPlaceable.height, textPlaceable.height).coerceIn(constraints.minHeight, constraints.maxHeight)
+            val iconY = Alignment.CenterVertically.align(iconPlaceable.height, height)
+            val textY = Alignment.CenterVertically.align(textPlaceable.height, height)
+            layout(width, height) {
+                iconPlaceable.placeRelative(0, iconY)
+                textPlaceable.placeRelative(iconPlaceable.width + gapPx, textY)
             }
         } else {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                iconBox()
-                Spacer(modifier = Modifier.height(12.dp))
-                texts(Modifier.fillMaxWidth())
+            val gapPx = 12.dp.roundToPx()
+            val textConstraints = if (constraints.hasBoundedWidth) {
+                loose.copy(minWidth = constraints.maxWidth, maxWidth = constraints.maxWidth)
+            } else {
+                loose
+            }
+            val textPlaceable = measurables[1].measure(textConstraints)
+            val width = if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                maxOf(iconPlaceable.width, textPlaceable.width).coerceIn(constraints.minWidth, constraints.maxWidth)
+            }
+            val height = (iconPlaceable.height + gapPx + textPlaceable.height).coerceIn(constraints.minHeight, constraints.maxHeight)
+            layout(width, height) {
+                iconPlaceable.placeRelative(0, 0)
+                textPlaceable.placeRelative(0, iconPlaceable.height + gapPx)
             }
         }
     }
@@ -167,6 +204,7 @@ private val HEADER_SIDE_BY_SIDE_MIN_WIDTH = 160.dp
 @Composable
 internal fun AnswerChip(label: String, icon: ImageVector, emphasized: Boolean = false, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val chipBorder = remember(scheme.outlineVariant) { BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)) }
     AssistChip(
         onClick = onClick,
         // The padding keeps a label that wraps (large text, narrow screen) off the chip's edges; one line stays 32dp.
@@ -182,7 +220,7 @@ internal fun AnswerChip(label: String, icon: ImageVector, emphasized: Boolean = 
             labelColor = if (emphasized) scheme.onPrimaryContainer else scheme.onSurface,
             leadingIconContentColor = if (emphasized) scheme.onPrimaryContainer else scheme.primary
         ),
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f))
+        border = chipBorder
     )
 }
 
@@ -262,18 +300,19 @@ internal fun AnswerChips(content: @Composable () -> Unit) {
 
 @Composable
 internal fun AnswerCard(modifier: Modifier, content: @Composable () -> Unit) {
+    val sizeSpec = remember { ExpressiveMotionTokens.Spatial.ExpressiveDefault<androidx.compose.ui.unit.IntSize>() }
     ExpressiveOneBoxCard(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         cornerRadius = ExpressiveCornerTokens.ExtraLarge,
         containerColor = MaterialTheme.colorScheme.raisedContainer,
         borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
         idleElevation = 2.dp,
-        contentPadding = PaddingValues(20.dp)
+        contentPadding = DefaultOneBoxPadding
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(ExpressiveMotionTokens.Spatial.ExpressiveDefault())
+                .animateContentSize(sizeSpec)
         ) { content() }
     }
 }
@@ -369,6 +408,12 @@ internal fun weatherIcon(code: Int, isDay: Boolean): ImageVector = when (Weather
 
 private fun degrees(value: Double): String = "${value.roundToInt()}°"
 
+@Composable
+private fun rememberIs24HourFormat(): Boolean {
+    val context = LocalContext.current
+    return remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
+}
+
 /**
  * The weather for a place: conditions now (or tomorrow's), the high and low, and the next hours. [is24Hour] follows
  * the phone's clock setting for the hour labels. Open Weather opens the weather app, or the web without one.
@@ -377,7 +422,7 @@ private fun degrees(value: Double): String = "${value.roundToInt()}°"
 fun WeatherOneBox(
     report: WeatherReport,
     modifier: Modifier = Modifier,
-    is24Hour: Boolean = android.text.format.DateFormat.is24HourFormat(LocalContext.current),
+    is24Hour: Boolean = rememberIs24HourFormat(),
     /** Shown for a forecast of "here": choose another location for it. */
     onChangeLocation: (() -> Unit)? = null,
     onOpenWeather: () -> Unit
@@ -609,7 +654,11 @@ fun ScreenTimeOneBox(
 @Composable
 private fun ScreenTimeAppIcon(packageName: String, label: String) {
     val locale = LocalConfiguration.current.locales[0]
-    val icon = rememberAppIcon(packageName, iconPack = null).themed
+    val icon = rememberAppIcon(packageName, iconPack = null, appLabel = label).themed
+    val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
+    val colorFilter = remember(iconTint, icon?.isMonochrome) {
+        if (icon?.isMonochrome == true) ColorFilter.tint(iconTint) else null
+    }
     Box(
         modifier = Modifier
             .size(36.dp)
@@ -623,14 +672,14 @@ private fun ScreenTimeAppIcon(packageName: String, label: String) {
                 bitmap = loaded.bitmap,
                 contentDescription = null,
                 modifier = Modifier.size(if (loaded.isMonochrome) 24.dp else 36.dp),
-                colorFilter = if (loaded.isMonochrome) ColorFilter.tint(MaterialTheme.colorScheme.onSurfaceVariant) else null
+                colorFilter = colorFilter
             )
         } else {
             Text(
                 text = initialOf(label, locale),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = iconTint
             )
         }
     }

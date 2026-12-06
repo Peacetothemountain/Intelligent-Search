@@ -48,13 +48,24 @@ class CurrencyRateRepository internal constructor(
     private val http: HttpsGet,
     private val clock: Clock = Clock.systemDefaultZone(),
     private val onMainThread: () -> Boolean = { false },
-    private val loader: Executor = Dispatchers.IO.asExecutor()
+    private val loader: Executor = Dispatchers.IO.asExecutor(),
+    private val scheduler: Executor = Executor { it.run() }
 ) {
 
     @Inject
     constructor(@ApplicationContext context: Context, settingsManager: SettingsManager) : this(
-        context, settingsManager, CurrencyRateStore(File(context.filesDir, FILE_NAME)), HttpsClient(),
-        onMainThread = { Looper.myLooper() == Looper.getMainLooper() }
+        context,
+        settingsManager,
+        CurrencyRateStore(File(context.filesDir, FILE_NAME)),
+        HttpsClient(reuseConnections = true),
+        onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
+        scheduler = Executor { task ->
+            if (android.os.Build.FINGERPRINT != "robolectric" && Looper.myLooper() == Looper.getMainLooper()) {
+                Dispatchers.IO.asExecutor().execute(task)
+            } else {
+                task.run()
+            }
+        }
     )
 
     enum class RefreshResult { UPDATED, UNCHANGED, SKIPPED_OFF, SKIPPED_TOR, FAILED }
@@ -102,18 +113,36 @@ class CurrencyRateRepository internal constructor(
     fun onCurrencyConverted(rates: CurrencyRates) {
         // Called on keystrokes; once both are arranged there's nothing left to check.
         if (dailyScheduled && (firstFetchRequested || !rates.isBuiltIn)) return
+        if (!liveRatesAllowed()) return
         // Built-in rates may only mean the live table lacks a currency, so the saved table decides. On the main
         // thread it may not have been read yet; the first fetch is then left to a later answer.
         val saved = cached ?: if (onMainThread()) null else load()
+        if (dailyScheduled && (firstFetchRequested || saved?.isBuiltIn != true)) return
+        var needDaily = false
+        var needFirstFetch = false
         synchronized(scheduleLock) {
             if (!liveRatesAllowed()) return
             if (!dailyScheduled) {
                 dailyScheduled = true
-                CurrencyRateWork.scheduleDaily(context)
+                needDaily = true
             }
             if (saved?.isBuiltIn == true && !firstFetchRequested) {
                 firstFetchRequested = true
-                CurrencyRateWork.fetchSoon(context)
+                needFirstFetch = true
+            }
+        }
+        if (!needDaily && !needFirstFetch) return
+        val scheduleWork = Runnable {
+            // Re-check under lock so a concurrent syncSchedule() cancel isn't undone after offloading.
+            synchronized(scheduleLock) {
+                if (needDaily && dailyScheduled) CurrencyRateWork.scheduleDaily(context)
+                if (needFirstFetch && firstFetchRequested) CurrencyRateWork.fetchSoon(context)
+            }
+        }
+        runCatching { scheduler.execute(scheduleWork) }.onFailure {
+            synchronized(scheduleLock) {
+                if (needDaily) dailyScheduled = false
+                if (needFirstFetch) firstFetchRequested = false
             }
         }
     }

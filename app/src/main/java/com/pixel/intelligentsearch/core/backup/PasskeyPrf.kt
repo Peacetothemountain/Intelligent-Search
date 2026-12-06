@@ -14,6 +14,7 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.security.SecureRandom
 
@@ -48,7 +49,13 @@ class CredentialManagerPasskeyPrf : PasskeyPrf {
         }
         val json = (response as? CreatePublicKeyCredentialResponse)?.registrationResponseJson
             ?: throw PasskeyException("Your password manager didn't return a passkey.")
-        val created = PasskeyRequests.parseRegistration(json)
+        val created = try {
+            PasskeyRequests.parseRegistration(json)
+        } catch (e: JSONException) {
+            throw PasskeyException("Your password manager returned an unreadable passkey response.", cause = e)
+        } catch (e: IllegalArgumentException) {
+            throw PasskeyException("Your password manager returned an unreadable passkey response.", cause = e)
+        }
         if (!created.prfEnabled) {
             throw PasskeyException(
                 "Your password manager can't encrypt with passkeys. Create it in Google Password Manager instead. You can delete the passkey it just saved."
@@ -75,8 +82,13 @@ class CredentialManagerPasskeyPrf : PasskeyPrf {
         }
         val json = (credential as? PublicKeyCredential)?.authenticationResponseJson
             ?: throw PasskeyException("Your password manager didn't return a passkey.")
-        return PasskeyRequests.parseAssertion(json)
-            ?: throw PasskeyException("Your password manager can't encrypt with passkeys. Use Google Password Manager.")
+        return try {
+            PasskeyRequests.parseAssertion(json)
+        } catch (e: JSONException) {
+            throw PasskeyException("Your password manager returned an unreadable passkey response.", cause = e)
+        } catch (e: IllegalArgumentException) {
+            throw PasskeyException("Your password manager returned an unreadable passkey response.", cause = e)
+        } ?: throw PasskeyException("Your password manager can't encrypt with passkeys. Use Google Password Manager.")
     }
 
     companion object {
@@ -123,7 +135,8 @@ internal object PasskeyRequests {
     fun parseRegistration(json: String): Registration {
         val root = JSONObject(json)
         val prf = root.optJSONObject("clientExtensionResults")?.optJSONObject("prf")
-        val output = prf?.optJSONObject("results")?.optString("first")?.takeIf { it.isNotBlank() }?.let(::fromB64url)
+        val output = prf?.optJSONObject("results")?.takeIf { !it.isNull("first") }?.optString("first")
+            ?.takeIf { it.isNotBlank() }?.let(::fromB64url)
         return Registration(
             credentialId = root.getString("id"),
             // A password manager that returned an output plainly supports PRF, even if it left "enabled" out.
@@ -136,7 +149,7 @@ internal object PasskeyRequests {
     fun parseAssertion(json: String): PasskeyPrfResult? {
         val root = JSONObject(json)
         val first = root.optJSONObject("clientExtensionResults")?.optJSONObject("prf")?.optJSONObject("results")
-            ?.optString("first")?.takeIf { it.isNotBlank() } ?: return null
+            ?.takeIf { !it.isNull("first") }?.optString("first")?.takeIf { it.isNotBlank() } ?: return null
         return PasskeyPrfResult(root.getString("id"), fromB64url(first))
     }
 

@@ -44,9 +44,11 @@ fun launchSafeIntent(context: Context, intent: Intent, options: Bundle? = null):
     try {
         if (options != null) context.startActivity(intent, options) else context.startActivity(intent)
         true
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         try {
             val activity = context.findActivity() ?: return@opening false
+            // ComesBackContext resets waitWhileGranting(false) when its startActivity throws; re-arm before fallback.
+            context.comesBack()?.screen?.waitWhileGranting(true)
             activity.startActivity(intent, options)
             true
         } catch (e2: Exception) {
@@ -75,12 +77,16 @@ class ComesBackContext(base: Context, val screen: WaitsForPermissionGrant) : Con
     override fun startIntentSender(intent: IntentSender?, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?) =
         waitingBehind { super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, options) }
 
+    private var pendingClearWait: Runnable? = null
+
     /**
      * Runs [start] with the screen waiting behind whatever it opens. A widget's button can as well send a broadcast
      * (play, skip), which opens nothing: if the screen is still in front a moment later, it stops waiting, so it
      * closes as usual the next time it goes out of sight.
      */
     private inline fun waitingBehind(start: () -> Unit) {
+        pendingClearWait?.let(mainHandler::removeCallbacks)
+        pendingClearWait = null
         screen.waitWhileGranting(true)
         try {
             start()
@@ -89,14 +95,18 @@ class ComesBackContext(base: Context, val screen: WaitsForPermissionGrant) : Con
             throw e
         }
         val lifecycle = (screen as? LifecycleOwner)?.lifecycle ?: return
-        Handler(Looper.getMainLooper()).postDelayed({
+        val clearWait = Runnable {
+            pendingClearWait = null
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) screen.waitWhileGranting(false)
-        }, STILL_IN_FRONT_MS)
+        }
+        pendingClearWait = clearWait
+        mainHandler.postDelayed(clearWait, STILL_IN_FRONT_MS)
     }
 
     private companion object {
         /** How long after a start the screen is checked for still being in front: nothing opened over it. */
         const val STILL_IN_FRONT_MS = 1_500L
+        val mainHandler: Handler by lazy(LazyThreadSafetyMode.PUBLICATION) { Handler(Looper.getMainLooper()) }
     }
 }
 

@@ -37,6 +37,15 @@ object Birthdays {
     /** Today and the six days after: the week At a Glance looks ahead. */
     const val WINDOW_DAYS = 7
     const val MAX_SHOWN = 3
+    /** How long a birthday query result stays fresh before re-querying ContactsContract.Data (reset on contacts edits or midnight). */
+    const val FRESHNESS_TTL_MS = 10L * 60 * 1000L
+
+    private val contactsVersion = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** Marks contacts as changed so cached birthday lookups refresh on the next overlay open. */
+    fun onContactsChanged() {
+        contactsVersion.incrementAndGet()
+    }
 
     /** A stored birthday: its month and day, and its year when the contact has one. */
     data class Parsed(val monthDay: MonthDay, val year: Int?)
@@ -91,27 +100,37 @@ object Birthdays {
                 date = date,
                 turning = parsed.year?.let { date.year - it }?.takeIf { it in 1..150 }
             )
-        }.sortedWith(compareBy<GlanceBirthday> { it.daysAway }.thenBy { it.name.lowercase() })
+        }.sortedWith(compareBy<GlanceBirthday> { it.daysAway }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
             .distinctBy { it.contactId }
             .take(MAX_SHOWN)
 
     /**
      * The week's birthdays as At a Glance shows them: read with [load] (off the main thread), and read again at each
      * midnight, so "Today" and "Tomorrow" move on while the search stays open. It starts with what [cache] kept for
-     * today (none on the day's first look), so the contacts provider never holds up the rest of the card.
+     * today (none on the day's first look), and skips redundant provider queries while [cache] is still fresh.
      */
     fun upcoming(
         load: () -> List<Event>,
         cache: DayCache,
         now: () -> ZonedDateTime = ZonedDateTime::now
     ): Flow<List<GlanceBirthday>> = flow {
-        emit(cache.shown(now().toLocalDate()))
+        val initial = now()
+        emit(cache.shown(initial.toLocalDate()))
+        var firstIteration = true
         while (true) {
-            val time = now()
+            val time = if (firstIteration) {
+                firstIteration = false
+                initial
+            } else {
+                now()
+            }
             val today = time.toLocalDate()
-            val shown = inWindow(load(), today)
-            cache.keep(today, shown)
-            emit(shown)
+            val nowMs = time.toInstant().toEpochMilli()
+            if (!cache.isFresh(today, nowMs)) {
+                val shown = inWindow(load(), today)
+                cache.keep(today, shown, nowMs)
+                emit(shown)
+            }
             delay(untilNextDay(time))
         }
     }.distinctUntilChanged()
@@ -120,14 +139,35 @@ object Birthdays {
     internal fun untilNextDay(time: ZonedDateTime): Long =
         Duration.between(time, time.toLocalDate().plusDays(1).atStartOfDay(time.zone)).toMillis().coerceAtLeast(1L)
 
-    /** The birthdays last shown and the day they were for, so the next look that day shows them at once. */
-    class DayCache {
-        private var kept: Pair<LocalDate, List<GlanceBirthday>>? = null
+    /** The birthdays last shown and the day/freshness they were for, so repeated opens within [ttlMs] skip provider queries. */
+    class DayCache(private val ttlMs: Long = FRESHNESS_TTL_MS) {
+        private class Entry(
+            val day: LocalDate,
+            val shown: List<GlanceBirthday>,
+            val fetchedAtMs: Long,
+            val version: Long
+        )
 
-        @Synchronized fun shown(day: LocalDate): List<GlanceBirthday> = kept?.takeIf { it.first == day }?.second.orEmpty()
+        private var kept: Entry? = null
 
-        @Synchronized fun keep(day: LocalDate, shown: List<GlanceBirthday>) {
-            kept = day to shown
+        @Synchronized fun shown(day: LocalDate): List<GlanceBirthday> =
+            kept?.takeIf { it.day == day }?.shown.orEmpty()
+
+        @Synchronized fun isFresh(day: LocalDate, nowMs: Long): Boolean {
+            val entry = kept ?: return false
+            return entry.day == day &&
+                entry.version == contactsVersion.get() &&
+                entry.fetchedAtMs != Long.MIN_VALUE &&
+                nowMs >= entry.fetchedAtMs &&
+                (nowMs - entry.fetchedAtMs) < ttlMs
+        }
+
+        @Synchronized fun keep(day: LocalDate, shown: List<GlanceBirthday>, fetchedAtMs: Long = Long.MIN_VALUE) {
+            kept = Entry(day, shown, fetchedAtMs, contactsVersion.get())
+        }
+
+        @Synchronized fun invalidate() {
+            kept = null
         }
     }
 

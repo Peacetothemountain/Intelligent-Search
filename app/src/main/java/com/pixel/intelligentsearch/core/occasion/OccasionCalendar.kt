@@ -3,10 +3,12 @@ package com.pixel.intelligentsearch.core.occasion
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.Year
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.cos
 import kotlin.math.pow
 
@@ -18,7 +20,7 @@ import kotlin.math.pow
  * solstice, named for the hemisphere the phone's time zone is in.
  *
  * Local festivals, such as Diwali in India or Midsummer in Sweden and Finland, are shown only in their regions too (see
- * [local]).
+ * [buildYearRegionIndex]).
  */
 object OccasionCalendar {
 
@@ -42,9 +44,6 @@ object OccasionCalendar {
     /** Today's primary occasion where the phone is, or null on an ordinary day. */
     fun today(): Occasion? = now().let { on(it.toLocalDate(), it.zone, region()) }
 
-    /** Every occasion that falls on today where the phone is, in priority order (empty on an ordinary day). */
-    fun todayAll(): List<Occasion> = now().let { allOn(it.toLocalDate(), it.zone, region()) }
-
     /** The primary occasion [date] is in [zone] and [region]; when two fall on one day, the rarer one wins. */
     fun on(date: LocalDate, zone: ZoneId, region: String = ""): Occasion? = allOn(date, zone, region).firstOrNull()
 
@@ -54,61 +53,394 @@ object OccasionCalendar {
      * the rest. Equinox/solstice-sharing fun days ([Occasion.HAPPINESS_DAY], [Occasion.MUSIC_DAY]) still yield to
      * their season when both fall on the same date.
      */
-    fun allOn(date: LocalDate, zone: ZoneId, region: String = ""): List<Occasion> = buildList {
-        local(date, region)?.let(::add)
-        movable(date, region)?.let { if (it !in this) add(it) }
-        regional(date, region)?.let { if (it !in this) add(it) }
-        fixed(date, region)?.let { if (it !in this) add(it) }
-        givingWay(date, region)?.let { if (it !in this) add(it) }
-        (season(date, zone) ?: worldDay(date))?.let { if (it !in this) add(it) }
+    fun allOn(date: LocalDate, zone: ZoneId, region: String = ""): List<Occasion> {
+        val year = date.year
+        val index = yearRegionIndex(year, normalizeRegion(region))
+        val seasons = yearZoneSeasons(year, zone)
+        return allOnDoy(index, seasons, date.dayOfYear)
     }
 
     /** The next time the day's occasions change after [from]: the start of the first later day whose set differs. */
-    fun nextChange(from: ZonedDateTime, region: String = ""): ZonedDateTime {
-        val today = allOn(from.toLocalDate(), from.zone, region)
-        var date = from.toLocalDate().plusDays(1)
-        // Every month has occasions, so this ends within weeks.
-        while (allOn(date, from.zone, region) == today) date = date.plusDays(1)
-        return date.atStartOfDay(from.zone)
+    fun nextChange(from: ZonedDateTime, region: String = ""): ZonedDateTime =
+        nextChangeFrom(from, region, allOn(from.toLocalDate(), from.zone, region))
+
+    /** Like [nextChange], reusing [todayOccasions] already computed for [from]'s date. */
+    internal fun nextChangeFrom(from: ZonedDateTime, region: String, todayOccasions: List<Occasion>): ZonedDateTime {
+        val startDate = from.toLocalDate()
+        val zone = from.zone
+        val effRegion = normalizeRegion(region)
+        var year = startDate.year
+        var doy = startDate.dayOfYear + 1
+        if (todayOccasions.isEmpty()) {
+            // Jump straight to the next active occasion or season day instead of walking empty days one by one.
+            while (true) {
+                val index = yearRegionIndex(year, effRegion)
+                if (doy <= index.yearLength) {
+                    val seasons = yearZoneSeasons(year, zone)
+                    val active = index.activeDays
+                    val ai = active.binarySearch(doy).let { if (it < 0) -(it + 1) else it }
+                    var candidate = if (ai < active.size) active[ai] else Int.MAX_VALUE
+                    for (si in 0 until 4) {
+                        val sDoy = seasons.doyAt(si)
+                        if (sDoy >= doy && sDoy < candidate) candidate = sDoy
+                    }
+                    if (candidate <= index.yearLength) {
+                        return LocalDate.ofYearDay(year, candidate).atStartOfDay(zone)
+                    }
+                }
+                year++
+                doy = 1
+            }
+        }
+        // Starting on an occasion day: step until a day with a different occasion set (almost always 1 or 2 days).
+        while (true) {
+            val index = yearRegionIndex(year, effRegion)
+            val seasons = yearZoneSeasons(year, zone)
+            while (doy <= index.yearLength) {
+                if (allOnDoy(index, seasons, doy) != todayOccasions) {
+                    return LocalDate.ofYearDay(year, doy).atStartOfDay(zone)
+                }
+                doy++
+            }
+            year++
+            doy = 1
+        }
     }
 
-    /** Days whose date moves from year to year. */
-    private fun movable(date: LocalDate, region: String): Occasion? {
-        val year = date.year
-        if (date == easter(year, region)) return Occasion.EASTER
-        if (date == LUNAR_NEW_YEAR[year]) return Occasion.LUNAR_NEW_YEAR
-        val thanksgiving = when (region) {
-            "US" -> nth(year, 11, DayOfWeek.THURSDAY, 4)
-            "CA" -> nth(year, 10, DayOfWeek.MONDAY, 2)
-            else -> null
+    /** The first day from [from] (inclusive) to [until] (exclusive) that each doodle shows in [region]. */
+    internal fun firstDays(from: LocalDate, until: LocalDate, zone: ZoneId, region: String): Map<Occasion, LocalDate> {
+        val totalOccasions = Occasion.entries.size
+        val first = HashMap<Occasion, LocalDate>(totalOccasions)
+        if (!from.isBefore(until)) return first
+        val effRegion = normalizeRegion(region)
+        val endYear = until.year
+        val endDoyExclusive = until.dayOfYear
+        for (year in from.year..endYear) {
+            if (first.size >= totalOccasions) break
+            val index = yearRegionIndex(year, effRegion)
+            val seasons = yearZoneSeasons(year, zone)
+            val minDoy = if (year == from.year) from.dayOfYear else 1
+            val maxDoy = if (year == endYear) endDoyExclusive - 1 else index.yearLength
+            if (minDoy > maxDoy) continue
+            val active = index.activeDays
+            var ai = active.binarySearch(minDoy).let { if (it < 0) -(it + 1) else it }
+            var si = 0
+            while (si < 4 && seasons.doyAt(si) < minDoy) si++
+            while (first.size < totalOccasions) {
+                val aDoy = if (ai < active.size && active[ai] <= maxDoy) active[ai] else Int.MAX_VALUE
+                val sDoy = if (si < 4 && seasons.doyAt(si) <= maxDoy) seasons.doyAt(si) else Int.MAX_VALUE
+                val doy = minOf(aDoy, sDoy)
+                if (doy == Int.MAX_VALUE) break
+                if (aDoy == doy) ai++
+                if (sDoy == doy) si++
+                val occasions = allOnDoy(index, seasons, doy)
+                var date: LocalDate? = null
+                for (i in occasions.indices) {
+                    val occ = occasions[i]
+                    if (!first.containsKey(occ)) {
+                        val d = date ?: LocalDate.ofYearDay(year, doy).also { date = it }
+                        first[occ] = d
+                    }
+                }
+            }
         }
-        if (date == thanksgiving) return Occasion.THANKSGIVING
-        val mothersDay = when (region) {
-            in MOTHERING_SUNDAY_REGIONS -> easter(year).minusDays(21)
-            in MAY_MOTHERS_DAY_REGIONS -> nth(year, 5, DayOfWeek.SUNDAY, 2)
-            else -> null
-        }
-        if (date == mothersDay) return Occasion.MOTHERS_DAY
-        val fathersDay = when (region) {
-            in SEPTEMBER_FATHERS_DAY_REGIONS -> nth(year, 9, DayOfWeek.SUNDAY, 1)
-            in JUNE_FATHERS_DAY_REGIONS -> nth(year, 6, DayOfWeek.SUNDAY, 3)
-            else -> null
-        }
-        if (date == fathersDay) return Occasion.FATHERS_DAY
-        return null
+        return first
     }
 
-    /** Fixed days kept only where they're celebrated. */
-    private fun regional(date: LocalDate, region: String): Occasion? = when (date.monthValue * 100 + date.dayOfMonth) {
-        202 -> Occasion.GROUNDHOG_DAY.takeIf { region == "US" || region == "CA" }
-        505 -> Occasion.CINCO_DE_MAYO.takeIf { region == "US" || region == "MX" }
-        614 -> Occasion.FLAG_DAY.takeIf { region == "US" }
-        701 -> Occasion.CANADA_DAY.takeIf { region == "CA" }
-        704 -> Occasion.INDEPENDENCE_DAY.takeIf { region == "US" }
-        917 -> Occasion.CONSTITUTION_DAY.takeIf { region == "US" }
-        1226 -> Occasion.KWANZAA.takeIf { region == "US" }
-        106, 107 -> Occasion.HOLIDAYS.takeIf { region in JANUARY_CHRISTMAS_REGIONS }
-        else -> null
+    private data class RegionYearKey(val year: Int, val region: String)
+    private data class ZoneYearKey(val year: Int, val zone: ZoneId)
+
+    private class YearRegionIndex(
+        val yearLength: Int,
+        val fullByDoy: Array<List<Occasion>>,
+        val mar20Doy: Int,
+        val mar20Base: List<Occasion>,
+        val jun21Doy: Int,
+        val jun21Base: List<Occasion>,
+        val activeDays: IntArray
+    )
+
+    private class YearZoneSeasons(
+        val marDoy: Int,
+        val junDoy: Int,
+        val sepDoy: Int,
+        val decDoy: Int,
+        val southern: Boolean
+    ) {
+        fun seasonOn(doy: Int): Occasion? = when (doy) {
+            marDoy -> if (southern) Occasion.FIRST_DAY_OF_AUTUMN else Occasion.FIRST_DAY_OF_SPRING
+            junDoy -> if (southern) Occasion.FIRST_DAY_OF_WINTER else Occasion.FIRST_DAY_OF_SUMMER
+            sepDoy -> if (southern) Occasion.FIRST_DAY_OF_SPRING else Occasion.FIRST_DAY_OF_AUTUMN
+            decDoy -> if (southern) Occasion.FIRST_DAY_OF_SUMMER else Occasion.FIRST_DAY_OF_WINTER
+            else -> null
+        }
+
+        fun doyAt(index: Int): Int = when (index) {
+            0 -> marDoy
+            1 -> junDoy
+            2 -> sepDoy
+            else -> decDoy
+        }
+    }
+
+    private val SINGLETON_LISTS: Array<List<Occasion>> = Array(Occasion.entries.size) { listOf(Occasion.entries[it]) }
+    private val MONTH_START_DOY = intArrayOf(0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    private val MONTH_LENGTH = intArrayOf(0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+    private val yearRegionIndexCache = ConcurrentHashMap<RegionYearKey, YearRegionIndex>()
+    private val yearZoneSeasonsCache = ConcurrentHashMap<ZoneYearKey, YearZoneSeasons>()
+    private val westernEasterByYear = ConcurrentHashMap<Int, LocalDate>()
+    private val orthodoxEasterByYear = ConcurrentHashMap<Int, LocalDate>()
+
+    private val KNOWN_REGIONS: Set<String> by lazy {
+        REGIONS + JANUARY_CHRISTMAS_REGIONS + ORTHODOX_EASTER_REGIONS
+    }
+
+    private fun normalizeRegion(region: String): String =
+        if (region.isEmpty() || region !in KNOWN_REGIONS) "" else region
+
+    private fun dayOfYear(isLeap: Boolean, month: Int, day: Int): Int =
+        MONTH_START_DOY[month] + (if (isLeap && month > 2) 1 else 0) + day
+
+    private fun nthDoy(isLeap: Boolean, jan1Dow0: Int, month: Int, targetDow0: Int, n: Int): Int {
+        val firstDoy = dayOfYear(isLeap, month, 1)
+        val firstDow0 = (jan1Dow0 + firstDoy - 1) % 7
+        val delta = (targetDow0 - firstDow0 + 7) % 7
+        return firstDoy + delta + (n - 1) * 7
+    }
+
+    private fun lastInMonthDoy(isLeap: Boolean, jan1Dow0: Int, month: Int, targetDow0: Int): Int {
+        val length = if (isLeap && month == 2) 29 else MONTH_LENGTH[month]
+        val lastDoy = dayOfYear(isLeap, month, length)
+        val lastDow0 = (jan1Dow0 + lastDoy - 1) % 7
+        val back = (lastDow0 - targetDow0 + 7) % 7
+        return lastDoy - back
+    }
+
+    private fun kingsDayDoy(isLeap: Boolean, jan1Dow0: Int): Int {
+        val apr27 = dayOfYear(isLeap, 4, 27)
+        val dow0 = (jan1Dow0 + apr27 - 1) % 7
+        return if (dow0 == 6) apr27 - 1 else apr27
+    }
+
+    private fun midsummerDoy(isLeap: Boolean, jan1Dow0: Int, region: String): Int = when (region) {
+        "SE" -> {
+            val jun19 = dayOfYear(isLeap, 6, 19)
+            val dow0 = (jan1Dow0 + jun19 - 1) % 7
+            jun19 + (4 - dow0 + 7) % 7
+        }
+        "FI" -> {
+            val jun20 = dayOfYear(isLeap, 6, 20)
+            val dow0 = (jan1Dow0 + jun20 - 1) % 7
+            jun20 + (5 - dow0 + 7) % 7
+        }
+        else -> -1
+    }
+
+    private fun allOnDoy(index: YearRegionIndex, seasons: YearZoneSeasons, doy: Int): List<Occasion> {
+        val seasonOccasion = seasons.seasonOn(doy) ?: return index.fullByDoy[doy]
+        val base = when (doy) {
+            index.mar20Doy -> index.mar20Base
+            index.jun21Doy -> index.jun21Base
+            else -> {
+                val full = index.fullByDoy[doy]
+                if (full.isNotEmpty() && (full.last() == Occasion.PROGRAMMERS_DAY || full.last() == Occasion.SMILE_DAY)) {
+                    full.dropLast(1)
+                } else {
+                    full
+                }
+            }
+        }
+        if (base.isEmpty()) return SINGLETON_LISTS[seasonOccasion.ordinal]
+        return ArrayList<Occasion>(base.size + 1).apply {
+            addAll(base)
+            add(seasonOccasion)
+        }
+    }
+
+    private fun yearZoneSeasons(year: Int, zone: ZoneId): YearZoneSeasons {
+        val key = ZoneYearKey(year, zone)
+        yearZoneSeasonsCache[key]?.let { return it }
+        if (yearZoneSeasonsCache.size > 128) yearZoneSeasonsCache.clear()
+        return yearZoneSeasonsCache.computeIfAbsent(key) {
+            val marDoy = seasonStart(year, 0).atZone(zone).toLocalDate().dayOfYear
+            val junDoy = seasonStart(year, 1).atZone(zone).toLocalDate().dayOfYear
+            val sepDoy = seasonStart(year, 2).atZone(zone).toLocalDate().dayOfYear
+            val decDoy = seasonStart(year, 3).atZone(zone).toLocalDate().dayOfYear
+            YearZoneSeasons(marDoy, junDoy, sepDoy, decDoy, isSouthern(zone))
+        }
+    }
+
+    private fun yearRegionIndex(year: Int, region: String): YearRegionIndex {
+        val key = RegionYearKey(year, region)
+        yearRegionIndexCache[key]?.let { return it }
+        if (yearRegionIndexCache.size > 512) yearRegionIndexCache.clear()
+        return yearRegionIndexCache.computeIfAbsent(key) { buildYearRegionIndex(year, region) }
+    }
+
+    /**
+     * Builds the compact day-of-year occasion table for ([year], [region]) directly from the calendar's rules in
+     * exact category precedence order (`local`, `movable`, `regional`, `fixed`, `givingWay`, `worldDay`), with zero
+     * day-by-day scanning.
+     */
+    private fun buildYearRegionIndex(year: Int, region: String): YearRegionIndex {
+        val isLeap = Year.isLeap(year.toLong())
+        val yearLen = if (isLeap) 366 else 365
+        val jan1Dow0 = LocalDate.of(year, 1, 1).dayOfWeek.value - 1
+        val fullByDoy = Array<List<Occasion>>(yearLen + 1) { emptyList() }
+
+        fun append(doy: Int, occ: Occasion) {
+            if (doy !in 1..yearLen) return
+            val cur = fullByDoy[doy]
+            when (cur.size) {
+                0 -> fullByDoy[doy] = SINGLETON_LISTS[occ.ordinal]
+                1 -> if (cur[0] != occ) fullByDoy[doy] = listOf(cur[0], occ)
+                else -> if (occ !in cur) fullByDoy[doy] = cur + occ
+            }
+        }
+
+        val westernEasterDoy = easter(year).dayOfYear
+        val shroveTuesdayDoy = westernEasterDoy - 47
+
+        // 1. local(date, region)
+        when (region) {
+            "US" -> {
+                // US federal holidays (5 U.S.C. 6103) + US local days (all in disjoint date ranges)
+                append(nthDoy(isLeap, jan1Dow0, 1, 0, 3), Occasion.MLK_DAY)
+                append(nthDoy(isLeap, jan1Dow0, 2, 0, 3), Occasion.PRESIDENTS_DAY)
+                append(lastInMonthDoy(isLeap, jan1Dow0, 4, 4), Occasion.ARBOR_DAY)
+                append(lastInMonthDoy(isLeap, jan1Dow0, 5, 0), Occasion.MEMORIAL_DAY)
+                append(nthDoy(isLeap, jan1Dow0, 6, 4, 1), Occasion.DONUT_DAY)
+                append(dayOfYear(isLeap, 6, 19), Occasion.JUNETEENTH)
+                append(nthDoy(isLeap, jan1Dow0, 7, 6, 3), Occasion.ICE_CREAM_DAY)
+                append(nthDoy(isLeap, jan1Dow0, 9, 0, 1), Occasion.LABOR_DAY)
+                if (year % 2 == 0) append(nthDoy(isLeap, jan1Dow0, 11, 0, 1) + 1, Occasion.ELECTION_DAY)
+                append(dayOfYear(isLeap, 11, 11), Occasion.VETERANS_DAY)
+            }
+            "BR" -> append(shroveTuesdayDoy, Occasion.CARNIVAL)
+            "TH" -> append(dayOfYear(isLeap, 4, 13), Occasion.SONGKRAN)
+            "NL" -> append(kingsDayDoy(isLeap, jan1Dow0), Occasion.KINGS_DAY)
+            "JP" -> {
+                append(dayOfYear(isLeap, 5, 5), Occasion.CHILDRENS_DAY)
+                append(dayOfYear(isLeap, 7, 7), Occasion.TANABATA)
+            }
+            "SE", "FI" -> append(midsummerDoy(isLeap, jan1Dow0, region), Occasion.MIDSUMMER)
+            "FR" -> append(dayOfYear(isLeap, 7, 14), Occasion.BASTILLE_DAY)
+            "KR" -> CHUSEOK[year]?.let { append(it.dayOfYear, Occasion.CHUSEOK) }
+            "DE" -> append(dayOfYear(isLeap, 10, 3), Occasion.GERMAN_UNITY_DAY)
+            "MX" -> append(dayOfYear(isLeap, 11, 2), Occasion.DAY_OF_THE_DEAD)
+            "IN" -> DIWALI[year]?.let { append(it.dayOfYear, Occasion.DIWALI) }
+            "GB" -> {
+                append(shroveTuesdayDoy, Occasion.PANCAKE_DAY)
+                append(dayOfYear(isLeap, 11, 5), Occasion.BONFIRE_NIGHT)
+            }
+            else -> {
+                if (region in PANCAKE_DAY_REGIONS) append(shroveTuesdayDoy, Occasion.PANCAKE_DAY)
+                if (region in MID_AUTUMN_REGIONS) MID_AUTUMN_FESTIVAL[year]?.let { append(it.dayOfYear, Occasion.MID_AUTUMN_FESTIVAL) }
+            }
+        }
+
+        // 2. movable(date, region) — at most one per day, first match wins (e.g. Orthodox Easter on May 8 beats Mother's Day)
+        val easterDoy = if (region in ORTHODOX_EASTER_REGIONS) orthodoxEaster(year).dayOfYear else westernEasterDoy
+        append(easterDoy, Occasion.EASTER)
+        LUNAR_NEW_YEAR[year]?.let { lny ->
+            val lnyDoy = lny.dayOfYear
+            if (lnyDoy != easterDoy) append(lnyDoy, Occasion.LUNAR_NEW_YEAR)
+        }
+        when (region) {
+            "US" -> append(nthDoy(isLeap, jan1Dow0, 11, 3, 4), Occasion.THANKSGIVING)
+            "CA" -> append(nthDoy(isLeap, jan1Dow0, 10, 0, 2), Occasion.THANKSGIVING)
+        }
+        val mothersDayDoy = when (region) {
+            in MOTHERING_SUNDAY_REGIONS -> westernEasterDoy - 21
+            in MAY_MOTHERS_DAY_REGIONS -> nthDoy(isLeap, jan1Dow0, 5, 6, 2)
+            else -> -1
+        }
+        if (mothersDayDoy > 0 && mothersDayDoy != easterDoy) append(mothersDayDoy, Occasion.MOTHERS_DAY)
+        val fathersDayDoy = when (region) {
+            in SEPTEMBER_FATHERS_DAY_REGIONS -> nthDoy(isLeap, jan1Dow0, 9, 6, 1)
+            in JUNE_FATHERS_DAY_REGIONS -> nthDoy(isLeap, jan1Dow0, 6, 6, 3)
+            else -> -1
+        }
+        if (fathersDayDoy > 0) append(fathersDayDoy, Occasion.FATHERS_DAY)
+
+        // 3. regional(date, region)
+        val isJanChristmas = region in JANUARY_CHRISTMAS_REGIONS
+        if (region == "US" || region == "CA") append(dayOfYear(isLeap, 2, 2), Occasion.GROUNDHOG_DAY)
+        if (region == "US" || region == "MX") append(dayOfYear(isLeap, 5, 5), Occasion.CINCO_DE_MAYO)
+        if (region == "US") {
+            append(dayOfYear(isLeap, 6, 14), Occasion.FLAG_DAY)
+            append(dayOfYear(isLeap, 7, 4), Occasion.INDEPENDENCE_DAY)
+            append(dayOfYear(isLeap, 9, 17), Occasion.CONSTITUTION_DAY)
+            append(dayOfYear(isLeap, 12, 26), Occasion.KWANZAA)
+        } else if (region == "CA") {
+            append(dayOfYear(isLeap, 7, 1), Occasion.CANADA_DAY)
+        } else if (isJanChristmas) {
+            append(dayOfYear(isLeap, 1, 6), Occasion.HOLIDAYS)
+            append(dayOfYear(isLeap, 1, 7), Occasion.HOLIDAYS)
+        }
+
+        // 4. fixed(date, region)
+        append(dayOfYear(isLeap, 1, 1), Occasion.NEW_YEARS_DAY)
+        append(dayOfYear(isLeap, 1, 21), Occasion.HUGGING_DAY)
+        append(dayOfYear(isLeap, 2, 9), Occasion.PIZZA_DAY)
+        append(dayOfYear(isLeap, 2, 14), Occasion.VALENTINES_DAY)
+        if (isLeap) append(dayOfYear(true, 2, 29), Occasion.LEAP_DAY)
+        append(dayOfYear(isLeap, 3, 8), Occasion.WOMENS_DAY)
+        append(dayOfYear(isLeap, 3, 14), Occasion.PI_DAY)
+        append(dayOfYear(isLeap, 3, 17), Occasion.ST_PATRICKS_DAY)
+        append(dayOfYear(isLeap, 4, 1), Occasion.APRIL_FOOLS_DAY)
+        append(dayOfYear(isLeap, 4, 22), Occasion.EARTH_DAY)
+        append(dayOfYear(isLeap, 4, 23), Occasion.BOOK_DAY)
+        append(dayOfYear(isLeap, 4, 25), Occasion.PENGUIN_DAY)
+        append(dayOfYear(isLeap, 4, 30), Occasion.JAZZ_DAY)
+        append(dayOfYear(isLeap, 5, 16), Occasion.LIGHT_DAY)
+        append(dayOfYear(isLeap, 5, 20), Occasion.BEE_DAY)
+        append(dayOfYear(isLeap, 6, 3), Occasion.BICYCLE_DAY)
+        append(dayOfYear(isLeap, 6, 8), Occasion.OCEANS_DAY)
+        append(dayOfYear(isLeap, 7, 7), Occasion.CHOCOLATE_DAY)
+        append(dayOfYear(isLeap, 7, 17), Occasion.EMOJI_DAY)
+        append(dayOfYear(isLeap, 7, 20), Occasion.MOON_DAY)
+        append(dayOfYear(isLeap, 7, 30), Occasion.FRIENDSHIP_DAY)
+        append(dayOfYear(isLeap, 8, 8), Occasion.CAT_DAY)
+        append(dayOfYear(isLeap, 8, 10), Occasion.LION_DAY)
+        append(dayOfYear(isLeap, 8, 19), Occasion.PHOTOGRAPHY_DAY)
+        append(dayOfYear(isLeap, 8, 26), Occasion.DOG_DAY)
+        append(dayOfYear(isLeap, 9, 19), Occasion.PIRATE_DAY)
+        append(dayOfYear(isLeap, 10, 1), Occasion.COFFEE_DAY)
+        append(dayOfYear(isLeap, 10, 5), Occasion.TEACHERS_DAY)
+        append(dayOfYear(isLeap, 10, 31), Occasion.HALLOWEEN)
+        append(dayOfYear(isLeap, 11, 13), Occasion.KINDNESS_DAY)
+        append(dayOfYear(isLeap, 11, 21), Occasion.HELLO_DAY)
+        if (!isJanChristmas) {
+            append(dayOfYear(isLeap, 12, 24), Occasion.HOLIDAYS)
+            append(dayOfYear(isLeap, 12, 25), Occasion.HOLIDAYS)
+        }
+        append(dayOfYear(isLeap, 12, 31), Occasion.NEW_YEARS_EVE)
+
+        // 5. givingWay(date, region)
+        if (region == "US") append(shroveTuesdayDoy, Occasion.MARDI_GRAS)
+        HANUKKAH[year]?.let { append(it.dayOfYear, Occasion.HANUKKAH) }
+
+        // Snapshot Mar 20 and Jun 21 before worldDay so equinox/solstice overrides Happiness Day / Music Day cleanly.
+        val mar20Doy = dayOfYear(isLeap, 3, 20)
+        val mar20Base = fullByDoy[mar20Doy]
+        val jun21Doy = dayOfYear(isLeap, 6, 21)
+        val jun21Base = fullByDoy[jun21Doy]
+
+        // 6. worldDay(date)
+        append(256, Occasion.PROGRAMMERS_DAY)
+        append(nthDoy(isLeap, jan1Dow0, 10, 4, 1), Occasion.SMILE_DAY)
+        append(mar20Doy, Occasion.HAPPINESS_DAY)
+        append(jun21Doy, Occasion.MUSIC_DAY)
+
+        var activeCount = 0
+        for (d in 1..yearLen) if (fullByDoy[d].isNotEmpty()) activeCount++
+        val activeDays = IntArray(activeCount)
+        var pos = 0
+        for (d in 1..yearLen) if (fullByDoy[d].isNotEmpty()) activeDays[pos++] = d
+
+        return YearRegionIndex(yearLen, fullByDoy, mar20Doy, mar20Base, jun21Doy, jun21Base, activeDays)
     }
 
     /** Christmas Day in [region]: January 7 where the Julian calendar's December 25 is kept, else December 25. */
@@ -123,70 +455,6 @@ object OccasionCalendar {
 
     /** Where Easter is the Orthodox one ([orthodoxEaster]). */
     private val ORTHODOX_EASTER_REGIONS = setOf("GR", "CY", "RO", "BG", "RS", "RU", "UA", "BY", "GE", "MK", "ME", "MD")
-
-    /**
-     * Festivals kept in only one region or a few, on fixed or movable dates. They're the rarest days of all, so they
-     * win over anything else that falls on the same day: Songkran over Easter in 2031 and 2036, Tanabata over World
-     * Chocolate Day every year, Pancake Day and Carnival over Lunar New Year in 2026 and 2029. US federal holidays come
-     * first: Juneteenth over Father's Day in 2033 and 2039, Martin Luther King Jr. Day over National Hugging Day in
-     * 2030 and 2036.
-     */
-    private fun local(date: LocalDate, region: String): Occasion? {
-        val year = date.year
-        if (region == "US") federalHoliday(date)?.let { return it }
-        val shroveTuesday = easter(year).minusDays(47)
-        return when {
-            date == shroveTuesday && region in PANCAKE_DAY_REGIONS -> Occasion.PANCAKE_DAY
-            date == shroveTuesday && region == "BR" -> Occasion.CARNIVAL
-            date == LocalDate.of(year, 4, 13) && region == "TH" -> Occasion.SONGKRAN
-            date == LocalDate.of(year, 4, 1).with(TemporalAdjusters.lastInMonth(DayOfWeek.FRIDAY)) && region == "US" ->
-                Occasion.ARBOR_DAY
-            date == kingsDay(year) && region == "NL" -> Occasion.KINGS_DAY
-            date == LocalDate.of(year, 5, 5) && region == "JP" -> Occasion.CHILDRENS_DAY
-            date == nth(year, 6, DayOfWeek.FRIDAY, 1) && region == "US" -> Occasion.DONUT_DAY
-            date == midsummer(year, region) -> Occasion.MIDSUMMER
-            date == LocalDate.of(year, 7, 7) && region == "JP" -> Occasion.TANABATA
-            date == LocalDate.of(year, 7, 14) && region == "FR" -> Occasion.BASTILLE_DAY
-            date == nth(year, 7, DayOfWeek.SUNDAY, 3) && region == "US" -> Occasion.ICE_CREAM_DAY
-            date == MID_AUTUMN_FESTIVAL[year] && region in MID_AUTUMN_REGIONS -> Occasion.MID_AUTUMN_FESTIVAL
-            date == CHUSEOK[year] && region == "KR" -> Occasion.CHUSEOK
-            date == LocalDate.of(year, 10, 3) && region == "DE" -> Occasion.GERMAN_UNITY_DAY
-            date == LocalDate.of(year, 11, 2) && region == "MX" -> Occasion.DAY_OF_THE_DEAD
-            date == DIWALI[year] && region == "IN" -> Occasion.DIWALI
-            date == LocalDate.of(year, 11, 5) && region == "GB" -> Occasion.BONFIRE_NIGHT
-            year % 2 == 0 && date == nth(year, 11, DayOfWeek.MONDAY, 1).plusDays(1) && region == "US" ->
-                Occasion.ELECTION_DAY
-            else -> null
-        }
-    }
-
-    /**
-     * US federal holidays (5 U.S.C. 6103) that aren't doodles of their own elsewhere, on the day itself rather than the
-     * weekday they're observed on when they fall at a weekend.
-     */
-    private fun federalHoliday(date: LocalDate): Occasion? {
-        val year = date.year
-        return when (date) {
-            nth(year, 1, DayOfWeek.MONDAY, 3) -> Occasion.MLK_DAY
-            nth(year, 2, DayOfWeek.MONDAY, 3) -> Occasion.PRESIDENTS_DAY
-            LocalDate.of(year, 5, 1).with(TemporalAdjusters.lastInMonth(DayOfWeek.MONDAY)) -> Occasion.MEMORIAL_DAY
-            LocalDate.of(year, 6, 19) -> Occasion.JUNETEENTH
-            nth(year, 9, DayOfWeek.MONDAY, 1) -> Occasion.LABOR_DAY
-            LocalDate.of(year, 11, 11) -> Occasion.VETERANS_DAY
-            else -> null
-        }
-    }
-
-    /** King's Day in the Netherlands: April 27, or the 26th when the 27th is a Sunday. */
-    private fun kingsDay(year: Int): LocalDate =
-        LocalDate.of(year, 4, 27).let { if (it.dayOfWeek == DayOfWeek.SUNDAY) it.minusDays(1) else it }
-
-    /** Midsummer: in Sweden the Friday from June 19 to 25 (Midsummer Eve); in Finland the Saturday from June 20 to 26. */
-    private fun midsummer(year: Int, region: String): LocalDate? = when (region) {
-        "SE" -> LocalDate.of(year, 6, 19).with(TemporalAdjusters.nextOrSame(DayOfWeek.FRIDAY))
-        "FI" -> LocalDate.of(year, 6, 20).with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
-        else -> null
-    }
 
     /** Every region some doodle is kept only in, so a doodle's regions can be found by asking each of them. */
     internal val REGIONS: Set<String> by lazy {
@@ -231,56 +499,6 @@ object OccasionCalendar {
         2035 to LocalDate.of(2035, 10, 30)
     )
 
-    private fun fixed(date: LocalDate, region: String): Occasion? = when (date.monthValue * 100 + date.dayOfMonth) {
-        101 -> Occasion.NEW_YEARS_DAY
-        214 -> Occasion.VALENTINES_DAY
-        229 -> Occasion.LEAP_DAY
-        308 -> Occasion.WOMENS_DAY
-        314 -> Occasion.PI_DAY
-        317 -> Occasion.ST_PATRICKS_DAY
-        401 -> Occasion.APRIL_FOOLS_DAY
-        422 -> Occasion.EARTH_DAY
-        520 -> Occasion.BEE_DAY
-        608 -> Occasion.OCEANS_DAY
-        707 -> Occasion.CHOCOLATE_DAY
-        717 -> Occasion.EMOJI_DAY
-        720 -> Occasion.MOON_DAY
-        808 -> Occasion.CAT_DAY
-        826 -> Occasion.DOG_DAY
-        919 -> Occasion.PIRATE_DAY
-        1001 -> Occasion.COFFEE_DAY
-        1005 -> Occasion.TEACHERS_DAY
-        1031 -> Occasion.HALLOWEEN
-        1113 -> Occasion.KINDNESS_DAY
-        1224, 1225 -> Occasion.HOLIDAYS.takeIf { region !in JANUARY_CHRISTMAS_REGIONS }
-        1231 -> Occasion.NEW_YEARS_EVE
-        // Global fun days.
-        121 -> Occasion.HUGGING_DAY
-        209 -> Occasion.PIZZA_DAY
-        423 -> Occasion.BOOK_DAY
-        425 -> Occasion.PENGUIN_DAY
-        430 -> Occasion.JAZZ_DAY
-        516 -> Occasion.LIGHT_DAY
-        603 -> Occasion.BICYCLE_DAY
-        730 -> Occasion.FRIENDSHIP_DAY
-        810 -> Occasion.LION_DAY
-        819 -> Occasion.PHOTOGRAPHY_DAY
-        1121 -> Occasion.HELLO_DAY
-        else -> null
-    }
-
-    /**
-     * Holidays that yield their primary slot to fixed/movable holidays when they share a date (while still rotating
-     * with them throughout the day on the widget via [allOn]): Mardi Gras (Shrove Tuesday in the US, yielding primary
-     * precedence to Lunar New Year, Pizza Day, Leap Day and Valentine's Day) and Hanukkah (25 Kislev, yielding primary
-     * precedence to Christmas Day in 2027 and Kwanzaa in 2035, while winning over the winter solstice in 2030).
-     */
-    private fun givingWay(date: LocalDate, region: String): Occasion? = when {
-        region == "US" && date == easter(date.year).minusDays(47) -> Occasion.MARDI_GRAS
-        date == HANUKKAH[date.year] -> Occasion.HANUKKAH
-        else -> null
-    }
-
     /**
      * First full day of Hanukkah (25 Kislev, candles lit the evening before), verified against Hebcal for 2026–2040;
      * there's no doodle for it after 2040.
@@ -293,60 +511,31 @@ object OccasionCalendar {
         2038 to LocalDate.of(2038, 12, 22), 2039 to LocalDate.of(2039, 12, 12), 2040 to LocalDate.of(2040, 11, 30)
     )
 
-    /**
-     * Global days that give way to everything else: the Day of the Programmer (the 256th day of the year), World Smile
-     * Day (the first Friday of October, which can fall on Coffee Day or Teachers' Day) and two fixed days that often
-     * share their date with an equinox or solstice, the International Day of Happiness (March 20) and World Music Day
-     * (June 21). Those two show only in years when the season starts on another day where the phone is.
-     */
-    private fun worldDay(date: LocalDate): Occasion? = when {
-        date.dayOfYear == 256 -> Occasion.PROGRAMMERS_DAY
-        date == nth(date.year, 10, DayOfWeek.FRIDAY, 1) -> Occasion.SMILE_DAY
-        date.monthValue == 3 && date.dayOfMonth == 20 -> Occasion.HAPPINESS_DAY
-        date.monthValue == 6 && date.dayOfMonth == 21 -> Occasion.MUSIC_DAY
-        else -> null
-    }
-
-    private fun season(date: LocalDate, zone: ZoneId): Occasion? {
-        // Seasons fall from March 19 to 21, June 20 to 22, September 21 to 24 and December 20 to 23.
-        val event = when (date.monthValue) {
-            3 -> 0
-            6 -> 1
-            9 -> 2
-            12 -> 3
-            else -> return null
-        }
-        if (seasonStart(date.year, event).atZone(zone).toLocalDate() != date) return null
-        val southern = isSouthern(zone)
-        return when (event) {
-            0 -> if (southern) Occasion.FIRST_DAY_OF_AUTUMN else Occasion.FIRST_DAY_OF_SPRING
-            1 -> if (southern) Occasion.FIRST_DAY_OF_WINTER else Occasion.FIRST_DAY_OF_SUMMER
-            2 -> if (southern) Occasion.FIRST_DAY_OF_SPRING else Occasion.FIRST_DAY_OF_AUTUMN
-            else -> if (southern) Occasion.FIRST_DAY_OF_SUMMER else Occasion.FIRST_DAY_OF_WINTER
-        }
-    }
-
     /** The [n]th [day] of [month] in [year], e.g. the fourth Thursday of November. */
     internal fun nth(year: Int, month: Int, day: DayOfWeek, n: Int): LocalDate =
         LocalDate.of(year, month, 1).with(TemporalAdjusters.dayOfWeekInMonth(n, day))
 
     /** Western Easter Sunday: the anonymous Gregorian computus (Meeus, Astronomical Algorithms, chapter 8). */
     internal fun easter(year: Int): LocalDate {
-        val a = year % 19
-        val b = year / 100
-        val c = year % 100
-        val d = b / 4
-        val e = b % 4
-        val f = (b + 8) / 25
-        val g = (b - f + 1) / 3
-        val h = (19 * a + b - d - g + 15) % 30
-        val i = c / 4
-        val k = c % 4
-        val l = (32 + 2 * e + 2 * i - h - k) % 7
-        val m = (a + 11 * h + 22 * l) / 451
-        val month = (h + l - 7 * m + 114) / 31
-        val day = (h + l - 7 * m + 114) % 31 + 1
-        return LocalDate.of(year, month, day)
+        westernEasterByYear[year]?.let { return it }
+        if (westernEasterByYear.size > 256) westernEasterByYear.clear()
+        return westernEasterByYear.computeIfAbsent(year) { y ->
+            val a = y % 19
+            val b = y / 100
+            val c = y % 100
+            val d = b / 4
+            val e = b % 4
+            val f = (b + 8) / 25
+            val g = (b - f + 1) / 3
+            val h = (19 * a + b - d - g + 15) % 30
+            val i = c / 4
+            val k = c % 4
+            val l = (32 + 2 * e + 2 * i - h - k) % 7
+            val m = (a + 11 * h + 22 * l) / 451
+            val month = (h + l - 7 * m + 114) / 31
+            val day = (h + l - 7 * m + 114) % 31 + 1
+            LocalDate.of(y, month, day)
+        }
     }
 
     /** Easter Sunday as [region] keeps it: the Orthodox one in [ORTHODOX_EASTER_REGIONS], else the Western one. */
@@ -358,15 +547,19 @@ object OccasionCalendar {
      * calendar by the days between the two, 13 from 1900 to 2099.
      */
     internal fun orthodoxEaster(year: Int): LocalDate {
-        val a = year % 4
-        val b = year % 7
-        val c = year % 19
-        val d = (19 * c + 15) % 30
-        val e = (2 * a + 4 * b - d + 34) % 7
-        val month = (d + e + 114) / 31
-        val day = (d + e + 114) % 31 + 1
-        val century = year / 100
-        return LocalDate.of(year, month, day).plusDays((century - century / 4 - 2).toLong())
+        orthodoxEasterByYear[year]?.let { return it }
+        if (orthodoxEasterByYear.size > 256) orthodoxEasterByYear.clear()
+        return orthodoxEasterByYear.computeIfAbsent(year) { y ->
+            val a = y % 4
+            val b = y % 7
+            val c = y % 19
+            val d = (19 * c + 15) % 30
+            val e = (2 * a + 4 * b - d + 34) % 7
+            val month = (d + e + 114) / 31
+            val day = (d + e + 114) % 31 + 1
+            val century = y / 100
+            LocalDate.of(y, month, day).plusDays((century - century / 4 - 2).toLong())
+        }
     }
 
     /** Whether the time zone's place is south of the equator, where the seasons are the other way round. */
@@ -375,11 +568,20 @@ object OccasionCalendar {
         return id in SOUTHERN_ZONES || SOUTHERN_PREFIXES.any { id.startsWith(it) }
     }
 
+    private val seasonStartsByYear = ConcurrentHashMap<Int, Array<Instant>>()
+
     /**
      * When the March equinox (event 0), June solstice (1), September equinox (2) or December solstice (3) of [year]
      * happens: Jean Meeus, Astronomical Algorithms, chapter 27, good to about a minute for years 1000 to 3000.
      */
     internal fun seasonStart(year: Int, event: Int): Instant {
+        val starts = seasonStartsByYear.computeIfAbsent(year) { y ->
+            Array(4) { e -> computeSeasonStart(y, e) }
+        }
+        return starts[event]
+    }
+
+    private fun computeSeasonStart(year: Int, event: Int): Instant {
         val y = (year - 2000) / 1000.0
         val c = MEAN_EVENT[event]
         val jde0 = c[0] + c[1] * y + c[2] * y.pow(2) + c[3] * y.pow(3) + c[4] * y.pow(4)

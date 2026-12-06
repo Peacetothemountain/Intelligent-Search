@@ -3,16 +3,9 @@ package com.pixel.intelligentsearch.core.answers
 import androidx.compose.runtime.Immutable
 import com.pixel.intelligentsearch.core.net.HttpsGet
 import com.pixel.intelligentsearch.core.net.fetch
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.longOrNull
 import kotlin.math.roundToInt
 import java.net.URLEncoder
 import java.time.Instant
@@ -168,7 +161,8 @@ data class WeatherReport(
                 val thisHour = data.now.withMinute(0).withSecond(0).withNano(0)
                 WeatherReport(
                     placeName, unit, day, data.temperature, data.feelsLike, data.code, data.isDay, daily.high, daily.low,
-                    data.hourly.filter { it.time.toLocalDateTime().isAfter(thisHour) }.take(HOURS_SHOWN), daily.sunrise, daily.sunset
+                    data.hourly.asSequence().filter { it.time.toLocalDateTime().isAfter(thisHour) }.take(HOURS_SHOWN).toList(),
+                    daily.sunrise, daily.sunset
                 )
             } else {
                 WeatherReport(
@@ -188,9 +182,23 @@ object RainAhead {
     /** The chance is of rain or snow alike, so the hour's own weather says which to name. */
     fun isSnow(hour: WeatherHour): Boolean = WeatherCodes.kind(hour.code) == WeatherCodes.Kind.SNOW
 
+    @Volatile
+    private var cached24: Pair<Locale, java.time.format.DateTimeFormatter>? = null
+    @Volatile
+    private var cached12: Pair<Locale, java.time.format.DateTimeFormatter>? = null
+
+    private fun formatter(is24Hour: Boolean, locale: Locale): java.time.format.DateTimeFormatter {
+        if (is24Hour) {
+            cached24?.takeIf { it.first == locale }?.let { return it.second }
+            return java.time.format.DateTimeFormatter.ofPattern("HH:mm", locale).also { cached24 = locale to it }
+        }
+        cached12?.takeIf { it.first == locale }?.let { return it.second }
+        return java.time.format.DateTimeFormatter.ofPattern("h a", locale).also { cached12 = locale to it }
+    }
+
     /** "Rain around 8 PM", or "Snow around 20:00" on a 24 hour clock, for rain or snow at [time]. */
     fun words(snow: Boolean, time: ZonedDateTime, is24Hour: Boolean, locale: Locale): String =
-        "${if (snow) "Snow" else "Rain"} around ${time.format(java.time.format.DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h a", locale))}"
+        "${if (snow) "Snow" else "Rain"} around ${time.format(formatter(is24Hour, locale))}"
 }
 
 /** What WMO weather codes (the ones Open-Meteo reports) mean, in words. */
@@ -252,65 +260,125 @@ object HighLow {
         "High ${high.roundToInt()}°" + low?.let { ", low ${it.roundToInt()}°" }.orEmpty()
 }
 
+@Serializable
+private data class OpenMeteoForecastDto(
+    val timezone: String? = null,
+    @SerialName("utc_offset_seconds") val utcOffsetSeconds: Int? = null,
+    val current: OpenMeteoCurrentDto? = null,
+    val hourly: OpenMeteoHourlyDto? = null,
+    val daily: OpenMeteoDailyDto? = null
+)
+
+@Serializable
+private data class OpenMeteoCurrentDto(
+    val time: String? = null,
+    @SerialName("temperature_2m") val temperature2m: Double? = null,
+    @SerialName("apparent_temperature") val apparentTemperature: Double? = null,
+    @SerialName("weather_code") val weatherCode: Double? = null,
+    @SerialName("is_day") val isDay: String? = null
+)
+
+@Serializable
+private data class OpenMeteoHourlyDto(
+    val time: List<String?> = emptyList(),
+    @SerialName("temperature_2m") val temperature2m: List<Double?> = emptyList(),
+    @SerialName("weather_code") val weatherCode: List<Double?> = emptyList(),
+    @SerialName("is_day") val isDay: List<String?> = emptyList(),
+    @SerialName("precipitation_probability") val precipitationProbability: List<Double?> = emptyList()
+)
+
+@Serializable
+private data class OpenMeteoDailyDto(
+    val time: List<String?> = emptyList(),
+    @SerialName("weather_code") val weatherCode: List<Double?> = emptyList(),
+    @SerialName("temperature_2m_max") val temperature2mMax: List<Double?> = emptyList(),
+    @SerialName("temperature_2m_min") val temperature2mMin: List<Double?> = emptyList(),
+    val sunrise: List<String?> = emptyList(),
+    val sunset: List<String?> = emptyList()
+)
+
+@Serializable
+private data class OpenMeteoGeocodeResponseDto(
+    val results: List<OpenMeteoPlaceDto?> = emptyList()
+)
+
+@Serializable
+private data class OpenMeteoPlaceDto(
+    val name: String? = null,
+    val admin1: String? = null,
+    val country: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val population: Long? = null
+)
+
 /** Reads Open-Meteo's forecast and geocoding answers. Anything malformed reads as null (no answer). */
 object OpenMeteoParser {
     const val MAX_BYTES = 128 * 1024
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
 
     fun parseForecast(body: String): ForecastData? = try {
-        val root = json.parseToJsonElement(body) as JsonObject
-        val current = root["current"] as JsonObject
-        val now = LocalDateTime.parse(current.string("time"))
+        val dto = json.decodeFromString(OpenMeteoForecastDto.serializer(), body)
+        val current = dto.current ?: return null
+        val now = LocalDateTime.parse(current.time ?: return null)
         // Times come in the place's own time (timezone=auto), which the answer names
-        val zone = root.string("timezone")?.let { runCatching { ZoneId.of(it) }.getOrNull() }
-            ?: (root["utc_offset_seconds"] as? JsonPrimitive)?.intOrNull?.let { runCatching { ZoneOffset.ofTotalSeconds(it) }.getOrNull() }
-        val hourlyObj = root["hourly"] as? JsonObject
-        val hourly = if (hourlyObj == null) emptyList() else {
-            val times = hourlyObj.array("time")
-            val temps = hourlyObj.array("temperature_2m")
-            val codes = hourlyObj.array("weather_code")
-            val days = hourlyObj.array("is_day")
-            val rain = hourlyObj.array("precipitation_probability")
+        val zone = dto.timezone?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+            ?: dto.utcOffsetSeconds?.let { runCatching { ZoneOffset.ofTotalSeconds(it) }.getOrNull() }
+        val hourlyDto = dto.hourly
+        val hourly = if (hourlyDto == null) emptyList() else {
+            val times = hourlyDto.time
+            val temps = hourlyDto.temperature2m
+            val codes = hourlyDto.weatherCode
+            val days = hourlyDto.isDay
+            val rain = hourlyDto.precipitationProbability
+            val hourZone = zone ?: ZoneId.systemDefault()
             times.indices.mapNotNull { i ->
                 // An answer that names no zone keeps its hours on the phone's clock, as written
-                val time = times[i].text()?.let { runCatching { LocalDateTime.parse(it).atZone(zone ?: ZoneId.systemDefault()) }.getOrNull() }
+                val time = times[i]?.let { runCatching { LocalDateTime.parse(it).atZone(hourZone) }.getOrNull() }
                     ?: return@mapNotNull null
-                val temp = temps.getOrNull(i)?.number() ?: return@mapNotNull null
+                val temp = temps.getOrNull(i) ?: return@mapNotNull null
                 WeatherHour(
-                    time, temp, codes.getOrNull(i)?.number()?.toInt() ?: 3, days.getOrNull(i)?.flag() ?: true,
-                    rain.getOrNull(i)?.number()?.toInt()?.coerceIn(0, 100)
+                    time = time,
+                    temperature = temp,
+                    code = codes.getOrNull(i)?.toInt() ?: 3,
+                    isDay = days.getOrNull(i).toFlag() ?: true,
+                    precipitation = rain.getOrNull(i)?.toInt()?.coerceIn(0, 100)
                 )
             }
         }
-        val dailyObj = root["daily"] as JsonObject
-        val dates = dailyObj.array("time")
-        val dayCodes = dailyObj.array("weather_code")
-        val highs = dailyObj.array("temperature_2m_max")
-        val lows = dailyObj.array("temperature_2m_min")
-        val sunrises = dailyObj.array("sunrise")
-        val sunsets = dailyObj.array("sunset")
-        fun timeAt(list: List<JsonElement>, i: Int) = zone?.let { place ->
-            list.getOrNull(i)?.text()?.let { runCatching { LocalDateTime.parse(it).atZone(place).toInstant() }.getOrNull() }
+        val dailyDto = dto.daily ?: return null
+        val dates = dailyDto.time
+        val dayCodes = dailyDto.weatherCode
+        val highs = dailyDto.temperature2mMax
+        val lows = dailyDto.temperature2mMin
+        val sunrises = dailyDto.sunrise
+        val sunsets = dailyDto.sunset
+        fun timeAt(list: List<String?>, i: Int) = zone?.let { place ->
+            list.getOrNull(i)?.let { runCatching { LocalDateTime.parse(it).atZone(place).toInstant() }.getOrNull() }
         }
         val daily = dates.indices.mapNotNull { i ->
-            val date = dates[i].text()?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@mapNotNull null
+            val date = dates[i]?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@mapNotNull null
             WeatherDay(
-                date,
-                dayCodes.getOrNull(i)?.number()?.toInt() ?: 3,
-                highs.getOrNull(i)?.number() ?: return@mapNotNull null,
-                lows.getOrNull(i)?.number() ?: return@mapNotNull null,
-                timeAt(sunrises, i),
-                timeAt(sunsets, i)
+                date = date,
+                code = dayCodes.getOrNull(i)?.toInt() ?: 3,
+                high = highs.getOrNull(i) ?: return@mapNotNull null,
+                low = lows.getOrNull(i) ?: return@mapNotNull null,
+                sunrise = timeAt(sunrises, i),
+                sunset = timeAt(sunsets, i)
             )
         }
-        val temperature = (current["temperature_2m"] as JsonPrimitive).doubleOrNull
+        val temperature = current.temperature2m
         if (temperature == null || daily.isEmpty()) null else ForecastData(
             now = now,
             temperature = temperature,
-            feelsLike = (current["apparent_temperature"] as? JsonPrimitive)?.doubleOrNull,
-            code = (current["weather_code"] as? JsonPrimitive)?.number()?.toInt() ?: 3,
-            isDay = (current["is_day"] as? JsonPrimitive)?.flag() ?: true,
+            feelsLike = current.apparentTemperature,
+            code = current.weatherCode?.toInt() ?: 3,
+            isDay = current.isDay.toFlag() ?: true,
             hourly = hourly,
             daily = daily
         )
@@ -320,16 +388,19 @@ object OpenMeteoParser {
 
     /** The places the geocoder found, best match first; empty when it found none or answered with something else. */
     fun parsePlaces(body: String): List<GeoPlace>? = try {
-        val root = json.parseToJsonElement(body) as JsonObject
-        val results = root["results"] as? JsonArray
-        results.orEmpty().mapNotNull { element ->
-            val place = element as? JsonObject ?: return@mapNotNull null
-            val name = place.string("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val latitude = (place["latitude"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
-            val longitude = (place["longitude"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
+        val dto = json.decodeFromString(OpenMeteoGeocodeResponseDto.serializer(), body)
+        dto.results.mapNotNull { place ->
+            if (place == null) return@mapNotNull null
+            val name = place.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val latitude = place.latitude ?: return@mapNotNull null
+            val longitude = place.longitude ?: return@mapNotNull null
             GeoPlace(
-                name, place.string("admin1")?.takeIf { it.isNotBlank() }, place.string("country")?.takeIf { it.isNotBlank() },
-                latitude, longitude, (place["population"] as? JsonPrimitive)?.longOrNull ?: 0L
+                name = name,
+                region = place.admin1?.takeIf { it.isNotBlank() },
+                country = place.country?.takeIf { it.isNotBlank() },
+                latitude = latitude,
+                longitude = longitude,
+                population = place.population ?: 0L
             )
         }
     } catch (_: Exception) {
@@ -350,11 +421,9 @@ object OpenMeteoParser {
         "https://geocoding-api.open-meteo.com/v1/search?name=" + URLEncoder.encode(name.trim(), "UTF-8").replace("+", "%20") +
             "&count=5&language=" + URLEncoder.encode(language.ifBlank { "en" }, "UTF-8") + "&format=json"
 
-    private fun JsonObject.string(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
-    private fun JsonObject.array(name: String): List<JsonElement> = (this[name] as? JsonArray).orEmpty()
-    private fun JsonElement.text(): String? = (this as? JsonPrimitive)?.contentOrNull
-    private fun JsonElement.number(): Double? = (this as? JsonPrimitive)?.doubleOrNull
-    private fun JsonElement.flag(): Boolean? = (this as? JsonPrimitive)?.let { it.intOrNull?.let { n -> n != 0 } ?: it.booleanOrNull }
+    private fun String?.toFlag(): Boolean? = this?.let { raw ->
+        raw.toIntOrNull()?.let { n -> n != 0 } ?: raw.toBooleanStrictOrNull()
+    }
 }
 
 /**
@@ -368,6 +437,9 @@ class WeatherRepository(
     private val forecasts: AnswerCache<ForecastData>,
     private val places: AnswerCache<List<GeoPlace>>
 ) {
+    private val forecastFlights = SingleFlight<Pair<String, ForecastData>?>()
+    private val placeFlights = SingleFlight<Pair<String, List<GeoPlace>>?>()
+
     fun cachedForecast(latitude: Double, longitude: Double, unit: TemperatureUnit): ForecastData? =
         forecasts.get(forecastKey(latitude, longitude, unit), OpenMeteoParser::parseForecast)
 
@@ -378,11 +450,25 @@ class WeatherRepository(
      * Fetches the forecast for the coordinates. [onDisk] false keeps it in memory only: a forecast for the phone's own
      * location would otherwise leave where the phone was in the app's files.
      */
-    suspend fun fetchForecast(latitude: Double, longitude: Double, unit: TemperatureUnit, onDisk: Boolean = true): ForecastData? {
-        val body = http.fetch(OpenMeteoParser.forecastUrl(latitude, longitude, unit), OpenMeteoParser.MAX_BYTES)
-            ?.toString(Charsets.UTF_8) ?: return null
-        val data = OpenMeteoParser.parseForecast(body) ?: return null
-        forecasts.put(forecastKey(latitude, longitude, unit), data, body.takeIf { onDisk })
+    suspend fun fetchForecast(
+        latitude: Double,
+        longitude: Double,
+        unit: TemperatureUnit,
+        onDisk: Boolean = true,
+        shouldPersist: () -> Boolean = { true }
+    ): ForecastData? {
+        val generation = forecasts.generation()
+        val key = forecastKey(latitude, longitude, unit)
+        val fetched = forecastFlights.run(key) {
+            val body = http.fetch(OpenMeteoParser.forecastUrl(latitude, longitude, unit), OpenMeteoParser.MAX_BYTES)
+                ?.toString(Charsets.UTF_8) ?: return@run null
+            val data = OpenMeteoParser.parseForecast(body) ?: return@run null
+            body to data
+        } ?: return null
+        val (body, data) = fetched
+        if (shouldPersist()) {
+            forecasts.put(key, data, body.takeIf { onDisk }, expectedGeneration = generation)
+        }
         return data
     }
 
@@ -392,11 +478,19 @@ class WeatherRepository(
     fun peekPlaces(name: String, language: String): List<GeoPlace>? = places.peek(placeKey(name, language))
 
     /** Places called [name]; empty when there are none, null when the lookup failed. */
-    suspend fun fetchPlaces(name: String, language: String): List<GeoPlace>? {
-        val body = http.fetch(OpenMeteoParser.geocodeUrl(name, language), OpenMeteoParser.MAX_BYTES)
-            ?.toString(Charsets.UTF_8) ?: return null
-        val found = OpenMeteoParser.parsePlaces(body) ?: return null
-        places.put(placeKey(name, language), found, body)
+    suspend fun fetchPlaces(name: String, language: String, shouldPersist: () -> Boolean = { true }): List<GeoPlace>? {
+        val generation = places.generation()
+        val key = placeKey(name, language)
+        val fetched = placeFlights.run(key) {
+            val body = http.fetch(OpenMeteoParser.geocodeUrl(name, language), OpenMeteoParser.MAX_BYTES)
+                ?.toString(Charsets.UTF_8) ?: return@run null
+            val found = OpenMeteoParser.parsePlaces(body) ?: return@run null
+            body to found
+        } ?: return null
+        val (body, found) = fetched
+        if (shouldPersist()) {
+            places.put(key, found, body, expectedGeneration = generation)
+        }
         return found
     }
 
@@ -408,6 +502,8 @@ class WeatherRepository(
 
     /** Forgets every forecast and place kept, for when the user turns Web Suggestions or Web off. */
     fun clear() {
+        forecastFlights.clear()
+        placeFlights.clear()
         forecasts.clear()
         places.clear()
     }

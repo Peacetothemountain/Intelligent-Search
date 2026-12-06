@@ -74,6 +74,12 @@ internal object NaturalLanguageTimerParser {
 
     // A timer can't run backward: "timer -5 minutes" is no timer rather than a 5 minute one.
     private val NEGATIVE_AMOUNT_REGEX = Regex("-\\s*\\d")
+    private val TIMER_LABEL_EDGE_REGEX = Regex(
+        "^(?:for|named|called|labeled|labelled)\\s+|\\s+(?:for|named|called|labeled|labelled)$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private data class ParsedLength(val seconds: Long, val label: String)
 
     /**
      * Reads a timer from [lower]: one length, read whole, with words around it only if they say what it is for
@@ -84,24 +90,24 @@ internal object NaturalLanguageTimerParser {
         val remainder = spellNumbers(lower.removePrefix(matchedPrefix).trim()).replace(TIMER_NUMBER_AND_A_HALF_REGEX, "$1.5 ")
         if (NEGATIVE_AMOUNT_REGEX.containsMatchIn(remainder)) return null
 
-        val totalSeconds = timerLength(remainder) ?: timerFallback(remainder) ?: return null
+        val parsed = timerLength(remainder) ?: timerFallback(remainder)?.let { ParsedLength(it, "") } ?: return null
         // AlarmClock.EXTRA_LENGTH only accepts 1..86400 seconds. Anything larger is rejected rather than
         // clamped so a typo never silently becomes a different duration.
-        if (totalSeconds <= 0L || totalSeconds > MAX_TIMER_SECONDS) return null
-        val durationSeconds = totalSeconds.toInt()
+        if (parsed.seconds <= 0L || parsed.seconds > MAX_TIMER_SECONDS) return null
+        val durationSeconds = parsed.seconds.toInt()
 
         return ParsedIntent.Timer(
             durationSeconds = durationSeconds,
             label = "Timer ${Durations.short(durationSeconds.toLong())}",
-            intent = NaturalLanguageIntentParser.timerIntent(durationSeconds)
+            intent = NaturalLanguageIntentParser.timerIntent(durationSeconds, parsed.label)
         )
     }
 
     /**
-     * The seconds of the one length [text] holds, read whole, or null when it holds none or any of it is left unread
-     * ([parseTimer]). Each part's amount is capped before scaling, so absurdly long digit runs can't overflow the sum.
+     * The seconds and optional label of the one length [text] holds, read whole, or null when it holds none, exceeds
+     * [MAX_TIMER_SECONDS], or leaves unreadable words behind ([parseTimer]).
      */
-    private fun timerLength(text: String): Long? {
+    private fun timerLength(text: String): ParsedLength? {
         val first = TIMER_PART_REGEX.find(text) ?: return null
         var total = 0.0
         val units = HashSet<Char>()
@@ -109,7 +115,12 @@ internal object NaturalLanguageTimerParser {
         while (true) {
             val unit = part.groupValues[6][0]
             if (!units.add(unit)) return null
-            total += timerAmount(part).coerceAtMost(MAX_TIMER_SECONDS.toDouble()) * unitSecondsOf(unit)
+            val amount = timerAmount(part)
+            if (!amount.isFinite()) return null
+            val partSeconds = amount * unitSecondsOf(unit)
+            if (!partSeconds.isFinite() || partSeconds > MAX_TIMER_SECONDS) return null
+            total += partSeconds
+            if (total > MAX_TIMER_SECONDS) return null
             val next = TIMER_PART_REGEX.find(text, part.range.last + 1) ?: break
             if (!TIMER_JOIN_REGEX.matches(text.substring(part.range.last + 1, next.range.first))) break
             part = next
@@ -132,10 +143,23 @@ internal object NaturalLanguageTimerParser {
                 end = text.length
             }
         }
-        if (!isTimerLabel(text.substring(0, first.range.first), before = true) || !isTimerLabel(text.substring(end), before = false)) {
+        val beforeText = text.substring(0, first.range.first)
+        val afterText = text.substring(end)
+        if (!isTimerLabel(beforeText) || !isTimerLabel(afterText)) {
             return null
         }
-        return Math.round(total)
+        return ParsedLength(Math.round(total), extractTimerLabel(beforeText, afterText))
+    }
+
+    private fun extractTimerLabel(before: String, after: String): String {
+        val parts = listOf(before, after).mapNotNull { part ->
+            part.trim(*NaturalLanguageIntentParser.TASK_WORD_TRIM)
+                .replace(NaturalLanguageIntentParser.WHITESPACE_REGEX, " ")
+                .replace(TIMER_LABEL_EDGE_REGEX, "")
+                .trim(*NaturalLanguageIntentParser.TASK_WORD_TRIM)
+                .takeIf { it.isNotEmpty() }
+        }
+        return parts.joinToString(" ")
     }
 
     /** The amount of one [TIMER_PART_REGEX] part: "1.5", "1 1/2", "3/4 of an", "half an", "a quarter of an", "one". */
@@ -168,19 +192,18 @@ internal object NaturalLanguageTimerParser {
     }
 
     /**
-     * Whether [words], what is [before] or after a timer's length, only say what the timer is for: no unit or "half"
-     * left over, and a number only where it counts something ("2 eggs"), never right beside the length.
+     * Whether [words], what is before or after a timer's length, only say what the timer is for: no unit or "half"
+     * left over, and a number only where it counts a following noun ("2 eggs", "timer 10 min 2 eggs").
      */
-    private fun isTimerLabel(words: String, before: Boolean): Boolean {
+    private fun isTimerLabel(words: String): Boolean {
         val tokens = words.split(NaturalLanguageIntentParser.WHITESPACE_REGEX)
             .map { it.trim(*NaturalLanguageIntentParser.TASK_WORD_TRIM) }
             .filter { it.isNotEmpty() }
         for ((index, token) in tokens.withIndex()) {
             if (token in TIMER_LENGTH_WORDS) return false
             if (token.none { it.isDigit() || Character.getType(it) == Character.OTHER_NUMBER.toInt() }) continue
-            val besideLength = if (before) index == tokens.lastIndex else index == 0
             val counted = tokens.getOrNull(index + 1)
-            if (besideLength || !token.all { it.isDigit() } || counted == null || counted.none { it.isLetter() } ||
+            if (!token.all { it.isDigit() } || counted == null || counted.none { it.isLetter() } ||
                 counted in NOT_COUNTED_AFTER || counted in TIMER_LENGTH_WORDS
             ) return false
         }
@@ -197,7 +220,7 @@ internal object NaturalLanguageTimerParser {
             if (parts.drop(1).any { it >= 60L }) return null
             return if (parts.size == 3) parts[0] * 3600L + parts[1] * 60L + parts[2] else parts[0] * 60L + parts[1]
         }
-        val minutes = text.toLongOrNull()?.takeIf { it > 0 } ?: return null
-        return minutes.coerceAtMost(MAX_TIMER_SECONDS) * 60L
+        val minutes = text.toLongOrNull()?.takeIf { it in 1L..(MAX_TIMER_SECONDS / 60L) } ?: return null
+        return minutes * 60L
     }
 }

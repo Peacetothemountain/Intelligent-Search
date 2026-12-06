@@ -14,21 +14,24 @@ import android.provider.Settings
  * which users grant once over ADB.
  */
 object SearchRoleManager {
+    /** Matches [RoleManager.ROLE_SEARCH_ENGINE] (public from API 37.2 / Android 18); spelled out for API 31–37.1. */
     const val ROLE_SEARCH_ENGINE = "android.app.role.SEARCH_ENGINE"
     const val ROLE_SEARCH = "android.app.role.SEARCH"
 
     fun getAvailableSearchRole(context: Context): String? {
         val roleManager = context.getSystemService(RoleManager::class.java) ?: return null
-        return when {
-            roleManager.isRoleAvailable(ROLE_SEARCH_ENGINE) -> ROLE_SEARCH_ENGINE
-            roleManager.isRoleAvailable(ROLE_SEARCH) -> ROLE_SEARCH
-            else -> null
-        }
+        return availableSearchRole(roleManager)
+    }
+
+    private fun availableSearchRole(roleManager: RoleManager): String? = when {
+        roleManager.isRoleAvailable(ROLE_SEARCH_ENGINE) -> ROLE_SEARCH_ENGINE
+        roleManager.isRoleAvailable(ROLE_SEARCH) -> ROLE_SEARCH
+        else -> null
     }
 
     fun isSearchRoleHeld(context: Context): Boolean {
         val roleManager = context.getSystemService(RoleManager::class.java) ?: return false
-        val role = getAvailableSearchRole(context) ?: return false
+        val role = availableSearchRole(roleManager) ?: return false
         return roleManager.isRoleHeld(role)
     }
 
@@ -145,25 +148,29 @@ object SearchRoleManager {
      * Both writes need WRITE_SECURE_SETTINGS; without it this does nothing.
      */
     fun syncAllSearchEngineSettings(context: Context): Boolean {
-        var success = true
-        try {
+        if (!canWriteSecureSettings(context)) return false
+        val allowlistOk = try {
             ensureUserSetupSearchEngineAllowlist(context)
         } catch (_: Exception) {
-            success = false
+            false
         }
-        try {
-            val putSuccess = Settings.Secure.putString(
+        val selectedOk = try {
+            Settings.Secure.putString(
                 context.contentResolver,
                 SECURE_SELECTED_SEARCH_ENGINE,
                 context.packageName
             )
+        } catch (_: Exception) {
+            false
+        }
+        if (!allowlistOk || !selectedOk) return false
+        return try {
             val intent = Intent(ACTION_UPDATE_DSE).setPackage("com.google.android.apps.nexuslauncher")
             context.sendBroadcast(intent)
-            success = success && putSuccess
+            true
         } catch (_: Exception) {
-            success = false
+            false
         }
-        return success
     }
 
 }

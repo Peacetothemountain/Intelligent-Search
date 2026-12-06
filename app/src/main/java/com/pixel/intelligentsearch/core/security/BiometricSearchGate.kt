@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
 import android.os.CancellationSignal
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -55,7 +56,8 @@ class BiometricSearchGate @Inject constructor(
         onSuccess: () -> Unit,
         onFailure: () -> Unit,
         faceFirst: Boolean = false
-    ) {
+    ): CancellationSignal {
+        val signal = CancellationSignal()
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 onSuccess()
@@ -69,16 +71,24 @@ class BiometricSearchGate @Inject constructor(
         try {
             BiometricPrompt.Builder(activity)
                 .setTitle(title)
-                .apply { subtitle?.let(::setSubtitle) }
+                .apply {
+                    subtitle?.let(::setSubtitle)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+                        Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2
+                    ) {
+                        setAuthenticationPurpose(BiometricManager.AUTHENTICATION_PURPOSE_LOGIN)
+                    }
+                }
                 .setAllowedAuthenticators(
                     BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
                 )
                 .setConfirmationRequired(!faceFirst)
                 .build()
-                .authenticate(CancellationSignal(), activity.mainExecutor, callback)
+                .authenticate(signal, activity.mainExecutor, callback)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to launch BiometricPrompt", e)
             onFailure()
         }
+        return signal
     }
 }

@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.core.backup
 
 import androidx.compose.runtime.Immutable
+import com.pixel.intelligentsearch.core.security.MemorySanitizer
 import kotlinx.serialization.Serializable
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -67,7 +68,10 @@ object BackupKeySlots {
         cipher.init(Cipher.DECRYPT_MODE, kek, GCMParameterSpec(GCM_TAG_BITS, iv))
         cipher.updateAAD(aad(slot.type))
         val key = cipher.doFinal(BackupCryptoEngine.decodeBase64(slot.wrappedKeyBase64))
-        require(key.size == KEY_BYTES) { "Invalid content key length" }
+        if (key.size != KEY_BYTES) {
+            MemorySanitizer.wipe(key)
+            throw IllegalArgumentException("Invalid content key length")
+        }
         return key
     }
 
@@ -78,7 +82,11 @@ object BackupKeySlots {
     fun passkeyKek(prfOutput: ByteArray): SecretKey {
         require(prfOutput.size >= KEY_BYTES) { "PRF output too short" }
         val okm = hkdfSha256(ikm = prfOutput, salt = ByteArray(0), info = PASSKEY_HKDF_INFO.toByteArray(Charsets.UTF_8), length = KEY_BYTES)
-        return SecretKeySpec(okm, "AES")
+        return try {
+            SecretKeySpec(okm, "AES")
+        } finally {
+            MemorySanitizer.wipe(okm)
+        }
     }
 
     /** HKDF (RFC 5869) with HMAC-SHA256. */
@@ -86,23 +94,29 @@ object BackupKeySlots {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(if (salt.isEmpty()) ByteArray(32) else salt, "HmacSHA256"))
         val prk = mac.doFinal(ikm)
-        mac.init(SecretKeySpec(prk, "HmacSHA256"))
-        val out = ByteArray(length)
         var previous = ByteArray(0)
-        var written = 0
-        var counter = 1
-        while (written < length) {
-            mac.update(previous)
-            mac.update(info)
-            mac.update(counter.toByte())
-            previous = mac.doFinal()
-            val take = minOf(previous.size, length - written)
-            System.arraycopy(previous, 0, out, written, take)
-            written += take
-            counter++
+        return try {
+            mac.init(SecretKeySpec(prk, "HmacSHA256"))
+            val out = ByteArray(length)
+            var written = 0
+            var counter = 1
+            while (written < length) {
+                mac.update(previous)
+                mac.update(info)
+                mac.update(counter.toByte())
+                val next = mac.doFinal()
+                MemorySanitizer.wipe(previous)
+                previous = next
+                val take = minOf(previous.size, length - written)
+                System.arraycopy(previous, 0, out, written, take)
+                written += take
+                counter++
+            }
+            out
+        } finally {
+            MemorySanitizer.wipe(previous)
+            MemorySanitizer.wipe(prk)
         }
-        prk.fill(0)
-        return out
     }
 
     private fun aad(type: String): ByteArray = "INTELLIGENT_SEARCH_KEY_SLOT|$type".toByteArray(Charsets.UTF_8)

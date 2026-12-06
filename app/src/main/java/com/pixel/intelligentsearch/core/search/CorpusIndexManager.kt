@@ -43,8 +43,25 @@ class CorpusIndexManager @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val sources: com.pixel.intelligentsearch.core.data.DeviceSearchSources,
     private val searchCoordinator: UnifiedSearchCoordinator,
-    @param:ApplicationScope private val scope: CoroutineScope
+    @param:ApplicationScope private val scope: CoroutineScope,
+    private val multiProfileManager: dagger.Lazy<com.pixel.intelligentsearch.core.profile.MultiProfileManager>,
+    private val selectionMemory: dagger.Lazy<SelectionMemory>
 ) {
+    /** Outside Hilt (tests): builds without explicit MultiProfileManager / SelectionMemory injection. */
+    constructor(
+        context: Context,
+        sources: com.pixel.intelligentsearch.core.data.DeviceSearchSources,
+        searchCoordinator: UnifiedSearchCoordinator,
+        scope: CoroutineScope
+    ) : this(
+        context = context,
+        sources = sources,
+        searchCoordinator = searchCoordinator,
+        scope = scope,
+        multiProfileManager = dagger.Lazy { com.pixel.intelligentsearch.core.profile.MultiProfileManager(context) },
+        selectionMemory = dagger.Lazy { SelectionMemory(context) }
+    )
+
     companion object {
         private const val TAG = "CorpusIndexManager"
         private const val SETTINGS_PREFS = SettingsManager.PREFS_NAME
@@ -64,7 +81,7 @@ class CorpusIndexManager @Inject constructor(
     // callbacks and therefore stay volatile.
     private val observerLock = Any()
     private var contactsObserver: ContentObserver? = null
-    private var launcherCallback: android.content.pm.LauncherApps.Callback? = null
+    private var packageChangesJob: Job? = null
     /** Coalesces a burst of package events (an update fires several) into one re-scan. */
     @Volatile
     private var pendingAppReindex: kotlinx.coroutines.Job? = null
@@ -106,13 +123,15 @@ class CorpusIndexManager @Inject constructor(
             try {
                 val startMs = System.currentTimeMillis()
 
-                // Concurrently index all corpuses using Kotlin coroutines for instant readiness
+                // Concurrently index all corpuses and warm disk-backed memories for instant readiness
                 coroutineScope {
+                    val calcDeferred = async { searchCoordinator.calculatorMemory.preload() }
+                    val selectionDeferred = async { selectionMemory.get().preload() }
                     val appsDeferred = async { reindexAppsInternal() }
                     refreshAppUsageIfStale()
                     val contactsDeferred = async { reindexContactsInternal() }
                     val filesDeferred = async { reindexFilesInternal(onlyIfOlderThanMs = FILES_REFRESH_INTERVAL_MS) }
-                    awaitAll(appsDeferred, contactsDeferred, filesDeferred)
+                    awaitAll(calcDeferred, selectionDeferred, appsDeferred, contactsDeferred, filesDeferred)
                 }
 
                 _isIndexReady.value = true
@@ -130,16 +149,6 @@ class CorpusIndexManager @Inject constructor(
                 Log.e(TAG, "Error during corpus indexing initialization", e)
             }
         }
-    }
-
-    /**
-     * [packageName] changed in [user]'s profile: only that package is read again in that profile, keyed by both (rather
-     * than dropping the package by name) so copies of the same app in other profiles stay. Every other app keeps its
-     * entry and icon ([com.pixel.intelligentsearch.core.data.SystemDataProvider.appChanged]).
-     */
-    private fun appChanged(packageName: String, user: android.os.UserHandle) {
-        com.pixel.intelligentsearch.core.data.SystemDataProvider.appChanged(packageName, user)
-        scheduleAppReindex()
     }
 
     /** Many apps arrived or left at once (a profile turned on or off, an SD card): every app is read again. */
@@ -231,11 +240,15 @@ class CorpusIndexManager @Inject constructor(
                 val contacts = if (contactsOn) sources.allContacts() else emptyList()
                 // Atomic swap: searches never observe an empty or partially rebuilt contact index.
                 searchCoordinator.replaceContacts(contacts)
-                // Only a read made with the permission counts as fresh, so granting it later still re-reads.
-                if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) ==
+                // When Contacts search is turned off, clear the freshness timestamp so re-enabling within 60s
+                // reindexes immediately. Otherwise only a read made with READ_CONTACTS counts as fresh.
+                if (!contactsOn) {
+                    lastContactsIndexAtMs = 0L
+                } else if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) ==
                     android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) {
                     lastContactsIndexAtMs = android.os.SystemClock.elapsedRealtime()
+                    com.pixel.intelligentsearch.core.glance.Birthdays.onContactsChanged()
                     watchContacts()
                 }
                 Log.d(TAG, "Indexed ${contacts.size} contacts into memory")
@@ -261,9 +274,15 @@ class CorpusIndexManager @Inject constructor(
                 } else {
                     // Without broad storage permissions (see UserGrantedFiles) MediaStore only returns
                     // this app's own files; the user's chosen folders and photos are the main source.
-                    val granted = UserGrantedFiles.loadAll(context, prefs)
-                    val ownMedia = sources.recentFiles(limit = 300, includeHidden = UserGrantedFiles.includeHiddenFiles(prefs))
-                        .filter(UserGrantedFiles::keepsOwnMedia)
+                    val includeHidden = UserGrantedFiles.includeHiddenFiles(prefs)
+                    val (granted, ownMedia) = coroutineScope {
+                        val grantedDeferred = async { UserGrantedFiles.loadAll(context, prefs) }
+                        val ownMediaDeferred = async {
+                            sources.recentFiles(limit = 300, includeHidden = includeHidden)
+                                .filter(UserGrantedFiles::keepsOwnMedia)
+                        }
+                        grantedDeferred.await() to ownMediaDeferred.await()
+                    }
                     val files = (granted + ownMedia).distinctBy { it.uri }
                     searchCoordinator.replaceFiles(files)
                     Log.d(TAG, "Indexed ${files.size} files (${granted.size} from chosen folders and photos)")
@@ -286,6 +305,7 @@ class CorpusIndexManager @Inject constructor(
         val observer = object : ContentObserver(mainHandler) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 super.onChange(selfChange, uri)
+                com.pixel.intelligentsearch.core.glance.Birthdays.onContactsChanged()
                 contactsDebounceJob?.cancel()
                 contactsDebounceJob = scope.launch(Dispatchers.IO) {
                     delay(1000L)
@@ -313,6 +333,8 @@ class CorpusIndexManager @Inject constructor(
                             delay(500L)
                             reindexFilesInternal()
                         }
+                    } else if (key == SettingsManager.SEARCH_CONTACTS.name) {
+                        reindexContacts()
                     }
                 }
                 prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -322,24 +344,22 @@ class CorpusIndexManager @Inject constructor(
             Log.w(TAG, "Could not watch file search settings", e)
         }
 
-        // App changes in every profile (personal, work, private space): installs, removals, updates, apps disabled
-        // or suspended, and profiles becoming available. Package broadcasts only cover the
-        // personal profile and miss disabling, so LauncherApps is the one source.
+        // Reuse MultiProfileManager's single LauncherApps.Callback instead of registering a duplicate callback.
         try {
-            if (launcherCallback == null) {
-                val callback = object : android.content.pm.LauncherApps.Callback() {
-                    override fun onPackageRemoved(packageName: String, user: android.os.UserHandle) = appChanged(packageName, user)
-                    override fun onPackageAdded(packageName: String, user: android.os.UserHandle) = appChanged(packageName, user)
-                    override fun onPackageChanged(packageName: String, user: android.os.UserHandle) = appChanged(packageName, user)
-                    override fun onPackagesAvailable(packageNames: Array<out String>, user: android.os.UserHandle, replacing: Boolean) = allAppsChanged()
-                    override fun onPackagesUnavailable(packageNames: Array<out String>, user: android.os.UserHandle, replacing: Boolean) = allAppsChanged()
-                    override fun onPackagesSuspended(packageNames: Array<out String>, user: android.os.UserHandle) =
-                        packageNames.forEach { appChanged(it, user) }
-                    override fun onPackagesUnsuspended(packageNames: Array<out String>, user: android.os.UserHandle) =
-                        packageNames.forEach { appChanged(it, user) }
+            if (packageChangesJob == null) {
+                val profiles = multiProfileManager.get()
+                var seenFullVersion = profiles.fullRescanVersion.get()
+                packageChangesJob = scope.launch(Dispatchers.IO) {
+                    profiles.packageChanges.collect {
+                        val currentFull = profiles.fullRescanVersion.get()
+                        if (currentFull != seenFullVersion) {
+                            seenFullVersion = currentFull
+                            allAppsChanged()
+                        } else {
+                            scheduleAppReindex()
+                        }
+                    }
                 }
-                context.getSystemService(android.content.pm.LauncherApps::class.java)?.registerCallback(callback, mainHandler)
-                launcherCallback = callback
             }
         } catch (e: Exception) {
             Log.w(TAG, "Could not watch app changes", e)

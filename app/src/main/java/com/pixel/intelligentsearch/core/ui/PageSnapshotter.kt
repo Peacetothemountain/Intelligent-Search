@@ -23,15 +23,41 @@ import androidx.core.graphics.createBitmap
  * make it, keeps it in graphics memory and hands it over on the main thread.
  */
 internal class PageSnapshotter(private val window: () -> Window?) {
-    private val thread = HandlerThread("PagePicture").apply { start() }
-    private val worker = Handler(thread.looper)
+    private class PendingRequest(val window: Window, val bounds: Rect, val onPicture: (ImageBitmap?) -> Unit)
+
+    private val threadLock = Any()
+    private var thread: HandlerThread? = null
+    private var worker: Handler? = null
     private val main = Handler(Looper.getMainLooper())
-    // The copy's destination, kept from one picture to the next (16 MB at the owner's phone's size); the worker's only.
+    // The copy's destination, kept across back-to-back pictures (16 MB at the owner's phone's size) and recycled
+    // after a short idle period so native heap isn't pinned after visiting one subpage; the worker's only.
     private var scratch: Bitmap? = null
+    // Serialized on `worker`: PixelCopy reads/writes `scratch` asynchronously until its callback runs, so overlapping
+    // requests and release() must wait for any in-flight copy to finish before reusing or recycling `scratch`.
+    private var inFlight = false
+    private var pending: PendingRequest? = null
+    private var releasePending = false
     @Volatile private var released = false
     // Robolectric's PixelCopy draws the views itself, on the thread that asks, which Compose can't have off the main
     // thread: no pictures there, as there were none from the renderer before it.
     private val pictureless = Build.FINGERPRINT == "robolectric"
+
+    private val trimScratchRunnable = Runnable {
+        if (!inFlight) {
+            scratch?.recycle()
+            scratch = null
+        }
+    }
+
+    private fun ensureWorker(): Handler? = synchronized(threadLock) {
+        if (released) return null
+        worker?.let { return it }
+        val started = HandlerThread("PagePicture").apply { start() }
+        val handler = Handler(started.looper)
+        thread = started
+        worker = handler
+        handler
+    }
 
     /**
      * Takes a picture of [bounds] (in window coordinates) of the window as it was last drawn, handed to [onPicture] on
@@ -40,44 +66,122 @@ internal class PageSnapshotter(private val window: () -> Window?) {
     fun take(bounds: Rect, onPicture: (ImageBitmap?) -> Unit) {
         val window = window()
         if (window == null || bounds.isEmpty || released || pictureless) return onPicture(null)
+        val w = ensureWorker() ?: return onPicture(null)
         val copyOf = Rect(bounds)
-        worker.post { copy(window, copyOf, onPicture) }
+        val posted = w.post {
+            w.removeCallbacks(trimScratchRunnable)
+            if (released || releasePending) {
+                deliver(null, onPicture)
+            } else if (inFlight) {
+                pending?.let { deliver(null, it.onPicture) }
+                pending = PendingRequest(window, copyOf, onPicture)
+            } else {
+                copy(w, window, copyOf, onPicture)
+            }
+        }
+        if (!posted) onPicture(null)
     }
 
-    private fun copy(window: Window, bounds: Rect, onPicture: (ImageBitmap?) -> Unit) {
+    /** Recycles the idle scratch bitmap immediately when no copy is in flight. */
+    fun trim() {
+        val w = synchronized(threadLock) { worker } ?: return
+        w.post {
+            w.removeCallbacks(trimScratchRunnable)
+            if (!inFlight) {
+                scratch?.recycle()
+                scratch = null
+            }
+        }
+    }
+
+    private fun copy(w: Handler, window: Window, bounds: Rect, onPicture: (ImageBitmap?) -> Unit) {
+        if (released || releasePending) {
+            deliver(null, onPicture)
+            finishReleaseIfPending()
+            return
+        }
         val dest = runCatching {
-            if (released) return deliver(null, onPicture)
-            scratch?.takeIf { it.width == bounds.width() && it.height == bounds.height() }
+            scratch?.takeIf { !it.isRecycled && it.width == bounds.width() && it.height == bounds.height() }
                 ?: createBitmap(bounds.width(), bounds.height()).also {
                     scratch?.recycle()
                     scratch = it
                 }
-        }.getOrNull() ?: return deliver(null, onPicture)
-        runCatching {
+        }.getOrNull() ?: run {
+            deliver(null, onPicture)
+            drainOrRelease(w)
+            return
+        }
+        inFlight = true
+        val started = runCatching {
             PixelCopy.request(window, bounds, dest, { result ->
                 // Back on the worker once the render thread has made the copy.
-                val picture = if (result == PixelCopy.SUCCESS && !released) {
+                inFlight = false
+                val picture = if (result == PixelCopy.SUCCESS && !released && !releasePending) {
                     // A copy of its own, in graphics memory: the next picture is made in the same bitmap.
                     runCatching { dest.copy(Bitmap.Config.HARDWARE, false)?.asImageBitmap() }.getOrNull()
                 } else {
                     null
                 }
                 deliver(picture, onPicture)
-            }, worker)
-        }.onFailure { deliver(null, onPicture) }
+                drainOrRelease(w)
+            }, w)
+        }.isSuccess
+        if (!started) {
+            inFlight = false
+            deliver(null, onPicture)
+            drainOrRelease(w)
+        }
+    }
+
+    private fun drainOrRelease(w: Handler) {
+        if (released || releasePending) {
+            pending?.let { deliver(null, it.onPicture) }
+            pending = null
+            finishReleaseIfPending()
+            return
+        }
+        val next = pending
+        if (next != null) {
+            pending = null
+            copy(w, next.window, next.bounds, next.onPicture)
+        } else {
+            w.removeCallbacks(trimScratchRunnable)
+            w.postDelayed(trimScratchRunnable, SCRATCH_IDLE_TIMEOUT_MS)
+        }
+    }
+
+    private fun finishReleaseIfPending() {
+        if (!releasePending || inFlight) return
+        releasePending = false
+        scratch?.recycle()
+        scratch = null
+        synchronized(threadLock) {
+            thread?.quitSafely()
+            thread = null
+            worker = null
+        }
     }
 
     private fun deliver(picture: ImageBitmap?, onPicture: (ImageBitmap?) -> Unit) {
-        main.post { onPicture(picture) }
+        if (!released) main.post { if (!released) onPicture(picture) }
     }
 
     fun release() {
-        released = true
-        main.removeCallbacksAndMessages(null)
-        worker.post {
-            scratch?.recycle()
-            scratch = null
-            thread.quitSafely()
+        val w: Handler?
+        synchronized(threadLock) {
+            released = true
+            w = worker
         }
+        main.removeCallbacksAndMessages(null)
+        w?.post {
+            w.removeCallbacks(trimScratchRunnable)
+            releasePending = true
+            pending = null
+            finishReleaseIfPending()
+        }
+    }
+
+    companion object {
+        private const val SCRATCH_IDLE_TIMEOUT_MS = 3_000L
     }
 }

@@ -12,6 +12,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 
@@ -59,9 +60,47 @@ class PixelHapticEngine @Inject constructor(@param:ApplicationContext private va
         internal const val GEMINI_SQUEEZE_CLICK_SCALE = 0.85f
     }
 
+    private val prefs: android.content.SharedPreferences by lazy(LazyThreadSafetyMode.NONE) {
+        context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
     private val vibrator: Vibrator? = run {
         val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
         vibratorManager?.defaultVibrator
+    }
+
+    private val hasHardwareVibrator: Boolean by lazy {
+        val vib = vibrator
+        vib != null && runCatching { vib.hasVibrator() }.getOrDefault(false)
+    }
+
+    private val activateEffect: VibrationEffect by lazy {
+        VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+    }
+
+    private val deactivateEffect: VibrationEffect by lazy {
+        if (vibrator != null && vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
+            VibrationEffect.startComposition()
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, DEACTIVATE_TICK_SCALE)
+                .compose()
+        } else {
+            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+        }
+    }
+
+    private val geminiSqueezeEffect: VibrationEffect by lazy {
+        if (vibrator != null && vibrator.areAllPrimitivesSupported(
+                VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                VibrationEffect.Composition.PRIMITIVE_CLICK
+            )
+        ) {
+            VibrationEffect.startComposition()
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, GEMINI_SQUEEZE_RISE_SCALE)
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, GEMINI_SQUEEZE_CLICK_SCALE, 12)
+                .compose()
+        } else {
+            VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+        }
     }
 
     /**
@@ -104,33 +143,20 @@ class PixelHapticEngine @Inject constructor(@param:ApplicationContext private va
      * Like every haptic here, nothing plays with the Vibration setting off.
      */
     fun performGeminiSqueeze() {
-        val prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs[SettingsManager.VIBRATION]) return
-        if (vibrator == null || !vibrator.hasVibrator()) return
+        val vib = vibrator ?: return
+        if (!hasHardwareVibrator) return
         try {
-            val effect = if (
-                vibrator.areAllPrimitivesSupported(
-                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
-                    VibrationEffect.Composition.PRIMITIVE_CLICK
-                )
-            ) {
-                VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, GEMINI_SQUEEZE_RISE_SCALE)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, GEMINI_SQUEEZE_CLICK_SCALE, 12)
-                    .compose()
-            } else {
-                VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
-            }
+            val effect = geminiSqueezeEffect
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                vibrator.vibrate(effect, touchVibrationAttributes)
-            } else {
-                vibrator.vibrate(effect)
+                vib.vibrate(effect, touchVibrationAttributes)
+            } else if (isSystemTouchHapticsEnabled()) {
+                vib.vibrate(effect)
             }
         } catch (_: Exception) {}
     }
 
     private fun performViewEffect(view: View, constant: Int) {
-        val prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs[SettingsManager.VIBRATION]) return
         try {
             view.performHapticFeedback(constant, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)
@@ -138,17 +164,23 @@ class PixelHapticEngine @Inject constructor(@param:ApplicationContext private va
     }
 
     private fun perform(view: View?, threshold: GestureThreshold) {
-        val prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs[SettingsManager.VIBRATION]) return
         val constant = feedbackConstant(threshold)
         if (view != null && constant != null) {
             try {
                 // The app's own Vibration setting decides, as the view's setting is not one the user can change.
                 if (view.performHapticFeedback(constant, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)) return
+                // An attached view returning false means the system suppressed touch haptics; don't bypass it.
+                if (view.isAttachedToWindow) return
             } catch (_: Exception) {}
         }
         vibrate(threshold)
     }
+
+    @Suppress("DEPRECATION") // HAPTIC_FEEDBACK_ENABLED is the pre-API-33 system touch-haptics toggle.
+    private fun isSystemTouchHapticsEnabled(): Boolean = runCatching {
+        Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
+    }.getOrDefault(true)
 
     /** The view haptic constant for [threshold], or null where this Android version has none and the vibrator plays it. */
     private fun feedbackConstant(threshold: GestureThreshold): Int? = when {
@@ -162,24 +194,17 @@ class PixelHapticEngine @Inject constructor(@param:ApplicationContext private va
 
     /** Plays [threshold]'s effect on the vibrator, as the system builds it for the view haptic. */
     private fun vibrate(threshold: GestureThreshold) {
-        if (vibrator == null || !vibrator.hasVibrator()) return
+        val vib = vibrator ?: return
+        if (!hasHardwareVibrator) return
         try {
             val effect = when (threshold) {
-                GestureThreshold.ACTIVATE -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
-                GestureThreshold.DEACTIVATE ->
-                    if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
-                        VibrationEffect.startComposition()
-                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, DEACTIVATE_TICK_SCALE)
-                            .compose()
-                    } else {
-                        // Without the primitive, the plain predefined tick.
-                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
-                    }
+                GestureThreshold.ACTIVATE -> activateEffect
+                GestureThreshold.DEACTIVATE -> deactivateEffect
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                vibrator.vibrate(effect, touchVibrationAttributes)
-            } else {
-                vibrator.vibrate(effect)
+                vib.vibrate(effect, touchVibrationAttributes)
+            } else if (isSystemTouchHapticsEnabled()) {
+                vib.vibrate(effect)
             }
         } catch (_: Exception) {}
     }

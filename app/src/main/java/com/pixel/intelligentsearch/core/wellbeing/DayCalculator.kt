@@ -273,6 +273,181 @@ object DayCalculator {
         return h
     }
 
+    /** First index in sorted [list] with `list[i] >= target`. */
+    private fun lowerBoundLong(list: List<Long>, target: Long): Int {
+        var lo = 0
+        var hi = list.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (list[mid] < target) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    /** First index in from-sorted [list] with `list[i].from > target`. */
+    private fun upperBoundFrom(list: List<Span>, target: Long): Int {
+        var lo = 0
+        var hi = list.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (list[mid].from <= target) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    /** First index in to-sorted [list] with `list[i].to >= target`. */
+    private fun lowerBoundTo(list: List<Span>, target: Long): Int {
+        var lo = 0
+        var hi = list.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (list[mid].to < target) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    /**
+     * Computes `wide` spans over `[wideFrom, endMs]` in a single pass and clips them to `[dayStart, endMs]` for
+     * `daySpans`. Falls back to an exact `[dayStart, endMs]` pass only in the rare edge case where `wideFrom` and
+     * `dayStart` disagree on `fromStart` or a pre-midnight crash-recovery boundary.
+     */
+    private fun spansForDay(
+        events: List<UsageEvent>,
+        wideFrom: Long,
+        dayStart: Long,
+        endMs: Long,
+        packageCounts: (String) -> Boolean,
+        eventsFromMs: Long
+    ): Pair<List<Span>, List<Span>> {
+        if (wideFrom >= dayStart) {
+            val s = spans(events, dayStart, endMs, packageCounts, eventsFromMs)
+            return s to s
+        }
+        val out = ArrayList<Span>()
+        val openSince = HashMap<String, Long>()
+        val showing = HashMap<String, Showing>()
+        val seenAny = HashSet<String>()
+        val counted = HashMap<String, Boolean>()
+        val recent = ArrayDeque<Long>()
+        val fromStartWide = eventsFromMs >= wideFrom - START_SLACK_MS
+        val fromStartDay = eventsFromMs >= dayStart - START_SLACK_MS
+        var firstDark = Long.MAX_VALUE
+        var anyFromStartOpen = false
+        var needsExactDay = false
+        fun isCounted(key: String) = counted.getOrPut(key) { Attribution.counts(key, packageCounts) }
+        fun add(key: String, from: Long, to: Long) {
+            if (to <= from || !isCounted(key)) return
+            out += Span(key, from, to)
+        }
+        fun close(key: String, at: Long) {
+            val since = openSince.remove(key) ?: return
+            add(key, since, at)
+        }
+        fun closeAll(at: Long) {
+            for (key in openSince.keys.toList()) {
+                close(key, at)
+                showing[key]?.clear()
+            }
+            anyFromStartOpen = false
+        }
+        for (event in events) {
+            val after = event.timeMs > endMs
+            if (after && openSince.isEmpty()) break
+            if (anyFromStartOpen && event.timeMs >= dayStart) needsExactDay = true
+            val at = event.timeMs.coerceIn(wideFrom, endMs)
+            when (event.type) {
+                EventKind.RESUMED -> {
+                    if (after) break
+                    val key = Attribution.keyOf(event)
+                    seenAny += key
+                    showing.getOrPut(key) { Showing() }.add(event)
+                    openSince.putIfAbsent(key, at)
+                }
+                EventKind.PAUSED -> {
+                    if (after) break
+                    val key = Attribution.keyOf(event)
+                    if (key !in seenAny) {
+                        seenAny += key
+                        if (fromStartWide) {
+                            if (firstDark == Long.MAX_VALUE) {
+                                showing.getOrPut(key) { Showing() }.add(event)
+                                openSince.putIfAbsent(key, wideFrom)
+                                if (!fromStartDay) {
+                                    anyFromStartOpen = true
+                                    if (event.timeMs >= dayStart) needsExactDay = true
+                                }
+                            } else {
+                                if (!fromStartDay && firstDark > dayStart) needsExactDay = true
+                                add(key, wideFrom, firstDark)
+                            }
+                        }
+                    }
+                }
+                EventKind.STOPPED, EventKind.ACTIVITY_DESTROYED -> {
+                    if (after) break
+                    val key = Attribution.keyOf(event)
+                    val screens = showing[key]
+                    if (key !in seenAny) {
+                        seenAny += key
+                        if (fromStartWide) {
+                            val stopAt = min(at, firstDark)
+                            if (!fromStartDay && stopAt > dayStart) needsExactDay = true
+                            add(key, wideFrom, stopAt)
+                        }
+                    } else if (screens != null) {
+                        screens.remove(event)
+                        if (screens.isEmpty) close(key, at)
+                    }
+                }
+                EventKind.SCREEN_OFF -> {
+                    if (firstDark == Long.MAX_VALUE) firstDark = at
+                    closeAll(at)
+                    if (after) break
+                }
+                EventKind.SHUTDOWN -> {
+                    if (firstDark == Long.MAX_VALUE) firstDark = (recent.lastOrNull() ?: at).coerceIn(wideFrom, at)
+                    for (key in openSince.keys.toList()) {
+                        val since = openSince.getValue(key)
+                        close(key, (recent.lastOrNull() ?: since).coerceIn(since, at))
+                        showing[key]?.clear()
+                    }
+                    anyFromStartOpen = false
+                    if (after) break
+                }
+                EventKind.STARTUP, EventKind.SCREEN_ON -> {
+                    val cutoff = event.timeMs - BOOT_CLUSTER_MS
+                    for (key in openSince.filterValues { it < cutoff }.keys) {
+                        val since = openSince.getValue(key)
+                        if (cutoff <= dayStart) needsExactDay = true
+                        val last = recent.lastOrNull { it < cutoff } ?: since
+                        close(key, last.coerceIn(since, at))
+                        showing[key]?.clear()
+                    }
+                    if (after) break
+                }
+            }
+            if (event.type != EventKind.NOTIFICATION) {
+                recent.addLast(event.timeMs)
+                if (recent.size > 64) recent.removeFirst()
+            }
+        }
+        if (anyFromStartOpen) needsExactDay = true
+        closeAll(endMs)
+        val daySpans = if (needsExactDay) {
+            spans(events, dayStart, endMs, packageCounts, eventsFromMs)
+        } else {
+            ArrayList<Span>(out.size).also { clipped ->
+                for (s in out) {
+                    if (s.to > dayStart) {
+                        val from = max(s.from, dayStart)
+                        if (s.to > from) clipped += Span(s.key, from, s.to)
+                    }
+                }
+            }
+        }
+        return out to daySpans
+    }
+
     /**
      * One day, from [events] in time order (they may start before the day, ideally 24 hours before, and run on after it,
      * so an app left open at midnight can be checked against what came next). [hourStarts] holds
@@ -294,7 +469,10 @@ object DayCalculator {
         val dayStart = hourStarts[0]
         val dayEnd = hourStarts[24]
         val end = min(nowMs, dayEnd)
-        val daySpans = spans(events, dayStart, end, packageCounts, eventsFromMs)
+        // The day with the day before it: computed once and clipped to [dayStart, end] for the day itself.
+        val wideFrom = max(eventsFromMs, dayStart - DAY_MS)
+        val (wide, daySpans) = spansForDay(events, wideFrom, dayStart, end, packageCounts, eventsFromMs)
+        val wideByKey = wide.groupBy { it.key }
 
         // Per app: time, hours, opens (stretches with gaps under 30 s merged), the longest stretch.
         val byKey = daySpans.groupBy { it.key }
@@ -329,17 +507,21 @@ object DayCalculator {
             notifications[hourOf(e.timeMs, hourStarts)]++
             received.merge(e.packageName, 1, Int::plus)
             val its = ownSpans[e.packageName].orEmpty()
-            val inFront = its.any { it.from <= e.timeMs && e.timeMs < it.to }
+            val nextIdx = upperBoundFrom(its, e.timeMs)
+            val inFront = nextIdx > 0 && e.timeMs < its[nextIdx - 1].to
             val until = e.timeMs + FOLLOW_UP_MS
-            if (!inFront && (its.any { it.from > e.timeMs && it.from <= until } ||
-                    (until > dayEnd && pastMidnight[e.packageName].orEmpty().any { it.from > e.timeMs && it.from <= until }))
-            ) followed.merge(e.packageName, 1, Int::plus)
+            if (!inFront) {
+                val followedInDay = nextIdx < its.size && its[nextIdx].from <= until
+                val followedPast = if (!followedInDay && until > dayEnd) {
+                    val pmList = pastMidnight[e.packageName]
+                    if (pmList != null) {
+                        val pmIdx = upperBoundFrom(pmList, e.timeMs)
+                        pmIdx < pmList.size && pmList[pmIdx].from <= until
+                    } else false
+                } else false
+                if (followedInDay || followedPast) followed.merge(e.packageName, 1, Int::plus)
+            }
         }
-
-        // The day with the day before it: for the night, and for what was on screen when the screen last went off.
-        val wideFrom = max(eventsFromMs, dayStart - DAY_MS)
-        val wide = spans(events, wideFrom, end, packageCounts, eventsFromMs)
-        val wideByKey = wide.groupBy { it.key }
 
         // Unlocks; after a notification when one arrived from a minute before the screen came on up to the unlock; and
         // for the others, the first app opened within 15 seconds. An app that was on screen when the screen went off
@@ -349,14 +531,20 @@ object DayCalculator {
         val firstOwn = HashMap<String, Int>()
         var lastScreenOn = Long.MIN_VALUE
         var lastScreenOff = Long.MIN_VALUE
+        var unlockedSinceOff = true
         for ((i, e) in events.withIndex()) {
             if (e.timeMs >= end) break
             if (e.type == EventKind.SCREEN_ON) lastScreenOn = e.timeMs
-            if (e.type == EventKind.SCREEN_OFF) lastScreenOff = e.timeMs
+            if (e.type == EventKind.SCREEN_OFF && unlockedSinceOff) {
+                lastScreenOff = e.timeMs
+                unlockedSinceOff = false
+            }
+            if (e.type == EventKind.KEYGUARD_HIDDEN) unlockedSinceOff = true
             if (e.type != EventKind.KEYGUARD_HIDDEN || e.timeMs < dayStart || e.timeMs >= end) continue
             unlocks[hourOf(e.timeMs, hourStarts)]++
             val on = if (lastScreenOn != Long.MIN_VALUE && e.timeMs - lastScreenOn <= 30 * 60_000L) lastScreenOn else e.timeMs
-            val prompted = notifyTimes.any { it >= on - BEFORE_SCREEN_ON_MS && it <= e.timeMs }
+            val notifyIdx = lowerBoundLong(notifyTimes, on - BEFORE_SCREEN_ON_MS)
+            val prompted = notifyIdx < notifyTimes.size && notifyTimes[notifyIdx] <= e.timeMs
             if (prompted) {
                 afterNotification++
             } else {
@@ -366,8 +554,13 @@ object DayCalculator {
                     if (f.type == EventKind.RESUMED) {
                         val key = Attribution.keyOf(f)
                         if (Attribution.counts(key, packageCounts)) {
-                            val cameBack = lastScreenOff != Long.MIN_VALUE &&
-                                wideByKey[key].orEmpty().any { it.to >= lastScreenOff - CAME_BACK_MS && it.to <= lastScreenOff }
+                            val cameBack = if (lastScreenOff != Long.MIN_VALUE) {
+                                val list = wideByKey[key]
+                                if (list != null) {
+                                    val idx = lowerBoundTo(list, lastScreenOff - CAME_BACK_MS)
+                                    idx < list.size && list[idx].to <= lastScreenOff
+                                } else false
+                            } else false
                             if (!cameBack) firstOwn.merge(key, 1, Int::plus)
                             break
                         }
@@ -381,8 +574,18 @@ object DayCalculator {
         // (before noon). Its end is the day's first use; its start is when the phone went down. The screen has to have
         // gone off in it (or the phone shut down): hours with no records at all are not a night's rest.
         val wideUnion = union(wide)
-        val darkAt = events.filter { (it.type == EventKind.SCREEN_OFF || it.type == EventKind.SHUTDOWN) && it.timeMs >= wideFrom - CAME_BACK_MS && it.timeMs < end }.map { it.timeMs }
-        fun wentDark(a: Long, b: Long) = darkAt.any { it >= a - CAME_BACK_MS && it < b }
+        val darkAt = ArrayList<Long>()
+        val darkFrom = wideFrom - CAME_BACK_MS
+        for (e in events) {
+            if (e.timeMs >= end) break
+            if ((e.type == EventKind.SCREEN_OFF || e.type == EventKind.SHUTDOWN) && e.timeMs >= darkFrom) {
+                darkAt += e.timeMs
+            }
+        }
+        fun wentDark(a: Long, b: Long): Boolean {
+            val idx = lowerBoundLong(darkAt, a - CAME_BACK_MS)
+            return idx < darkAt.size && darkAt[idx] < b
+        }
         var downFrom = -1L
         var downTo = -1L
         var main = -1
@@ -439,7 +642,10 @@ object DayCalculator {
                 }
             }
         }
-        val notificationsWhileDown = if (downTo > 0) notifyTimes.count { it >= max(downFrom, dayStart) && it < downTo } else 0
+        val notificationsWhileDown = if (downTo > 0) {
+            val lo = max(downFrom, dayStart)
+            if (lo < downTo) lowerBoundLong(notifyTimes, downTo) - lowerBoundLong(notifyTimes, lo) else 0
+        } else 0
 
         val apps = HashMap<String, AppDay>()
         for (key in (byKey.keys + received.keys)) {

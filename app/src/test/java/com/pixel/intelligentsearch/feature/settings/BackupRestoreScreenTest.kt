@@ -470,7 +470,7 @@ class FakeVerifyPrompt {
     @Implementation
     fun authenticate(
         activity: Activity, title: String, subtitle: String?, onSuccess: () -> Unit, onFailure: () -> Unit, faceFirst: Boolean
-    ) {
+    ): android.os.CancellationSignal {
         prompts++
         if (faceFirst) faceFirstPrompts++
         if (approve) {
@@ -479,6 +479,7 @@ class FakeVerifyPrompt {
         } else {
             onFailure()
         }
+        return android.os.CancellationSignal()
     }
 
     companion object {

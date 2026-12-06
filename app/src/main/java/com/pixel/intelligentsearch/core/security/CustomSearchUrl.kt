@@ -30,7 +30,7 @@ object CustomSearchUrl {
     }
 
     private val SCHEME_PREFIX = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):")
-    private val HOST_PORT_PREFIX = Regex("^[^/:?#]+:\\d+([/?#].*)?$")
+    private val HOST_PORT_PREFIX = Regex("^[^/:?#]+\\.[^/:?#]+:\\d+([/?#].*)?$")
     private val LABEL = Regex("^(?!-)[a-z0-9-]{1,63}(?<!-)$")
     private val IPV4 = Regex("^(25[0-5]|2[0-4]\\d|1?\\d?\\d)(\\.(25[0-5]|2[0-4]\\d|1?\\d?\\d)){3}$")
     private const val FORBIDDEN_CHARS = "<>\"'`\\^{}|"
@@ -58,8 +58,21 @@ object CustomSearchUrl {
         val afterScheme = withScheme.substring("https://".length)
         val authorityEnd = afterScheme.indexOfFirst { it == '/' || it == '?' || it == '#' }.let { if (it == -1) afterScheme.length else it }
         val authority = afterScheme.substring(0, authorityEnd)
+        if (authority.isEmpty()) return Validation.Invalid("The address needs a website name")
         if ('@' in authority) return Validation.Invalid("Addresses with a user name or password aren't allowed")
-        val hostPart = authority.substringBeforeLast(':').takeIf { authority.substringAfterLast(':', "").all(Char::isDigit) && ':' in authority } ?: authority
+        val hostPart = if (':' in authority) {
+            if (authority.indexOf(':') != authority.lastIndexOf(':')) {
+                return Validation.Invalid("That isn't a valid web address")
+            }
+            val portNum = authority.substringAfterLast(':').toIntOrNull()
+            if (portNum == null || portNum !in 1..65535) {
+                return Validation.Invalid("That port number isn't valid")
+            }
+            authority.substringBeforeLast(':')
+        } else {
+            authority
+        }
+        if (hostPart.isEmpty()) return Validation.Invalid("The address needs a website name")
         val asciiHostPart = try {
             IDN.toASCII(hostPart.replace(QUERY_TOKEN, "QUERYTOKEN"), IDN.USE_STD3_ASCII_RULES)
         } catch (_: Exception) {
@@ -89,6 +102,9 @@ object CustomSearchUrl {
         }
 
         // Rebuild from the parsed parts so the stored form is exactly what was checked.
+        if (parsed.port != -1 && parsed.port !in 1..65535) {
+            return Validation.Invalid("That port number isn't valid")
+        }
         val port = if (parsed.port != -1) ":${parsed.port}" else ""
         val rest = withScheme.substringAfter("://").let { afterScheme ->
             val cut = afterScheme.indexOfFirst { it == '/' || it == '?' || it == '#' }
@@ -132,20 +148,46 @@ object CustomSearchUrl {
     val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
 
     /**
-     * Validates a widget shortcut's custom website URL: rejects whitespace, control characters, userinfo (`@`),
-     * non-http(s) schemes (`javascript:`, `intent:`, `file:`), and missing/malformed hosts.
+     * Validates a widget shortcut's custom website URL: rejects whitespace, control characters, backslashes,
+     * forbidden characters, userinfo (`@`), non-http(s) schemes (`javascript:`, `intent:`, `file:`, `tel:`),
+     * out-of-range ports, and missing/malformed hosts.
      */
     fun isValidShortcutUrl(raw: String): Boolean {
-        if (raw.isEmpty() || raw.any { it.isWhitespace() || it.isISOControl() }) return false
+        val input = raw.trim()
+        if (input.isEmpty() || input.length > MAX_LENGTH) return false
+        if (input.any { it.isWhitespace() || it.isISOControl() || it in FORBIDDEN_CHARS }) return false
         val withScheme = when {
-            raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true) -> raw
-            raw.contains(':') -> return false
-            else -> "https://$raw"
+            input.startsWith("https://", ignoreCase = true) -> "https://" + input.substring("https://".length)
+            input.startsWith("http://", ignoreCase = true) -> "http://" + input.substring("http://".length)
+            input.contains("://") -> return false
+            SCHEME_PREFIX.containsMatchIn(input) && !HOST_PORT_PREFIX.matches(input) -> return false
+            else -> "https://$input"
         }
-        val uri = withScheme.toUri()
-        if (uri.userInfo != null) return false
-        val host = uri.host ?: return false
-        return host.contains('.') && !host.startsWith('.') && !host.endsWith('.')
+        val afterScheme = withScheme.substringAfter("://")
+        val authorityEnd = afterScheme.indexOfFirst { it == '/' || it == '?' || it == '#' }.let { if (it == -1) afterScheme.length else it }
+        val authority = afterScheme.substring(0, authorityEnd)
+        if (authority.isEmpty() || '@' in authority) return false
+        val hostPart = if (':' in authority) {
+            if (authority.indexOf(':') != authority.lastIndexOf(':')) return false
+            val port = authority.substringAfterLast(':').toIntOrNull() ?: return false
+            if (port !in 1..65535) return false
+            authority.substringBeforeLast(':')
+        } else {
+            authority
+        }
+        if (hostPart.isEmpty()) return false
+        val asciiHost = try {
+            IDN.toASCII(hostPart, IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT)
+        } catch (_: Exception) {
+            return false
+        }
+        val isIp = IPV4.matches(asciiHost)
+        if (!isIp && (!asciiHost.contains('.') || asciiHost.split('.').any { !LABEL.matches(it) })) {
+            return false
+        }
+        val uri = withScheme.toUri().normalizeScheme()
+        if (uri.scheme !in setOf("http", "https") || uri.userInfo != null) return false
+        return !uri.host.isNullOrBlank()
     }
 
     /** Cleans a user-typed engine name for display: no control characters, at most 40 characters. */

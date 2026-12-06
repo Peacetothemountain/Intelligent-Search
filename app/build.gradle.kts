@@ -13,7 +13,7 @@ plugins {
 android {
     namespace = "com.pixel.intelligentsearch"
     compileSdk {
-        version = release(37) { minorApiLevel = 1 }
+        version = release(37) { minorApiLevel = 2 }
     }
     defaultConfig {
         applicationId = "com.pixel.intelligentsearch"
@@ -61,14 +61,25 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Material is here only for its color math. These three libraries' rules keep the
-            // behaviors, carousel and focus ring that their XML views look up by name, and the
-            // app inflates none of those views.
+            // Ignore broad consumer keep rules from transitive libraries whose reflective XML views,
+            // unused Startup initializers, AppSearch/Window/AppCompat/Fragment/Biometric shims aren't
+            // used by this Compose-only minSdk=31 app (ProfileInstallerInitializer is kept explicitly
+            // in proguard-rules.pro; androidx.appfunctions:appfunctions rules remain intact).
             optimization.keepRules {
                 ignoreFrom(
                     "com.google.android.material:material",
                     "androidx.coordinatorlayout:coordinatorlayout",
                     "androidx.recyclerview:recyclerview",
+                    "androidx.startup:startup-runtime",
+                    "androidx.lifecycle:lifecycle-process",
+                    "androidx.appsearch:appsearch",
+                    "androidx.versionedparcelable:versionedparcelable",
+                    "androidx.window:window",
+                    "androidx.appcompat:appcompat",
+                    "androidx.fragment:fragment",
+                    "androidx.transition:transition",
+                    "androidx.vectordrawable:vectordrawable-animated",
+                    "androidx.biometric:biometric",
                 )
             }
             val relConfig = signingConfigs.getByName("release")
@@ -155,7 +166,11 @@ android {
             "/META-INF/{AL2.0,LGPL2.1}",
             "/META-INF/INDEX.LIST",
             "/META-INF/*.version",
-            "/META-INF/DEPENDENCIES"
+            "/META-INF/DEPENDENCIES",
+            "DebugProbesKt.bin",
+            "kotlin-tooling-metadata.json",
+            "**/*.kotlin_builtins",
+            "**/*.kotlin_metadata"
         )
       }
       jniLibs {
@@ -164,8 +179,14 @@ android {
     }
 }
 
+baselineProfile {
+    dexLayoutOptimization = true
+}
+
 composeCompiler {
     includeSourceInformation.set(false)
+    includeTraceMarkers.set(false)
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
 }
 
 room {
@@ -180,7 +201,6 @@ dependencies {
   // Core
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
-  implementation(libs.androidx.lifecycle.process)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.activity.compose)
@@ -198,7 +218,6 @@ dependencies {
   // Compose
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.material3)
-  implementation(libs.androidx.compose.material.icons.core)
   // No ui-tooling: nothing uses @Preview, and it adds an exported PreviewActivity to debug builds.
   // The empty activity the Compose test rules host screens in; debug builds only.
   debugImplementation(libs.androidx.compose.ui.test.manifest)

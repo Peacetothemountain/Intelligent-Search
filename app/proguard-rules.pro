@@ -18,16 +18,14 @@
     public static int w(...);
 }
 
-# Coroutines
--dontwarn kotlinx.coroutines.**
-
 # Assume Log.isLoggable returns false in release builds for dead-branch elimination
 -assumevalues class android.util.Log {
     boolean isLoggable(java.lang.String, int) return false;
 }
 
-# Android 14/15/16 Hidden APIs accessed safely via reflection
--dontwarn android.content.pm.LauncherUserInfo
--dontwarn android.os.UserProperties
+# Keep only ProfileInstallerInitializer after ignoring androidx.startup:startup-runtime's wildcard
+# keep rule, allowing removed EmojiCompatInitializer and ProcessLifecycleInitializer to be stripped.
+-keep class androidx.profileinstaller.ProfileInstallerInitializer { <init>(); }
+-assumenosideeffects class androidx.startup.StartupLogger { public static <methods>; }
 
 

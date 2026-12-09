@@ -9,16 +9,9 @@ How the branches, tags and releases fit together, so any version, crash report o
 | `main` | What ships. Protected: a push needs a commit that already passed `Build & Check`, and force pushes are blocked. |
 | `dev` | Where work lands. `main` is always an ancestor of `dev`, and reaches it by fast-forward (`git push origin dev:main`) once CI is green. |
 
-History is one line from `Initial commit` (2026-07-30). On 2026-11-01 it was cleaned up to one commit per release
-(`Release <version> (<code>)`) plus the main feature changes between releases, each holding exactly the code it had;
-the small fixes, merge commits and failed builds in between were folded into them. The full earlier history (702
-commits) is kept in a backup bundle on the owner's PC, `Downloads/IntelligentSearch-history-backup-2026-11-01.bundle`
-(`git clone` it, or `git fetch` from it, to read the old commits). On 2026-11-11 the history was rewritten once more,
-keeping every commit and its code but dropping local working files and commit trailers; every commit ID changed then,
-and the tables below give the new ones. The history as it was before that is in
-`Downloads/IntelligentSearch-history-backup-2026-11-11.bundle`. To read history, use `git log dev` or `git log main`,
-not `git log --all`. On the owner's PC, `--all` also walks local checkpoint refs under `refs/t3/`, which hold copies of
-commits that were never on GitHub.
+History is one line from `Initial commit` (2026-07-30). Earlier release history was consolidated into one commit per
+release (`Release <version> (<code>)`) plus the major feature changes between releases, each holding the exact code it
+shipped with. To read release history, use `git log main` or `git log dev`.
 
 ## Tags
 
@@ -100,5 +93,5 @@ Crashes already traced to their fixes:
 
 ## Commits
 
-One commit per batch of changes, its message one short imperative line saying what changed for the user, with no
-AI attribution. Releases are `Release <version> (<code>)`.
+One commit per batch of changes, with a short imperative message describing what changed for the user. Releases are
+`Release <version> (<code>)`.

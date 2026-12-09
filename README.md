@@ -184,6 +184,7 @@ app/src/main/java/com/pixel/intelligentsearch
 │   ├── settings      Settings, Widget Customization, backup and restore, setup checklist
 │   ├── tabs          The Settings, Gallery and Wellbeing tabs and the pill that switches them
 │   ├── widget        Search bar widgets, the Quick Settings tile, Voice Nebula
+│   ├── gemini        Floating Gemini overlay
 │   ├── voice         Assistant service, speech recognition, dictation
 │   ├── launch        Notification shortcut and floating button
 │   └── appfunctions  App Functions for on-device assistants

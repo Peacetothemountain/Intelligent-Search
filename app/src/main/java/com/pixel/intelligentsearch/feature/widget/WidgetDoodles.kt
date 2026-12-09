@@ -1,28 +1,37 @@
 package com.pixel.intelligentsearch.feature.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.pixel.intelligentsearch.AppJob
+import com.pixel.intelligentsearch.WidgetPaletteWatch
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.get
+import com.pixel.intelligentsearch.core.data.widget.WidgetDesign
+import com.pixel.intelligentsearch.core.data.widget.WidgetSettingsStore
 import com.pixel.intelligentsearch.core.occasion.Occasion
 import com.pixel.intelligentsearch.core.occasion.OccasionCalendar
+import com.pixel.intelligentsearch.core.theme.ThemeMode
 import java.time.Duration
 import java.time.ZonedDateTime
+import java.util.EnumSet
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /**
  * The doodle the widgets draw around their G (see [Occasion]) and keeping it current: the widgets are redrawn just
  * after the midnight a doodle day starts or ends, and on days when multiple occasions share the date they rotate
- * randomly across them every two hours so every overlapping doodle gets airtime. Everything is decided on the phone;
- * nothing is fetched.
+ * randomly across them every four hours during waking hours so every overlapping doodle gets airtime. Everything is
+ * decided on the phone; nothing is fetched.
  */
 object WidgetDoodles {
 
     /** A doodle Developer Settings is previewing on the widgets, whatever the date. Never backed up (debug_ key). */
     const val PREVIEW_KEY = "debug_doodle_preview"
 
-    private const val ROTATION_HOURS = 2
+    private const val ROTATION_HOURS = 4
+    private const val OVERNIGHT_RESUME_HOUR = 6
     private val AFTER_BOUNDARY_MS = TimeUnit.SECONDS.toMillis(30)
 
     /** Per-process random salt for multi-occasion day rotation. Tests may replace it for deterministic checks. */
@@ -54,11 +63,15 @@ object WidgetDoodles {
         }
     }
 
-    /** When the active doodle next changes: the next [ROTATION_HOURS]-hour boundary on shared days, else next midnight change. */
+    /**
+     * When the active doodle next changes: the next [ROTATION_HOURS]-hour boundary on shared days (skipping overnight
+     * slots between 00:00 and 06:00), else next midnight change.
+     */
     internal fun nextChangeAt(now: ZonedDateTime, region: String): ZonedDateTime {
         val todays = OccasionCalendar.allOn(now.toLocalDate(), now.zone, region)
         if (todays.size > 1) {
-            val nextSlotHour = ((now.hour / ROTATION_HOURS) + 1) * ROTATION_HOURS
+            val rawNextHour = ((now.hour / ROTATION_HOURS) + 1) * ROTATION_HOURS
+            val nextSlotHour = if (rawNextHour in 1..5) OVERNIGHT_RESUME_HOUR else rawNextHour
             if (nextSlotHour < 24) {
                 return now.toLocalDate().atTime(nextSlotHour, 0).atZone(now.zone)
             }
@@ -80,14 +93,67 @@ object WidgetDoodles {
         redraw()
     }
 
+    private fun placedDesigns(
+        context: Context,
+        placed: WidgetPaletteWatch.PlacedWidgets,
+        prefs: SharedPreferences
+    ): Set<WidgetDesign> {
+        val designs = EnumSet.noneOf(WidgetDesign::class.java)
+        val widgetThemeStyle = prefs[SettingsManager.WIDGET_THEME_STYLE]
+        val searchBoxIsMaterial = SearchWidgetProvider.isMaterialStyle(widgetThemeStyle)
+        if (placed.systemIds.isNotEmpty()) {
+            val manager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull()
+            for (id in placed.systemIds) {
+                val isMaterial = SearchWidgetProvider.resolveIsMaterialYou(manager, id, null, widgetThemeStyle)
+                designs.add(if (isMaterial) WidgetDesign.MATERIAL else WidgetDesign.SYSTEM)
+            }
+        }
+        if (placed.hasMaterial) {
+            designs.add(WidgetDesign.MATERIAL)
+        }
+        if (placed.hasSearchBox) {
+            designs.add(if (searchBoxIsMaterial) WidgetDesign.MATERIAL else WidgetDesign.SYSTEM)
+        }
+        return designs
+    }
+
     /**
      * Arranges the redraw for the next time the doodle changes, replacing any arranged before, or with [keepExisting]
-     * leaving one already arranged as it is.
+     * leaving one already arranged as it is. Cancels any pending job when no widgets are placed or when neither
+     * doodles nor seasonal festive theme expiration require a wakeup.
      */
     fun scheduleNextChange(context: Context, keepExisting: Boolean = false) {
-        if (keepExisting && runCatching { AppJob.DOODLE_CHANGE.isPending(context) }.getOrDefault(false)) return
+        val placed = WidgetPaletteWatch.placed(context)
+        if (!placed.anyPlaced) {
+            AppJob.DOODLE_CHANGE.cancel(context)
+            return
+        }
+        val prefs = SettingsManager.storedPrefs(context)
+        val store = WidgetSettingsStore(prefs)
+        val needsDoodle = placedDesigns(context, placed, prefs).any { store.showsDoodle(it) }
         val now = OccasionCalendar.now()
-        val delayMs = Duration.between(now, nextChangeAt(now, OccasionCalendar.region())).toMillis() + AFTER_BOUNDARY_MS
+        // If a seasonal holiday theme is active without the debug override, also wake right after Jan 1 00:00 EST
+        // so users in timezones west of EST revert cleanly on schedule without needing to open the app.
+        val debugHoliday = prefs.getBoolean(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES.name, false)
+        val seasonEnd = if (!debugHoliday && ThemeMode.from(prefs.getString(SettingsManager.THEME.name, null)).isFestive) {
+            ThemeMode.nextHolidaySeasonEnd(now.toInstant())
+        } else {
+            null
+        }
+        if (!needsDoodle && seasonEnd == null) {
+            AppJob.DOODLE_CHANGE.cancel(context)
+            return
+        }
+        if (keepExisting && runCatching { AppJob.DOODLE_CHANGE.isPending(context) }.getOrDefault(false)) return
+        val nextAt = when {
+            needsDoodle && seasonEnd != null -> {
+                val doodleAt = nextChangeAt(now, OccasionCalendar.region()).toInstant()
+                if (seasonEnd.isBefore(doodleAt)) seasonEnd else doodleAt
+            }
+            needsDoodle -> nextChangeAt(now, OccasionCalendar.region()).toInstant()
+            else -> seasonEnd!!
+        }
+        val delayMs = Duration.between(now.toInstant(), nextAt).toMillis().coerceAtLeast(0L) + AFTER_BOUNDARY_MS
         // Replacing it from inside the run that is redrawing ends that run; its work is already done.
         AppJob.DOODLE_CHANGE.schedule(context, keepExisting) {
             setMinimumLatency(delayMs)
@@ -97,7 +163,7 @@ object WidgetDoodles {
 
     /** Redraws the widgets at a doodle day's start, slot swap or end, then arranges the next one. */
     suspend fun changeNow(context: Context) {
-        if (!com.pixel.intelligentsearch.WidgetPaletteWatch.anyPlaced(context)) {
+        if (!WidgetPaletteWatch.anyPlaced(context)) {
             AppJob.DOODLE_CHANGE.cancel(context)
             return
         }

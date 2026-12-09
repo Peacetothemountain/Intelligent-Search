@@ -165,9 +165,13 @@ class LiveAnswerEngine internal constructor(
             // "Weather in Paris" means the Paris most people mean: the most populous of the places by that name.
             found?.maxByOrNull { it.population } ?: return
         } else {
-            // The location set from the weather card wins; without one, the phone's approximate location if allowed.
+            // The location set from the weather card wins; without one, debounce before asking the phone's
+            // approximate location so typing "weather tokyo" doesn't wake location providers prematurely.
             HomeLocationCodec.decode(settings[SettingsManager.WEATHER_HOME_LOCATION])
-                ?: deviceLocation()?.also { onDisk = false }
+                ?: run {
+                    if (!once()) return
+                    deviceLocation()?.also { onDisk = false }
+                }
                 ?: return emit(LiveAnswer.WeatherNeedsLocation(query))
         }
         val forecast = (if (onDisk) weather.cachedForecast(place.latitude, place.longitude, unit) else weather.peekForecast(place.latitude, place.longitude, unit))
@@ -309,7 +313,7 @@ internal class SingleFlight<V> {
         var startJob: Job? = null
         synchronized(lock) {
             val existing = active[key]
-            if (existing != null && !existing.finished && existing.job.isActive) {
+            if (existing != null && !existing.finished && !existing.job.isCancelled && !existing.job.isCompleted) {
                 existing.waiters++
                 flight = existing
             } else {

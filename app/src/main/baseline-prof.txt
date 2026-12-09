@@ -20,6 +20,9 @@ Lcom/pixel/intelligentsearch/MainActivity;
 HSPLcom/pixel/intelligentsearch/feature/search/SearchActivity;-><init>()V
 Lcom/pixel/intelligentsearch/feature/search/SearchActivity;
 
+HSPLcom/pixel/intelligentsearch/feature/search/DiscoverActivity;-><init>()V
+Lcom/pixel/intelligentsearch/feature/search/DiscoverActivity;
+
 HSPLcom/pixel/intelligentsearch/feature/widget/WidgetActivity;-><init>()V
 Lcom/pixel/intelligentsearch/feature/widget/WidgetActivity;
 
@@ -90,6 +93,8 @@ Lcom/pixel/intelligentsearch/feature/appfunctions/IntelligentSearchAppFunctionSe
 # 5. Jetpack Compose Theme, Expressive Motion & Runtime
 # ----------------------------------------------------------------------
 Lcom/pixel/intelligentsearch/core/theme/ThemeKt;
+Lcom/pixel/intelligentsearch/core/theme/ThemeMode;
+Lcom/pixel/intelligentsearch/core/theme/ThemeMode$Companion;
 Lcom/pixel/intelligentsearch/core/theme/DynamicThemeDetector;
 Lcom/pixel/intelligentsearch/core/theme/MaterialYouPaletteHelper;
 Lcom/pixel/intelligentsearch/core/theme/ColorKt;

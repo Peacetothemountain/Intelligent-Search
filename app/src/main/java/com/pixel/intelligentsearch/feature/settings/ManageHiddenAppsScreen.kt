@@ -262,10 +262,20 @@ fun ManageHiddenAppsScreen(
                         val app = filteredApps[index]
                         val isHidden = hiddenApps.contains(app.packageName)
                         // Rasterize icons lazily per visible row off the main thread, backed by a bounded LRU cache.
-                        val appIcon by produceState(iconCache.get(app.packageName), app.packageName, app.icon, iconPx) {
+                        val appIcon by produceState(iconCache.get(app.packageName), app.packageName, app.icon, app.userHandle, iconPx) {
+                            value = iconCache.get(app.packageName)
                             if (value == null) {
                                 val bmp = withContext(Dispatchers.IO) {
-                                    runCatching { app.icon.toBitmap(iconPx, iconPx).asImageBitmap() }.getOrNull()
+                                    app.icon?.let { runCatching { it.toBitmap(iconPx, iconPx).asImageBitmap() }.getOrNull() }
+                                        ?: com.pixel.intelligentsearch.core.ui.getProfileBadgedIcon(
+                                            context = context,
+                                            packageName = app.packageName,
+                                            activityName = app.activityName,
+                                            userHandle = app.userHandle,
+                                            otherProfile = (app.userHandle != null && app.userHandle != android.os.Process.myUserHandle()) ||
+                                                app.profileType != com.pixel.intelligentsearch.core.data.ProfileType.PERSONAL ||
+                                                app.isPrivateProfile
+                                        )?.bitmap
                                 }
                                 if (bmp != null) {
                                     iconCache.put(app.packageName, bmp)

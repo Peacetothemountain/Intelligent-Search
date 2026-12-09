@@ -1,9 +1,12 @@
 package com.pixel.intelligentsearch
 
 import com.pixel.intelligentsearch.core.net.HttpsGet
+import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider
+import org.robolectric.Shadows.shadowOf
 import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.core.currency.CurrencyRateRepository
 import com.pixel.intelligentsearch.core.currency.CurrencyRateStore
@@ -53,8 +56,16 @@ class StartupSyncTest {
 
     @Test
     fun theNextDoodleRedrawIsArranged() {
+        shadowOf(AppWidgetManager.getInstance(context))
+            .bindAppWidgetId(1, ComponentName(context, SearchWidgetProvider::class.java))
         sync()
         assertTrue(AppJob.DOODLE_CHANGE.isPending(context))
+    }
+
+    @Test
+    fun doodleRedrawIsSkippedWithoutPlacedWidgets() {
+        sync()
+        assertFalse(AppJob.DOODLE_CHANGE.isPending(context))
     }
 
     @Test

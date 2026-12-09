@@ -25,7 +25,6 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -99,9 +98,7 @@ const val AGSL_MATRIX_SPARKLE_SHADER = """
  */
 @Composable
 fun AnimatedMatrixBackground(modifier: Modifier = Modifier, isPaused: Boolean = false) {
-    val context = LocalContext.current
-    val adpfThermalManager = remember(context) { ADPFThermalManager.getInstance(context) }
-    val throttleLevelState = adpfThermalManager.thermalThrottleLevel.collectAsStateWithLifecycle()
+    val throttleLevelState = ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val throttleLevel by throttleLevelState
 
     val isSevereThrottled = throttleLevel == ADPFThermalManager.ThermalThrottleLevel.SEVERE ||

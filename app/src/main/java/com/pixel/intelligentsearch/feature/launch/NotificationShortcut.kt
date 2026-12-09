@@ -8,10 +8,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.service.notification.StatusBarNotification
 import android.util.Log
+import androidx.core.content.edit
+import com.pixel.intelligentsearch.App
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.feature.voice.IntelligentVoiceInteractionSession
 import com.pixel.intelligentsearch.feature.widget.BackgroundLaunchOptions
@@ -40,6 +44,8 @@ object NotificationShortcut {
     const val TITLE = "Search Phone and Web"
 
     private const val TAG = "SearchNotification"
+    private const val ACTION_TITLE_LENS = "Lens"
+    private const val KEY_NOTIFICATION_SHORTCUT_ACTIVE = "notification_shortcut_active"
     private const val REQUEST_SEARCH = 2101
     private const val REQUEST_VOICE = 2102
     private const val REQUEST_LENS = 2103
@@ -53,6 +59,8 @@ object NotificationShortcut {
     private var channelCreated = false
     @Volatile
     private var lastPostedState: Boolean? = null
+    @Volatile
+    private var lastPostedLensAvailable: Boolean? = null
 
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncLock = Any()
@@ -137,7 +145,7 @@ object NotificationShortcut {
         if (lensAvailable) {
             builder.addAction(
                 Notification.Action.Builder(
-                    Icon.createWithResource(context, R.drawable.ic_camera), "Lens",
+                    Icon.createWithResource(context, R.drawable.ic_camera), ACTION_TITLE_LENS,
                     activityIntent(context, REQUEST_LENS, lensIntent(context))
                 ).build()
             )
@@ -194,32 +202,100 @@ object NotificationShortcut {
         }
     }
 
+    private fun maintenancePrefs(app: Context): SharedPreferences =
+        app.getSharedPreferences(App.MAINTENANCE_PREFS, Context.MODE_PRIVATE)
+
+    private fun isPersistedActive(app: Context): Boolean =
+        runCatching { maintenancePrefs(app).getBoolean(KEY_NOTIFICATION_SHORTCUT_ACTIVE, false) }.getOrDefault(true)
+
+    private fun setPersistedActive(app: Context, active: Boolean) {
+        runCatching {
+            val prefs = maintenancePrefs(app)
+            if (prefs.getBoolean(KEY_NOTIFICATION_SHORTCUT_ACTIVE, false) != active) {
+                prefs.edit { putBoolean(KEY_NOTIFICATION_SHORTCUT_ACTIVE, active) }
+            }
+        }
+    }
+
+    private fun findActiveNotification(manager: NotificationManager): StatusBarNotification? =
+        runCatching { manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID } }.getOrNull()
+
     private fun isNotificationActive(manager: NotificationManager): Boolean =
         runCatching { manager.activeNotifications.any { it.id == NOTIFICATION_ID } }.getOrDefault(true)
 
+    private fun notificationMatchesLens(active: StatusBarNotification, lensAvailable: Boolean): Boolean {
+        val cachedLens = lastPostedLensAvailable
+        if (cachedLens != null) return cachedLens == lensAvailable
+        val actions = active.notification?.actions ?: return false
+        val hasLens = actions.any { it.title?.toString() == ACTION_TITLE_LENS }
+        return hasLens == lensAvailable
+    }
+
     private fun syncNow(app: Context, on: Boolean, useProcessCache: Boolean) {
+        if (!on) {
+            if (useProcessCache && lastPostedState == false) return
+            if (useProcessCache && lastPostedState == null && !isPersistedActive(app)) {
+                lastPostedState = false
+                lastPostedLensAvailable = null
+                return
+            }
+            val manager = app.getSystemService(NotificationManager::class.java) ?: return
+            try {
+                if (!useProcessCache || lastPostedState == true || isNotificationActive(manager)) {
+                    manager.cancel(NOTIFICATION_ID)
+                }
+                setPersistedActive(app, false)
+                if (useProcessCache) {
+                    lastPostedState = false
+                    lastPostedLensAvailable = null
+                }
+            } catch (e: SecurityException) {
+                // The permission was revoked between the check and the cancel.
+                Log.w(TAG, "Search notification not allowed", e)
+            }
+            return
+        }
+
         val manager = app.getSystemService(NotificationManager::class.java) ?: return
         try {
-            if (on) {
+            if (canPost(app)) {
+                val lensAvailable = GoogleApps.isLensAvailable(app)
+                val mayAlreadyBeActive = if (useProcessCache) {
+                    lastPostedState == true || (lastPostedState == null && isPersistedActive(app))
+                } else {
+                    isPersistedActive(app)
+                }
+                if (mayAlreadyBeActive) {
+                    val active = findActiveNotification(manager)
+                    if (active != null && notificationMatchesLens(active, lensAvailable)) {
+                        setPersistedActive(app, true)
+                        if (useProcessCache) {
+                            channelCreated = true
+                            lastPostedState = true
+                            lastPostedLensAvailable = lensAvailable
+                        }
+                        return
+                    }
+                }
                 if (!useProcessCache || !channelCreated) {
                     manager.createNotificationChannel(channel())
                     if (useProcessCache) channelCreated = true
                 }
-                if (canPost(app)) {
-                    manager.notify(NOTIFICATION_ID, build(app))
-                    if (useProcessCache) lastPostedState = true
-                } else {
-                    if (!useProcessCache || lastPostedState == true || (lastPostedState == null && isNotificationActive(manager))) {
-                        manager.cancel(NOTIFICATION_ID)
-                    }
-                    if (useProcessCache) lastPostedState = false
+                manager.notify(NOTIFICATION_ID, build(app, lensAvailable))
+                setPersistedActive(app, true)
+                if (useProcessCache) {
+                    lastPostedState = true
+                    lastPostedLensAvailable = lensAvailable
                 }
             } else {
-                if (useProcessCache && lastPostedState == false) return
-                if (!useProcessCache || lastPostedState == true || isNotificationActive(manager)) {
+                if (!useProcessCache || lastPostedState == true || (lastPostedState == null && isPersistedActive(app) && isNotificationActive(manager))) {
                     manager.cancel(NOTIFICATION_ID)
                 }
-                if (useProcessCache) lastPostedState = false
+                setPersistedActive(app, false)
+                if (useProcessCache) {
+                    lastPostedState = false
+                    lastPostedLensAvailable = null
+                }
             }
         } catch (e: SecurityException) {
             // The permission was revoked between the check and the post.

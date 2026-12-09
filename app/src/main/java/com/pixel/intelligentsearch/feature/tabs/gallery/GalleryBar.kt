@@ -61,6 +61,8 @@ internal class GallerySchemes(val dark: ColorScheme, val light: ColorScheme) {
 
 internal val LocalGallerySchemes = staticCompositionLocalOf<GallerySchemes?> { null }
 
+internal val LocalGalleryDynamicColorActive = staticCompositionLocalOf<Boolean?> { null }
+
 @Composable
 internal fun rememberGallerySchemes(): GallerySchemes {
     LocalGallerySchemes.current?.let { return it }
@@ -76,6 +78,7 @@ internal fun rememberGallerySchemes(): GallerySchemes {
 
 @Composable
 internal fun rememberIsDynamicColorActive(): Boolean {
+    LocalGalleryDynamicColorActive.current?.let { return it }
     if (LocalGallerySchemes.current != null) return true
     val context = LocalContext.current
     val configuration = LocalConfiguration.current

@@ -278,7 +278,6 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         for (w in near.mapNotNull { wallpaperOf(it, it.appDark(host.phoneDark)) }.distinctBy { it.id }) {
             key(w.id) {
                 KeepWallpaper(store, w, "full")
-                KeepWallpaper(store, w, "card")
             }
         }
     }
@@ -571,7 +570,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                     )
                 }
             }
-            .drawBehind { drawRect(Color.Black, blendMode = BlendMode.Clear) }
+            .then(if (store == null || wallpaper == null) Modifier.drawBehind { drawRect(Color.Black, blendMode = BlendMode.Clear) } else Modifier)
             .pointerInput(pv) {
                 detectTapGestures { p ->
                     if (pv.closing) return@detectTapGestures

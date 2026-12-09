@@ -248,6 +248,7 @@ fun Modifier.progressiveEdgeBlur(
     val effectCache = remember(maxBlur, edge, density) {
         EdgeBlurEffectCache(maxBlur, edge, density)
     }
+    val contentLayer = rememberGraphicsLayer()
     val band = rememberGraphicsLayer()
 
     return this.drawWithContent {
@@ -262,13 +263,19 @@ fun Modifier.progressiveEdgeBlur(
         val layerHeight = (edgePx + blurPx).coerceAtMost(height)
         val layerTop = if (fromBottom) height - layerHeight else 0f
         val bandTop = if (fromBottom) height - blurred else 0f
+        val intWidth = kotlin.math.ceil(width).toInt()
+        val intHeight = kotlin.math.ceil(height).toInt()
+        val intLayerHeight = kotlin.math.ceil(layerHeight).toInt()
 
-        clipRect(0f, if (fromBottom) 0f else blurred, width, if (fromBottom) bandTop else height) {
+        contentLayer.record(IntSize(intWidth, intHeight)) {
             this@drawWithContent.drawContent()
         }
+        clipRect(0f, if (fromBottom) 0f else blurred, width, if (fromBottom) bandTop else height) {
+            drawLayer(contentLayer)
+        }
         band.renderEffect = effectCache.effectFor(width, layerHeight, blurred)
-        band.record(IntSize(kotlin.math.ceil(width).toInt(), kotlin.math.ceil(layerHeight).toInt())) {
-            translate(top = -layerTop) { this@drawWithContent.drawContent() }
+        band.record(IntSize(intWidth, intLayerHeight)) {
+            translate(top = -layerTop) { drawLayer(contentLayer) }
         }
         clipRect(0f, bandTop, width, bandTop + blurred) {
             translate(top = layerTop) { drawLayer(band) }
@@ -332,6 +339,7 @@ fun Modifier.progressiveEdgeBlur(
         EdgeBlurEffectCache(maxBlur, ProgressiveBlurDirection.BottomToTop, density)
     }
     val graphicsContext = LocalGraphicsContext.current
+    val contentLayer = remember(graphicsContext) { LazyGraphicsLayer(graphicsContext) }
     val topBand = remember(graphicsContext) { LazyGraphicsLayer(graphicsContext) }
     val bottomBand = remember(graphicsContext) { LazyGraphicsLayer(graphicsContext) }
     val currentTopEnabled = androidx.compose.runtime.rememberUpdatedState(topEnabled)
@@ -349,13 +357,21 @@ fun Modifier.progressiveEdgeBlur(
         val blurred = edgePx.coerceAtMost(height)
         val layerHeight = (edgePx + blurPx).coerceAtMost(height)
         val intWidth = kotlin.math.ceil(width).toInt()
+        val intHeight = kotlin.math.ceil(height).toInt()
         val intLayerHeight = kotlin.math.ceil(layerHeight).toInt()
+
+        // Record scrolling content once into a cached GraphicsLayer and replay it into the sharp interior
+        // and enabled edge-blur bands, cutting CPU draw traversal from up to 3x down to 1x per frame.
+        val recorded = contentLayer.get()
+        recorded.record(IntSize(intWidth, intHeight)) {
+            this@drawWithContent.drawContent()
+        }
 
         val sharpTop = if (drawTop) blurred else 0f
         val sharpBottom = if (drawBottom) (height - blurred).coerceAtLeast(sharpTop) else height
         if (sharpBottom > sharpTop) {
             clipRect(0f, sharpTop, width, sharpBottom) {
-                this@drawWithContent.drawContent()
+                drawLayer(recorded)
             }
         }
 
@@ -363,7 +379,7 @@ fun Modifier.progressiveEdgeBlur(
             val layer = topBand.get()
             layer.renderEffect = topEffectCache.effectFor(width, layerHeight, blurred)
             layer.record(IntSize(intWidth, intLayerHeight)) {
-                this@drawWithContent.drawContent()
+                drawLayer(recorded)
             }
             clipRect(0f, 0f, width, blurred) {
                 drawLayer(layer)
@@ -376,7 +392,7 @@ fun Modifier.progressiveEdgeBlur(
             val layer = bottomBand.get()
             layer.renderEffect = bottomEffectCache.effectFor(width, layerHeight, blurred)
             layer.record(IntSize(intWidth, intLayerHeight)) {
-                translate(top = -layerTop) { this@drawWithContent.drawContent() }
+                translate(top = -layerTop) { drawLayer(recorded) }
             }
             clipRect(0f, bandTop, width, bandTop + blurred) {
                 translate(top = layerTop) { drawLayer(layer) }

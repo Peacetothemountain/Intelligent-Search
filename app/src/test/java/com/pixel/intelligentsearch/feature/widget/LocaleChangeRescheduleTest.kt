@@ -1,7 +1,10 @@
 package com.pixel.intelligentsearch.feature.widget
 
 import android.app.job.JobScheduler
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import com.pixel.intelligentsearch.AppJob
+import org.robolectric.Shadows.shadowOf
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
@@ -51,6 +54,8 @@ class LocaleChangeRescheduleTest {
 
     @Test
     fun changingTheRegionMovesTheNextDoodleChange() {
+        shadowOf(AppWidgetManager.getInstance(context))
+            .bindAppWidgetId(1, ComponentName(context, SearchWidgetProvider::class.java))
         OccasionCalendar.now = { ZonedDateTime.of(2026, 11, 25, 9, 0, 0, 0, ZoneId.of("America/New_York")) }
         OccasionCalendar.region = { "GB" }
         WidgetDoodles.scheduleNextChange(context) // the first day of winter, December 21

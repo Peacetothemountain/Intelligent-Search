@@ -1,6 +1,6 @@
 package com.pixel.intelligentsearch.feature.search
 
-import com.pixel.intelligentsearch.core.ui.clearThemedIconCache
+import com.pixel.intelligentsearch.core.util.IconPackManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,9 +14,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.data.FileItem
 
-/** Frees the in-memory icon and thumbnail caches (called when the system asks for memory). */
+/** Frees the in-memory icon, icon-pack resource, and thumbnail caches (called when hidden or under memory pressure). */
 fun clearAllUiMemoryCaches() {
-    clearThemedIconCache()
+    IconPackManager.clearCache()
     ResultThumbnails.clear()
 }
 

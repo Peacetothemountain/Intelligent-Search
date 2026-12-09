@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -87,17 +88,14 @@ fun BackupRestoreScreen(
     val context = LocalContext.current
     val activity = context.findActivity()
     val viewModel = LocalSettingsViewModel.current
-    val hapticEngine = remember { com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.get(context) }
 
     val passphraseField = remember { TextFieldState() }
-    val passphrase by remember { derivedStateOf { passphraseField.text.toString() } }
     // The passphrase an export in progress will use, kept in memory only while the file picker is open.
     var exportPassphrase by remember { mutableStateOf<String?>(null) }
     // Whether the export in progress was started with a passphrase. The passphrase itself is never put in saved state;
     // if Android recreates the page while the file picker is open, it comes back empty, and the export must not then
     // quietly become a this-phone-only backup.
     var exportWantsPassphrase by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var passphraseVisible by remember { mutableStateOf(false) }
     var isPassphraseSavedOnChip by remember { mutableStateOf(false) }
     val appContext = context.applicationContext ?: context
     val hardwareInfo by produceState(
@@ -122,14 +120,10 @@ fun BackupRestoreScreen(
     var showRestorePassphraseDialog by remember { mutableStateOf(false) }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var pendingEnvelope by remember { mutableStateOf<EncryptedBackupEnvelope?>(null) }
-    val dialogPassphraseField = remember { TextFieldState() }
-    val dialogPassphrase by remember { derivedStateOf { dialogPassphraseField.text.toString() } }
-    var dialogPassphraseVisible by remember { mutableStateOf(false) }
     var dialogErrorMessage by remember { mutableStateOf<String?>(null) }
     // A passphrase restore spends seconds deriving the key; meanwhile it shows progress and can't be started again.
     var restoring by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
     var inspecting by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<PendingBackupExport?>(null) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
@@ -170,8 +164,6 @@ fun BackupRestoreScreen(
                 onSuccess = { _ ->
                     restoring = false
                     showRestorePassphraseDialog = false
-                    dialogPassphraseField.clearText()
-                    dialogPassphraseVisible = false
                     dialogErrorMessage = null
                     safeShowToast("Settings restored.")
                 },
@@ -269,7 +261,7 @@ fun BackupRestoreScreen(
     // [forBackup] refuses a saved passphrase shorter than a backup allows (one saved before the minimum existed)
     // and says so, since the user can't see what is saved; a typed one goes to [onReady] for the caller to check.
     fun withPassphrase(forBackup: Boolean = false, onUnavailable: (() -> Unit)? = null, onReady: (String?) -> Unit) {
-        val typed = passphrase
+        val typed = passphraseField.text.toString()
         if (typed.isNotBlank() || !isPassphraseSavedOnChip) {
             onReady(typed.ifBlank { null })
             return
@@ -334,8 +326,6 @@ fun BackupRestoreScreen(
             val needsPass = envelope?.opensWithPassphrase == true
             val askForPassphrase = {
                 pendingRestoreUri = uri
-                dialogPassphraseField.clearText()
-                dialogPassphraseVisible = false
                 dialogErrorMessage = null
                 showRestorePassphraseDialog = true
             }
@@ -382,145 +372,24 @@ fun BackupRestoreScreen(
 
     if (!isScreenUnlocked) return
 
-    if (showRestorePassphraseDialog && pendingRestoreUri != null) {
-        AlertDialog(
-            onDismissRequest = {
-                if (!restoring) {
-                    showRestorePassphraseDialog = false
-                    dialogPassphraseField.clearText()
-                    dialogPassphraseVisible = false
-                    dialogErrorMessage = null
-                }
-            },
-            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(
-                dismissOnBackPress = !restoring,
-                dismissOnClickOutside = !restoring
-            ),
-            title = {
-                Text(
-                    "Enter Backup Passphrase",
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex
-                )
-            },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "This backup is protected with encryption. Enter the passphrase to restore your settings and customizations.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    pendingEnvelope?.let { env ->
-                        if (!env.hardwareChip.isNullOrBlank() || !env.deviceModel.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp)) {
-                                    // These come from the file's unencrypted header, so they're shown as claims only.
-                                    Text(
-                                        "Made on:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (!env.hardwareChip.isNullOrBlank()) {
-                                        Text(
-                                            "Security Chip: ${env.hardwareChip.take(60)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    if (!env.deviceModel.isNullOrBlank()) {
-                                        Text(
-                                            "Device: ${env.deviceModel.take(60)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (dialogErrorMessage != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            dialogErrorMessage ?: "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.LocalAutofillHighlightBrush provides androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))) {
-                    OutlinedSecureTextField(
-                        state = dialogPassphraseField,
-                        inputTransformation = remember { InputTransformation { dialogErrorMessage = null } },
-                        placeholder = { Text("Enter Passphrase", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex, fontSize = 14.sp) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Symbols.Outlined.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { dialogPassphraseVisible = !dialogPassphraseVisible }, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    imageVector = if (dialogPassphraseVisible) Symbols.Outlined.Visibility else Symbols.Outlined.VisibilityOff,
-                                    contentDescription = if (dialogPassphraseVisible) "Hide passphrase" else "Show passphrase",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        },
-                        textObfuscationMode = if (dialogPassphraseVisible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
-                        // Password type keeps the keyboard from learning or suggesting the passphrase, even when shown.
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                        // Accessibility services read bullets, not the passphrase, while it is hidden.
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(percent = 50))
-                            .secretForAccessibility(dialogPassphraseField.text.length, hidden = !dialogPassphraseVisible),
-                        shape = RoundedCornerShape(percent = 50),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                    )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val uri = pendingRestoreUri ?: return@Button
-                        performRestore(uri, dialogPassphrase)
-                    },
-                    enabled = !restoring,
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Text(if (restoring) "Restoring…" else "Restore", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
+    if (showRestorePassphraseDialog) {
+        val restoreUri = pendingRestoreUri
+        if (restoreUri != null) {
+            RestorePassphraseDialog(
+                restoreUri = restoreUri,
+                envelope = pendingEnvelope,
+                restoring = restoring,
+                errorMessage = dialogErrorMessage,
+                onClearError = { dialogErrorMessage = null },
+                onConfirm = { typedPassphrase -> performRestore(restoreUri, typedPassphrase) },
+                onDismiss = {
+                    if (!restoring) {
                         showRestorePassphraseDialog = false
-                        dialogPassphraseField.clearText()
-                        dialogPassphraseVisible = false
                         dialogErrorMessage = null
-                    },
-                    enabled = !restoring,
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Text("Cancel", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 
     if (showNoPassphraseWarningDialog) {
@@ -591,239 +460,29 @@ fun BackupRestoreScreen(
             // room kept for it and the shadows under its feet.
             bugdroid = if (isBugdroidVideoSupported) { { BackupBugdroid(backupPlayer) } } else null
         ) {
-            SettingsCard(modifier = Modifier.testTag("backup_card_passphrase")) {
-                BackupCardTitle("Encryption")
-                BackupCardDescription(encryptionCardDescription(passkeySupported, passkeySetUp, keyHolder))
-                // A passkey first, the passphrase as the other way in (or the only one, below Android 14).
-                PasskeyRow(
-                    passkey = backupPasskey,
-                    passkeySetUp = passkeySetUp,
-                    supported = passkeySupported,
-                    onChanged = {
-                        passkeySetUp = it
-                        autoBackupRevision++
-                    }
-                )
-                // Autofill's highlight is drawn over the whole field, so clipping the field to its own pill shape makes
-                // the highlight a pill; the colour is a light, see-through tint of the theme instead of yellow.
-                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.LocalAutofillHighlightBrush provides androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))) {
-                OutlinedSecureTextField(
-                    state = passphraseField,
-                    placeholder = {
-                        Text(
-                            if (isPassphraseSavedOnChip) "Saved to $keyHolder · Type to Replace" else "Enter Passphrase (Optional)",
-                            fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
-                            fontSize = 14.sp
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Symbols.Outlined.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (passphrase.isNotEmpty()) {
-                                IconButton(onClick = { passphraseField.clearText() }, modifier = Modifier.size(48.dp)) {
-                                    Icon(
-                                        imageVector = Symbols.Filled.Close,
-                                        contentDescription = "Clear",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            IconButton(onClick = { passphraseVisible = !passphraseVisible }, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    imageVector = if (passphraseVisible) Symbols.Outlined.Visibility else Symbols.Outlined.VisibilityOff,
-                                    contentDescription = if (passphraseVisible) "Hide passphrase" else "Show passphrase",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-                    },
-                    textObfuscationMode = if (passphraseVisible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
-                    // Password type keeps the keyboard from learning or suggesting the passphrase, even when shown.
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .clip(RoundedCornerShape(percent = 50))
-                        // Accessibility services read bullets, not the passphrase, while it is hidden.
-                        .secretForAccessibility(passphraseField.text.length, hidden = !passphraseVisible),
-                    shape = RoundedCornerShape(percent = 50),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                )
-                }
-                // Export and automatic backup refuse a shorter passphrase, so it can't be saved either; this says why
-                // the button below stays off.
-                val passphraseLongEnough = passphrase.isNotBlank() && passphrase.length >= AutoBackup.MIN_PASSPHRASE_LENGTH
-                if (passphrase.isNotEmpty() && !passphraseLongEnough) {
-                    BackupCardDescription("Use a Passphrase of at Least ${AutoBackup.MIN_PASSPHRASE_LENGTH} Characters.")
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilledTonalButton(
-                        onClick = {
-                            if (saving) return@FilledTonalButton
-                            if (passphraseLongEnough) {
-                                val toSave = passphrase
-                                saving = true
-                                // The chip's key only works shortly after the user has verified themselves; when that
-                                // window has passed (or the page opened without a prompt) the system prompt shows once
-                                // and the save is tried again.
-                                fun save(afterPrompt: Boolean) {
-                                    coroutineScope.launch {
-                                        var waitingForAuth = false
-                                        try {
-                                            // StrongBox key generation and the commit() are slow; keep them off the main thread.
-                                            val outcome = withContext(Dispatchers.IO) { viewModel?.savePassphraseToSecurityChip(toSave) }
-                                            when {
-                                                outcome == com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager.PassphraseSave.SAVED -> {
-                                                    isPassphraseSavedOnChip = true
-                                                    // Entered once, then gone: the passphrase lives only on the chip now.
-                                                    passphraseField.clearText()
-                                                    passphraseVisible = false
-                                                    hapticEngine.performPredictiveBackHaptic()
-                                                    safeShowToast("Passphrase saved to $keyHolder.")
-                                                    // Weekly backups keep the passphrase they were turned on with until told
-                                                    // otherwise; moved to this one, they open with what the user now knows.
-                                                    // Deriving the key takes seconds, so it runs off the main thread and
-                                                    // finishes even if the page is left.
-                                                    val rekeyed = withContext(NonCancellable + Dispatchers.IO) {
-                                                        val autoBackup = AutoBackup(context.applicationContext)
-                                                        val folder = autoBackup.folderUri
-                                                        if (autoBackup.isEnabled && autoBackup.usesPassphrase && folder != null) {
-                                                            autoBackup.enable(folder, toSave.toCharArray(), rekeying = true)
-                                                        } else null
-                                                    }
-                                                    if (rekeyed != null) {
-                                                        if (rekeyed) autoBackupRevision++
-                                                        safeShowToast(if (rekeyed) "Weekly backups now use this passphrase." else "Weekly backups still use your earlier passphrase.")
-                                                    }
-                                                }
-                                                outcome == com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager.PassphraseSave.NEEDS_AUTHENTICATION && !afterPrompt -> {
-                                                    val currentActivity = context.findActivity()
-                                                    if (currentActivity == null) {
-                                                        safeShowToast("Couldn’t save the passphrase to $keyHolder.")
-                                                        refreshSavedOnChip()
-                                                    } else {
-                                                        waitingForAuth = true
-                                                        context.appEntryPoint.biometricSearchGate().authenticate(
-                                                            activity = currentActivity,
-                                                            title = "Verify It’s You",
-                                                            subtitle = "To Save the Passphrase to $keyHolder.",
-                                                            onSuccess = { save(afterPrompt = true) },
-                                                            onFailure = {
-                                                                safeShowToast("Verify it’s you to save the passphrase.")
-                                                                coroutineScope.launch {
-                                                                    try {
-                                                                        refreshSavedOnChip()
-                                                                    } finally {
-                                                                        saving = false
-                                                                    }
-                                                                }
-                                                            },
-                                                            faceFirst = true,
-                                                        )
-                                                    }
-                                                }
-                                                else -> {
-                                                    safeShowToast("Couldn’t save the passphrase to $keyHolder.")
-                                                    refreshSavedOnChip()
-                                                }
-                                            }
-                                        } catch (e: CancellationException) {
-                                            saving = false
-                                            throw e
-                                        } finally {
-                                            if (!waitingForAuth) saving = false
-                                        }
-                                    }
-                                }
-                                save(afterPrompt = false)
-                            } else {
-                                safeShowToast("Use a passphrase of at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters.")
-                            }
-                        },
-                        shape = RoundedCornerShape(percent = 50),
-                        modifier = Modifier.weight(1f),
-                        enabled = passphraseLongEnough && !saving
-                    ) {
-                        Icon(
-                            imageVector = Symbols.Outlined.Security,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            if (saving) "Saving…" else if (isPassphraseSavedOnChip && passphrase.isBlank()) "Saved to $keyHolder" else "Save to $keyHolder",
-                            fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    if (isPassphraseSavedOnChip) {
-                        OutlinedButton(
-                            onClick = {
-                                viewModel?.clearSavedPassphraseFromSecurityChip()
-                                isPassphraseSavedOnChip = false
-                                safeShowToast("Passphrase removed from $keyHolder.")
-                            },
-                            enabled = !saving,
-                            shape = RoundedCornerShape(percent = 50)
-                        ) {
-                            Text(
-                                "Clear",
-                                fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-                }
-
-                if (isPassphraseSavedOnChip) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Symbols.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        val info = hardwareInfo
-                        Text(
-                            if (info != null) "Secured with ${info.keyHolderName} (${info.deviceDisplayName})"
-                            else "Secured with Hardware Keystore",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex
-                        )
-                    }
-                }
-            }
+            PassphraseCard(
+                passphraseField = passphraseField,
+                backupPasskey = backupPasskey,
+                passkeySetUp = passkeySetUp,
+                passkeySupported = passkeySupported,
+                onPasskeyChanged = {
+                    passkeySetUp = it
+                    autoBackupRevision++
+                },
+                isPassphraseSavedOnChip = isPassphraseSavedOnChip,
+                hardwareInfo = hardwareInfo,
+                keyHolder = keyHolder,
+                viewModel = viewModel,
+                safeShowToast = safeShowToast,
+                onPassphraseSavedOnChip = { isPassphraseSavedOnChip = true },
+                onAutoBackupRekeyed = { autoBackupRevision++ },
+                onPassphraseCleared = {
+                    viewModel?.clearSavedPassphraseFromSecurityChip()
+                    isPassphraseSavedOnChip = false
+                    safeShowToast("Passphrase removed from $keyHolder.")
+                },
+                onRefreshSavedOnChip = { refreshSavedOnChip() }
+            )
 
             SettingsCard(modifier = Modifier.testTag("backup_card_export")) {
                 BackupCardTitle("Export Configuration")
@@ -890,6 +549,398 @@ fun BackupRestoreScreen(
             )
         }
     }
+}
+
+@Composable
+private fun PassphraseCard(
+    passphraseField: TextFieldState,
+    backupPasskey: com.pixel.intelligentsearch.core.backup.BackupPasskey,
+    passkeySetUp: Boolean,
+    passkeySupported: Boolean,
+    onPasskeyChanged: (Boolean) -> Unit,
+    isPassphraseSavedOnChip: Boolean,
+    hardwareInfo: com.pixel.intelligentsearch.core.security.SecurityHardwareInfo?,
+    keyHolder: String,
+    viewModel: SettingsViewModel?,
+    safeShowToast: (String) -> Unit,
+    onPassphraseSavedOnChip: () -> Unit,
+    onAutoBackupRekeyed: () -> Unit,
+    onPassphraseCleared: () -> Unit,
+    onRefreshSavedOnChip: suspend () -> Unit
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val hapticEngine = remember(context) { com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.get(context) }
+    val passphrase by remember(passphraseField) { derivedStateOf { passphraseField.text.toString() } }
+    var passphraseVisible by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+
+    SettingsCard(modifier = Modifier.testTag("backup_card_passphrase")) {
+        BackupCardTitle("Encryption")
+        BackupCardDescription(encryptionCardDescription(passkeySupported, passkeySetUp, keyHolder))
+        // A passkey first, the passphrase as the other way in (or the only one, below Android 14).
+        PasskeyRow(
+            passkey = backupPasskey,
+            passkeySetUp = passkeySetUp,
+            supported = passkeySupported,
+            onChanged = onPasskeyChanged
+        )
+        // Autofill's highlight is drawn over the whole field, so clipping the field to its own pill shape makes
+        // the highlight a pill; the colour is a light, see-through tint of the theme instead of yellow.
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.LocalAutofillHighlightBrush provides androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))) {
+            OutlinedSecureTextField(
+                state = passphraseField,
+                placeholder = {
+                    Text(
+                        if (isPassphraseSavedOnChip) "Saved to $keyHolder · Type to Replace" else "Enter Passphrase (Optional)",
+                        fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                        fontSize = 14.sp
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Symbols.Outlined.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (passphrase.isNotEmpty()) {
+                            IconButton(onClick = { passphraseField.clearText() }, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    imageVector = Symbols.Filled.Close,
+                                    contentDescription = "Clear",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        IconButton(onClick = { passphraseVisible = !passphraseVisible }, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = if (passphraseVisible) Symbols.Outlined.Visibility else Symbols.Outlined.VisibilityOff,
+                                contentDescription = if (passphraseVisible) "Hide passphrase" else "Show passphrase",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                },
+                textObfuscationMode = if (passphraseVisible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+                // Password type keeps the keyboard from learning or suggesting the passphrase, even when shown.
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    // Accessibility services read bullets, not the passphrase, while it is hidden.
+                    .secretForAccessibility(passphraseField.text.length, hidden = !passphraseVisible),
+                shape = RoundedCornerShape(percent = 50),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+            )
+        }
+        // Export and automatic backup refuse a shorter passphrase, so it can't be saved either; this says why
+        // the button below stays off.
+        val passphraseLongEnough = passphrase.isNotBlank() && passphrase.length >= AutoBackup.MIN_PASSPHRASE_LENGTH
+        if (passphrase.isNotEmpty() && !passphraseLongEnough) {
+            BackupCardDescription("Use a Passphrase of at Least ${AutoBackup.MIN_PASSPHRASE_LENGTH} Characters.")
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    if (saving) return@FilledTonalButton
+                    if (passphraseLongEnough) {
+                        val toSave = passphrase
+                        saving = true
+                        // The chip's key only works shortly after the user has verified themselves; when that
+                        // window has passed (or the page opened without a prompt) the system prompt shows once
+                        // and the save is tried again.
+                        fun save(afterPrompt: Boolean) {
+                            coroutineScope.launch {
+                                var waitingForAuth = false
+                                try {
+                                    // StrongBox key generation and the commit() are slow; keep them off the main thread.
+                                    val outcome = withContext(Dispatchers.IO) { viewModel?.savePassphraseToSecurityChip(toSave) }
+                                    when {
+                                        outcome == com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager.PassphraseSave.SAVED -> {
+                                            onPassphraseSavedOnChip()
+                                            // Entered once, then gone: the passphrase lives only on the chip now.
+                                            passphraseField.clearText()
+                                            passphraseVisible = false
+                                            hapticEngine.performPredictiveBackHaptic()
+                                            safeShowToast("Passphrase saved to $keyHolder.")
+                                            // Weekly backups keep the passphrase they were turned on with until told
+                                            // otherwise; moved to this one, they open with what the user now knows.
+                                            // Deriving the key takes seconds, so it runs off the main thread and
+                                            // finishes even if the page is left.
+                                            val rekeyed = withContext(NonCancellable + Dispatchers.IO) {
+                                                val autoBackup = AutoBackup(context.applicationContext)
+                                                val folder = autoBackup.folderUri
+                                                if (autoBackup.isEnabled && autoBackup.usesPassphrase && folder != null) {
+                                                    autoBackup.enable(folder, toSave.toCharArray(), rekeying = true)
+                                                } else null
+                                            }
+                                            if (rekeyed != null) {
+                                                if (rekeyed) onAutoBackupRekeyed()
+                                                safeShowToast(if (rekeyed) "Weekly backups now use this passphrase." else "Weekly backups still use your earlier passphrase.")
+                                            }
+                                        }
+                                        outcome == com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager.PassphraseSave.NEEDS_AUTHENTICATION && !afterPrompt -> {
+                                            val currentActivity = context.findActivity()
+                                            if (currentActivity == null) {
+                                                safeShowToast("Couldn’t save the passphrase to $keyHolder.")
+                                                onRefreshSavedOnChip()
+                                            } else {
+                                                waitingForAuth = true
+                                                context.appEntryPoint.biometricSearchGate().authenticate(
+                                                    activity = currentActivity,
+                                                    title = "Verify It’s You",
+                                                    subtitle = "To Save the Passphrase to $keyHolder.",
+                                                    onSuccess = { save(afterPrompt = true) },
+                                                    onFailure = {
+                                                        safeShowToast("Verify it’s you to save the passphrase.")
+                                                        coroutineScope.launch {
+                                                            try {
+                                                                onRefreshSavedOnChip()
+                                                            } finally {
+                                                                saving = false
+                                                            }
+                                                        }
+                                                    },
+                                                    faceFirst = true,
+                                                )
+                                            }
+                                        }
+                                        else -> {
+                                            safeShowToast("Couldn’t save the passphrase to $keyHolder.")
+                                            onRefreshSavedOnChip()
+                                        }
+                                    }
+                                } catch (e: CancellationException) {
+                                    saving = false
+                                    throw e
+                                } finally {
+                                    if (!waitingForAuth) saving = false
+                                }
+                            }
+                        }
+                        save(afterPrompt = false)
+                    } else {
+                        safeShowToast("Use a passphrase of at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters.")
+                    }
+                },
+                shape = RoundedCornerShape(percent = 50),
+                modifier = Modifier.weight(1f),
+                enabled = passphraseLongEnough && !saving
+            ) {
+                Icon(
+                    imageVector = Symbols.Outlined.Security,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    if (saving) "Saving…" else if (isPassphraseSavedOnChip && passphrase.isBlank()) "Saved to $keyHolder" else "Save to $keyHolder",
+                    fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            if (isPassphraseSavedOnChip) {
+                OutlinedButton(
+                    onClick = onPassphraseCleared,
+                    enabled = !saving,
+                    shape = RoundedCornerShape(percent = 50)
+                ) {
+                    Text(
+                        "Clear",
+                        fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        if (isPassphraseSavedOnChip) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Symbols.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                val info = hardwareInfo
+                Text(
+                    if (info != null) "Secured with ${info.keyHolderName} (${info.deviceDisplayName})"
+                    else "Secured with Hardware Keystore",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RestorePassphraseDialog(
+    restoreUri: Uri,
+    envelope: EncryptedBackupEnvelope?,
+    restoring: Boolean,
+    errorMessage: String?,
+    onClearError: () -> Unit,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dialogPassphraseField = remember(restoreUri) { TextFieldState() }
+    var dialogPassphraseVisible by remember(restoreUri) { mutableStateOf(false) }
+    val latestOnClearError by rememberUpdatedState(onClearError)
+    val clearErrorTransformation = remember { InputTransformation { latestOnClearError() } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(
+            dismissOnBackPress = !restoring,
+            dismissOnClickOutside = !restoring
+        ),
+        title = {
+            Text(
+                "Enter Backup Passphrase",
+                fontWeight = FontWeight.Bold,
+                fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "This backup is protected with encryption. Enter the passphrase to restore your settings and customizations.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                envelope?.let { env ->
+                    if (!env.hardwareChip.isNullOrBlank() || !env.deviceModel.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                // These come from the file's unencrypted header, so they're shown as claims only.
+                                Text(
+                                    "Made on:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (!env.hardwareChip.isNullOrBlank()) {
+                                    Text(
+                                        "Security Chip: ${env.hardwareChip.take(60)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (!env.deviceModel.isNullOrBlank()) {
+                                    Text(
+                                        "Device: ${env.deviceModel.take(60)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (errorMessage != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.LocalAutofillHighlightBrush provides androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))) {
+                    OutlinedSecureTextField(
+                        state = dialogPassphraseField,
+                        inputTransformation = clearErrorTransformation,
+                        placeholder = { Text("Enter Passphrase", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex, fontSize = 14.sp) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Symbols.Outlined.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { dialogPassphraseVisible = !dialogPassphraseVisible }, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    imageVector = if (dialogPassphraseVisible) Symbols.Outlined.Visibility else Symbols.Outlined.VisibilityOff,
+                                    contentDescription = if (dialogPassphraseVisible) "Hide passphrase" else "Show passphrase",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        textObfuscationMode = if (dialogPassphraseVisible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+                        // Password type keeps the keyboard from learning or suggesting the passphrase, even when shown.
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        // Accessibility services read bullets, not the passphrase, while it is hidden.
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(percent = 50))
+                            .secretForAccessibility(dialogPassphraseField.text.length, hidden = !dialogPassphraseVisible),
+                        shape = RoundedCornerShape(percent = 50),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(dialogPassphraseField.text.toString()) },
+                enabled = !restoring,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text(if (restoring) "Restoring…" else "Restore", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !restoring,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text("Cancel", fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex)
+            }
+        }
+    )
 }
 
 /** Space around the page's content. The bugdroid, when shown, goes down to the bottom edge instead. */

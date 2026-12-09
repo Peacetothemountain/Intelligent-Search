@@ -188,6 +188,8 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val blurOn = rememberProgressiveBlurOn()
     val wallInfo = rememberSystemWallpaperInfo()
     val wallColors = wallInfo.colors
+    val gallerySchemes = rememberGallerySchemes()
+    val isDynamicColorActive = rememberIsDynamicColorActive()
     var pop by remember { mutableStateOf<Pop?>(null) }
     // The number picker stands by the counter where it was when it opened; once the window turns or changes size (a
     // rotation, a fold, a split's divider) the counter is somewhere else, so the picker closes rather than float apart.
@@ -203,9 +205,11 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     // wallpaper; on the looks' own wallpapers only while one of the owner's own looks (which have none) is on the page
     // or in the preview; never when the mesh is drawn behind (Colors only, split screen, PiP, screenshot tests).
     // Otherwise the shell keeps the window's back-to-home preview.
-    val holes = !meshBehind && (backdrop == Backdrop.RealWallpaper ||
+    val hasClearHoles = backdrop != Backdrop.LookWallpaper ||
         (listOfNotNull(state.current, state.before, state.hero) + state.saved).any { wallpaperOf(it) == null } ||
-        (pv.open && (-1..1).any { d -> pv.list.getOrNull(pv.index + d)?.let { wallpaperOf(it) == null } == true }))
+        (pv.open && (-1..1).any { d -> pv.list.getOrNull(pv.index + d)?.let { wallpaperOf(it) == null } == true }) ||
+        (pv.open && pv.stack.any { wallpaperOf(it.look) == null })
+    val holes = !meshBehind && hasClearHoles
     LaunchedEffect(holes) { chrome.showWallpaper(holes) }
     ShowWallpaperBehindWindow(holes)
     // The pill stays away while anything is over the page: the full preview, a menu, a dialog or a sheet.
@@ -369,9 +373,10 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                 session.scope.launch {
                     val (result, kept) = withContext(Dispatchers.IO) {
                         val r = runCatching {
-                            val picture = from.wallpaperFile(wallpaper)
+                            val picture = from.wallpaperFile(wallpaper, appContext)
                             // The left of the picture is the screen; the rest is for the home screen to slide to.
-                            val screen = if (from.size.fullWidth > from.size.width) android.graphics.Rect(0, 0, from.size.width, from.size.height) else null
+                            val fullWidth = from.exportFullWidth(appContext)
+                            val screen = if (fullWidth > from.size.width) android.graphics.Rect(0, 0, from.size.width, from.size.height) else null
                             PhoneWallpaper.set(appContext, picture, screen, where, canUndo)
                         }
                         r to PhoneWallpaper.kept(appContext)
@@ -485,8 +490,15 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val season = Season.of(today)
     val inSeason = remember(today) { rack("seasonal", today).filter { it.season == season } }
     val rackLooks = remember(today) { fullRack(today) }
-    LaunchedEffect(store, phoneDark) {
-        store?.start(rackLooks.mapNotNull { wallpaperOf(it, it.appDark(phoneDark))?.id }.distinct())
+    val activeWallpaperIds = remember(rackLooks, phoneDark) {
+        rackLooks.mapNotNull { wallpaperOf(it, it.appDark(phoneDark))?.id }.distinct()
+    }
+    LaunchedEffect(store, activeWallpaperIds) {
+        store?.start(activeWallpaperIds)
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(store, activeWallpaperIds) {
+        store?.start(activeWallpaperIds)
+        onPauseOrDispose {}
     }
     // The tutorial's Gallery step: All Looks comes to the top, with the fan under it in the step's spotlight.
     val tourHere = TutorialManager.liveStep == TutorialManager.GALLERY_STEP
@@ -618,7 +630,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
 
     val showTitle by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > with(density) { 56.dp.toPx() } } }
     // The blur under the top bar comes in over the first 40 dp of scroll; its tint comes down with the small title.
-    val topBlur by remember {
+    val topBlurState = remember(density, listState) {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) 1f
             else (listState.firstVisibleItemScrollOffset / with(density) { TOP_BLUR_RAMP.toPx() }).coerceIn(0f, 1f)
@@ -651,7 +663,8 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val glowAway by remember { derivedStateOf { listState.firstVisibleItemIndex > 1 } }
     // Read through a derived state: pv.covering reads the window's bounds, and the page read straight from them
     // composed again on every frame of an opening, which painted the fan's strips again each time.
-    val covering by remember(pv) { derivedStateOf { pv.covering } }
+    val coveringState = remember(pv) { derivedStateOf { pv.covering } }
+    val covering by coveringState
     val glowClock = rememberMeshClock(isPaused = glowAway || covering, frameGapMs = PAGE_GLOW_FRAME_GAP_MS)
 
     // Open the preview straight away (screenshot tests).
@@ -667,7 +680,9 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     CompositionLocalProvider(
         LocalWallpaperStore provides store,
         LocalGalleryBackdrop provides backdrop,
-        LocalSystemWallpaperInfo provides wallInfo
+        LocalSystemWallpaperInfo provides wallInfo,
+        LocalGallerySchemes provides gallerySchemes,
+        LocalGalleryDynamicColorActive provides isDynamicColorActive
     ) {
         Box(modifier.fillMaxSize().onGloballyPositioned { rootCoords = it }) {
             // Colors only: the mesh the windows look through to, drawn behind the page (the real wallpaper needs nothing:
@@ -681,8 +696,8 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                     }
                 )
             }
-            // One offscreen layer for the whole page: the windows clear their shapes in it (BlendMode.Clear).
-            Box(Modifier.fillMaxSize().offscreenLayer()) {
+            // Offscreen layer only while a window clears its shape (BlendMode.Clear); skipped in LookWallpaper mode when no holes exist.
+            Box(Modifier.fillMaxSize().then(if (hasClearHoles) Modifier.offscreenLayer() else Modifier)) {
                 // The top bar: back, the small title once the big one has scrolled away, and How Looks Work.
                 val topBar = @Composable { m: Modifier ->
                     GalleryTopBar(
@@ -779,15 +794,22 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                         .then(if (blurOn) Modifier.graphicsLayer { renderEffect = popupBlurEffect(popBlurSigma, popBlur.value, density) } else Modifier)
                 ) {
                     if (blurOn) {
+                        val pillBlur = LocalPillBlur.current
+                        val topStrength = remember(coveringState, topBlurState) {
+                            { if (coveringState.value) 0f else topBlurState.value }
+                        }
+                        val bottomBlur = remember(pillBlur, coveringState) {
+                            pillBlur?.let { PillBlur(it.height) { if (coveringState.value) 0f else it.strength() } }
+                        }
                         // The page runs on under the top bar and the pill, and softens into a blur there.
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .blurBands(top = appBarHeight + BLUR_SHARP_GAP, topStrength = { topBlur }, bottom = LocalPillBlur.current)
+                                .blurBands(top = appBarHeight + BLUR_SHARP_GAP, topStrength = topStrength, bottom = bottomBlur)
                                 .background(scheme.background)
                                 .pageGlow(clock = glowClock)
                         ) { list(Modifier.fillMaxSize()) }
-                        Box(Modifier.fillMaxWidth().height(appBarHeight + BLUR_SHARP_GAP).topBarTint(appBarHeight, appBarHeight + BLUR_SHARP_GAP, { titleIn.value }, slide = true))
+                        Box(Modifier.fillMaxWidth().height(appBarHeight + BLUR_SHARP_GAP).topBarTint(appBarHeight, appBarHeight + BLUR_SHARP_GAP, { if (coveringState.value) 0f else titleIn.value }, slide = true))
                         topBar(Modifier)
                     } else {
                         Column(Modifier.fillMaxSize().background(scheme.background).pageGlow(clock = glowClock)) {

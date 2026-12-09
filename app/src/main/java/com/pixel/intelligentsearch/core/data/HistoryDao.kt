@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 abstract class HistoryDao {
-    @Query("SELECT * FROM search_history ORDER BY timestamp DESC")
+    @Query("SELECT * FROM search_history ORDER BY timestamp DESC LIMIT 25")
     abstract fun getSearchHistoryFlow(): Flow<List<HistoryEntity>>
 
     @Query("SELECT * FROM search_history ORDER BY timestamp DESC LIMIT :limit")

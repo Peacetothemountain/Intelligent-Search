@@ -44,4 +44,20 @@ class DisableDebugModeTest {
         assertFalse(prefs.getBoolean(SettingsManager.DEBUG_UNLOCKED.name, true))
         assertEquals(0, redraws)
     }
+
+    @Test
+    fun clearsHolidayThemeOverrideAndRedrawsWidgetsOutsideSeason() {
+        prefs.edit()
+            .putBoolean(SettingsManager.DEBUG_UNLOCKED.name, true)
+            .putBoolean(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES.name, true)
+            .putString(SettingsManager.THEME.name, com.pixel.intelligentsearch.core.theme.ThemeMode.FESTIVE.storedValue)
+            .commit()
+        var redraws = 0
+
+        disableDebugMode(context, prefs, redraw = { redraws++ })
+
+        assertFalse(prefs.getBoolean(SettingsManager.DEBUG_UNLOCKED.name, true))
+        assertFalse(prefs.getBoolean(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES.name, true))
+        assertEquals(1, redraws)
+    }
 }

@@ -82,6 +82,23 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
             )
 
             DoodlePreviewRow()
+
+            var includeHolidayThemes by rememberSetting(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES)
+            SettingsRowToggle(
+                title = "Include Holiday Themes",
+                subtitle = if (includeHolidayThemes) {
+                    "Festive and Tis the Season Are Always Selectable in Appearance."
+                } else {
+                    "Off. Holiday Themes Appear Day After Thanksgiving Until Jan 1 (EST)."
+                },
+                icon = Symbols.Outlined.Palette,
+                isChecked = includeHolidayThemes,
+                onCheckedChange = {
+                    includeHolidayThemes = it
+                    updateWidgets(context)
+                },
+                showDivider = true
+            )
             
             
             
@@ -159,8 +176,9 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
 }
 
 /**
- * Locks Developer Settings again. A widget doodle preview ends first: its switch is on the page being hidden, so
- * left on it could never be turned off. The widgets are redrawn ([redraw]) only when a preview was showing.
+ * Locks Developer Settings again. A widget doodle preview and the holiday-theme override end first: their switches
+ * live on the page being hidden, so left on they could never be turned off. The widgets are redrawn ([redraw]) only
+ * when a preview was showing or turning off the holiday override changes the active theme.
  */
 internal fun disableDebugMode(
     context: android.content.Context,
@@ -168,8 +186,17 @@ internal fun disableDebugMode(
     redraw: () -> Unit = { com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.updateAllWidgets(context) }
 ) {
     val doodles = com.pixel.intelligentsearch.feature.widget.WidgetDoodles
-    if (doodles.previewing(prefs) != null) doodles.preview(context, null, prefs, redraw)
-    prefs.edit { put(SettingsManager.DEBUG_UNLOCKED, false) }
+    val hadPreview = doodles.previewing(prefs) != null
+    if (hadPreview) doodles.preview(context, null, prefs, redraw)
+    val hadHolidayOverride = prefs.getBoolean(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES.name, false)
+    val themeChangedOnClear = hadHolidayOverride &&
+        com.pixel.intelligentsearch.core.theme.ThemeMode.from(prefs.getString(SettingsManager.THEME.name, null)).isFestive &&
+        !com.pixel.intelligentsearch.core.theme.ThemeMode.isHolidaySeason()
+    prefs.edit {
+        put(SettingsManager.DEBUG_UNLOCKED, false)
+        if (hadHolidayOverride) put(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES, false)
+    }
+    if (!hadPreview && themeChangedOnClear) redraw()
 }
 
 /**

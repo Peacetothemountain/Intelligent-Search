@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.widget
 
 import android.app.job.JobScheduler
+import android.appwidget.AppWidgetManager
 import com.pixel.intelligentsearch.AppJob
 import android.app.Activity
 import android.app.SearchManager
@@ -52,6 +53,10 @@ class WidgetDoodlesTest {
         OccasionCalendar.now = { LocalDate.parse(date).atTime(9, 0).atZone(ZoneId.of("America/New_York")) }
     }
 
+    private fun placeWidget(id: Int = 1, provider: Class<*> = SearchWidgetProvider::class.java) {
+        shadowOf(AppWidgetManager.getInstance(context)).bindAppWidgetId(id, ComponentName(context, provider))
+    }
+
     @Test
     fun theWidgetsShowTodaysDoodle() {
         today("2026-10-31")
@@ -84,6 +89,7 @@ class WidgetDoodlesTest {
 
     @Test
     fun theNextRedrawIsArrangedForJustAfterTheNextChange() {
+        placeWidget()
         val now = ZonedDateTime.of(2026, 10, 30, 23, 0, 0, 0, ZoneId.of("America/New_York"))
         OccasionCalendar.now = { now }
 
@@ -96,35 +102,75 @@ class WidgetDoodlesTest {
     }
 
     @Test
-    fun overlappingOccasionsRotateRandomlyAcrossTwoHourSlotsThroughoutTheDay() {
+    fun noJobIsScheduledWhenNoWidgetIsPlaced() {
+        val now = ZonedDateTime.of(2026, 10, 30, 23, 0, 0, 0, ZoneId.of("America/New_York"))
+        OccasionCalendar.now = { now }
+
+        WidgetDoodles.scheduleNextChange(context)
+
+        assertNull(context.getSystemService(JobScheduler::class.java).getPendingJob(AppJob.DOODLE_CHANGE.id))
+    }
+
+    @Test
+    fun noJobIsScheduledWhenDoodlesAreDisabledOnPlacedWidgets() {
+        placeWidget(id = 1, provider = SearchWidgetMaterialProvider::class.java)
+        SettingsManager.storedPrefs(context).edit()
+            .putBoolean("widget_material_design_saved", true)
+            .putBoolean("widget_material_show_doodles", false)
+            .commit()
+        OccasionCalendar.now = { ZonedDateTime.of(2026, 10, 30, 23, 0, 0, 0, ZoneId.of("America/New_York")) }
+
+        WidgetDoodles.scheduleNextChange(context)
+
+        assertNull(context.getSystemService(JobScheduler::class.java).getPendingJob(AppJob.DOODLE_CHANGE.id))
+    }
+
+    @Test
+    fun overlappingOccasionsRotateRandomlyAcrossFourHourSlotsThroughoutTheDay() {
         val zone = ZoneId.of("America/New_York")
         OccasionCalendar.region = { "US" }
         WidgetDoodles.rotationSalt = 42L
         // 2027-02-09 in the US is both Pizza Day and Mardi Gras.
-        val seen = (0 until 24 step 2).map { hour ->
+        val seen = (0 until 24 step 4).map { hour ->
             OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, hour, 15, 0, 0, zone) }
             WidgetDoodles.current(prefs)
         }
         assertEquals(setOf<Occasion?>(Occasion.PIZZA_DAY, Occasion.MARDI_GRAS), seen.toSet())
-        // Within a single two-hour window, every redraw stays on the same doodle.
-        OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, 10, 5, 0, 0, zone) }
+        // Within a single four-hour window, every redraw stays on the same doodle.
+        OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, 8, 5, 0, 0, zone) }
         val startOfSlot = WidgetDoodles.current(prefs)
         OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, 11, 55, 0, 0, zone) }
         assertEquals(startOfSlot, WidgetDoodles.current(prefs))
     }
 
     @Test
-    fun overlappingDaySchedulesNextRedrawAtNextTwoHourBoundary() {
+    fun overlappingDaySchedulesNextRedrawAtNextFourHourBoundary() {
+        placeWidget()
         val zone = ZoneId.of("America/New_York")
         OccasionCalendar.region = { "US" }
-        // 2027-02-09 09:00 US has two doodles (Pizza Day & Mardi Gras) -> next swap at 10:00 + 30s.
+        // 2027-02-09 09:00 US has two doodles (Pizza Day & Mardi Gras) -> next swap at 12:00 + 30s.
         OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, 9, 0, 0, 0, zone) }
 
         WidgetDoodles.scheduleNextChange(context)
 
         val job = context.getSystemService(JobScheduler::class.java).getPendingJob(AppJob.DOODLE_CHANGE.id)
         assertNotNull(job)
-        assertEquals(TimeUnit.HOURS.toMillis(1) + TimeUnit.SECONDS.toMillis(30), job!!.minLatencyMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(3) + TimeUnit.SECONDS.toMillis(30), job!!.minLatencyMillis)
+    }
+
+    @Test
+    fun overlappingDaySkipsOvernightRotationSlotsUntilSixAm() {
+        placeWidget()
+        val zone = ZoneId.of("America/New_York")
+        OccasionCalendar.region = { "US" }
+        // 2027-02-09 00:30 US -> 04:00 slot is skipped, jumping straight to 06:00 + 30s.
+        OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, 0, 30, 0, 0, zone) }
+
+        WidgetDoodles.scheduleNextChange(context)
+
+        val job = context.getSystemService(JobScheduler::class.java).getPendingJob(AppJob.DOODLE_CHANGE.id)
+        assertNotNull(job)
+        assertEquals(TimeUnit.MINUTES.toMillis(330) + TimeUnit.SECONDS.toMillis(30), job!!.minLatencyMillis)
     }
 
     /** The doodle plays around the G, so a widget with its G hidden has none, even on a doodle day. */

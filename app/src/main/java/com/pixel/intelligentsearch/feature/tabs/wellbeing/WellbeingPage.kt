@@ -3,6 +3,7 @@ package com.pixel.intelligentsearch.feature.tabs.wellbeing
 import androidx.core.net.toUri
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -10,9 +11,9 @@ import android.provider.Settings
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,6 +29,8 @@ import com.pixel.intelligentsearch.feature.tabs.ui.Snack
 import com.pixel.intelligentsearch.core.wellbeing.WellbeingCatchUp
 import com.pixel.intelligentsearch.core.wellbeing.WellbeingRepository
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.History
+import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Period
+import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Range
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.WellbeingModel
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.ui.Load
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.ui.ViewState
@@ -40,9 +43,39 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Cached PackageManager lookups for Digital Wellbeing and the system app-usage settings page, compared by value
+ * fields rather than [Intent] reference identity so unchanged refreshes don't recreate [WellbeingActions].
+ */
+@Immutable
+internal class ResolvedWellbeingTargets(
+    val dwIntent: Intent?,
+    val hasAppUsage: Boolean
+) {
+    private val action: String? = dwIntent?.action
+    private val pkg: String? = dwIntent?.`package`
+    private val component: ComponentName? = dwIntent?.component
+
+    override fun equals(other: Any?): Boolean =
+        other is ResolvedWellbeingTargets &&
+            action == other.action &&
+            pkg == other.pkg &&
+            component == other.component &&
+            hasAppUsage == other.hasAppUsage
+
+    override fun hashCode(): Int {
+        var result = action?.hashCode() ?: 0
+        result = 31 * result + (pkg?.hashCode() ?: 0)
+        result = 31 * result + (component?.hashCode() ?: 0)
+        result = 31 * result + hasAppUsage.hashCode()
+        return result
+    }
+}
 
 /**
  * Wellbeing's part of the preview's session (TabsSession), kept above the tabs: the last data the page read, where
@@ -57,11 +90,22 @@ internal class WellbeingSession(val scope: CoroutineScope) {
     /** Whether [view] has been matched with the screen's saved state since this session began. */
     var viewAdopted = false
     var snack by mutableStateOf<Snack?>(null)
+    var targets by mutableStateOf<ResolvedWellbeingTargets?>(null)
+        private set
 
     private val mutex = Mutex()
+    private var targetsJob: Job? = null
+
+    fun resolveTargets(app: Context) {
+        targetsJob?.cancel()
+        targetsJob = scope.launch {
+            val resolved = withContext(Dispatchers.IO) { resolveWellbeingTargets(app) }
+            if (targets != resolved) targets = resolved
+        }
+    }
 
     suspend fun refresh(app: Context, repo: WellbeingRepository): Boolean = mutex.withLock {
-        if (!repo.hasAccess()) {
+        if (!withContext(Dispatchers.IO) { repo.hasAccess() }) {
             load = Load.NoAccess
             return@withLock false
         }
@@ -92,13 +136,43 @@ internal class WellbeingSession(val scope: CoroutineScope) {
             slow.cancel()
         }
         // From here on the summary is kept up to date about once a day, opened or not (set up once; see WellbeingCatchUp).
-        if (data != null) WellbeingCatchUp.schedule(app)
-        load = if (data == null) Load.NoAccess else Load.Ready(
+        if (data == null) {
+            load = Load.NoAccess
+            return@withLock false
+        }
+        withContext(Dispatchers.IO) { WellbeingCatchUp.schedule(app) }
+        val previousModel = (before as? Load.Ready)?.model
+        val rawPeriod = view.period
+        val lastToday = view.lastToday
+        val sel = view.sel
+        val leastFollowed = view.leastFollowed
+        // Carry over historical caches, skip unchanged updates, and pre-warm the active period off the main thread.
+        val updatedModel = withContext(Dispatchers.Default) {
+            val is24 = DateFormat.is24HourFormat(app)
+            val weekStart = firstDayOfWeek()
             // Today is always there to show, even before it has any record (just after midnight, or on a phone with none yet).
-            WellbeingModel(History(data.days.withToday(data.today), data.today, data.nowMin, data.labels, DateFormat.is24HourFormat(app), firstDayOfWeek())),
-            fresh = before !is Load.Ready
-        )
-        data != null
+            val newHistory = History(data.days.withToday(data.today), data.today, data.nowMin, data.labels, is24, weekStart)
+            if (previousModel != null && previousModel.hasEquivalentHistory(newHistory)) {
+                return@withContext null
+            }
+            val model = WellbeingModel(newHistory)
+            if (previousModel != null) model.copyHistoricalCachesFrom(previousModel)
+            val activePeriod = when {
+                rawPeriod == null -> Period(Range.Day, model.today)
+                lastToday != null && lastToday != model.today && rawPeriod.day == lastToday ->
+                    Period(rawPeriod.range, model.today)
+                rawPeriod.day.isAfter(model.today) || (rawPeriod.range == Range.Day && !model.h.has(rawPeriod.day)) ->
+                    Period(Range.Day, model.today)
+                else -> rawPeriod
+            }
+            val activeSel = if (activePeriod == rawPeriod) sel else null
+            model.warm(activePeriod, sel = activeSel, leastFollowed = leastFollowed)
+            model
+        }
+        if (updatedModel != null) {
+            load = Load.Ready(updatedModel, fresh = before !is Load.Ready)
+        }
+        true
     }
 
     fun launchRefresh(app: Context, repo: WellbeingRepository): Job =
@@ -131,10 +205,9 @@ fun WellbeingPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val view = session.view
     val repo = remember(appContext) { WellbeingRepository(appContext) }
     val pageScope = rememberCoroutineScope()
-    var resumeCount by remember { mutableIntStateOf(0) }
 
     LifecycleResumeEffect(context, session, repo) {
-        resumeCount++
+        session.resolveTargets(appContext)
         val ticker = pageScope.launch {
             session.launchRefresh(appContext, repo).join()
             // While the page is open: read again as each minute turns, so today's numbers keep up with the phone (this
@@ -160,14 +233,10 @@ fun WellbeingPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         }
     }
 
-    val resolvedTargets = remember(context, resumeCount) {
-        val dwIntent = digitalWellbeingIntent(context)
-        val hasAppUsage = context.opens(Intent(Settings.ACTION_APP_USAGE_SETTINGS).putExtra(Intent.EXTRA_PACKAGE_NAME, context.packageName))
-        Triple(dwIntent?.action, dwIntent?.`package` to dwIntent?.component, hasAppUsage) to dwIntent
-    }
-    val actions = remember(context, resolvedTargets.first, session, repo) {
-        val dwIntent = resolvedTargets.second
-        val hasAppUsage = resolvedTargets.first.third
+    val targets = session.targets
+    val actions = remember(context, targets, session, repo) {
+        val dwIntent = targets?.dwIntent
+        val hasAppUsage = targets?.hasAppUsage == true
         WellbeingActions(
             grantAccess = {
                 context.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).setData("package:${context.packageName}".toUri()))
@@ -195,6 +264,14 @@ private const val DW_DASHBOARD = "com.google.android.apps.wellbeing.action.APP_U
 private const val DW_HOME = "com.google.android.apps.wellbeing.action.HOME"
 /** Samsung's Digital Wellbeing, which Galaxy phones have in place of Google's. */
 private const val SAMSUNG_DW = "com.samsung.android.forest"
+
+private fun resolveWellbeingTargets(context: Context): ResolvedWellbeingTargets {
+    val dwIntent = digitalWellbeingIntent(context)
+    val hasAppUsage = context.opens(
+        Intent(Settings.ACTION_APP_USAGE_SETTINGS).putExtra(Intent.EXTRA_PACKAGE_NAME, context.packageName)
+    )
+    return ResolvedWellbeingTargets(dwIntent, hasAppUsage)
+}
 
 /**
  * The phone's Digital Wellbeing: Google's home, else its usage list, else Samsung's or Google's app as its icon opens

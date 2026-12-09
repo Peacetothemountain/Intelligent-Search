@@ -1,12 +1,16 @@
 package com.pixel.intelligentsearch.core.ui
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.Process
+import android.os.UserHandle
 import androidx.compose.foundation.Image
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -29,6 +33,7 @@ import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.util.IconPackManager
 import com.pixel.intelligentsearch.core.util.MaterialOutlineManager
+import com.pixel.intelligentsearch.di.appEntryPoint
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toDrawable
 
@@ -74,14 +79,18 @@ fun compactAppIcon(icon: Drawable, resources: android.content.res.Resources): Dr
 @Immutable
 data class AppIconResult(val bitmap: ImageBitmap, val isMonochrome: Boolean)
 
+private const val PROFILE_ICON_PREFIX = "profile_badged"
+
 private val themedIconCache = memoryLruCache<String, AppIconResult>(heapDivisor = 16) { it.bitmap.asAndroidBitmap().allocationByteCount }
 private val cachedIconPacks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+private val cachedProfileIconKeys = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
 @Volatile
 private var cachedActivePack: String? = null
 
 fun clearThemedIconCache() {
     cachedActivePack = null
     cachedIconPacks.clear()
+    cachedProfileIconKeys.clear()
     themedIconCache.evictAll()
 }
 
@@ -101,6 +110,7 @@ fun evictThemedAppIcon(packageName: String) {
     for (pack in cachedIconPacks) {
         themedIconCache.remove("$pack:$packageName")
     }
+    cachedProfileIconKeys.remove(packageName)?.forEach { themedIconCache.remove(it) }
 }
 
 private fun putThemedIcon(activePack: String, cacheKey: String, result: AppIconResult) {
@@ -111,6 +121,96 @@ private fun putThemedIcon(activePack: String, cacheKey: String, result: AppIconR
 fun peekThemedAppIcon(packageName: String, activePackOverride: String? = null): AppIconResult? {
     val activePack = activePackOverride ?: cachedActivePack ?: "system_default"
     return themedIconCache.get("$activePack:$packageName")
+}
+
+private fun profileBadgedCacheKey(
+    packageName: String,
+    activityName: String?,
+    userHandle: UserHandle?,
+    otherProfile: Boolean = false
+): String = "$PROFILE_ICON_PREFIX:$packageName:${activityName.orEmpty()}:${userHandle?.hashCode() ?: if (otherProfile) "other" else "me"}"
+
+internal fun peekProfileBadgedIcon(
+    packageName: String,
+    activityName: String? = null,
+    userHandle: UserHandle? = null,
+    otherProfile: Boolean = false
+): AppIconResult? = themedIconCache.get(profileBadgedCacheKey(packageName, activityName, userHandle, otherProfile))
+
+/**
+ * Loads and caches the badged icon for a profile app (Personal, Work, Private Space, Clone) on demand into
+ * [themedIconCache], falling back to direct LauncherApps/PackageManager lookups when Hilt is unavailable.
+ */
+fun getProfileBadgedIcon(
+    context: Context,
+    packageName: String,
+    activityName: String? = null,
+    userHandle: UserHandle? = null,
+    otherProfile: Boolean = false
+): AppIconResult? {
+    val cacheKey = profileBadgedCacheKey(packageName, activityName, userHandle, otherProfile)
+    themedIconCache.get(cacheKey)?.let { return it }
+    return try {
+        val appContext = context.applicationContext ?: context
+        val manager = runCatching { appContext.appEntryPoint.multiProfileManager() }.getOrNull()
+        val drawable = if (manager != null) {
+            when {
+                userHandle != null -> manager.loadActivityBadgedIcon(packageName, activityName, userHandle)
+                otherProfile -> manager.loadOtherProfileBadgedIcon(packageName, activityName)
+                else -> manager.loadActivityBadgedIcon(packageName, activityName, Process.myUserHandle())
+            }
+        } else {
+            loadBadgedIconFallback(appContext, packageName, activityName, userHandle)
+        } ?: return null
+        val res = AppIconResult(drawableToBitmap(drawable).asImageBitmap(), isMonochrome = false)
+        cachedProfileIconKeys
+            .computeIfAbsent(packageName) { java.util.concurrent.ConcurrentHashMap.newKeySet() }
+            .add(cacheKey)
+        themedIconCache.put(cacheKey, res)
+        res
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun loadBadgedIconFallback(
+    appContext: Context,
+    packageName: String,
+    activityName: String?,
+    userHandle: UserHandle?
+): Drawable? {
+    val me = Process.myUserHandle()
+    val targetUser = userHandle ?: me
+    val la = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+    val raw: Drawable? = if (la != null) {
+        val activities = runCatching { la.getActivityList(packageName, targetUser) }.getOrNull().orEmpty()
+        val matched = if (activityName != null) {
+            activities.firstOrNull { it.componentName.className == activityName } ?: activities.firstOrNull()
+        } else {
+            activities.firstOrNull()
+        }
+        if (matched != null) {
+            com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
+            runCatching { matched.getBadgedIcon(0) }.getOrNull()
+                ?: runCatching { matched.getIcon(0) }.getOrNull()
+        } else null
+    } else null
+
+    val resolved = raw ?: run {
+        val pm = appContext.packageManager
+        com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
+        val base: Drawable? = (if (activityName != null && targetUser == me) {
+            runCatching { pm.getActivityIcon(ComponentName(packageName, activityName)) }.getOrNull()
+        } else null)
+            ?: runCatching { pm.getApplicationIcon(packageName) }.getOrNull()
+            ?: runCatching { pm.defaultActivityIcon }.getOrNull()
+        if (base != null && targetUser != me) {
+            runCatching { pm.getUserBadgedIcon(base, targetUser) }.getOrDefault(base)
+        } else {
+            base
+        }
+    }
+    return resolved?.let { compactAppIcon(it, appContext.resources) }
 }
 
 /** The themed icon for [packageName]: icon pack, then monochrome, then Material outline, then the app icon. */
@@ -205,8 +305,9 @@ data class AppIcon(val themed: AppIconResult?, val fallback: ImageBitmap?)
 /**
  * [packageName]'s icon as every result draws it: from memory at once when it is there, else read off the main thread.
  * [iconPack] is the Custom Icons choice (null: the one last read), and keys the icon, so changing packs redraws it.
- * Another profile's copy ([otherProfile]) keeps its own badged [fallback]: themed icons are looked up by package, i.e.
- * the personal app. [fallback] is rasterised at [sizePx] only while there is no themed icon.
+ * Another profile's copy ([otherProfile]) keeps its own badged icon (using [fallback] when supplied, or loading lazily
+ * into the bounded cache via [getProfileBadgedIcon]): themed icons are looked up by package, i.e. the personal app.
+ * [fallback] is rasterised at [sizePx] only while there is no loaded icon.
  */
 @Composable
 fun rememberAppIcon(
@@ -215,21 +316,42 @@ fun rememberAppIcon(
     otherProfile: Boolean = false,
     fallback: Drawable? = null,
     sizePx: Int = 0,
-    appLabel: String? = null
+    appLabel: String? = null,
+    userHandle: UserHandle? = null,
+    activityName: String? = null
 ): AppIcon {
     val context = LocalContext.current
-    val themed = remember(packageName, iconPack, otherProfile) {
-        mutableStateOf(if (otherProfile) null else peekThemedAppIcon(packageName, iconPack))
+    val hasFallback = fallback != null
+    val themed = remember(packageName, iconPack, otherProfile, userHandle, activityName, hasFallback) {
+        mutableStateOf(
+            when {
+                !otherProfile -> peekThemedAppIcon(packageName, iconPack)
+                !hasFallback -> peekProfileBadgedIcon(packageName, activityName, userHandle, otherProfile = true)
+                else -> null
+            }
+        )
     }
-    LaunchedEffect(packageName, iconPack, otherProfile) {
-        if (themed.value == null && !otherProfile) {
-            themed.value = withContext(Dispatchers.IO) {
-                getThemedAppIcon(
-                    context.applicationContext,
-                    packageName,
-                    activePackOverride = iconPack,
-                    appLabel = appLabel
-                )
+    LaunchedEffect(packageName, iconPack, otherProfile, userHandle, activityName, hasFallback) {
+        if (themed.value == null) {
+            if (!otherProfile) {
+                themed.value = withContext(Dispatchers.IO) {
+                    getThemedAppIcon(
+                        context.applicationContext,
+                        packageName,
+                        activePackOverride = iconPack,
+                        appLabel = appLabel
+                    )
+                }
+            } else if (!hasFallback) {
+                themed.value = withContext(Dispatchers.IO) {
+                    getProfileBadgedIcon(
+                        context.applicationContext,
+                        packageName,
+                        activityName = activityName,
+                        userHandle = userHandle,
+                        otherProfile = true
+                    )
+                }
             }
         }
     }

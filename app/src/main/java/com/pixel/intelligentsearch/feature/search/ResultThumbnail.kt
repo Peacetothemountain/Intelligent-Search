@@ -45,10 +45,13 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import com.pixel.intelligentsearch.core.net.HttpsCall
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import com.pixel.intelligentsearch.core.net.HttpsClient
 import com.pixel.intelligentsearch.core.net.HttpsGet
-import java.util.concurrent.ConcurrentHashMap
+import com.pixel.intelligentsearch.core.net.withHttpsCall
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -81,11 +84,20 @@ internal sealed interface ThumbnailSource {
  * it on every pass; the row shows its usual icon meanwhile.
  */
 internal object ResultThumbnails {
+    private class Flight(
+        val deferred: Deferred<ImageBitmap?>,
+        var waiters: Int = 0,
+        var finished: Boolean = false
+    )
+
     private val cache = com.pixel.intelligentsearch.core.ui.imageBitmapLruCache<String>(heapDivisor = 32)
     private val failedAt = android.util.LruCache<String, Long>(256)
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val inFlight = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+    private val flightLock = Any()
+    private val inFlight = HashMap<String, Flight>()
+    private val mediaDecodeSemaphore = Semaphore(MAX_CONCURRENT_MEDIA_DECODES)
 
+    private const val MAX_CONCURRENT_MEDIA_DECODES = 4
     private const val RETRY_AFTER_MS = 60_000L
     private const val TIMEOUT_MS = 2_500
     private const val TOTAL_TIMEOUT_MS = 5_000L
@@ -98,11 +110,18 @@ internal object ResultThumbnails {
      * download held to [TOTAL_TIMEOUT_MS]. Tests stand in for it.
      */
     @VisibleForTesting
-    internal var http: HttpsGet = HttpsClient(timeoutMs = TIMEOUT_MS, totalTimeoutMs = TOTAL_TIMEOUT_MS, accept = HttpsClient.ACCEPT_IMAGE)
+    internal var http: HttpsGet = HttpsClient(
+        timeoutMs = TIMEOUT_MS,
+        totalTimeoutMs = TOTAL_TIMEOUT_MS,
+        accept = HttpsClient.ACCEPT_IMAGE,
+        reuseConnections = true
+    )
 
-    /** Fetches an https image's bytes, blocking (load calls it on the IO dispatcher); tests stand in for the network. */
+    /** Fetches an https image's bytes via [withHttpsCall]; tests stand in for the network. */
     @VisibleForTesting
-    internal var download: (String) -> ByteArray? = { url -> http.get(url, MAX_DOWNLOAD_BYTES, HttpsCall()) }
+    internal var download: suspend (String) -> ByteArray? = { url ->
+        withHttpsCall { call -> http.get(url, MAX_DOWNLOAD_BYTES, call) }
+    }
 
     private fun cacheKey(source: ThumbnailSource, px: Int) = "${source.key}@$px"
 
@@ -116,39 +135,83 @@ internal object ResultThumbnails {
     fun clear() {
         cache.evictAll()
         failedAt.evictAll()
-        inFlight.values.forEach { it.cancel() }
-        inFlight.clear()
+        val deferreds = synchronized(flightLock) {
+            val active = inFlight.values.map { flight ->
+                flight.finished = true
+                flight.deferred
+            }
+            inFlight.clear()
+            active
+        }
+        deferreds.forEach { it.cancel() }
     }
 
     /** The picture for [source] at [px] square, or null when there is none to show. */
     suspend fun load(context: Context, source: ThumbnailSource, px: Int): ImageBitmap? {
+        currentCoroutineContext().ensureActive()
         val key = cacheKey(source, px)
         cache.get(key)?.let { return it }
         failedAt.get(key)?.let { if (android.os.SystemClock.elapsedRealtime() - it < RETRY_AFTER_MS) return null }
         val appContext = context.applicationContext ?: context
-        var created: Deferred<ImageBitmap?>? = null
-        val deferred = inFlight.computeIfAbsent(key) {
-            loadScope.async(start = CoroutineStart.LAZY) {
-                try {
-                    val image = try {
-                        when (source) {
-                            is ThumbnailSource.Web -> webImage(source.url, px)
-                            is ThumbnailSource.ContactPhoto -> contactPhoto(appContext, source.uri, px)
-                            is ThumbnailSource.MediaFile -> mediaThumbnail(appContext, source, px)
-                        }?.asImageBitmap()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
+        var cachedHit: ImageBitmap? = null
+        val flight = synchronized(flightLock) {
+            cache.get(key)?.let {
+                cachedHit = it
+                return@synchronized null
+            }
+            val existing = inFlight[key]
+            if (existing != null && !existing.finished && !existing.deferred.isCancelled && !existing.deferred.isCompleted) {
+                existing.waiters++
+                existing
+            } else {
+                lateinit var created: Flight
+                val deferred = loadScope.async(start = CoroutineStart.LAZY) {
+                    try {
+                        val image = try {
+                            when (source) {
+                                is ThumbnailSource.Web -> webImage(source.url, px)
+                                is ThumbnailSource.ContactPhoto -> contactPhoto(appContext, source.uri, px)
+                                is ThumbnailSource.MediaFile -> mediaThumbnail(appContext, source, px)
+                            }?.asImageBitmap()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        currentCoroutineContext().ensureActive()
+                        val keep = synchronized(flightLock) { !created.finished }
+                        if (keep) {
+                            if (image != null) cache.put(key, image) else failedAt.put(key, android.os.SystemClock.elapsedRealtime())
+                        }
+                        image
+                    } finally {
+                        synchronized(flightLock) {
+                            created.finished = true
+                            if (inFlight[key] === created) inFlight.remove(key)
+                        }
                     }
-                    if (image != null) cache.put(key, image) else failedAt.put(key, android.os.SystemClock.elapsedRealtime())
-                    image
-                } finally {
-                    created?.let { inFlight.remove(key, it) }
                 }
-            }.also { created = it }
+                created = Flight(deferred, waiters = 1)
+                inFlight[key] = created
+                created
+            }
         }
-        return deferred.await()
+        cachedHit?.let { return it }
+        val activeFlight = flight ?: return null
+        return try {
+            activeFlight.deferred.await()
+        } finally {
+            var cancelDeferred: Deferred<ImageBitmap?>? = null
+            synchronized(flightLock) {
+                activeFlight.waiters--
+                if (!activeFlight.finished && activeFlight.waiters <= 0) {
+                    activeFlight.finished = true
+                    if (inFlight[key] === activeFlight) inFlight.remove(key)
+                    cancelDeferred = activeFlight.deferred
+                }
+            }
+            cancelDeferred?.cancel()
+        }
     }
 
     /**
@@ -186,7 +249,7 @@ internal object ResultThumbnails {
             ?.use { com.pixel.intelligentsearch.core.ui.decodeSampledBitmap(it.readBytes(), px) }
     }
 
-    private fun webImage(url: String, px: Int): Bitmap? {
+    private suspend fun webImage(url: String, px: Int): Bitmap? {
         val bytes = when {
             url.startsWith("data:image/") -> {
                 val comma = url.indexOf(',')
@@ -203,34 +266,36 @@ internal object ResultThumbnails {
      * A thumbnail for an image or video file. The provider's own thumbnail comes first; a video in a chosen folder
      * has none (the storage provider only thumbnails images), so a frame is taken from the video itself.
      */
-    private fun mediaThumbnail(context: Context, source: ThumbnailSource.MediaFile, px: Int): Bitmap? {
-        val parsed = source.uri.toUri()
-        val isVideo = source.mimeType.startsWith("video/")
-        // Only MediaStore file ids map onto the Images/Video tables. Folder documents and photo-picker items serve
-        // thumbnails for their own URI (their trailing id would otherwise point at an unrelated MediaStore row).
-        val thumbnailUri = if (!isMediaStoreUri(parsed)) {
-            parsed
-        } else {
-            val id = android.content.ContentUris.parseId(parsed)
-            val table = if (isVideo) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            android.content.ContentUris.withAppendedId(table, id)
+    private suspend fun mediaThumbnail(context: Context, source: ThumbnailSource.MediaFile, px: Int): Bitmap? =
+        mediaDecodeSemaphore.withPermit {
+            val parsed = source.uri.toUri()
+            val isVideo = source.mimeType.startsWith("video/")
+            // Only MediaStore file ids map onto the Images/Video tables. Folder documents and photo-picker items serve
+            // thumbnails for their own URI (their trailing id would otherwise point at an unrelated MediaStore row).
+            val thumbnailUri = if (!isMediaStoreUri(parsed)) {
+                parsed
+            } else {
+                val id = android.content.ContentUris.parseId(parsed)
+                val table = if (isVideo) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                android.content.ContentUris.withAppendedId(table, id)
+            }
+            val fromProvider = try {
+                context.contentResolver.loadThumbnail(thumbnailUri, android.util.Size(px, px), null)
+            } catch (e: Exception) {
+                if (!isVideo) throw e
+                null
+            }
+            if (fromProvider != null || !isVideo) return@withPermit fromProvider
+            currentCoroutineContext().ensureActive()
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, parsed)
+                retriever.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, px, px)
+            } finally {
+                retriever.release()
+            }
         }
-        val fromProvider = try {
-            context.contentResolver.loadThumbnail(thumbnailUri, android.util.Size(px, px), null)
-        } catch (e: Exception) {
-            if (!isVideo) throw e
-            null
-        }
-        if (fromProvider != null || !isVideo) return fromProvider
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(context, parsed)
-            retriever.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, px, px)
-        } finally {
-            retriever.release()
-        }
-    }
 }
 
 /**

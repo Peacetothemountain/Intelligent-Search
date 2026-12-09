@@ -4,4 +4,6 @@ import com.pixel.intelligentsearch.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
-class SearchActivity : MainActivity()
+class SearchActivity : MainActivity() {
+    override val isExportedEntry: Boolean get() = true
+}

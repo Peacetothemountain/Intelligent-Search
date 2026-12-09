@@ -67,13 +67,15 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                 SegmentedSettingsCard {
                     item {
                         var rawThemeMode by rememberSetting(SettingsManager.THEME)
-                        val themeMode = ThemeMode.from(rawThemeMode).storedValue
+                        val includeHolidayThemes by rememberSetting(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES)
+                        val selectableThemes = ThemeMode.selectableEntries(includeHolidayThemes)
+                        val themeMode = ThemeMode.resolve(rawThemeMode, includeHolidayThemes).storedValue
 
                         SettingsDropdownRow(
                             title = "App Theme",
                             subtitle = themeMode,
                             icon = Symbols.Outlined.BrightnessMedium,
-                            options = ThemeMode.entries.map { it.storedValue },
+                            options = selectableThemes.map { it.storedValue },
                             selectedOption = themeMode,
                             onOptionSelected = {
                                 rawThemeMode = it

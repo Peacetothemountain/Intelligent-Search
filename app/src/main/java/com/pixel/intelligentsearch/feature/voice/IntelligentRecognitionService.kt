@@ -10,6 +10,9 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.ModelDownloadListener
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognitionSupport
@@ -22,6 +25,8 @@ import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import java.util.Collections
 
 private const val TAG = "IntelligentRecognition"
+private const val SUPPORT_CHECK_TIMEOUT_MS = 10_000L
+private const val MODEL_DOWNLOAD_TIMEOUT_MS = 30_000L
 
 /**
  * The speech recognizer named in voice_interaction.xml.
@@ -34,27 +39,30 @@ private const val TAG = "IntelligentRecognition"
  */
 class IntelligentRecognitionService : RecognitionService() {
 
+    private data class CreatedDelegate(val recognizer: SpeechRecognizer, val onDevice: Boolean)
+
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var delegate: SpeechRecognizer? = null
-    /** Whether the last recognizer [createDelegate] made is the on-device one. */
-    private var delegateOnDevice = false
     /** Set once the caller has said it is done speaking, so a session it ended isn't started again elsewhere. */
     private var stopped = false
-    /** The recognizer a model download was asked of; it binds asynchronously, so it lives until the service ends. */
+    /** The recognizer a model download was asked of; released on completion callback, timeout, or [onDestroy]. */
     private var downloadDelegate: SpeechRecognizer? = null
-    /** In-flight recognizers serving [onCheckRecognitionSupport]; cleaned up on callback or [onDestroy]. */
+    private var downloadCleanup: Runnable? = null
+    /** In-flight recognizers serving [onCheckRecognitionSupport]; cleaned up on callback, timeout, or [onDestroy]. */
     private val supportDelegates = Collections.synchronizedSet(mutableSetOf<SpeechRecognizer>())
 
     override fun onStartListening(recognizerIntent: Intent, listener: Callback) {
         destroyDelegate()
         stopped = false
         val context = attributedContext(listener.callingAttributionSource)
-        val recognizer = createDelegate(context)
-        if (recognizer == null) {
+        val created = createDelegate(context)
+        if (created == null) {
             safeError(listener, SpeechRecognizer.ERROR_CLIENT)
             return
         }
+        val recognizer = created.recognizer
+        val onDevice = created.onDevice
         delegate = recognizer
-        val onDevice = delegateOnDevice
         // The on-device engine has only the languages downloaded to it; the phone's other engine, which was the
         // default recognizer before Intelligent Search, gets one try at the rest.
         recognizer.setRecognitionListener(
@@ -94,17 +102,22 @@ class IntelligentRecognitionService : RecognitionService() {
     /** Lets apps ask whether a language is supported, answered by the same delegate recognizer. */
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun onCheckRecognitionSupport(recognizerIntent: Intent, supportCallback: SupportCallback) {
-        val recognizer = createDelegate(this)
+        val recognizer = createDelegate(this)?.recognizer
         if (recognizer == null) {
             relay { supportCallback.onError(SpeechRecognizer.ERROR_CLIENT) }
             return
         }
         supportDelegates.add(recognizer)
+        var timeout: Runnable? = null
         fun releaseSupport() {
+            timeout?.let(mainHandler::removeCallbacks)
             if (supportDelegates.remove(recognizer)) {
                 runCatching { recognizer.destroy() }
             }
         }
+        val cleanup = Runnable { releaseSupport() }
+        timeout = cleanup
+        mainHandler.postDelayed(cleanup, SUPPORT_CHECK_TIMEOUT_MS)
         try {
             recognizer.checkRecognitionSupport(recognizerIntent, mainExecutor, object : RecognitionSupportCallback {
                 override fun onSupportResult(recognitionSupport: RecognitionSupport) {
@@ -126,24 +139,65 @@ class IntelligentRecognitionService : RecognitionService() {
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun onTriggerModelDownload(recognizerIntent: Intent) {
-        runCatching { downloadDelegate?.destroy() }
-        val recognizer = createDelegate(this) ?: return
+        destroyDownloadDelegate()
+        val recognizer = createDelegate(this)?.recognizer ?: return
         downloadDelegate = recognizer
+        val cleanup = Runnable { destroyDownloadDelegate(expected = recognizer) }
+        downloadCleanup = cleanup
+        mainHandler.postDelayed(cleanup, MODEL_DOWNLOAD_TIMEOUT_MS)
         try {
-            // Destroying here would cancel the request before the engine has even connected; onDestroy cleans up.
-            recognizer.triggerModelDownload(recognizerIntent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                triggerModelDownloadWithListener(recognizer, recognizerIntent)
+            } else {
+                recognizer.triggerModelDownload(recognizerIntent)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Model download request failed", e)
+            destroyDownloadDelegate(expected = recognizer)
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun triggerModelDownloadWithListener(recognizer: SpeechRecognizer, recognizerIntent: Intent) {
+        val listener = object : ModelDownloadListener {
+            override fun onProgress(completedPercent: Int) {
+                downloadCleanup?.let {
+                    mainHandler.removeCallbacks(it)
+                    mainHandler.postDelayed(it, MODEL_DOWNLOAD_TIMEOUT_MS)
+                }
+            }
+
+            override fun onSuccess() {
+                destroyDownloadDelegate(expected = recognizer)
+            }
+
+            override fun onScheduled() {
+                destroyDownloadDelegate(expected = recognizer)
+            }
+
+            override fun onError(error: Int) {
+                destroyDownloadDelegate(expected = recognizer)
+            }
+        }
+        recognizer.triggerModelDownload(recognizerIntent, mainExecutor, listener)
+    }
+
+    private fun destroyDownloadDelegate(expected: SpeechRecognizer? = null) {
+        val current = downloadDelegate ?: return
+        if (expected != null && current !== expected) return
+        downloadCleanup?.let(mainHandler::removeCallbacks)
+        downloadCleanup = null
+        downloadDelegate = null
+        runCatching { current.destroy() }
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         val pendingSupport = synchronized(supportDelegates) {
             supportDelegates.toList().also { supportDelegates.clear() }
         }
         for (r in pendingSupport) runCatching { r.destroy() }
-        runCatching { downloadDelegate?.destroy() }
-        downloadDelegate = null
+        destroyDownloadDelegate()
         destroyDelegate()
         super.onDestroy()
     }
@@ -162,11 +216,10 @@ class IntelligentRecognitionService : RecognitionService() {
     private fun torActive(): Boolean = NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))
 
     /** The on-device recognizer, else another app's recognition service (when Tor isn't active); never the default one. */
-    private fun createDelegate(context: Context): SpeechRecognizer? {
-        delegateOnDevice = false
+    private fun createDelegate(context: Context): CreatedDelegate? {
         try {
             if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-                return SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { delegateOnDevice = true }
+                return CreatedDelegate(SpeechRecognizer.createOnDeviceSpeechRecognizer(context), onDevice = true)
             }
         } catch (e: Exception) {
             Log.w(TAG, "On-device recognizer unavailable", e)
@@ -175,7 +228,7 @@ class IntelligentRecognitionService : RecognitionService() {
         if (torActive()) return null
         val other = otherRecognitionService(this) ?: return null
         return try {
-            SpeechRecognizer.createSpeechRecognizer(context, other)
+            CreatedDelegate(SpeechRecognizer.createSpeechRecognizer(context, other), onDevice = false)
         } catch (e: Exception) {
             invalidateOtherRecognitionServiceCache()
             Log.w(TAG, "Could not bind recognition service $other", e)

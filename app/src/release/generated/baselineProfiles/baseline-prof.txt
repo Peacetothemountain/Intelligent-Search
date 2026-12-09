@@ -23056,7 +23056,7 @@ Lcom/pixel/intelligentsearch/R$string;
 Lcom/pixel/intelligentsearch/StartupSync;
 SPLcom/pixel/intelligentsearch/StartupSync;-><clinit>()V
 SPLcom/pixel/intelligentsearch/StartupSync;-><init>()V
-SPLcom/pixel/intelligentsearch/StartupSync;->afterUnlock(Landroid/content/Context;Lcom/pixel/intelligentsearch/core/currency/CurrencyRateRepository;Lcom/pixel/intelligentsearch/core/answers/LiveAnswerEngine;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+SPLcom/pixel/intelligentsearch/StartupSync;->afterUnlock(Landroid/content/Context;Lcom/pixel/intelligentsearch/core/currency/CurrencyRateRepository;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 Lcom/pixel/intelligentsearch/StartupSync$afterUnlock$1;
 SPLcom/pixel/intelligentsearch/StartupSync$afterUnlock$1;-><init>(Lcom/pixel/intelligentsearch/StartupSync;Lkotlin/coroutines/Continuation;)V
 Lcom/pixel/intelligentsearch/WidgetPaletteWatch;
@@ -26292,8 +26292,8 @@ SPLcom/pixel/intelligentsearch/core/theme/ShapeKt;->getShapes()Landroidx/compose
 Lcom/pixel/intelligentsearch/core/theme/ThemeKt;
 SPLcom/pixel/intelligentsearch/core/theme/ThemeKt;->IntelligentSearchTheme$lambda$0(Landroidx/compose/runtime/State;)I
 SPLcom/pixel/intelligentsearch/core/theme/ThemeKt;->IntelligentSearchTheme$lambda$4(Landroidx/compose/material3/ColorScheme;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)Lkotlin/Unit;
-SPLcom/pixel/intelligentsearch/core/theme/ThemeKt;->IntelligentSearchTheme(ZLkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;II)V
-SPLcom/pixel/intelligentsearch/core/theme/ThemeKt;->appColorScheme(Landroid/content/Context;Z)Landroidx/compose/material3/ColorScheme;
+SPLcom/pixel/intelligentsearch/core/theme/ThemeKt;->IntelligentSearchTheme(ZLcom/pixel/intelligentsearch/core/theme/ThemeMode;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;II)V
+SPLcom/pixel/intelligentsearch/core/theme/ThemeKt;->appColorScheme(Landroid/content/Context;ZLcom/pixel/intelligentsearch/core/theme/ThemeMode;)Landroidx/compose/material3/ColorScheme;
 PLcom/pixel/intelligentsearch/core/theme/ThemeKt;->getPageContainer(Landroidx/compose/material3/ColorScheme;)J
 SPLcom/pixel/intelligentsearch/core/theme/ThemeKt;->getRaisedContainer(Landroidx/compose/material3/ColorScheme;)J
 SPLcom/pixel/intelligentsearch/core/theme/ThemeKt;->isDark(Landroidx/compose/material3/ColorScheme;)Z
@@ -26352,7 +26352,7 @@ SPLcom/pixel/intelligentsearch/core/ui/AppIconLoaderKt;->getAppName(Landroid/con
 SPLcom/pixel/intelligentsearch/core/ui/AppIconLoaderKt;->getThemedAppIcon(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/pixel/intelligentsearch/core/ui/AppIconResult;
 SPLcom/pixel/intelligentsearch/core/ui/AppIconLoaderKt;->peekThemedAppIcon(Ljava/lang/String;Ljava/lang/String;)Lcom/pixel/intelligentsearch/core/ui/AppIconResult;
 SPLcom/pixel/intelligentsearch/core/ui/AppIconLoaderKt;->putThemedIcon(Ljava/lang/String;Ljava/lang/String;Lcom/pixel/intelligentsearch/core/ui/AppIconResult;)V
-SPLcom/pixel/intelligentsearch/core/ui/AppIconLoaderKt;->rememberAppIcon(Ljava/lang/String;Ljava/lang/String;ZLandroid/graphics/drawable/Drawable;ILjava/lang/String;Landroidx/compose/runtime/Composer;II)Lcom/pixel/intelligentsearch/core/ui/AppIcon;
+SPLcom/pixel/intelligentsearch/core/ui/AppIconLoaderKt;->rememberAppIcon(Ljava/lang/String;Ljava/lang/String;ZLandroid/graphics/drawable/Drawable;ILjava/lang/String;Landroid/os/UserHandle;Ljava/lang/String;Landroidx/compose/runtime/Composer;II)Lcom/pixel/intelligentsearch/core/ui/AppIcon;
 SPLcom/pixel/intelligentsearch/core/ui/AppIconLoaderKt;->themedIconCache$lambda$0(Lcom/pixel/intelligentsearch/core/ui/AppIconResult;)I
 Lcom/pixel/intelligentsearch/core/ui/AppIconLoaderKt$$ExternalSyntheticLambda0;
 SPLcom/pixel/intelligentsearch/core/ui/AppIconLoaderKt$$ExternalSyntheticLambda0;-><init>()V
@@ -29029,7 +29029,7 @@ SPLcom/pixel/intelligentsearch/feature/search/SearchOverlayScreenKt;->SearchOver
 SPLcom/pixel/intelligentsearch/feature/search/SearchOverlayScreenKt;->SearchOverlayScreen$lambda$98$0(Lcom/pixel/intelligentsearch/feature/search/OverlayScope;Landroidx/compose/runtime/Composer;I)Lkotlin/Unit;
 SPLcom/pixel/intelligentsearch/feature/search/SearchOverlayScreenKt;->SearchOverlayScreen$lambda$99$0(Lcom/pixel/intelligentsearch/feature/search/OverlayScope;Landroidx/compose/runtime/Composer;I)Lkotlin/Unit;
 SPLcom/pixel/intelligentsearch/feature/search/SearchOverlayScreenKt;->SearchOverlayScreen$visibleAppsIn(Landroidx/compose/runtime/State;Lcom/pixel/intelligentsearch/feature/search/SearchUiState;)Ljava/util/List;
-HSPLcom/pixel/intelligentsearch/feature/search/SearchOverlayScreenKt;->SearchOverlayScreen(Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcom/pixel/intelligentsearch/feature/search/SearchViewModel;Lcom/pixel/intelligentsearch/feature/settings/SettingsViewModel;ZLandroidx/compose/runtime/Composer;II)V
+HSPLcom/pixel/intelligentsearch/feature/search/SearchOverlayScreenKt;->SearchOverlayScreen(Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcom/pixel/intelligentsearch/feature/search/SearchViewModel;Lcom/pixel/intelligentsearch/feature/settings/SettingsViewModel;ZZLandroidx/compose/runtime/Composer;II)V
 SPLcom/pixel/intelligentsearch/feature/search/SearchOverlayScreenKt;->access$SearchOverlayScreen$lambda$0(Landroidx/compose/runtime/State;)Lcom/pixel/intelligentsearch/feature/search/SearchUiState;
 SPLcom/pixel/intelligentsearch/feature/search/SearchOverlayScreenKt;->access$SearchOverlayScreen$lambda$102(Landroidx/compose/runtime/State;)Z
 PLcom/pixel/intelligentsearch/feature/search/SearchOverlayScreenKt;->access$SearchOverlayScreen$lambda$14(Lcom/pixel/intelligentsearch/feature/search/OverlayUiState;Z)V
@@ -29339,7 +29339,7 @@ SPLcom/pixel/intelligentsearch/feature/search/SearchUiState;->getVolumeSlider()L
 SPLcom/pixel/intelligentsearch/feature/search/SearchUiState;->getWebSuggestions()Ljava/util/List;
 Lcom/pixel/intelligentsearch/feature/search/SearchViewModel;
 SPLcom/pixel/intelligentsearch/feature/search/SearchViewModel;-><clinit>()V
-SPLcom/pixel/intelligentsearch/feature/search/SearchViewModel;-><init>(Landroid/content/Context;Lcom/pixel/intelligentsearch/core/data/DeviceSearchSources;Ldagger/Lazy;Lcom/pixel/intelligentsearch/core/data/SettingsManager;Lcom/pixel/intelligentsearch/core/bangs/SearchBangManager;Lcom/pixel/intelligentsearch/core/search/UnifiedSearchCoordinator;Lcom/pixel/intelligentsearch/core/search/CorpusIndexManager;Lcom/pixel/intelligentsearch/core/system/NativeAppPredictionProvider;Lcom/pixel/intelligentsearch/core/profile/MultiProfileManager;Lcom/pixel/intelligentsearch/core/data/PrivateSpaceManager;Ldagger/Lazy;Lcom/pixel/intelligentsearch/core/system/DirectBootManager;Lcom/pixel/intelligentsearch/core/search/AndroidSettingsSearch;Lcom/pixel/intelligentsearch/core/data/ResultShortcutStore;Lcom/pixel/intelligentsearch/core/answers/LiveAnswerEngine;Lcom/pixel/intelligentsearch/core/ai/AiAnswers;Lcom/pixel/intelligentsearch/core/search/SelectionMemory;Lkotlinx/coroutines/CoroutineDispatcher;Lkotlinx/coroutines/CoroutineDispatcher;)V
+SPLcom/pixel/intelligentsearch/feature/search/SearchViewModel;-><init>(Landroid/content/Context;Lcom/pixel/intelligentsearch/core/data/DeviceSearchSources;Ldagger/Lazy;Lcom/pixel/intelligentsearch/core/data/SettingsManager;Ldagger/Lazy;Ldagger/Lazy;Lcom/pixel/intelligentsearch/core/search/CorpusIndexManager;Lcom/pixel/intelligentsearch/core/system/NativeAppPredictionProvider;Lcom/pixel/intelligentsearch/core/profile/MultiProfileManager;Lcom/pixel/intelligentsearch/core/data/PrivateSpaceManager;Ldagger/Lazy;Lcom/pixel/intelligentsearch/core/system/DirectBootManager;Ldagger/Lazy;Lcom/pixel/intelligentsearch/core/data/ResultShortcutStore;Ldagger/Lazy;Ldagger/Lazy;Lcom/pixel/intelligentsearch/core/search/SelectionMemory;Lkotlinx/coroutines/CoroutineDispatcher;Lkotlinx/coroutines/CoroutineDispatcher;)V
 SPLcom/pixel/intelligentsearch/feature/search/SearchViewModel;->access$activeFileTypeQuery(Lcom/pixel/intelligentsearch/feature/search/SearchViewModel;Ljava/lang/String;)Lcom/pixel/intelligentsearch/core/data/FileTypeQuery;
 SPLcom/pixel/intelligentsearch/feature/search/SearchViewModel;->access$debugSwitch(Lcom/pixel/intelligentsearch/feature/search/SearchViewModel;Lcom/pixel/intelligentsearch/core/data/settings/BooleanSetting;)Z
 SPLcom/pixel/intelligentsearch/feature/search/SearchViewModel;->access$earlierFor(Lcom/pixel/intelligentsearch/feature/search/SearchViewModel;Ljava/lang/String;)Ljava/util/List;
@@ -41406,3 +41406,12 @@ SPLkotlinx/serialization/modules/SerializersModuleBuildersKt;->EmptySerializersM
 Lkotlinx/serialization/modules/SerializersModuleKt;
 SPLkotlinx/serialization/modules/SerializersModuleKt;-><clinit>()V
 SPLkotlinx/serialization/modules/SerializersModuleKt;->getEmptySerializersModule()Lkotlinx/serialization/modules/SerializersModule;
+HSPLcom/pixel/intelligentsearch/core/theme/ThemeKt;->getLocalThemeMode()Landroidx/compose/runtime/ProvidableCompositionLocal;
+HSPLcom/pixel/intelligentsearch/core/theme/ThemeMode$Companion;->resolve(Ljava/lang/String;ZLjava/time/Instant;)Lcom/pixel/intelligentsearch/core/theme/ThemeMode;
+HSPLcom/pixel/intelligentsearch/core/theme/ThemeMode$Companion;->resolve$default(Lcom/pixel/intelligentsearch/core/theme/ThemeMode$Companion;Ljava/lang/String;ZLjava/time/Instant;ILjava/lang/Object;)Lcom/pixel/intelligentsearch/core/theme/ThemeMode;
+HSPLcom/pixel/intelligentsearch/core/theme/ThemeMode$Companion;->resolve(Landroid/content/SharedPreferences;Ljava/time/Instant;)Lcom/pixel/intelligentsearch/core/theme/ThemeMode;
+HSPLcom/pixel/intelligentsearch/core/theme/ThemeMode$Companion;->resolve$default(Lcom/pixel/intelligentsearch/core/theme/ThemeMode$Companion;Landroid/content/SharedPreferences;Ljava/time/Instant;ILjava/lang/Object;)Lcom/pixel/intelligentsearch/core/theme/ThemeMode;
+Lcom/pixel/intelligentsearch/feature/search/DiscoverActivity;
+HSPLcom/pixel/intelligentsearch/feature/search/DiscoverActivity;-><init>()V
+HSPLcom/pixel/intelligentsearch/feature/search/DiscoverActivity;->isExportedEntry()Z
+HSPLcom/pixel/intelligentsearch/feature/search/DiscoverActivity;->getStartInDiscover()Z

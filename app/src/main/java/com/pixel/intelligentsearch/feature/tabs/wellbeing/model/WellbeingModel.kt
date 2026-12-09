@@ -1,5 +1,7 @@
 package com.pixel.intelligentsearch.feature.tabs.wellbeing.model
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import com.pixel.intelligentsearch.core.wellbeing.AiApps
 import com.pixel.intelligentsearch.core.wellbeing.AppDay
 import com.pixel.intelligentsearch.core.wellbeing.DaySummary
@@ -15,14 +17,17 @@ import kotlin.math.roundToInt
 enum class Range { Day, Week, Month }
 
 /** What the page shows: a [range] and a day inside it. */
+@Immutable
 data class Period(val range: Range, val day: LocalDate)
 
 /** Which way a number went against its usual. [None] when there is nothing to compare with yet; [New] for an app with no usual time at all. */
 enum class Dir { Less, More, Same, None, New }
 
+@Immutable
 class Comparison(val dir: Dir, val diffMin: Int, val text: String, val perDay: Boolean = false)
 
 /** The days the page knows, and the moment it is. */
+@Immutable
 class History(
     val days: Map<LocalDate, DaySummary>,
     val today: LocalDate,
@@ -41,14 +46,17 @@ class History(
 
 /** The gauge's marks and captions. */
 enum class Glyph { Mark, Stop }
+@Immutable
 class Caption(val label: String, val value: String, val glyph: Glyph?, val note: String = "")
 
 /**
  * The usual day: the average whole day over the 4 weeks before a date, and what it was worked out from, in words.
  * [short]: there aren't 4 weeks of days yet, so the basis is worth saying where the figure is shown.
  */
+@Immutable
 class Usual(val days: List<LocalDate>, val sec: Double, val basis: String, val short: Boolean = false)
 
+@Immutable
 class HeroModel(
     val label: String,
     val valueSec: Int,
@@ -67,18 +75,23 @@ class HeroModel(
  * An app in a list: [sec] is its time, or with [perDay] its average full day in the week or month (the same days the
  * hero's average day is from), [totalSec] its time in all.
  */
+@Immutable
 class AppRow(val key: String, val sec: Int, val delta: Comparison? = null, val perDay: Boolean = false, val totalSec: Int = sec)
+@Immutable
 class AppsModel(val head: String, val rows: List<AppRow>, val scoped: Boolean) {
     val max: Int get() = rows.firstOrNull()?.sec ?: 1
 }
 
+@Immutable
 class Moment(val label: String, val value: String, val note: String = "")
+@Immutable
 class Sender(val key: String, val received: Int, val followed: Int)
 
 /**
  * Everything the page says and draws, worked out from [History]: the same rules as the approved mockup
  * (parts/wellbeing.js), so the page, its comparisons and its recap can't disagree.
  */
+@Stable
 class WellbeingModel(val h: History) {
     val today get() = h.today
 
@@ -95,7 +108,83 @@ class WellbeingModel(val h: History) {
     private val appsCache = ConcurrentHashMap<AppsKey, AppsModel>()
     private val aiCache = ConcurrentHashMap<Period, Cached<Ai?>>()
     private val interruptionsCache = ConcurrentHashMap<InterruptionsKey, Interruptions>()
-    private val recapCached by lazy { computeRecap() }
+    @Volatile private var recapCache: Recap? = null
+
+    /**
+     * Copies cached computations from [previous] that cannot be affected by changes to [today] or [History.nowMin].
+     * Call before publishing a refreshed model so past periods, usual-day averages, and weekly recaps are reused.
+     */
+    fun copyHistoricalCachesFrom(previous: WellbeingModel) {
+        val prevH = previous.h
+        if (prevH.weekStart == h.weekStart) {
+            allDaysCache.putAll(previous.allDaysCache)
+        }
+        if (!sameHistoricalDays(prevH, h)) return
+        for ((p, days) in previous.periodDaysCache) {
+            if (isHistoricalPeriod(p)) periodDaysCache[p] = days
+        }
+        for ((before, cached) in previous.usualCache) {
+            if (!before.isAfter(today)) usualCache[before] = cached
+        }
+        for ((p, hero) in previous.heroCache) {
+            if (isHistoricalPeriod(p)) heroCache[p] = hero
+        }
+        for ((p, weekUsual) in previous.weekUsualCache) {
+            if (!p.day.isAfter(today)) weekUsualCache[p] = weekUsual
+        }
+        if (prevH.is24 != h.is24) return
+        for ((p, moments) in previous.momentsCache) {
+            if (isHistoricalPeriod(p)) momentsCache[p] = moments
+        }
+        for ((p, ai) in previous.aiCache) {
+            if (isHistoricalPeriod(p)) aiCache[p] = ai
+        }
+        for ((key, interruptions) in previous.interruptionsCache) {
+            if (isHistoricalPeriod(key.period)) interruptionsCache[key] = interruptions
+        }
+        previous.recapCache?.let { recapCache = it }
+        if (prevH.labels == h.labels) {
+            for ((key, apps) in previous.appsCache) {
+                if (isHistoricalPeriod(key.period)) appsCache[key] = apps
+            }
+        }
+    }
+
+    /**
+     * Whether [other] produces the same UI state as [h]: identical calendar day, clock format, week start,
+     * whole minute of the day, app labels, historical days, and today's [DaySummary].
+     */
+    fun hasEquivalentHistory(other: History): Boolean {
+        if (h.today != other.today ||
+            h.is24 != other.is24 ||
+            h.weekStart != other.weekStart ||
+            h.nowMin.toInt() != other.nowMin.toInt() ||
+            h.labels != other.labels
+        ) return false
+        if (!sameHistoricalDays(h, other)) return false
+        return sameDaySummary(h.days[h.today], other.days[other.today])
+    }
+
+    /** Pre-warms caches read during composition for [p] so the UI thread only reads memoized results. */
+    fun warm(p: Period, sel: Int? = null, leastFollowed: Boolean = false) {
+        hero(p)
+        periodDays(p)
+        if (p.range == Range.Week) weekUsual(p)
+        moments(p)
+        if (isCurrent(p) && p.range != Range.Month && recapReady) recap()
+        val validSel = sel?.takeIf {
+            when (p.range) {
+                Range.Day -> it in 0..23
+                Range.Week -> it in 0..6
+                Range.Month -> it in 0 until p.day.lengthOfMonth()
+            }
+        }
+        apps(p, validSel)
+        ai(p)
+        interruptions(p, leastFollowed)
+    }
+
+    private fun isHistoricalPeriod(p: Period): Boolean = !isCurrent(p) && !p.day.isAfter(today)
 
     // ------------------------------------------------------------------ calendar
     fun weekStart(d: LocalDate): LocalDate = d.with(TemporalAdjusters.previousOrSame(h.weekStart))
@@ -627,6 +716,7 @@ class WellbeingModel(val h: History) {
         return AppsModel(head, rows.sortedWith(compareByDescending<AppRow> { it.sec }.thenBy { h.label(it.key) }), sel != null)
     }
 
+    @Immutable
     class Panel(
         val sentence: String, val series: IntArray, val axis: List<String>, val described: String, val opens: Int, val longestSec: Int, val received: Int, val followed: Int,
         /** Time in the app for each time it was opened, or 0 when it wasn't opened. */
@@ -676,6 +766,7 @@ class WellbeingModel(val h: History) {
     }
 
     // ------------------------------------------------------------------ AI apps
+    @Immutable
     class Ai(
         val totalSec: Int, val pct: Int, val rows: List<AppRow>, val othersSec: Int, val strip: IntArray?, val facts: List<String>, val stripDescribed: String
     )
@@ -742,6 +833,7 @@ class WellbeingModel(val h: History) {
         return r.mapValues { (k, v) -> Sender(k, v[0], v[1]) }
     }
 
+    @Immutable
     class Interruptions(
         val received: Int, val followed: Int, val whileDown: Int, val top: List<Sender>, val insight: Sender?,
         val unlocks: Int, val after: Int, val firstApp: String?, val firstIn10: Int,
@@ -840,6 +932,7 @@ class WellbeingModel(val h: History) {
 
     fun recapName(): String { val w = recapWeek; return title(Period(Range.Week, w[0])).let { if (it == "Last Week") "${Fmt.shortDate(w[0])} – ${w[6].dayOfMonth}".let { s -> if (w[0].month == w[6].month) s else "${Fmt.shortDate(w[0])} – ${Fmt.shortDate(w[6])}" } else it } }
 
+    @Immutable
     class Recap(
         val name: String, val avgSec: Int, val totalSec: Int, val cmp: Comparison, val daysSec: List<Int>, val lightest: LocalDate,
         val lightest4: Boolean, val lightestDay: DaySummary, val topOpen: String?, val opens: Map<String, Int>, val time: Map<String, Int>, val topTime: String?,
@@ -847,7 +940,9 @@ class WellbeingModel(val h: History) {
         val received: Int, val followed: Int, val senders: List<Sender>, val never: Sender?, val nextOn: LocalDate
     )
 
-    fun recap(): Recap = recapCached
+    fun recap(): Recap = recapCache ?: synchronized(this) {
+        recapCache ?: computeRecap().also { recapCache = it }
+    }
 
     private fun computeRecap(): Recap {
         val w = recapWeek
@@ -888,6 +983,67 @@ class WellbeingModel(val h: History) {
         fun niceTop(sec: Int): Int {
             val m = ceil(sec / 60.0).toInt()
             return (CLEAN_MIN.firstOrNull { it >= m } ?: (ceil(m / 240.0).toInt() * 240)) * 60
+        }
+
+        private fun sameHistoricalDays(a: History, b: History): Boolean {
+            if (a.today != b.today || a.first != b.first || a.weekStart != b.weekStart) return false
+            val today = a.today
+            var aCount = 0
+            for ((date, dayA) in a.days) {
+                if (!date.isBefore(today)) continue
+                aCount++
+                if (!sameDaySummary(dayA, b.days[date])) return false
+            }
+            var bCount = 0
+            for (date in b.days.keys) {
+                if (date.isBefore(today)) bCount++
+            }
+            return aCount == bCount
+        }
+
+        private fun sameDaySummary(a: DaySummary?, b: DaySummary?): Boolean {
+            if (a === b) return true
+            if (a == null || b == null) return false
+            if (a.date != b.date ||
+                a.totalSec != b.totalSec ||
+                a.unlocksAfterNotification != b.unlocksAfterNotification ||
+                a.firstUseMin != b.firstUseMin ||
+                a.firstApp != b.firstApp ||
+                a.lastUseMin != b.lastUseMin ||
+                a.phoneDownStartMin != b.phoneDownStartMin ||
+                a.awayStartMin != b.awayStartMin ||
+                a.awayLenMin != b.awayLenMin ||
+                a.notificationsWhileDown != b.notificationsWhileDown ||
+                a.complete != b.complete ||
+                a.inUseAtMidnight != b.inUseAtMidnight ||
+                a.phoneDownLenMin != b.phoneDownLenMin ||
+                a.nightPickups != b.nightPickups ||
+                a.nightUseSec != b.nightUseSec ||
+                a.longestOnStartMin != b.longestOnStartMin ||
+                a.longestOnLenMin != b.longestOnLenMin ||
+                a.rules != b.rules ||
+                a.apps.size != b.apps.size ||
+                a.firstAfterOwnUnlock != b.firstAfterOwnUnlock ||
+                !a.hours.contentEquals(b.hours) ||
+                !a.unlocks.contentEquals(b.unlocks) ||
+                !a.notifications.contentEquals(b.notifications)
+            ) return false
+            for ((pkg, appA) in a.apps) {
+                if (!sameAppDay(appA, b.apps[pkg])) return false
+            }
+            return true
+        }
+
+        private fun sameAppDay(a: AppDay?, b: AppDay?): Boolean {
+            if (a === b) return true
+            if (a == null || b == null) return false
+            return a.totalSec == b.totalSec &&
+                a.opens == b.opens &&
+                a.longestSec == b.longestSec &&
+                a.over15 == b.over15 &&
+                a.notifications == b.notifications &&
+                a.followed == b.followed &&
+                a.hours.contentEquals(b.hours)
         }
     }
 }

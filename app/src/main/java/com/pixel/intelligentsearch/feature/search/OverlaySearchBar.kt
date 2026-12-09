@@ -102,7 +102,7 @@ internal fun fieldRoomDp(barDp: Float, discover: Boolean, mic: Boolean): Float =
 
 /** The overlay's search bar: the text field, its ghost text, the pills around it and the engine chip. */
 @Composable
-internal fun OverlaySearchBar(s: OverlayScope) {
+internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayPaused.current) {
     val onOpenSettings = s.onOpenSettings
     val viewModel = s.viewModel
     val uiState = s.uiState
@@ -189,6 +189,8 @@ internal fun OverlaySearchBar(s: OverlayScope) {
             fieldRoomDp(barDp, discover = todayButton, mic = showMic) < MIN_FIELD_DP
         }
         val typingOnNarrowBar = narrowBar && uiState.query.isNotEmpty()
+        val fullChristmasBar = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current.isFullChristmas
+        val barRowContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .tutorialTarget(1, prefs)
@@ -206,7 +208,7 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                 )
                 // While the bar sits idle, that bottom light flows gently.
                 .geminiPlateIdleFlow(
-                    idle = plateFlowsWhileIdle(textFieldValue.text, voice.active),
+                    idle = !isPaused && plateFlowsWhileIdle(textFieldValue.text, voice.active),
                     alpha = pillAlpha(settingsState.pillOpacity),
                     motion = com.pixel.intelligentsearch.core.ui.IdleFlowMotion.SearchBar
                 )
@@ -562,6 +564,21 @@ internal fun OverlaySearchBar(s: OverlayScope) {
                     )
                 }
             }
+        }
+        }
+        if (fullChristmasBar) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                barRowContent()
+                com.pixel.intelligentsearch.core.ui.FestiveSearchBarDecoration(
+                    isPaused = isPaused,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 10.dp)
+                        .offset(y = 1.dp)
+                )
+            }
+        } else {
+            barRowContent()
         }
     }
 }

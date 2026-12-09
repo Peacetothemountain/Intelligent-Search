@@ -23,12 +23,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -57,9 +62,27 @@ internal fun AndroidSettingRow(result: AndroidSettingResult, modifier: Modifier 
     ) {
         // An App Info page shows the app's own icon, as the app results draw it; a settings page its symbol.
         val app = result.app
-        val appIcon = remember(app) { app?.let { runCatching { it.icon.toBitmap().asImageBitmap() }.getOrNull() } }
-        if (appIcon != null) {
-            Image(bitmap = appIcon, contentDescription = null, modifier = Modifier.size(40.dp).testTag(ANDROID_SETTING_APP_ICON_TAG))
+        val context = LocalContext.current
+        val eagerIcon = remember(app) { app?.icon?.let { runCatching { it.toBitmap().asImageBitmap() }.getOrNull() } }
+        val appIcon by produceState(eagerIcon, app) {
+            value = eagerIcon
+            if (value == null && app != null) {
+                value = withContext(Dispatchers.IO) {
+                    com.pixel.intelligentsearch.core.ui.getProfileBadgedIcon(
+                        context = context,
+                        packageName = app.packageName,
+                        activityName = app.activityName,
+                        userHandle = app.userHandle,
+                        otherProfile = app.isOtherProfile() ||
+                            app.profileType != com.pixel.intelligentsearch.core.data.ProfileType.PERSONAL ||
+                            app.isPrivateProfile
+                    )?.bitmap
+                }
+            }
+        }
+        val resolvedAppIcon = appIcon
+        if (resolvedAppIcon != null) {
+            Image(bitmap = resolvedAppIcon, contentDescription = null, modifier = Modifier.size(40.dp).testTag(ANDROID_SETTING_APP_ICON_TAG))
         } else {
             Box(modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(imageVector = androidSettingIcon(result.iconType), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

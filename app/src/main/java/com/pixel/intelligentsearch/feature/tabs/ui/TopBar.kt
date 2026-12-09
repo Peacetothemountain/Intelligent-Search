@@ -44,6 +44,7 @@ internal fun PageTopBar(
     paneTitle: String = title,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
+    val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
     TopAppBar(
         modifier = modifier,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = containerColor, scrolledContainerColor = containerColor),
@@ -64,7 +65,17 @@ internal fun PageTopBar(
             }
         },
         navigationIcon = { PreviewIconButton(Symbols.AutoMirrored.Outlined.ArrowBack, "Back", tint = LocalContentColor.current, onClick = onBack) },
-        actions = actions
+        actions = {
+            actions()
+            if (themeMode.isFestive) {
+                com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
+                    size = if (themeMode.isFullChristmas) 38.dp else 34.dp,
+                    ornate = themeMode.isFullChristmas,
+                    onTap = {},
+                    modifier = Modifier.padding(end = 12.dp)
+                )
+            }
+        }
     )
 }
 

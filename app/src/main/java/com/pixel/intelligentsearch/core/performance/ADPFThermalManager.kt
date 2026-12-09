@@ -95,8 +95,12 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         CRITICAL  // As SEVERE
     }
 
-    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-    private val performanceHintManager = context.getSystemService(PerformanceHintManager::class.java)
+    private val powerManager: PowerManager? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    }
+    private val performanceHintManager: PerformanceHintManager? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        context.getSystemService(PerformanceHintManager::class.java)
+    }
 
     private val _thermalThrottleLevel = MutableStateFlow(ThermalThrottleLevel.NORMAL)
     val thermalThrottleLevel: StateFlow<ThermalThrottleLevel> = _thermalThrottleLevel.asStateFlow()
@@ -122,12 +126,101 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     private var nextRenderThreadLookupMs = 0L
 
     // Dedicated background handler shared with FrameMetricsMonitor for thermal polling, frame metrics, and hint-session work.
-    private val monitorThread = HandlerThread("ADPF-Thermal-Monitor").apply {
+    // Started asynchronously in init after fields are ready so constructing ADPFThermalManager never blocks Main on
+    // HandlerThread.looper or synchronous Binder IPCs.
+    private val monitorLock = Any()
+    @Volatile
+    private var _monitorHandler: Handler? = null
+    private var pendingMonitorTasks: ArrayList<Runnable>? = null
+    private val monitorThread = object : HandlerThread("ADPF-Thermal-Monitor") {
+        override fun onLooperPrepared() {
+            val prepared = Handler(looper)
+            synchronized(monitorLock) {
+                _monitorHandler = prepared
+                val pending = pendingMonitorTasks
+                if (pending != null) {
+                    pendingMonitorTasks = null
+                    for (i in pending.indices) {
+                        prepared.post(pending[i])
+                    }
+                }
+            }
+            if (isForeground.get()) {
+                registerThermalListeners()
+                try {
+                    powerManager?.currentThermalStatus?.let(::evaluateThermalState)
+                } catch (_: Throwable) {}
+                // Applies the battery-saver floor straight away instead of waiting for the first thermal event.
+                applyThermalMitigations()
+                rebuildHintSession()
+            }
+        }
+    }.apply {
         isDaemon = true
-        start()
     }
+
     internal val monitorLooper: android.os.Looper get() = monitorThread.looper
-    internal val monitorHandler = Handler(monitorThread.looper)
+    internal val monitorHandler: Handler
+        get() = _monitorHandler ?: synchronized(monitorLock) {
+            _monitorHandler ?: Handler(monitorThread.looper).also { _monitorHandler = it }
+        }
+
+    private fun postToMonitor(task: Runnable) {
+        _monitorHandler?.let {
+            it.post(task)
+            return
+        }
+        val ready = synchronized(monitorLock) {
+            val existing = _monitorHandler
+            if (existing != null) {
+                existing
+            } else {
+                val queue = pendingMonitorTasks ?: ArrayList<Runnable>(4).also { pendingMonitorTasks = it }
+                queue.add(task)
+                null
+            }
+        }
+        ready?.post(task)
+    }
+
+    private fun postDelayedToMonitor(task: Runnable, delayMs: Long) {
+        _monitorHandler?.let {
+            it.postDelayed(task, delayMs)
+            return
+        }
+        postToMonitor(Runnable {
+            _monitorHandler?.postDelayed(task, delayMs)
+        })
+    }
+
+    private fun removeMonitorCallbacks(task: Runnable) {
+        _monitorHandler?.let {
+            it.removeCallbacks(task)
+            return
+        }
+        val ready = synchronized(monitorLock) {
+            val existing = _monitorHandler
+            if (existing != null) {
+                existing
+            } else {
+                pendingMonitorTasks?.removeAll { it === task }
+                null
+            }
+        }
+        ready?.removeCallbacks(task)
+    }
+
+    /**
+     * Runs [callback] on [mainHandler] once [monitorHandler] is prepared, without blocking Main on
+     * [HandlerThread.getLooper] during post-first-frame attachment.
+     */
+    internal fun whenMonitorReady(mainHandler: Handler, callback: () -> Unit) {
+        if (_monitorHandler != null) {
+            callback()
+            return
+        }
+        postToMonitor(Runnable { mainHandler.post(callback) })
+    }
 
     // Guarded by `lifecycleLock` so foreground/background transitions never double-register or race teardown.
     private val lifecycleLock = Any()
@@ -152,7 +245,7 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
             if (renderThreadTid == -1 && !renderThreadSearchExhausted) ensureRenderThreadRegistered()
             updateThermalHeadroom()
             if (isForeground.get()) {
-                monitorHandler.postDelayed(this, HEADROOM_POLL_INTERVAL_MS)
+                postDelayedToMonitor(this, HEADROOM_POLL_INTERVAL_MS)
             }
         }
     }
@@ -163,7 +256,7 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
 
     private val powerSaveReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            monitorHandler.post { applyThermalMitigations() }
+            postToMonitor(Runnable { applyThermalMitigations() })
         }
     }
 
@@ -172,10 +265,7 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
 
     init {
         instanceRef = WeakReference(this)
-        registerThermalListeners()
-        monitorHandler.post { rebuildHintSession() }
-        // Applies the battery-saver floor straight away instead of waiting for the first thermal event.
-        applyThermalMitigations()
+        monitorThread.start()
     }
 
     private fun registerThermalListeners() {
@@ -183,7 +273,7 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
             if (!thermalListenerRegistered) {
                 try {
                     // Deliver thermal status callbacks on the ADPF background monitor thread so IPC and sessionLock stay off Main.
-                    powerManager?.addThermalStatusListener(monitorHandler::post, thermalStatusListener)
+                    powerManager?.addThermalStatusListener(::postToMonitor, thermalStatusListener)
                     thermalListenerRegistered = powerManager != null
                 } catch (e: Throwable) {
                     Log.w(TAG, "Failed to register OnThermalStatusChangedListener: ${e.message}")
@@ -234,9 +324,9 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     /** Restores thermal/power-save listeners and the ADPF hint session when an Activity enters the foreground. */
     fun onAppForeground() {
         if (!isForeground.compareAndSet(false, true)) return
-        monitorHandler.removeCallbacks(backgroundRunnable)
-        monitorHandler.removeCallbacks(foregroundRunnable)
-        monitorHandler.post(foregroundRunnable)
+        removeMonitorCallbacks(backgroundRunnable)
+        removeMonitorCallbacks(foregroundRunnable)
+        postToMonitor(foregroundRunnable)
     }
 
     /**
@@ -245,12 +335,12 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
      */
     fun onAppBackground() {
         if (!isForeground.compareAndSet(true, false)) return
-        monitorHandler.removeCallbacks(foregroundRunnable)
-        monitorHandler.removeCallbacks(backgroundRunnable)
-        monitorHandler.removeCallbacks(headroomPoll)
-        monitorHandler.removeCallbacks(renderThreadLookupRunnable)
+        removeMonitorCallbacks(foregroundRunnable)
+        removeMonitorCallbacks(backgroundRunnable)
+        removeMonitorCallbacks(headroomPoll)
+        removeMonitorCallbacks(renderThreadLookupRunnable)
         renderThreadLookupPending.set(false)
-        monitorHandler.post(backgroundRunnable)
+        postToMonitor(backgroundRunnable)
     }
 
     private fun restoreForForeground() {
@@ -268,8 +358,8 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
 
     private fun teardownForBackground() {
         if (isForeground.get()) return
-        monitorHandler.removeCallbacks(headroomPoll)
-        monitorHandler.removeCallbacks(renderThreadLookupRunnable)
+        removeMonitorCallbacks(headroomPoll)
+        removeMonitorCallbacks(renderThreadLookupRunnable)
         renderThreadLookupPending.set(false)
         closeHintSession()
         unregisterThermalListeners()
@@ -281,12 +371,12 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
      * in the background, so polling is only needed for the finer-grained headroom signal on screen.
      */
     fun startHeadroomMonitoring() {
-        monitorHandler.removeCallbacks(headroomPoll)
-        monitorHandler.post(headroomPoll)
+        removeMonitorCallbacks(headroomPoll)
+        postToMonitor(headroomPoll)
     }
 
     fun stopHeadroomMonitoring() {
-        monitorHandler.removeCallbacks(headroomPoll)
+        removeMonitorCallbacks(headroomPoll)
     }
 
     private fun scheduleRenderThreadLookup() {
@@ -294,9 +384,9 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         if (!renderThreadLookupPending.compareAndSet(false, true)) return
         val delayMs = (nextRenderThreadLookupMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
         if (delayMs > 0L) {
-            monitorHandler.postDelayed(renderThreadLookupRunnable, delayMs)
+            postDelayedToMonitor(renderThreadLookupRunnable, delayMs)
         } else {
-            monitorHandler.post(renderThreadLookupRunnable)
+            postToMonitor(renderThreadLookupRunnable)
         }
     }
 
@@ -484,6 +574,7 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         }
         if (_thermalThrottleLevel.value == effectiveLevel) return
         _thermalThrottleLevel.value = effectiveLevel
+        _sharedThermalThrottleLevel.value = effectiveLevel
         Log.i(TAG, "Thermal mitigation transition: $effectiveLevel (requested=$level)")
         thermalMinDurationNanos = when (effectiveLevel) {
             ThermalThrottleLevel.NORMAL, ThermalThrottleLevel.LIGHT -> 0L
@@ -494,15 +585,8 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     }
 
     /** Returns the blur radius to use in pixels, scaled down during thermal events. */
-    fun getRecommendedBlurRadius(requestedRadius: Float): Float {
-        return when (_thermalThrottleLevel.value) {
-            ThermalThrottleLevel.NORMAL -> requestedRadius
-            ThermalThrottleLevel.LIGHT -> requestedRadius.coerceAtMost(24f)
-            ThermalThrottleLevel.MODERATE -> requestedRadius.coerceAtMost(12f)
-            ThermalThrottleLevel.SEVERE,
-            ThermalThrottleLevel.CRITICAL -> 0f
-        }
-    }
+    fun getRecommendedBlurRadius(requestedRadius: Float): Float =
+        recommendedBlurRadius(requestedRadius, _thermalThrottleLevel.value)
 
     companion object {
         private const val TAG = "ADPFThermalManager"
@@ -511,6 +595,25 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         private const val FRAME_60_FPS_NANOS = 16_666_666L
         private const val MAX_RENDER_THREAD_LOOKUP_ATTEMPTS = 5
         private const val RENDER_THREAD_INITIAL_BACKOFF_MS = 500L
+
+        private val _sharedThermalThrottleLevel = MutableStateFlow(ThermalThrottleLevel.NORMAL)
+
+        /**
+         * Process-wide thermal throttle state observable on frame 1 without triggering eager
+         * [ADPFThermalManager] instantiation.
+         */
+        val sharedThermalThrottleLevel: StateFlow<ThermalThrottleLevel> = _sharedThermalThrottleLevel.asStateFlow()
+
+        /** Returns the blur radius to use in pixels for [level], without requiring an [ADPFThermalManager] instance. */
+        fun recommendedBlurRadius(requestedRadius: Float, level: ThermalThrottleLevel): Float {
+            return when (level) {
+                ThermalThrottleLevel.NORMAL -> requestedRadius
+                ThermalThrottleLevel.LIGHT -> requestedRadius.coerceAtMost(24f)
+                ThermalThrottleLevel.MODERATE -> requestedRadius.coerceAtMost(12f)
+                ThermalThrottleLevel.SEVERE,
+                ThermalThrottleLevel.CRITICAL -> 0f
+            }
+        }
 
         @Volatile
         private var instanceRef: WeakReference<ADPFThermalManager>? = null

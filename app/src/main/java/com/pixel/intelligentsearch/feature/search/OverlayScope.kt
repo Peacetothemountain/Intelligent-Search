@@ -27,7 +27,8 @@ import com.pixel.intelligentsearch.core.data.IntelligentSearchSettings
 internal class OverlayUiState(
     hasStartedTyping: MutableState<Boolean>,
     isKeyboardDismissedByUser: MutableState<Boolean>,
-    initialQuery: String
+    initialQuery: String,
+    initialTodayOpen: Boolean = false
 ) {
     var hasStartedTyping by hasStartedTyping
     var isKeyboardDismissedByUser by isKeyboardDismissedByUser
@@ -58,7 +59,7 @@ internal class OverlayUiState(
     /** The result the arrow keys have highlighted ([NavStop.key]); null while the search field alone has focus. */
     var highlightedKey by mutableStateOf<String?>(null)
     /** Whether the Today page is open over the search. */
-    var todayOpen by mutableStateOf(false)
+    var todayOpen by mutableStateOf(initialTodayOpen)
     /** Whether Today's next close is at once, with no circle: a new search opened while it was up behind a page. */
     var todayClosesAtOnce by mutableStateOf(false)
     /** Where Today opens out of: its button's center, in the window's coordinates. */

@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.feature.gemini
 
 import android.Manifest
 import android.animation.ValueAnimator
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -13,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import android.widget.Toast
@@ -73,6 +75,74 @@ class GeminiOverlayActivity : ComponentActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val finishDismissRunnable = Runnable { finishQuietly() }
+    private var highRefreshActive = false
+    private var highRefreshUntilMs = 0L
+    private val restoreRefreshRateRunnable = Runnable {
+        if (highRefreshActive) {
+            highRefreshActive = false
+            highRefreshUntilMs = 0L
+            WindowFramePacing.restoreDefaultRefreshRate(this)
+        }
+    }
+    private var heldForScreen = false
+    private var heldInUseSince = 0L
+    private val heldOutOfSight = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed || !heldForScreen) return
+            if (isScreenLockedOrOff()) {
+                heldInUseSince = 0L
+                mainHandler.postDelayed(this, HOLD_CHECK_MS)
+                return
+            }
+            val now = SystemClock.uptimeMillis()
+            if (heldInUseSince == 0L) heldInUseSince = now
+            val inUseFor = now - heldInUseSince
+            val leftOverlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
+                val visible = runCatching {
+                    getSystemService(ActivityManager::class.java)?.appTasks
+                        ?.firstOrNull { it.taskInfo?.taskId == taskId }?.taskInfo?.isVisible
+                }.getOrNull()
+                inUseFor >= HOLD_GRACE_MS && visible == false
+            } else {
+                inUseFor >= HOLD_GIVE_UP_MS
+            }
+            if (leftOverlay) {
+                heldForScreen = false
+                finishQuietly()
+            } else {
+                mainHandler.postDelayed(this, HOLD_CHECK_MS)
+            }
+        }
+    }
+
+    private fun boostRefreshRateFor(durationMs: Long) {
+        if (isFinishing || isDestroyed || !ValueAnimator.areAnimatorsEnabled()) return
+        val targetUntil = SystemClock.uptimeMillis() + durationMs
+        if (!highRefreshActive) {
+            highRefreshActive = true
+            WindowFramePacing.setHighRefreshRateCategory(this)
+        }
+        if (targetUntil > highRefreshUntilMs) {
+            highRefreshUntilMs = targetUntil
+            mainHandler.removeCallbacks(restoreRefreshRateRunnable)
+            mainHandler.postDelayed(restoreRefreshRateRunnable, durationMs)
+        }
+    }
+
+    private fun restoreRefreshRateNow() {
+        mainHandler.removeCallbacks(restoreRefreshRateRunnable)
+        highRefreshActive = false
+        highRefreshUntilMs = 0L
+        WindowFramePacing.restoreDefaultRefreshRate(this)
+    }
+
+    private fun transitionToMode(newMode: GeminiOverlayMode) {
+        if (mode != newMode) {
+            mode = newMode
+            boostRefreshRateFor(MODE_MORPH_BOOST_MS)
+        }
+    }
+
     private val haptics by lazy { PixelHapticEngine.get(this) }
     private var dictationInitialized by mutableStateOf(false)
     private val dictation by lazy(LazyThreadSafetyMode.NONE) {
@@ -84,7 +154,7 @@ class GeminiOverlayActivity : ComponentActivity() {
         if (dictationInitialized) dictation.cancel()
     }
 
-    private var themeSetting by mutableStateOf<String?>(null)
+    private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
     private var mode by mutableStateOf(GeminiOverlayMode.Pill)
     private var previousMode by mutableStateOf(GeminiOverlayMode.Pill)
     private var promptText by mutableStateOf("")
@@ -112,7 +182,7 @@ class GeminiOverlayActivity : ComponentActivity() {
             autoFocusAskBar = false
             hideKeyboard()
             statusMessage = "Allow microphone access to speak to Gemini."
-            mode = GeminiOverlayMode.VoiceBar
+            transitionToMode(GeminiOverlayMode.VoiceBar)
         }
     }
 
@@ -150,9 +220,9 @@ class GeminiOverlayActivity : ComponentActivity() {
             window.isStatusBarContrastEnforced = false
         }
         super.onCreate(savedInstanceState)
-        WindowFramePacing.setHighRefreshRateCategory(this)
+        boostRefreshRateFor(OPENING_ANIMATION_BOOST_MS)
         applyZeroTransitions()
-        themeSetting = SettingsManager.storedPrefs(this)[SettingsManager.THEME]
+        themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -169,7 +239,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                             statusMessage = null
                             isAskBarExpanded = false
                             autoFocusAskBar = false
-                            mode = GeminiOverlayMode.AskBar
+                            transitionToMode(GeminiOverlayMode.AskBar)
                         } else {
                             dismissSmoothly(playHaptic = true)
                         }
@@ -179,6 +249,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                             haptics.performPredictiveBackHaptic(window.decorView)
                             isAskBarExpanded = false
                             autoFocusAskBar = false
+                            boostRefreshRateFor(MODE_MORPH_BOOST_MS)
                         } else {
                             dismissSmoothly(playHaptic = true)
                         }
@@ -189,7 +260,8 @@ class GeminiOverlayActivity : ComponentActivity() {
         })
 
         setContent {
-            val darkTheme = ThemeMode.from(themeSetting).isDark(isSystemInDarkTheme())
+            val activeThemeMode = themeMode
+            val darkTheme = activeThemeMode.isDark(isSystemInDarkTheme())
 
             LaunchedEffect(darkTheme) {
                 WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = !darkTheme
@@ -245,7 +317,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                 }
             }
 
-            IntelligentSearchTheme(darkTheme = darkTheme) {
+            IntelligentSearchTheme(darkTheme = darkTheme, themeMode = activeThemeMode) {
                 GeminiOverlayScreen(
                     modeProvider = { mode },
                     baseModeProvider = { if (mode == GeminiOverlayMode.AttachSheet) previousMode else mode },
@@ -265,12 +337,14 @@ class GeminiOverlayActivity : ComponentActivity() {
                         if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return@GeminiOverlayScreen
                         isAskBarExpanded = true
                         autoFocusAskBar = true
+                        boostRefreshRateFor(MODE_MORPH_BOOST_MS)
                         mode = GeminiOverlayMode.AskBar
                     },
                     onImeDismissedEmpty = {
                         if (mode == GeminiOverlayMode.AskBar && isAskBarExpanded) {
                             isAskBarExpanded = false
                             autoFocusAskBar = false
+                            boostRefreshRateFor(MODE_MORPH_BOOST_MS)
                         }
                     },
                     onPromptChange = {
@@ -284,6 +358,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                         statusMessage = null
                         isAskBarExpanded = true
                         autoFocusAskBar = true
+                        boostRefreshRateFor(MODE_MORPH_BOOST_MS)
                         mode = GeminiOverlayMode.AskBar
                     },
                     onOpenAttachSheet = ::openAttachSheet,
@@ -315,6 +390,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                         statusMessage = null
                         isAskBarExpanded = true
                         autoFocusAskBar = true
+                        boostRefreshRateFor(MODE_MORPH_BOOST_MS)
                         mode = GeminiOverlayMode.AskBar
                     },
                     onClearAttachment = {
@@ -337,6 +413,12 @@ class GeminiOverlayActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        heldForScreen = false
+        mainHandler.removeCallbacks(heldOutOfSight)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (isFinishing) {
@@ -345,12 +427,14 @@ class GeminiOverlayActivity : ComponentActivity() {
         }
         setIntent(intent)
         applyZeroTransitions()
-        WindowFramePacing.setHighRefreshRateCategory(this)
+        heldForScreen = false
+        mainHandler.removeCallbacks(heldOutOfSight)
         mainHandler.removeCallbacks(finishDismissRunnable)
+        boostRefreshRateFor(OPENING_ANIMATION_BOOST_MS)
         answerJob?.cancel()
         attachmentJob?.cancel()
         cancelDictationIfInitialized()
-        themeSetting = SettingsManager.storedPrefs(this)[SettingsManager.THEME]
+        themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
         closing = false
         handedOff = false
         isAskBarExpanded = false
@@ -369,7 +453,6 @@ class GeminiOverlayActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        WindowFramePacing.setHighRefreshRateCategory(this)
         if (handedOff) {
             finishQuietly()
             return
@@ -390,6 +473,7 @@ class GeminiOverlayActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        restoreRefreshRateNow()
         if (!isChangingConfigurations && !awaitingPickerOrPermission) {
             cancelDictationIfInitialized()
         }
@@ -397,7 +481,7 @@ class GeminiOverlayActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        WindowFramePacing.restoreDefaultRefreshRate(this)
+        restoreRefreshRateNow()
         if (!handedOff && !closing) {
             window.decorView.alpha = 1f
         }
@@ -405,17 +489,32 @@ class GeminiOverlayActivity : ComponentActivity() {
             leftWhileWaiting = true
             return
         }
+        if (isChangingConfigurations || isFinishing) return
         val screenLocked = isScreenLockedOrOff()
-        if (!isChangingConfigurations && !isFinishing && (handedOff || closing || !screenLocked)) {
+        if (handedOff || closing || !screenLocked) {
             cancelDictationIfInitialized()
             answerJob?.cancel()
             attachmentJob?.cancel()
             finishQuietly()
+        } else {
+            // Cancel in-flight background work immediately when the screen turns off or locks.
+            cancelDictationIfInitialized()
+            answerJob?.cancel()
+            attachmentJob?.cancel()
+            if (promptText.isEmpty() && answerState == null && attachment == null) {
+                finishQuietly()
+            } else {
+                heldForScreen = true
+                heldInUseSince = 0L
+                mainHandler.removeCallbacks(heldOutOfSight)
+                mainHandler.postDelayed(heldOutOfSight, HOLD_CHECK_MS)
+            }
         }
     }
 
     override fun onDestroy() {
-        WindowFramePacing.restoreDefaultRefreshRate(this)
+        heldForScreen = false
+        restoreRefreshRateNow()
         answerJob?.cancel()
         attachmentJob?.cancel()
         cancelDictationIfInitialized()
@@ -434,7 +533,7 @@ class GeminiOverlayActivity : ComponentActivity() {
             } else {
                 previousMode = mode
             }
-            mode = GeminiOverlayMode.AttachSheet
+            transitionToMode(GeminiOverlayMode.AttachSheet)
         }
     }
 
@@ -451,7 +550,7 @@ class GeminiOverlayActivity : ComponentActivity() {
             ) {
                 isAskBarExpanded = false
             }
-            mode = targetMode
+            transitionToMode(targetMode)
         }
     }
 
@@ -470,7 +569,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                     dictation.cancel()
                     isAskBarExpanded = false
                     autoFocusAskBar = false
-                    mode = GeminiOverlayMode.AskBar
+                    transitionToMode(GeminiOverlayMode.AskBar)
                 }
                 else -> dictation.finish()
             }
@@ -488,7 +587,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                     autoFocusAskBar = false
                     hideKeyboard()
                     statusMessage = "Allow microphone access in Settings to speak to Gemini."
-                    mode = GeminiOverlayMode.VoiceBar
+                    transitionToMode(GeminiOverlayMode.VoiceBar)
                 }
         }
     }
@@ -503,7 +602,7 @@ class GeminiOverlayActivity : ComponentActivity() {
             answerState = null
             promptText = ""
         }
-        mode = GeminiOverlayMode.VoiceBar
+        transitionToMode(GeminiOverlayMode.VoiceBar)
         dictation.start(
             onFinished = { words ->
                 if (words.isNotBlank()) {
@@ -513,7 +612,7 @@ class GeminiOverlayActivity : ComponentActivity() {
                 } else {
                     isAskBarExpanded = false
                     autoFocusAskBar = false
-                    mode = GeminiOverlayMode.AskBar
+                    transitionToMode(GeminiOverlayMode.AskBar)
                 }
             },
             onProblem = { problem ->
@@ -702,6 +801,7 @@ class GeminiOverlayActivity : ComponentActivity() {
         if (!ValueAnimator.areAnimatorsEnabled()) {
             finishQuietly()
         } else {
+            boostRefreshRateFor(DISMISS_MS + 60L)
             mainHandler.postDelayed(finishDismissRunnable, DISMISS_MS)
         }
     }
@@ -752,6 +852,11 @@ class GeminiOverlayActivity : ComponentActivity() {
 
     internal companion object {
         const val DISMISS_MS = 210L
+        const val OPENING_ANIMATION_BOOST_MS = 1_450L
+        const val MODE_MORPH_BOOST_MS = 420L
+        const val HOLD_CHECK_MS = 500L
+        const val HOLD_GRACE_MS = 1_000L
+        const val HOLD_GIVE_UP_MS = 3_000L
         const val VOICE_START_TIMEOUT_MS = 5_000L
         const val VOICE_AUTO_SUBMIT_MS = 4_500L
         const val VOICE_END_OF_SPEECH_SUBMIT_MS = 700L

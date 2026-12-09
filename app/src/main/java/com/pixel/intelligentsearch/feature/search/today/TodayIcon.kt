@@ -2,11 +2,13 @@ package com.pixel.intelligentsearch.feature.search.today
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -14,17 +16,22 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.IntSize
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -86,44 +93,115 @@ internal fun TodayIcon(
         }
     }
     val day = isDayHour(hour)
-    // Only the sun has a glow: by night nothing moves, so the moon isn't drawn again on every frame.
-    val glow = if (pulse && day) rememberLoop(1_500, reverse = true) else null
-    // Drawn in its own layer, so the clear sky around the sun cuts only the icon, not what is behind it.
-    Canvas(modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
-        val unit = size.minDimension / 24f
-        val inset = Offset((size.width - unit * 24f) / 2f, (size.height - unit * 24f) / 2f)
-        drawDayArc(shown.value, day, color, sunColor, if (glow != null) 0.82f + 0.30f * glow() else 1f, unit, inset)
-    }
+    val wantsPulse = pulse && day
+    var onScreen by remember { mutableStateOf(false) }
+    val containerSize = LocalWindowInfo.current.containerSize
+    // Only the sun has a glow: by night or while scrolled off-screen nothing moves, so no frames are requested.
+    val glow = if (wantsPulse && onScreen) rememberLoop(1_500, reverse = true) else null
+    val cutoutLayer = rememberGraphicsLayer()
+    // The arc and its clear-sky cutout live in a cached offscreen layer recorded only when size/colors/fraction change,
+    // while the pulsing sun glow draws outside the cutout layer so pulsing never re-composites the offscreen FBO.
+    Spacer(
+        modifier
+            .then(
+                if (wantsPulse) {
+                    Modifier.onGloballyPositioned {
+                        val visible = it.isInViewport(containerSize)
+                        if (onScreen != visible) onScreen = visible
+                    }
+                } else Modifier
+            )
+            .drawWithCache {
+                if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind {}
+                val unit = size.minDimension / 24f
+                val inset = Offset((size.width - unit * 24f) / 2f, (size.height - unit * 24f) / 2f)
+                val layerSize = IntSize(ceil(size.width).toInt().coerceAtLeast(1), ceil(size.height).toInt().coerceAtLeast(1))
+                val horizonStroke = HORIZON_STROKE * unit
+                val arcStroke = Stroke(width = ARC_STROKE * unit, cap = StrokeCap.Round)
+                val topLeft = Offset(inset.x + (ARC_CENTER_X - ARC_RADIUS) * unit, inset.y + (HORIZON_Y - ARC_RADIUS) * unit)
+                val arcSize = Size(ARC_RADIUS * 2 * unit, ARC_RADIUS * 2 * unit)
+                val dotRadius = ARC_STROKE / 2f * unit
+                val dotColor = color.copy(alpha = color.alpha * 0.75f)
+                val glowColor = sunColor.copy(alpha = sunColor.alpha * 0.2f)
+                cutoutLayer.compositingStrategy = CompositingStrategy.Offscreen
+                var recordedFraction = Float.NaN
+                onDrawBehind {
+                    val fraction = shown.value
+                    if (fraction != recordedFraction) {
+                        recordedFraction = fraction
+                        cutoutLayer.record(layerSize) {
+                            drawDayArcBase(
+                                fraction = fraction,
+                                day = day,
+                                color = color,
+                                sunColor = sunColor,
+                                unit = unit,
+                                inset = inset,
+                                horizonStroke = horizonStroke,
+                                topLeft = topLeft,
+                                arcSize = arcSize,
+                                arcStroke = arcStroke,
+                                dotRadius = dotRadius,
+                                dotColor = dotColor
+                            )
+                        }
+                    }
+                    drawLayer(cutoutLayer)
+                    if (day) {
+                        val c = dayArcPoint(fraction)
+                        val center = Offset(inset.x + c.x * unit, inset.y + c.y * unit)
+                        val glowScale = if (glow != null) 0.82f + 0.30f * glow() else 1f
+                        drawCircle(glowColor, radius = 3.4f * unit * glowScale, center = center)
+                        drawCircle(sunColor, radius = 2.2f * unit, center = center)
+                    }
+                }
+            }
+    )
 }
 
 private const val RISE_MS = 560
 
-private fun DrawScope.drawDayArc(fraction: Float, day: Boolean, color: Color, sunColor: Color, glow: Float, unit: Float, inset: Offset) {
+private fun DrawScope.drawDayArcBase(
+    fraction: Float,
+    day: Boolean,
+    color: Color,
+    sunColor: Color,
+    unit: Float,
+    inset: Offset,
+    horizonStroke: Float,
+    topLeft: Offset,
+    arcSize: Size,
+    arcStroke: Stroke,
+    dotRadius: Float,
+    dotColor: Color
+) {
     fun p(x: Float, y: Float) = Offset(inset.x + x * unit, inset.y + y * unit)
     // The horizon.
-    drawLine(color, p(2.4f, HORIZON_Y), p(21.6f, HORIZON_Y), strokeWidth = HORIZON_STROKE * unit, cap = StrokeCap.Round)
+    drawLine(color, p(2.4f, HORIZON_Y), p(21.6f, HORIZON_Y), strokeWidth = horizonStroke, cap = StrokeCap.Round)
     // The arc already travelled, solid.
-    val topLeft = p(ARC_CENTER_X - ARC_RADIUS, HORIZON_Y - ARC_RADIUS)
-    val arcSize = Size(ARC_RADIUS * 2 * unit, ARC_RADIUS * 2 * unit)
-    drawArc(color, startAngle = 180f, sweepAngle = 180f * fraction, useCenter = false, topLeft = topLeft, size = arcSize,
-        style = Stroke(width = ARC_STROKE * unit, cap = StrokeCap.Round))
+    drawArc(
+        color,
+        startAngle = 180f,
+        sweepAngle = 180f * fraction,
+        useCenter = false,
+        topLeft = topLeft,
+        size = arcSize,
+        style = arcStroke
+    )
     // The arc still ahead, as dots every 2.6 units.
     val ahead = (PI * ARC_RADIUS * (1 - fraction)).toFloat()
     val dots = (ahead / DOT_SPACING).toInt()
     for (i in 1..dots) {
         val f = fraction + (1 - fraction) * (i * DOT_SPACING / ahead)
         val d = dayArcPoint(f.coerceAtMost(1f))
-        drawCircle(color.copy(alpha = color.alpha * 0.75f), radius = ARC_STROKE / 2f * unit, center = p(d.x, d.y))
+        drawCircle(dotColor, radius = dotRadius, center = p(d.x, d.y))
     }
     val c = dayArcPoint(fraction)
     val center = p(c.x, c.y)
     // A little clear sky around the sun or moon, so the arc stops short of it: cut out of what is drawn so far, so
     // it works on any background (the search bar's plate is a gradient).
     drawCircle(Color.Black, radius = 3.4f * unit, center = center, blendMode = BlendMode.Clear)
-    if (day) {
-        drawCircle(sunColor.copy(alpha = sunColor.alpha * 0.2f), radius = 3.4f * unit * glow, center = center)
-        drawCircle(sunColor, radius = 2.2f * unit, center = center)
-    } else {
+    if (!day) {
         drawGlyph(MOON_PATH, c.x, c.y, sunColor, unit, inset)
         val sx = if (c.x < 12f) c.x + 5.2f else c.x - 5.4f
         drawGlyph(SPARKLE_PATH, sx, c.y - 1.6f, color, unit, inset)

@@ -43,7 +43,6 @@ import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.star
 import com.pixel.intelligentsearch.core.bangs.SearchBang
 import com.pixel.intelligentsearch.core.bangs.SearchBangManager
-import com.pixel.intelligentsearch.core.data.IntelligentSearchSettings
 
 /**
  * The trigger (without its symbol) and search address the shortcut editor suggests for an app picked from the
@@ -173,12 +172,9 @@ internal fun WebQuickShortcutsCard() {
             }
 
             val viewModel = LocalSettingsViewModel.current
-            val localSettings = LocalSettingsState.current
             val allBangs by (viewModel?.bangsFlow ?: remember { kotlinx.coroutines.flow.emptyFlow() })
                 .collectAsStateWithLifecycle(initialValue = viewModel?.bangsFlow?.value ?: emptyList())
-            val settings = localSettings ?: (viewModel?.settingsState ?: remember { kotlinx.coroutines.flow.emptyFlow() })
-                .collectAsStateWithLifecycle(initialValue = IntelligentSearchSettings()).value
-            val disabledPrefixes = settings.disabledWebShortcuts
+            val disabledPrefixes by rememberSetting(SettingsManager.DISABLED_WEB_SHORTCUTS)
 
             var showAddDialog by remember { mutableStateOf(false) }
             var editingBang by remember { mutableStateOf<com.pixel.intelligentsearch.core.bangs.SearchBang?>(null) }

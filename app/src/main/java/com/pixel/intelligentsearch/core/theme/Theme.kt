@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
@@ -22,17 +23,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
+/** Active [ThemeMode] for surfaces that layer optional festive decorations (lights, trees, snowfall). */
+val LocalThemeMode = staticCompositionLocalOf { ThemeMode.SYSTEM }
+
 @Composable
-/** The app theme: the dynamic (wallpaper) palette, always available on Android 12+, in light or dark. */
+/** The app theme: the dynamic (wallpaper) palette, or the full Christmas palette in [ThemeMode.TIS_THE_SEASON]. */
 fun IntelligentSearchTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val paletteVersion by DynamicThemeDetector.paletteVersion.collectAsState()
-    val colorScheme = remember(context, darkTheme, configuration, paletteVersion) {
-        appColorScheme(context, darkTheme)
+    val colorScheme = remember(context, darkTheme, themeMode, configuration, paletteVersion) {
+        appColorScheme(context, darkTheme, themeMode)
     }
 
     val view = LocalView.current
@@ -57,6 +62,7 @@ fun IntelligentSearchTheme(
     }
 
     androidx.compose.runtime.CompositionLocalProvider(
+        LocalThemeMode provides themeMode,
         androidx.compose.ui.platform.LocalHapticFeedback provides expressiveHapticFeedback,
         // Material 3 1.5 inset focus rings for keyboard and D-pad navigation on every standard M3 component.
         LocalRippleThemeConfiguration provides RippleDefaults.InsetFocusRingThemeConfiguration,
@@ -102,9 +108,15 @@ fun PhoneLayoutDirection(content: @Composable () -> Unit) {
  * The dark theme is the palette as it comes. Anything that has to match the app's page outside Compose (the widget
  * picker's preview) reads it here too.
  */
-fun appColorScheme(context: Context, darkTheme: Boolean): ColorScheme =
-    if (darkTheme) dynamicDarkColorScheme(context)
-    else dynamicLightColorScheme(context).let { it.copy(background = it.surfaceContainer) }
+fun appColorScheme(
+    context: Context,
+    darkTheme: Boolean,
+    themeMode: ThemeMode = ThemeMode.SYSTEM
+): ColorScheme = when {
+    themeMode.isFullChristmas -> christmasColorScheme(darkTheme)
+    darkTheme -> dynamicDarkColorScheme(context)
+    else -> dynamicLightColorScheme(context).let { it.copy(background = it.surfaceContainer) }
+}
 
 /** Whether this is a dark scheme: its surface is dark. */
 val ColorScheme.isDark: Boolean get() = surface.luminance() < 0.5f

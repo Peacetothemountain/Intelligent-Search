@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import android.Manifest
+import android.app.role.RoleManager
 import com.pixel.intelligentsearch.core.util.findActivity
 import android.content.Context
 import android.content.SharedPreferences
@@ -59,35 +60,72 @@ enum class SetupStep { WIDGET, CONTACTS, NOTIFICATIONS, FILES, SEARCH_BAR }
 
 /** Which setup steps apply on this phone and which are done; read fresh every time the page is shown. */
 object SetupChecklist {
-    fun steps(context: Context): List<SetupStep> = SetupStep.entries.filter { step ->
-        // The home-screen search bar setting only exists on Android 17 QPR2 and newer.
-        step != SetupStep.SEARCH_BAR || SearchRoleManager.getAvailableSearchRole(context) != null
-    }
+    private val STEPS_WITHOUT_SEARCH_BAR: List<SetupStep> =
+        SetupStep.entries.filter { it != SetupStep.SEARCH_BAR }
 
-    fun isDone(context: Context, prefs: SharedPreferences, step: SetupStep): Boolean = when (step) {
+    @Volatile private var lastProgressCache: Pair<Int, Int>? = null
+
+    private fun stepsForRole(searchRole: String?): List<SetupStep> =
+        if (searchRole != null) SetupStep.entries else STEPS_WITHOUT_SEARCH_BAR
+
+    fun steps(context: Context): List<SetupStep> =
+        stepsForRole(SearchRoleManager.getAvailableSearchRole(context))
+
+    private fun isDone(context: Context, prefs: SharedPreferences, step: SetupStep, searchRole: String?): Boolean = when (step) {
         // The search bar on the home screen, the app's own widget: done once one is placed.
         SetupStep.WIDGET -> com.pixel.intelligentsearch.WidgetPaletteWatch.anyPlaced(context)
         SetupStep.CONTACTS -> granted(context, Manifest.permission.READ_CONTACTS) && prefs[SettingsManager.SEARCH_CONTACTS]
         SetupStep.NOTIFICATIONS -> NotificationAccess.isGranted(context)
         SetupStep.FILES -> prefs[SettingsManager.SEARCH_FILES] &&
             (UserGrantedFiles.folderUris(prefs).isNotEmpty() || UserGrantedFiles.mediaUris(prefs).isNotEmpty())
-        SetupStep.SEARCH_BAR -> SearchRoleManager.isSearchRoleHeld(context)
+        SetupStep.SEARCH_BAR -> searchRole != null &&
+            context.getSystemService(RoleManager::class.java)?.isRoleHeld(searchRole) == true
     }
 
-    fun doneCount(context: Context, prefs: SharedPreferences): Int = steps(context).count { isDone(context, prefs, it) }
+    fun isDone(context: Context, prefs: SharedPreferences, step: SetupStep): Boolean =
+        if (step == SetupStep.SEARCH_BAR) SearchRoleManager.isSearchRoleHeld(context)
+        else isDone(context, prefs, step, searchRole = null)
+
+    fun doneCount(context: Context, prefs: SharedPreferences): Int {
+        val searchRole = SearchRoleManager.getAvailableSearchRole(context)
+        return stepsForRole(searchRole).count { isDone(context, prefs, it, searchRole) }
+    }
 
     /** Whether Settings still offers "Finish Setting Up": until every step is done or the user says they're done. */
     fun shouldOffer(context: Context, prefs: SharedPreferences): Boolean = progressIfOffered(context, prefs) != null
 
+    /**
+     * Last `(done, total)` returned by [progressIfOffered], or null when dismissed or not yet resolved.
+     * Keeps the checklist card stable across sub-page returns while [progressIfOffered] refreshes off-thread.
+     */
+    internal fun lastProgress(prefs: SharedPreferences): Pair<Int, Int>? =
+        if (prefs[SettingsManager.SETUP_CHECKLIST_DISMISSED]) null else lastProgressCache
+
     /** `(done, total)` while "Finish Setting Up" should be offered, computed in a single pass, or null once done/dismissed. */
     internal fun progressIfOffered(context: Context, prefs: SharedPreferences): Pair<Int, Int>? {
-        if (prefs[SettingsManager.SETUP_CHECKLIST_DISMISSED]) return null
-        val list = steps(context)
-        val done = list.count { isDone(context, prefs, it) }
-        return if (done < list.size) done to list.size else null
+        if (prefs[SettingsManager.SETUP_CHECKLIST_DISMISSED]) {
+            lastProgressCache = null
+            return null
+        }
+        val searchRole = SearchRoleManager.getAvailableSearchRole(context)
+        val list = stepsForRole(searchRole)
+        val done = list.count { isDone(context, prefs, it, searchRole) }
+        val result = if (done < list.size) done to list.size else null
+        lastProgressCache = result
+        return result
     }
 
-    fun dismiss(prefs: SharedPreferences) = prefs.edit { put(SettingsManager.SETUP_CHECKLIST_DISMISSED, true) }
+    /** Steps and completion flags computed in a single pass without repeating RoleManager availability lookups. */
+    internal fun snapshot(context: Context, prefs: SharedPreferences): Pair<List<SetupStep>, Map<SetupStep, Boolean>> {
+        val searchRole = SearchRoleManager.getAvailableSearchRole(context)
+        val list = stepsForRole(searchRole)
+        return list to list.associateWith { isDone(context, prefs, it, searchRole) }
+    }
+
+    fun dismiss(prefs: SharedPreferences) {
+        lastProgressCache = null
+        prefs.edit { put(SettingsManager.SETUP_CHECKLIST_DISMISSED, true) }
+    }
 
     private fun granted(context: Context, permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -141,8 +179,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
     }
     NotificationAccessDialog(notificationAccess)
 
-    val steps = remember(revision) { SetupChecklist.steps(context) }
-    val done = remember(revision) { steps.associateWith { SetupChecklist.isDone(context, prefs, it) } }
+    val (steps, done) = remember(revision) { SetupChecklist.snapshot(context, prefs) }
 
     if (showSearchBarHelp) {
         AlertDialog(

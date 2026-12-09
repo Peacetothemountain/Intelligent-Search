@@ -99,15 +99,25 @@ fun SearchPillsScreen(
     val context = LocalContext.current
     val profiles = remember(prefs) { SearchPillProfiles(prefs) }
     var activeProfile by remember { mutableIntStateOf(profiles.activeProfile) }
-    fun shown(pills: List<String>) = withoutMissingDefaults(context, pills)
+    // Resolve installed default pills once off-main so opening, switching profiles, and resetting never block on IPC.
+    val installedDefaultsState = produceState<Set<String>?>(initialValue = null, context) {
+        value = withContext(Dispatchers.IO) { installedDefaultPills(context) }
+    }
+    fun shown(pills: List<String>, installed: Set<String>? = installedDefaultsState.value): List<String> =
+        if (installed == null) pills.filter { it !in DEFAULT_PILL_SET }
+        else pills.filter { pkg -> pkg !in DEFAULT_PILL_SET || pkg in installed }
+    val rawPillListState = remember { mutableStateOf(profiles.pills()) }
     // One state object, so drag handlers never write a stale copy.
-    var localPillList by remember { mutableStateOf(shown(profiles.pills())) }
+    val localPillList by remember {
+        derivedStateOf { shown(rawPillListState.value, installedDefaultsState.value) }
+    }
+    val waitingForDefaultCheck = installedDefaultsState.value == null && rawPillListState.value.any { it in DEFAULT_PILL_SET }
     var resetCounter by remember { mutableIntStateOf(0) }
     // Pills Reset brought back, each with how many times: a new key gives each a fresh card that slides in.
     var revived by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
     fun persistPills(newPills: List<String>) {
-        localPillList = newPills
+        rawPillListState.value = newPills
         profiles.setPills(newPills)
     }
 
@@ -157,7 +167,7 @@ fun SearchPillsScreen(
         flushPendingDrop(commit = true)
         flushLeaving()
         enteringPills = emptyMap()
-        localPillList = shown(profiles.switchTo(id))
+        rawPillListState.value = profiles.switchTo(id)
         activeProfile = id
         resetCounter++
     }
@@ -283,12 +293,13 @@ fun SearchPillsScreen(
                                 flushPendingDrop(commit = false)
                                 // Reset puts back the saved list, so a pill still flying off stays. Only the pills
                                 // that were missing (swiped away, or still flying off) slide back in; the rest stay put.
-                                val shown = (localPillList - leavingPills.toSet()).toSet()
+                                val visibleBefore = (localPillList - leavingPills.toSet()).toSet()
                                 leavingPills.clear()
-                                val saved = shown(profiles.resetToSaved())
-                                val missing = saved.filter { it !in shown }
+                                val resetRaw = profiles.resetToSaved()
+                                val saved = shown(resetRaw)
+                                val missing = saved.filter { it !in visibleBefore }
                                 revived = revived + missing.associateWith { (revived[it] ?: 0) + 1 }
-                                localPillList = saved
+                                rawPillListState.value = resetRaw
                                 slideIn(missing)
                             },
                             // A pill flying off is already gone: it isn't part of what's saved.
@@ -442,7 +453,9 @@ fun SearchPillsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
 
-                if (localPillList.isEmpty()) {
+                if (waitingForDefaultCheck) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth())
+                } else if (localPillList.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1020,15 +1033,23 @@ fun SearchPillsScreen(
     }
 }
 
+private val DEFAULT_PILL_SET: Set<String> = SearchPillProfiles.DEFAULT_PILLS.split(",").toSet()
+
+private fun installedDefaultPills(context: Context): Set<String> {
+    val pm = context.packageManager
+    return DEFAULT_PILL_SET.filterTo(HashSet(DEFAULT_PILL_SET.size)) { pkg ->
+        runCatching { pm.getApplicationInfo(pkg, 0) }.isSuccess
+    }
+}
+
 /**
  * [pills] without the default apps (Profile 1's starting pills) this phone doesn't have. Those are the app's
  * suggestions, not the user's picks, so one that isn't installed would only show as a bare package name with no icon.
  * An app the user added stays listed even once it's gone, so they can see it and remove it.
  */
 internal fun withoutMissingDefaults(context: Context, pills: List<String>): List<String> {
-    val defaults = SearchPillProfiles.DEFAULT_PILLS.split(",").toSet()
     val pm = context.packageManager
-    return pills.filter { pkg -> pkg !in defaults || runCatching { pm.getApplicationInfo(pkg, 0) }.isSuccess }
+    return pills.filter { pkg -> pkg !in DEFAULT_PILL_SET || runCatching { pm.getApplicationInfo(pkg, 0) }.isSuccess }
 }
 
 /** A package name that may wrap after any dot (zero-width spaces), so narrow screens never split it mid-word. */

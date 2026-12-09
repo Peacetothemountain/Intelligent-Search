@@ -18,6 +18,15 @@ fun MacrobenchmarkScope.openOverlay() {
     )
 }
 
+/** Opens the Discover page directly via its exported launcher entry point (`DiscoverActivity`). */
+fun MacrobenchmarkScope.openDiscover() {
+    startActivityAndWait(
+        Intent("com.pixel.intelligentsearch.action.OPEN_DISCOVER")
+            .setPackage(TARGET_PACKAGE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    )
+}
+
 /** The first thing people do in the overlay: type, see results appear, then clear the field. */
 fun MacrobenchmarkScope.typeAQuery() {
     val field = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5_000) ?: return
@@ -30,7 +39,7 @@ fun MacrobenchmarkScope.typeAQuery() {
 }
 
 /** The settings pages people open most, in the order the main page lists them. */
-private val SETTINGS_PAGES = listOf("Appearance", "Search Shortcuts", "Search Behavior", "Widget Customization", "Launch Portal")
+private val SETTINGS_PAGES = listOf("Appearance", "Search Sources", "Search Behavior", "Widget Customization", "Launch Portal")
 
 /** Flings the current screen's scrollable container down then up, re-querying to avoid stale Compose nodes. */
 private fun MacrobenchmarkScope.flingVertical() {

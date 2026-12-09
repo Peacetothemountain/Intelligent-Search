@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
 import android.util.Base64
+import androidx.compose.runtime.Immutable
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.temporal.IsoFields
@@ -22,6 +23,7 @@ internal const val G_ACCENTED = "Accented G Icon"
 internal const val G_CUSTOM = "Custom G Icon"
 
 /** One design's fields a look sets; null keeps the design's default. Field names follow the app's key suffixes. */
+@Immutable
 internal data class StyleSpec(
     val subtheme: String? = null,
     val gIcon: String? = null,
@@ -63,6 +65,7 @@ internal data class StyleSpec(
 internal enum class ThemeChoice { Keep, Dark, Light }
 
 /** The search page's half of a look (SearchLook). */
+@Immutable
 internal data class SearchLook(
     val theme: ThemeChoice = ThemeChoice.Keep,
     val wallpaper: Boolean = true,
@@ -95,6 +98,7 @@ internal enum class Season(val title: String, val months: String) {
 
 internal enum class Origin { BuiltIn, Mine, Saved, Shared }
 
+@Immutable
 internal data class Look(
     val id: String,
     val name: String,
@@ -130,6 +134,7 @@ internal fun gName(g: String?) = when (g) {
  * The buttons on a preview's bar and the G's own switches, which no look changes: whether the G shows, and, for the
  * Custom G style, Keep System G and the colors picked for the G and each button.
  */
+@Immutable
 internal data class BarButtons(
     val showG: Boolean = true,
     val keepSystemG: Boolean = false,
@@ -365,6 +370,7 @@ internal fun Look.label(): String = if (dyn) "Bar and search: your wallpaper's c
 
 internal enum class FactIcon { Dark, Light, G, Contrast, Calendar }
 
+@Immutable
 internal data class Fact(val icon: FactIcon, val text: String)
 
 /** What a person should know before applying: theme, the G icon, search colors, a caution, the season. */

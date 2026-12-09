@@ -19,9 +19,22 @@ internal object StartupSync {
 
     private const val KEY_UPGRADE_CLEANUP_VERSION = "startup_upgrade_cleanup_version_code"
     private const val KEY_LAST_ANSWER_CACHE_PRUNE_MS = "last_answer_cache_prune_ms"
+    private const val KEY_ANSWER_CACHES_CLEARED = "answer_caches_cleared"
     private const val ANSWER_CACHE_PRUNE_INTERVAL_MS = 6L * 60 * 60 * 1000
 
-    suspend fun afterUnlock(context: Context, currencyRates: CurrencyRateRepository, instantAnswers: LiveAnswerEngine) {
+    suspend fun afterUnlock(
+        context: Context,
+        currencyRates: CurrencyRateRepository,
+        instantAnswers: LiveAnswerEngine
+    ) {
+        afterUnlock(context, currencyRates) { instantAnswers }
+    }
+
+    suspend fun afterUnlock(
+        context: Context,
+        currencyRates: CurrencyRateRepository,
+        liveAnswerEngineProvider: () -> LiveAnswerEngine
+    ) {
         val maintenance = context.getSharedPreferences(App.MAINTENANCE_PREFS, Context.MODE_PRIVATE)
         // One-time per install/upgrade legacy cleanups rather than repeating on every cold start.
         if (maintenance.getInt(KEY_UPGRADE_CLEANUP_VERSION, -1) != BuildConfig.VERSION_CODE) {
@@ -41,15 +54,25 @@ internal object StartupSync {
         currencyRates.syncSchedule()
         // Wellbeing's daily catch-up, while it has a summary to keep.
         com.pixel.intelligentsearch.core.wellbeing.WellbeingCatchUp.syncSchedule(context)
-        // Saved definitions and forecasts: clear immediately when turned off, and throttle expiry pruning to 6h when kept.
+        // Saved definitions and forecasts: clear once when turned off, and throttle expiry pruning to 6h when kept.
         val settingsPrefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         val kept = NetworkPolicy.webAnswersKept(settingsPrefs)
         val now = System.currentTimeMillis()
-        val lastPrune = maintenance.getLong(KEY_LAST_ANSWER_CACHE_PRUNE_MS, 0L)
-        if (!kept || lastPrune <= 0L || now < lastPrune || now - lastPrune >= ANSWER_CACHE_PRUNE_INTERVAL_MS) {
-            instantAnswers.syncCaches()
-            if (kept) {
-                maintenance.edit { putLong(KEY_LAST_ANSWER_CACHE_PRUNE_MS, now) }
+        if (!kept) {
+            if (!maintenance.getBoolean(KEY_ANSWER_CACHES_CLEARED, false)) {
+                liveAnswerEngineProvider().syncCaches()
+                maintenance.edit { putBoolean(KEY_ANSWER_CACHES_CLEARED, true) }
+            }
+        } else {
+            val lastPrune = maintenance.getLong(KEY_LAST_ANSWER_CACHE_PRUNE_MS, 0L)
+            if (lastPrune <= 0L || now < lastPrune || now - lastPrune >= ANSWER_CACHE_PRUNE_INTERVAL_MS ||
+                maintenance.getBoolean(KEY_ANSWER_CACHES_CLEARED, false)
+            ) {
+                liveAnswerEngineProvider().syncCaches()
+                maintenance.edit {
+                    putLong(KEY_LAST_ANSWER_CACHE_PRUNE_MS, now)
+                    putBoolean(KEY_ANSWER_CACHES_CLEARED, false)
+                }
             }
         }
         // Launch Portal's Notification Shortcut and floating button, when on and allowed. This start also runs

@@ -18,11 +18,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.Modifier
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
 import com.pixel.intelligentsearch.feature.search.SearchOverlayScreen
 import androidx.compose.foundation.layout.Box
-import com.pixel.intelligentsearch.feature.settings.SettingsViewModel
 import android.app.SearchManager
 
 import androidx.activity.enableEdgeToEdge
@@ -46,9 +44,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
     private var perfMonitoringAttached = false
     private val attachPerfMonitoring = Runnable {
         if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
-            perfMonitoringAttached = true
-            frameMetricsMonitor.attach(this)
-            adpfThermalManager.startHeadroomMonitoring()
+            val thermal = adpfThermalManager
+            thermal.whenMonitorReady(waitWatch) {
+                if (!perfMonitoringAttached && !isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                    perfMonitoringAttached = true
+                    frameMetricsMonitor.attach(this)
+                    thermal.startHeadroomMonitoring()
+                }
+            }
         }
     }
 
@@ -58,6 +61,12 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
      * vanishing in one frame (Android hides whatever is behind a window that shows the wallpaper at once).
      */
     protected open val translucentLaunch: Boolean get() = false
+
+    /** Exported entry points (SearchActivity, DiscoverActivity) ignore privileged internal action extras. */
+    protected open val isExportedEntry: Boolean get() = false
+
+    /** Whether this entry opens directly into the Discover page (with the keyboard kept hidden). */
+    protected open val startInDiscover: Boolean get() = false
 
     /** True while a [translucentLaunch] holds the wallpaper back. */
     private var wallpaperHeld by androidx.compose.runtime.mutableStateOf(false)
@@ -254,7 +263,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             }
             if (left) {
                 heldForScreen = false
-                searchViewModel.onQueryChanged("")
+                if (!startInDiscover) searchViewModel.onQueryChanged("")
                 if (isTopOfTask()) finishAndRemoveTask() else finish()
             } else {
                 waitWatch.postDelayed(this, HOLD_CHECK_MS)
@@ -304,7 +313,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         // overlay being rebuilt for a change on the phone (a keyboard plugged in): it is the same search. Nor the
         // screen going off or locking, or the phone folding onto its other display: the user comes back to it.
         val byScreen = !isChangingConfigurations && !isFinishing && stoppedByScreen()
-        if (!isChangingConfigurations && !awayGrantingAccess && !awayInOwnSettings && !byScreen) searchViewModel.onQueryChanged("")
+        if (!startInDiscover && !isChangingConfigurations && !awayGrantingAccess && !awayInOwnSettings && !byScreen) searchViewModel.onQueryChanged("")
         window.decorView.removeCallbacks(attachPerfMonitoring)
         if (perfMonitoringAttached) {
             perfMonitoringAttached = false
@@ -464,6 +473,12 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         setIntent(intent)
         if (handleIntent(intent)) return
         if (checkAndForwardIfSearchOverlayDisabled()) return
+        if (startInDiscover) {
+            clearConsumedQuery()
+            applySoftInputMode(keyboardVisible = false)
+            clearConsumedOneShotExtras()
+            return
+        }
         searchViewModel.openFresh()
         val queryExtra = (intent.getStringExtra("query") ?: intent.getStringExtra(SearchManager.QUERY) ?: intent.getStringExtra(Intent.EXTRA_TEXT))?.take(512)
         clearConsumedQuery()
@@ -482,7 +497,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
      * through the private WidgetActivity: SearchActivity is exported, so there the extra is ignored.
      */
     private fun applyCalculatorRequest(intent: Intent?) {
-        val asked = this !is com.pixel.intelligentsearch.feature.search.SearchActivity &&
+        val asked = !isExportedEntry &&
             intent?.getBooleanExtra(com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR, false) == true
         searchViewModel.setCalculatorKeyboard(asked)
     }
@@ -490,11 +505,11 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
     /**
      * The assistant gesture with Start Assistant with Voice on asks the search screen to start listening, with the
      * keyboard kept down. With [restoreKeyboard], a plain open puts the keyboard mode back after an earlier voice one.
-     * The assistant asks through the private WidgetActivity. SearchActivity is exported, so any app could send it
-     * the same extra and open search with the microphone on; there it is ignored.
+     * The assistant asks through the private WidgetActivity. Exported entries ignore the extra so another app cannot
+     * open search with the microphone on.
      */
     private fun requestVoiceIfAsked(intent: Intent?, restoreKeyboard: Boolean = false) {
-        val startVoice = this !is com.pixel.intelligentsearch.feature.search.SearchActivity &&
+        val startVoice = !isExportedEntry &&
             intent?.getBooleanExtra(com.pixel.intelligentsearch.feature.voice.IntelligentVoiceInteractionSession.EXTRA_START_VOICE, false) == true
         if (startVoice) {
             applySoftInputMode(keyboardVisible = false)
@@ -510,6 +525,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
     /** How much of it to show: the overlay sets this from its open/close progress. Starts at 0 for the entrance. */
     private var blurFraction = 0f
     private var lastWindowBlur = -1
+    private var lastWindowBlurAtMs = 0L
 
     /**
      * Scales the window's background blur by [fraction] (0 to 1). The overlay calls this every frame of its
@@ -535,10 +551,21 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         }
     }
 
-    private fun applyWindowBlur() {
-        val radius = (targetBlurRadius * blurFraction).toInt()
+    private fun applyWindowBlur(force: Boolean = false) {
+        val rawRadius = (targetBlurRadius * blurFraction).toInt().coerceIn(0, targetBlurRadius)
+        val isEndpoint = force || rawRadius <= 0 || rawRadius >= targetBlurRadius
+        val radius = if (isEndpoint) {
+            rawRadius
+        } else {
+            ((rawRadius + BLUR_STEP_PX / 2) / BLUR_STEP_PX * BLUR_STEP_PX).coerceIn(0, targetBlurRadius)
+        }
         if (radius == lastWindowBlur) return
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        if (!isEndpoint && lastWindowBlurAtMs != 0L && nowMs - lastWindowBlurAtMs < BLUR_IPC_MIN_INTERVAL_MS) {
+            return
+        }
         lastWindowBlur = radius
+        lastWindowBlurAtMs = nowMs
         runCatching { window.setBackgroundBlurRadius(radius) }
     }
 
@@ -559,8 +586,8 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         window.decorView.elevation = 0f
 
         val prefs = getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
-        val initialShowWallpaper = prefs[SettingsManager.SHOW_WALLPAPER]
-        val initialBlur = prefs[SettingsManager.BACKGROUND_BLUR]
+        val initialShowWallpaper = !startInDiscover && prefs[SettingsManager.SHOW_WALLPAPER]
+        val initialBlur = if (startInDiscover) 0 else prefs[SettingsManager.BACKGROUND_BLUR]
         wallpaperHeld = initialShowWallpaper && translucentLaunch
         if (initialShowWallpaper) {
             if (!wallpaperHeld) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
@@ -580,7 +607,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         disableLegacyStatusBarContrastScrim()
         // Intentionally NOT setShowWhenLocked(true): the overlay surfaces contacts, files and
         // history, so Android must require device unlock before it is shown from the keyguard.
-        com.pixel.intelligentsearch.core.ui.WindowFramePacing.setHighRefreshRateCategory(this)
+        if (!startInDiscover) {
+            com.pixel.intelligentsearch.core.ui.WindowFramePacing.setHighRefreshRateCategory(this)
+        }
         applySoftInputMode(keyboardVisible = keyboardVisibleOnOpen(prefs))
         super.onCreate(savedInstanceState)
         // Listened for the overlay's whole life, so Settings opened over it can still close it while it's stopped:
@@ -608,8 +637,10 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         }
 
         // The overlay scales this with its entrance (see setBlurFraction), so the blur fades in rather than snapping.
-        targetBlurRadius = if (initialShowWallpaper && initialBlur > 0) initialBlur else 0
-        applyWindowBlur()
+        if (!startInDiscover) {
+            targetBlurRadius = if (initialShowWallpaper && initialBlur > 0) initialBlur else 0
+            applyWindowBlur(force = true)
+        }
 
         // Recreated while a speech recognizer it started listens (the app was closed meanwhile to free memory), the
         // search still waits for the words: with Search Overlay off it handed an empty search on and closed instead,
@@ -619,123 +650,188 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         // A recreated activity gets its launch query back, though the first instance already used it.
         if (savedInstanceState != null) clearConsumedQuery()
         if (checkAndForwardIfSearchOverlayDisabled()) return
-        val launchIntent = intent
-        val queryExtra = (launchIntent?.getStringExtra("query") ?: launchIntent?.getStringExtra(SearchManager.QUERY) ?: launchIntent?.getStringExtra(Intent.EXTRA_TEXT))?.take(512)
-        clearConsumedQuery()
-        // Only a fresh open: a restored activity still carries its launch query, which was already used and cleared.
-        // Any app can hand one in, so it is searched on the phone only until the user confirms it (seedQuery).
-        if (savedInstanceState == null && !queryExtra.isNullOrBlank()) {
-            searchViewModel.seedQuery(queryExtra)
+        if (!startInDiscover) {
+            val launchIntent = intent
+            val queryExtra = (launchIntent?.getStringExtra("query") ?: launchIntent?.getStringExtra(SearchManager.QUERY) ?: launchIntent?.getStringExtra(Intent.EXTRA_TEXT))?.take(512)
+            clearConsumedQuery()
+            // Only a fresh open: a restored activity still carries its launch query, which was already used and cleared.
+            // Any app can hand one in, so it is searched on the phone only until the user confirms it (seedQuery).
+            if (savedInstanceState == null && !queryExtra.isNullOrBlank()) {
+                searchViewModel.seedQuery(queryExtra)
+            }
+            // Only a fresh open starts voice: a recreated activity (rotation) still carries the extra but must not restart it.
+            if (savedInstanceState == null) requestVoiceIfAsked(launchIntent)
+            // Skip creating SearchViewModel eagerly before setContent when no calculator shortcut extra is present (default is false).
+            if (savedInstanceState == null && launchIntent?.getBooleanExtra(com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR, false) == true) {
+                applyCalculatorRequest(launchIntent)
+            }
+            clearConsumedOneShotExtras()
+        } else {
+            clearConsumedQuery()
+            clearConsumedOneShotExtras()
         }
-        // Only a fresh open starts voice: a recreated activity (rotation) still carries the extra but must not restart it.
-        if (savedInstanceState == null) requestVoiceIfAsked(launchIntent)
-        // Skip creating SearchViewModel eagerly before setContent when no calculator shortcut extra is present (default is false).
-        if (savedInstanceState == null && launchIntent?.getBooleanExtra(com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR, false) == true) {
-            applyCalculatorRequest(launchIntent)
-        }
-        clearConsumedOneShotExtras()
 
         setContent {
-            val settingsViewModel: SettingsViewModel = hiltViewModel()
-            val settingsState by settingsViewModel.settingsState.collectAsStateWithLifecycle()
-            
-            val darkTheme = ThemeMode.from(settingsState.theme).isDark(isSystemInDarkTheme())
-            
-            IntelligentSearchTheme(darkTheme = darkTheme) {
-                Surface(
-                     modifier = Modifier.fillMaxSize(),
-                      color = androidx.compose.ui.graphics.Color.Transparent
-                ) {
-                    val throttleLevel by adpfThermalManager.thermalThrottleLevel.collectAsStateWithLifecycle()
-                    var lastAppliedWall by remember { mutableStateOf<Boolean?>(null) }
-                    var lastAppliedBlur by remember { mutableIntStateOf(-1) }
-                    DisposableEffect(settingsState.backgroundBlur, settingsState.showWallpaper, throttleLevel, wallpaperHeld) {
-                        val isWall = settingsState.showWallpaper && !wallpaperHeld
-                        if (lastAppliedWall != isWall) {
-                            if (isWall) {
-                                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-                            } else {
-                                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-                            }
-                            lastAppliedWall = isWall
-                        }
-                        val blurRadius = settingsState.backgroundBlur
-                        // While the wallpaper is held back the home screen behind is blurred the same way.
-                        val targetBlur = if (settingsState.showWallpaper) adpfThermalManager.getRecommendedBlurRadius(blurRadius.toFloat()).toInt() else 0
-                        if (targetBlur != lastAppliedBlur) {
-                            runCatching {
-                                if (targetBlur > 0) {
-                                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                                } else {
-                                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                                }
-                                targetBlurRadius = targetBlur
-                                applyWindowBlur()
-                                lastAppliedBlur = targetBlur
-                            }
-                        }
-                        onDispose {}
-                    }
+            val settingsFlow = remember(settingsManager) { settingsManager.settingsFlow }
+            val settingsState by settingsFlow.collectAsStateWithLifecycle(
+                initialValue = remember(settingsManager) { settingsManager.getInitialSettings() }
+            )
 
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            SearchOverlayScreen(
-                                onOpenSettings = { route ->
-                                    if (com.pixel.intelligentsearch.core.ui.ClickDebouncer.canClick(cooldownMs = 300L, key = "open_settings")) {
-                                        awayInOwnSettings = true
-                                        val intent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
-                                            Intent(this@MainActivity, SettingsActivity::class.java).apply {
-                                                putExtra("extra_screen", route)
-                                                putExtra("FROM_SEARCH_OVERLAY", true)
-                                            }
-                                        )
-                                        val options = android.app.ActivityOptions.makeCustomAnimation(
+            val holidayOverrideFlow = remember(settingsManager) { settingsManager.observe(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES) }
+            val includeHolidayThemes by holidayOverrideFlow.collectAsStateWithLifecycle(
+                initialValue = remember(settingsManager) { settingsManager[SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES] }
+            )
+            val activeThemeMode = ThemeMode.resolve(settingsState.theme, includeHolidayThemes)
+            val darkTheme = activeThemeMode.isDark(isSystemInDarkTheme())
+
+            IntelligentSearchTheme(darkTheme = darkTheme, themeMode = activeThemeMode) {
+                if (startInDiscover) {
+                    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                    var pageActive by remember { mutableStateOf(true) }
+                    DisposableEffect(lifecycleOwner) {
+                        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                            when (event) {
+                                androidx.lifecycle.Lifecycle.Event.ON_START -> pageActive = true
+                                androidx.lifecycle.Lifecycle.Event.ON_STOP -> pageActive = false
+                                else -> Unit
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                    }
+                    val comesBack = remember {
+                        com.pixel.intelligentsearch.core.system.ComesBackContext(this@MainActivity, this@MainActivity)
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.surface
+                    ) {
+                        CompositionLocalProvider(androidx.compose.ui.platform.LocalContext provides comesBack) {
+                            com.pixel.intelligentsearch.feature.search.today.SharedLoops(active = pageActive) {
+                                com.pixel.intelligentsearch.feature.search.today.TodayPage(
+                                    active = pageActive,
+                                    hiddenApps = settingsState.hiddenApps,
+                                    onBack = { finish() },
+                                    onSearch = { query ->
+                                        val searchIntent = Intent(
                                             this@MainActivity,
-                                            com.pixel.intelligentsearch.R.anim.slide_in_right,
-                                            com.pixel.intelligentsearch.R.anim.slide_out_left
-                                        )
-                                        try {
-                                            startActivity(intent, options.toBundle())
-                                        } catch (e: Throwable) {
-                                            awayInOwnSettings = false
-                                            android.util.Log.e("MainActivity", "Failed to open settings", e)
+                                            com.pixel.intelligentsearch.feature.search.SearchActivity::class.java
+                                        ).apply {
+                                            action = Intent.ACTION_SEARCH
+                                            if (query.isNotBlank()) putExtra(SearchManager.QUERY, query)
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                         }
+                                        runCatching { startActivity(searchIntent) }
+                                        finish()
+                                    },
+                                    onOpenSettings = { openSettings("appearance") }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = androidx.compose.ui.graphics.Color.Transparent
+                    ) {
+                        val throttleLevel by com.pixel.intelligentsearch.core.performance.ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+                        var lastAppliedWall by remember { mutableStateOf<Boolean?>(null) }
+                        var lastAppliedBlur by remember { mutableIntStateOf(-1) }
+                        DisposableEffect(settingsState.backgroundBlur, settingsState.showWallpaper, throttleLevel, wallpaperHeld) {
+                            val isWall = settingsState.showWallpaper && !wallpaperHeld
+                            if (lastAppliedWall != isWall) {
+                                if (isWall) {
+                                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                                } else {
+                                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                                }
+                                lastAppliedWall = isWall
+                            }
+                            val blurRadius = settingsState.backgroundBlur
+                            // While the wallpaper is held back the home screen behind is blurred the same way.
+                            val targetBlur = if (settingsState.showWallpaper) {
+                                com.pixel.intelligentsearch.core.performance.ADPFThermalManager.recommendedBlurRadius(
+                                    blurRadius.toFloat(),
+                                    throttleLevel
+                                ).toInt()
+                            } else 0
+                            if (targetBlur != lastAppliedBlur) {
+                                runCatching {
+                                    if (targetBlur > 0) {
+                                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                                    } else {
+                                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                                     }
-                                },
-                                onLaunchApp = { packageName, user, activityName, launch ->
-                                    // The results stay as they are while the app opens out of the tapped icon (App
-                                    // Animations); the query is cleared once the overlay is out of sight (onStop).
-                                    val profiles = multiProfileManager.get()
-                                    val opened = try {
-                                        profiles.launchApp(
-                                            packageName = packageName,
-                                            userHandle = user,
-                                            activityName = activityName,
-                                            sourceBounds = launch?.sourceBounds,
-                                            opts = launch?.options,
-                                            intentFlags = launch?.intentFlags ?: 0,
-                                            activity = this@MainActivity
-                                        )
-                                    } catch (e: Throwable) {
-                                        android.util.Log.e("MainActivity", "App launch failed: ${e.javaClass.simpleName}") // no package name: it may be a hidden or Private Space app
-                                        false
-                                    }
-                                    // A Private Space app leaves no trace: its launches aren't counted for suggestions.
-                                    val inPrivateSpace = profiles.profilesState.value.any {
-                                        it.userHandle == user && it.profileType == com.pixel.intelligentsearch.core.data.ProfileType.PRIVATE
-                                    }
-                                    if (opened && !inPrivateSpace) searchViewModel.notifyAppLaunch(packageName)
-                                    opened
-                                },
-                                viewModel = searchViewModel,
-                                settingsViewModel = settingsViewModel,
-                                isKeyboardDisabled = false
-                            )
+                                    targetBlurRadius = targetBlur
+                                    applyWindowBlur(force = true)
+                                    lastAppliedBlur = targetBlur
+                                }
+                            }
+                            onDispose {}
+                        }
+
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                SearchOverlayScreen(
+                                    onOpenSettings = ::openSettings,
+                                    onLaunchApp = { packageName, user, activityName, launch ->
+                                        // The results stay as they are while the app opens out of the tapped icon (App
+                                        // Animations); the query is cleared once the overlay is out of sight (onStop).
+                                        val profiles = multiProfileManager.get()
+                                        val opened = try {
+                                            profiles.launchApp(
+                                                packageName = packageName,
+                                                userHandle = user,
+                                                activityName = activityName,
+                                                sourceBounds = launch?.sourceBounds,
+                                                opts = launch?.options,
+                                                intentFlags = launch?.intentFlags ?: 0,
+                                                activity = this@MainActivity
+                                            )
+                                        } catch (e: Throwable) {
+                                            android.util.Log.e("MainActivity", "App launch failed: ${e.javaClass.simpleName}") // no package name: it may be a hidden or Private Space app
+                                            false
+                                        }
+                                        // A Private Space app leaves no trace: its launches aren't counted for suggestions.
+                                        val inPrivateSpace = profiles.profilesState.value.any {
+                                            it.userHandle == user && it.profileType == com.pixel.intelligentsearch.core.data.ProfileType.PRIVATE
+                                        }
+                                        if (opened && !inPrivateSpace) searchViewModel.notifyAppLaunch(packageName)
+                                        opened
+                                    },
+                                    viewModel = searchViewModel,
+                                    isKeyboardDisabled = false,
+                                    startInDiscover = false
+                                )
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private fun openSettings(route: String) {
+        if (com.pixel.intelligentsearch.core.ui.ClickDebouncer.canClick(cooldownMs = 300L, key = "open_settings")) {
+            awayInOwnSettings = true
+            val intent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
+                Intent(this@MainActivity, SettingsActivity::class.java).apply {
+                    putExtra("extra_screen", route)
+                    putExtra("FROM_SEARCH_OVERLAY", true)
+                }
+            )
+            val options = android.app.ActivityOptions.makeCustomAnimation(
+                this@MainActivity,
+                com.pixel.intelligentsearch.R.anim.slide_in_right,
+                com.pixel.intelligentsearch.R.anim.slide_out_left
+            )
+            try {
+                startActivity(intent, options.toBundle())
+            } catch (e: Throwable) {
+                awayInOwnSettings = false
+                android.util.Log.e("MainActivity", "Failed to open settings", e)
             }
         }
     }
@@ -780,7 +876,8 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
      * Search Opens on. Every way in (widget, tile, assistant gesture, launcher) comes through here.
      */
     private fun keyboardVisibleOnOpen(prefs: android.content.SharedPreferences): Boolean =
-        !com.pixel.intelligentsearch.feature.settings.TutorialManager.isTutorialActive(prefs) &&
+        !startInDiscover &&
+            !com.pixel.intelligentsearch.feature.settings.TutorialManager.isTutorialActive(prefs) &&
             com.pixel.intelligentsearch.feature.search.keyboardUpOnOpen(prefs)
 
     private fun applySoftInputMode(keyboardVisible: Boolean) {
@@ -807,7 +904,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         if (intent == null) return false
         when {
             intent.action == com.pixel.intelligentsearch.core.data.GlobalSearchProvider.ACTION_OPEN_APP -> openAppFromSearch(intent)
-            this is com.pixel.intelligentsearch.feature.search.SearchActivity -> return false
+            isExportedEntry -> return false
             intent.action == "com.pixel.intelligentsearch.LAUNCH_GEMINI_OVERLAY" ||
                 intent.getBooleanExtra("launch_gemini_overlay", false) -> {
                 if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
@@ -951,7 +1048,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         val heard = words?.takeIf { result.resultCode == RESULT_OK && it.isNotEmpty() }?.take(512)
         if (!searchOverlayEnabled()) {
             if (heard == null || !forwardSearch(heard)) closeWithoutAnimation()
-        } else if (heard != null) {
+        } else if (!startInDiscover && heard != null) {
             searchViewModel.onQueryChanged(heard)
         }
     }
@@ -1059,13 +1156,19 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
 
         /** The same where Android can't say whether the overlay is in sight (Android 12): it shows by then if wanted. */
         const val HOLD_GIVE_UP_MS = 3000L
+
+        /** Coarse blur radius step (px) for intermediate open/close animation frames to cut WindowManager IPC churn. */
+        const val BLUR_STEP_PX = 4
+
+        /** Minimum interval (ms) between intermediate window blur IPCs; endpoints (0 and target) always snap immediately. */
+        const val BLUR_IPC_MIN_INTERVAL_MS = 24L
     }
 
     private fun searchOverlayEnabled(): Boolean =
         getSharedPreferences(SettingsManager.PREFS_NAME, android.content.Context.MODE_PRIVATE)[SettingsManager.SEARCH_OVERLAY_ENABLED]
 
     private fun checkAndForwardIfSearchOverlayDisabled(): Boolean {
-        if (searchOverlayEnabled()) return false
+        if (startInDiscover || searchOverlayEnabled()) return false
         // A speech recognizer this search started is still in flight; already handed on, nothing left to do.
         if (awaitingSpeech || isFinishing) return true
         return forwardSearch(

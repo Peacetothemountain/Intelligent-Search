@@ -26,6 +26,8 @@ class ExportedComponentsTest {
             sortedSetOf(
                 // Launcher search bars, the web search and assistant intents.
                 "com.pixel.intelligentsearch.feature.search.SearchActivity",
+                // Third-party launcher Discover entry point (gestures, activities, static shortcut); ignores privileged extras.
+                "com.pixel.intelligentsearch.feature.search.DiscoverActivity",
                 // Other apps' text selection menu and share sheet.
                 "com.pixel.intelligentsearch.feature.search.SelectedTextSearchActivity",
                 // The app icon, widget configuration and the system's search settings links.
@@ -76,6 +78,8 @@ class ExportedComponentsTest {
                 "com.pixel.intelligentsearch.feature.voice.IntelligentVoiceInteractionSessionService" to "android.permission.BIND_VOICE_INTERACTION",
                 // Any app may bind a speech recognizer; callers still need RECORD_AUDIO.
                 "com.pixel.intelligentsearch.feature.voice.IntelligentRecognitionService" to null,
+                // Standard Launcher3 WINDOW_OVERLAY (-1 Discover feed) service; requires a live launcher window token and unlocked device.
+                "com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService" to null,
                 "com.pixel.intelligentsearch.core.glance.NotificationAccessListener" to "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
                 "com.pixel.intelligentsearch.feature.appfunctions.IntelligentSearchAppFunctionService" to "android.permission.BIND_APP_FUNCTION_SERVICE",
             ),

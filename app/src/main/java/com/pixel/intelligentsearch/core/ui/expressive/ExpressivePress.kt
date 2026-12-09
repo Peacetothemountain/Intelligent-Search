@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.ui.isAnimationsEnabledNow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 /**
  * The press of Android 17's Material 3 Expressive controls: nothing shrinks; the pressed control's shape morphs
@@ -64,14 +65,16 @@ private data class ExpressivePressElement(
     }
 }
 
-private class ExpressivePressNode(
+internal class ExpressivePressNode(
     private var interactionSource: InteractionSource,
     private var rest: Shape?,
-    private var enabled: Boolean
+    private var enabled: Boolean,
+    private var onPressDownTick: (() -> Unit)? = null
 ) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
 
     private var collectJob: Job? = null
     private var animJob: Job? = null
+    private var tickJob: Job? = null
     private var progressAnim: Animatable<Float, AnimationVector1D>? = null
     private var currentProgress: Float = 0f
     private var isPressed: Boolean = false
@@ -85,16 +88,26 @@ private class ExpressivePressNode(
         collectJob = null
         animJob?.cancel()
         animJob = null
+        tickJob?.cancel()
+        tickJob = null
         isPressed = false
+        currentProgress = 0f
+        progressAnim = null
     }
 
-    fun update(newSource: InteractionSource, newRest: Shape?, newEnabled: Boolean) {
+    fun update(
+        newSource: InteractionSource,
+        newRest: Shape?,
+        newEnabled: Boolean,
+        newOnPressDownTick: (() -> Unit)? = onPressDownTick
+    ) {
         val sourceChanged = interactionSource !== newSource
         val restChanged = rest != newRest
         val enabledChanged = enabled != newEnabled
         interactionSource = newSource
         rest = newRest
         enabled = newEnabled
+        onPressDownTick = newOnPressDownTick
         if (sourceChanged && isAttached) {
             isPressed = false
             startCollecting()
@@ -107,13 +120,31 @@ private class ExpressivePressNode(
 
     private fun startCollecting() {
         collectJob?.cancel()
+        tickJob?.cancel()
+        tickJob = null
         val source = interactionSource
         collectJob = coroutineScope.launch {
             var pressCount = 0
             source.interactions.collect { interaction ->
                 when (interaction) {
-                    is PressInteraction.Press -> pressCount++
-                    is PressInteraction.Release, is PressInteraction.Cancel -> pressCount = (pressCount - 1).coerceAtLeast(0)
+                    is PressInteraction.Press -> {
+                        if (pressCount++ == 0) {
+                            onPressDownTick?.let { playTick ->
+                                tickJob?.cancel()
+                                tickJob = launch {
+                                    yield()
+                                    if (pressCount > 0 && isAttached) playTick()
+                                }
+                            }
+                        }
+                    }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> {
+                        pressCount = (pressCount - 1).coerceAtLeast(0)
+                        if (pressCount == 0) {
+                            tickJob?.cancel()
+                            tickJob = null
+                        }
+                    }
                     else -> return@collect
                 }
                 val nowPressed = pressCount > 0

@@ -60,8 +60,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -136,8 +139,20 @@ internal fun TodayChip(
 ) {
     val scheme = MaterialTheme.colorScheme
     val tall = below != null
+    val animate by rememberAnimationsEnabled()
+    val wantsSpin = spin && icon != null && animate
+    var onScreen by remember { mutableStateOf(false) }
+    val containerSize = LocalWindowInfo.current.containerSize
     Row(
         Modifier
+            .then(
+                if (wantsSpin) {
+                    Modifier.onGloballyPositioned {
+                        val visible = it.isInViewport(containerSize)
+                        if (onScreen != visible) onScreen = visible
+                    }
+                } else Modifier
+            )
             .clip(CircleShape)
             .background(scheme.surfaceContainerHigh)
             .bouncyClickable(shape = CircleShape, onClick = onClick)
@@ -146,9 +161,16 @@ internal fun TodayChip(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(if (tall) 34.dp else 26.dp).background(scheme.tertiaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-            val turn = rememberSlowTurn(spin)
+            val turn = rememberSlowTurn(wantsSpin && onScreen)
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = scheme.onTertiaryContainer, modifier = Modifier.size(if (tall) 21.dp else 17.dp).graphicsLayer { rotationZ = turn() })
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = scheme.onTertiaryContainer,
+                    modifier = Modifier.size(if (tall) 21.dp else 17.dp).then(
+                        if (wantsSpin && onScreen) Modifier.graphicsLayer { rotationZ = turn() } else Modifier
+                    )
+                )
             } else {
                 leading?.invoke(scheme.onTertiaryContainer)
             }
@@ -182,12 +204,23 @@ internal fun UpNextCard(event: CalendarEvent, now: Long, trip: TodayTrip?, askLo
     val time = remember(event.beginMillis, config, is24) {
         android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(event.beginMillis))
     }
+    val animate by rememberAnimationsEnabled()
+    var onScreen by remember { mutableStateOf(false) }
+    val containerSize = LocalWindowInfo.current.containerSize
     Column(
         Modifier
             .fillMaxWidth()
+            .then(
+                if (animate) {
+                    Modifier.onGloballyPositioned {
+                        val visible = it.isInViewport(containerSize)
+                        if (onScreen != visible) onScreen = visible
+                    }
+                } else Modifier
+            )
             .clip(HeroShape)
             .background(scheme.primaryContainer)
-            .sheen()
+            .sheen(active = onScreen)
             .bouncyClickable(shape = HeroShape) { launchSafeIntent(context, calendarEventIntent(event)) }
             .padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 14.dp)
     ) {
@@ -205,7 +238,7 @@ internal fun UpNextCard(event: CalendarEvent, now: Long, trip: TodayTrip?, askLo
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.onPrimary,
-                modifier = Modifier.breathe().clip(CircleShape).background(scheme.primary).padding(horizontal = 10.dp, vertical = 4.dp)
+                modifier = Modifier.breathe(active = onScreen).clip(CircleShape).background(scheme.primary).padding(horizontal = 10.dp, vertical = 4.dp)
             )
         }
         Text(
@@ -377,6 +410,8 @@ internal fun RestOfDay(calendar: List<CalendarEvent>, now: Long, sunset: Long?) 
             val pinFill = scheme.surfaceContainer
             val warm = if (scheme.surface.luminance() < 0.5f) Color(0xFFF2B872) else Color(0xFFB5651D)
             val nowAt = at(now)
+            val density = LocalDensity.current
+            val pinStroke = remember(density) { Stroke(with(density) { 2.5.dp.toPx() }) }
             Canvas(Modifier.fillMaxSize()) {
                 val y = 44.dp.toPx()
                 val stroke = 4.dp.toPx()
@@ -385,7 +420,7 @@ internal fun RestOfDay(calendar: List<CalendarEvent>, now: Long, sunset: Long?) 
                 for (event in events) {
                     val x = size.width * at(event.beginMillis)
                     drawCircle(pinFill, 5.dp.toPx(), Offset(x, y))
-                    drawCircle(if (event.eventId == -1L) warm else pin, 5.dp.toPx() - 1.25.dp.toPx(), Offset(x, y), style = Stroke(2.5.dp.toPx()))
+                    drawCircle(if (event.eventId == -1L) warm else pin, 5.dp.toPx() - 1.25.dp.toPx(), Offset(x, y), style = pinStroke)
                 }
                 drawCircle(fill.copy(alpha = 0.25f), 12.dp.toPx(), Offset(size.width * nowAt, y))
                 drawCircle(fill, 8.dp.toPx(), Offset(size.width * nowAt, y))
@@ -479,13 +514,16 @@ private fun TimerTile(timer: GlanceTimer, modifier: Modifier) {
             val sweep = (now % 60_000L) / 60_000f
             val track = scheme.surfaceContainerHighest
             val fill = scheme.primary
+            val density = LocalDensity.current
+            val strokePx = with(density) { 5.dp.toPx() }
+            val trackStroke = remember(strokePx) { Stroke(strokePx) }
+            val fillStroke = remember(strokePx) { Stroke(strokePx, cap = StrokeCap.Round) }
             Canvas(Modifier.size(44.dp)) {
-                val stroke = 5.dp.toPx()
-                val inset = stroke / 2
-                val arcSize = Size(size.width - stroke, size.height - stroke)
-                drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(stroke))
+                val inset = strokePx / 2
+                val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = trackStroke)
                 if (timer.kind != GlanceTimer.Kind.TimesUp) {
-                    drawArc(fill, -90f, 360f * sweep, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+                    drawArc(fill, -90f, 360f * sweep, false, Offset(inset, inset), arcSize, style = fillStroke)
                 }
             }
         }
@@ -509,7 +547,7 @@ private fun AlarmTile(alarm: GlanceItem.Alarm, now: Long, modifier: Modifier) {
 
 /** What is playing: the cover, title and artist (a tap opens the player), Play or Pause, and the flowing seek bar. */
 @Composable
-internal fun NowPlaying(media: GlanceMedia) {
+internal fun NowPlaying(media: GlanceMedia, isPaused: Boolean = false) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val animate by rememberAnimationsEnabled()
@@ -575,7 +613,13 @@ internal fun NowPlaying(media: GlanceMedia) {
             }
         }
         media.progress?.let { progress ->
-            SquigglySeekBar(progress = progress, playing = media.isPlaying, onSeek = media.controls::seekTo, modifier = Modifier.padding(top = 4.dp))
+            SquigglySeekBar(
+                progress = progress,
+                playing = media.isPlaying,
+                onSeek = media.controls::seekTo,
+                modifier = Modifier.padding(top = 4.dp),
+                isPaused = isPaused
+            )
         }
     }
 }

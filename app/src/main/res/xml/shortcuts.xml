@@ -3,18 +3,29 @@
     <shortcut
         android:shortcutId="search"
         android:enabled="true"
-        android:icon="@drawable/ic_search_lens_expressive"
+        android:icon="@drawable/ic_search_shortcut_badge"
         android:shortcutShortLabel="@string/search_hint"
         android:shortcutLongLabel="@string/widget_search_description">
         <intent
-            android:action="android.intent.action.MAIN"
+            android:action="android.intent.action.SEARCH"
             android:targetPackage="com.pixel.intelligentsearch"
-            android:targetClass="com.pixel.intelligentsearch.MainActivity" />
+            android:targetClass="com.pixel.intelligentsearch.feature.search.SearchActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="discover"
+        android:enabled="true"
+        android:icon="@drawable/ic_discover_launcher_shortcut"
+        android:shortcutShortLabel="@string/discover_shortcut_label"
+        android:shortcutLongLabel="@string/discover_shortcut_long_label">
+        <intent
+            android:action="com.pixel.intelligentsearch.action.OPEN_DISCOVER"
+            android:targetPackage="com.pixel.intelligentsearch"
+            android:targetClass="com.pixel.intelligentsearch.feature.search.DiscoverActivity" />
     </shortcut>
     <shortcut
         android:shortcutId="voice_search"
         android:enabled="true"
-        android:icon="@drawable/ic_mic"
+        android:icon="@drawable/ic_voice_shortcut_badge"
         android:shortcutShortLabel="@string/widget_talkback_voice_search"
         android:shortcutLongLabel="@string/widget_talkback_voice_search">
         <intent

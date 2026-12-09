@@ -12,8 +12,8 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.toArgb
-import com.google.android.material.color.DynamicColors
 import com.pixel.intelligentsearch.core.data.widget.DEFAULT_LOCKED_PILL_COLOR
+import java.util.Locale
 
 /**
  * Universal Android Dynamic Color (Material You / Monet) Engine.
@@ -202,17 +202,29 @@ object DynamicThemeDetector {
         }
     }
 
+    private val DYNAMIC_COLOR_SUPPORTED_MANUFACTURERS = setOf(
+        "fcnt", "google", "hmd global", "infinix", "infinix mobility limited", "itel",
+        "kyocera", "lenovo", "lge", "meizu", "motorola", "nothing", "oneplus", "oppo",
+        "realme", "robolectric", "samsung", "sharp", "shift", "sony", "tcl", "tecno",
+        "tecno mobile limited", "vivo", "wingtech", "xiaomi"
+    )
+
+    private val DYNAMIC_COLOR_SUPPORTED_BRANDS = setOf("asus", "jio")
+
+    private fun isDynamicColorAvailable(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return true
+        val manufacturer = Build.MANUFACTURER?.lowercase(Locale.ROOT)
+        if (manufacturer != null && manufacturer in DYNAMIC_COLOR_SUPPORTED_MANUFACTURERS) return true
+        val brand = Build.BRAND?.lowercase(Locale.ROOT)
+        return brand != null && brand in DYNAMIC_COLOR_SUPPORTED_BRANDS
+    }
+
     private fun computeThemeState(context: Context): ThemeState {
         // Monet (API 31) is always available because it is the minSdk.
 
-        // 2. Google Material Components compatibility check
-        // Validates known OEM brand implementations on API 31/32 and universal support on API 33+
-        try {
-            if (!DynamicColors.isDynamicColorAvailable()) {
-                return ThemeState.UNSUPPORTED
-            }
-        } catch (_: Throwable) {
-            // Safe fallback if library class is unavailable
+        // 2. OEM compatibility check: API 33+ supports dynamic color universally; API 31-32 checks known OEMs.
+        if (!isDynamicColorAvailable()) {
+            return ThemeState.UNSUPPORTED
         }
 
         val cr = context.contentResolver

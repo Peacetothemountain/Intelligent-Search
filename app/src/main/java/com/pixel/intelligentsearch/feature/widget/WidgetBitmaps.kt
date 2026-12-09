@@ -26,6 +26,7 @@ internal val bitmapCache = object : LruCache<String, Bitmap>(4 * 1024) {
 
 fun clearBitmapCache() {
     bitmapCache.evictAll()
+    FestiveWidgetGarlandBitmap.clearCache()
 }
 
 internal val PATH_G_MAIN by lazy {

@@ -78,6 +78,8 @@ internal const val GLANCE_TRANSPORT_TAG = "glance_transport"
 private val WAVE_LENGTH = 20.dp
 private val WAVE_AMPLITUDE = 3.dp
 private const val WAVE_PERIOD_S = 1.6f
+private const val WAVE_FRAME_GAP_MS = 16L
+private const val WAVE_MIN_STEP_NANOS = 16_000_000L
 
 /**
  * A media time as players show it: "m:ss", or "h:mm:ss" from an hour on; negative times read as zero.
@@ -124,14 +126,19 @@ private fun rememberElapsedNow(periodMs: Long, enabled: Boolean): State<Long> {
  * Play or Pause and Next together in one pill.
  */
 @Composable
-internal fun GlanceMediaControls(media: GlanceMedia, modifier: Modifier = Modifier) {
+internal fun GlanceMediaControls(
+    media: GlanceMedia,
+    modifier: Modifier = Modifier,
+    isPaused: Boolean = LocalOverlayPaused.current
+) {
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         media.progress?.let { progress ->
             SquigglySeekBar(
                 progress = progress,
                 playing = media.isPlaying,
                 onSeek = media.controls::seekTo,
-                modifier = Modifier.padding(horizontal = 10.dp)
+                modifier = Modifier.padding(horizontal = 10.dp),
+                isPaused = isPaused
             )
         }
         // 8dp clear of the seek bar's times above it; without a seek bar it sits close under the title row.
@@ -150,14 +157,15 @@ internal fun SquigglySeekBar(
     progress: MediaSessionAccess.Progress,
     playing: Boolean,
     onSeek: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isPaused: Boolean = LocalOverlayPaused.current
 ) {
     val scheme = MaterialTheme.colorScheme
     val animate by rememberAnimationsEnabled()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val moving = playing && progress.speed != 0f
     // Kept as State<Long> read inside Canvas draw and derivedStateOf so ticks never recompose SquigglySeekBar.
-    val nowElapsedState = rememberElapsedNow(if (animate) 250L else 1_000L, enabled = moving)
+    val nowElapsedState = rememberElapsedNow(if (animate) 250L else 1_000L, enabled = moving && !isPaused)
     // Where a drag has the thumb, and where it was let go until the player reports the new position.
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     var heldFraction by remember(progress) { mutableStateOf<Float?>(null) }
@@ -200,15 +208,20 @@ internal fun SquigglySeekBar(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // The wave's phase, read only while drawing, so its flow redraws the bar without recomposing it.
     val phase = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(moving, animate, lifecycle) {
-        if (!moving || !animate) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    LaunchedEffect(moving, animate, isPaused, lifecycle) {
+        if (!moving || !animate || isPaused) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val startPhase = phase.floatValue
             val startNanos = withFrameNanos { it }
+            var lastStepNanos = startNanos
             while (true) {
+                delay(WAVE_FRAME_GAP_MS)
                 withFrameNanos { t ->
-                    val seconds = (t - startNanos) / 1_000_000_000f
-                    phase.floatValue = (startPhase + seconds / WAVE_PERIOD_S * 2f * PI.toFloat()) % (2f * PI.toFloat())
+                    if (t - lastStepNanos >= WAVE_MIN_STEP_NANOS) {
+                        lastStepNanos = t
+                        val seconds = (t - startNanos) / 1_000_000_000f
+                        phase.floatValue = (startPhase + seconds / WAVE_PERIOD_S * 2f * PI.toFloat()) % (2f * PI.toFloat())
+                    }
                 }
             }
         }

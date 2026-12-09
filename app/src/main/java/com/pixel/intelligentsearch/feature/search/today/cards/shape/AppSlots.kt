@@ -33,6 +33,78 @@ import kotlin.math.sin
  * NG Designs
  */
 
+private val TRAILING_DECIMAL = Regex("\\.\\d+$")
+private val LOBE_ORDER_LTR = floatArrayOf(315f, 45f, 225f, 135f)
+private val LOBE_ORDER_RTL = floatArrayOf(45f, 315f, 135f, 225f)
+private val DASHED_EDGE_EFFECT = PathEffect.dashPathEffect(floatArrayOf(3f, 7f))
+private val SITE_BG_END = Offset(0.4f * DESIGN, DESIGN)
+private val SITE_SIZE = Size(DESIGN, DESIGN)
+
+/** Small bounded cache of [Brush]es keyed by [Color], avoiding allocations on repeated draw frames. */
+private class ColorBrushCache(capacity: Int) {
+    private val keys = LongArray(capacity)
+    private val values = arrayOfNulls<Brush>(capacity)
+    private var size = 0
+    private var nextEvict = 0
+
+    @Synchronized
+    fun get(color: Color): Brush? {
+        val key = color.value.toLong()
+        for (i in 0 until size) {
+            if (keys[i] == key) return values[i]
+        }
+        return null
+    }
+
+    @Synchronized
+    fun put(color: Color, brush: Brush): Brush {
+        val key = color.value.toLong()
+        for (i in 0 until size) {
+            if (keys[i] == key) {
+                values[i] = brush
+                return brush
+            }
+        }
+        if (size < keys.size) {
+            keys[size] = key
+            values[size] = brush
+            size++
+        } else {
+            keys[nextEvict] = key
+            values[nextEvict] = brush
+            nextEvict = (nextEvict + 1) % keys.size
+        }
+        return brush
+    }
+}
+
+private val siteAccentBrushes = ColorBrushCache(16)
+private val siteShadeBrushes = ColorBrushCache(4)
+
+private fun siteAccentBrush(accent: Color): Brush =
+    siteAccentBrushes.get(accent) ?: siteAccentBrushes.put(
+        accent,
+        Brush.linearGradient(
+            0f to mix(accent, Color.White, 0.35f),
+            0.55f to accent,
+            1f to mix(accent, Color.Black, 0.6f),
+            start = Offset.Zero,
+            end = SITE_BG_END
+        )
+    )
+
+private fun siteShadeBrush(shade: Color): Brush =
+    siteShadeBrushes.get(shade) ?: siteShadeBrushes.put(
+        shade,
+        Brush.verticalGradient(
+            0f to shade.copy(alpha = 0.3f),
+            0.4f to shade.copy(alpha = 0.82f),
+            1f to shade.copy(alpha = 0.94f),
+            startY = 0f,
+            endY = DESIGN
+        )
+    )
+
 /**
  * What an app or site card shows besides its data, worked out as the card composes: the app's [icon], the time now
  * for a clock ([clock], in the phone's format without AM or PM), how long ago the data was read ([ago], "2 hr ago"),
@@ -183,7 +255,7 @@ private fun Stage.listRow(row: SnapRow, y: Float, first: Boolean) {
 private fun Stage.lobeRows(rows: List<SnapRow>) {
     val lobes = CardShapes.lobes(shapeName)
     if (lobes.isEmpty()) return
-    val wanted = if (rtl) floatArrayOf(45f, 315f, 135f, 225f) else floatArrayOf(315f, 45f, 225f, 135f)
+    val wanted = if (rtl) LOBE_ORDER_RTL else LOBE_ORDER_LTR
     val used = BooleanArray(lobes.size)
     val r = min(58f, outline.inner * 0.78f + 8f)
     for (i in wanted.indices) {
@@ -199,7 +271,7 @@ private fun Stage.lobeRows(rows: List<SnapRow>) {
         used[best] = true
         val at = dialPoint(lobes[best], r)
         text(row.name, at.x, at.y - 8f, 9f, colors.sub, maxWidth = 52f)
-        text(row.value.replace(Regex("\\.\\d+$"), ""), at.x, at.y + 6f, 12f, colors.on, maxWidth = 56f, main = true)
+        text(row.value.replace(TRAILING_DECIMAL, ""), at.x, at.y + 6f, 12f, colors.on, maxWidth = 56f, main = true)
         row.change?.takeIf { it.isNotBlank() }?.let { text(it, at.x, at.y + 19f, 9f, if (isFall(it)) colors.neg else colors.pos, maxWidth = 52f) }
     }
 }
@@ -249,7 +321,7 @@ private fun Stage.appState(c: ShapedContent.App, x: CardExtras, accent: Color) {
             if (phase + 0.18f > 1f) edgeSpan(0.86f, shimmer, 5f, 0f, phase + 0.18f - 1f)
         }
         AppCardState.SETUP, AppCardState.REMOVED ->
-            edge(0.86f, color.copy(alpha = 0.8f), 2f, PathEffect.dashPathEffect(floatArrayOf(3f, 7f)))
+            edge(0.86f, color.copy(alpha = 0.8f), 2f, DASHED_EDGE_EFFECT)
         else -> Unit
     }
     val (title, sub) = when (state) {
@@ -293,23 +365,13 @@ internal fun Stage.site(c: ShapedContent.Site, x: CardExtras) {
         if (image != null) {
             image(image, MID, MID, DESIGN, zoom)
         } else {
-            scope.drawRect(
-                Brush.linearGradient(
-                    0f to mix(accent, Color.White, 0.35f), 0.55f to accent, 1f to mix(accent, Color.Black, 0.6f),
-                    start = Offset.Zero, end = Offset(0.4f * DESIGN, DESIGN)
-                ),
-                Offset.Zero, Size(DESIGN, DESIGN), alpha = alpha
-            )
+            scope.drawRect(siteAccentBrush(accent), Offset.Zero, SITE_SIZE, alpha = alpha)
         }
-        val shade = colors.cardSolid
         scope.drawRect(
             // The image shows at the top; from the title down (the middle) it is mostly the card's color, so the
             // title reads in the card's own colors whatever the image is.
-            Brush.verticalGradient(
-                0f to shade.copy(alpha = 0.3f), 0.4f to shade.copy(alpha = 0.82f), 1f to shade.copy(alpha = 0.94f),
-                startY = 0f, endY = DESIGN
-            ),
-            Offset.Zero, Size(DESIGN, DESIGN), alpha = alpha
+            siteShadeBrush(colors.cardSolid),
+            Offset.Zero, SITE_SIZE, alpha = alpha
         )
     }
     val outer = alpha

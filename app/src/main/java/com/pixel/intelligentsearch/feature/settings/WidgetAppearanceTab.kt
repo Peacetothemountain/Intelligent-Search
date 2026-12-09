@@ -31,8 +31,20 @@ import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper
 
-/** One colorable widget element as listed in the Appearance tab: its color key, label and current color. */
-private data class CustomElementTarget(val key: String, val label: String, val color: Int)
+/** One colorable widget element as listed in the Appearance tab: its color key and display label. */
+@Immutable
+private data class CustomElementTarget(val key: String, val label: String)
+
+private val ACTION_ICON_OPTIONS = listOf(
+    Triple("None", "None", null),
+    Triple("Search", "Search", com.pixel.intelligentsearch.R.drawable.ic_search_lens_expressive),
+    Triple("Assistant", "Assistant", com.pixel.intelligentsearch.R.drawable.ic_lens_action),
+    Triple("Now Playing", "Playing", com.pixel.intelligentsearch.R.drawable.ic_music)
+)
+
+private val G_ICON_STYLE_OPTIONS = listOf("System G Icon", "Material G Icon", "Accented G Icon", "Custom G Icon")
+private val SYSTEM_SUBTHEME_OPTIONS = listOf("System", "Light", "Dark", "Custom")
+private val MATERIAL_SUBTHEME_OPTIONS = listOf("Material", "Custom")
 
 /**
  * The label color for a subtheme pill filled with [fill]: black or white, whichever contrasts more with what
@@ -77,28 +89,9 @@ internal fun WidgetAppearanceTab(
     onShowDoodlesChanged: (Boolean) -> Unit = {}
 ) {
     var localMaterialGIconTheme by fields::materialGIconTheme
-    var localCustomGIconColor by fields::customGIconColor
-    var localCustomMicColor by fields::customMicColor
-    var localCustomShortcut1Color by fields::customShortcut1Color
-    var localCustomShortcut2Color by fields::customShortcut2Color
-    var localCustomShortcut3Color by fields::customShortcut3Color
-    var localCustomActionColor by fields::customActionColor
-    var localCustomSyncColors by fields::customSyncColors
     var localShowGIcon by fields::showGIcon
     var localShowDoodles by fields::showDoodles
-    var localShowVoice by fields::showVoice
-    var localShortcut1 by fields::shortcut1
-    var localShortcut2 by fields::shortcut2
-    var localShortcut3 by fields::shortcut3
-    var localSlotOrderStr by fields::slotOrderStr
-    var localKeepSystemG by fields::keepSystemG
     var localActionIcon by fields::actionIcon
-    var showCustomHexDialog by ui::showCustomHexDialog
-    var tempCustomHexInput by ui::tempCustomHexInput
-    var activeCustomColorTarget by colors::activeCustomColorTarget
-    val customIconHue by colors::customIconHue
-    val customIconSat by colors::customIconSat
-    val customIconVal by colors::customIconVal
     val localThemeStyle by themeStyle
 
     // TAB 0: APPEARANCE
@@ -141,12 +134,6 @@ internal fun WidgetAppearanceTab(
     }
 
     if (isMaterialYou) {
-        val actionOptions = listOf(
-            Triple("None", "None", null),
-            Triple("Search", "Search", com.pixel.intelligentsearch.R.drawable.ic_search_lens_expressive),
-            Triple("Assistant", "Assistant", com.pixel.intelligentsearch.R.drawable.ic_lens_action),
-            Triple("Now Playing", "Playing", com.pixel.intelligentsearch.R.drawable.ic_music)
-        )
         val currentAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
         val actionTile = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
         // Taps on each option, so every tap, the chosen option's included, replays that icon's animation.
@@ -154,8 +141,8 @@ internal fun WidgetAppearanceTab(
         // Connected Material 3 1.5 expressive group inside the card: 2dp inner gaps, soft outer corners, active pill.
         SettingsCard(lit = false, title = "Widget Action Icon") {
             ShellSelector(
-                options = actionOptions,
-                selected = actionOptions.firstOrNull { it.first == currentAction } ?: actionOptions.first(),
+                options = ACTION_ICON_OPTIONS,
+                selected = ACTION_ICON_OPTIONS.firstOrNull { it.first == currentAction } ?: ACTION_ICON_OPTIONS.first(),
                 onSelect = {
                     localActionIcon = it.first
                     actionTaps[it.first] = (actionTaps[it.first] ?: 0) + 1
@@ -220,7 +207,7 @@ internal fun WidgetAppearanceTab(
     // G Icon Row with Custom G Icon button right beside Accented G Icon
     SettingsCard(lit = false, title = "G Icon Style") {
         ShellSelector(
-            options = listOf("System G Icon", "Material G Icon", "Accented G Icon", "Custom G Icon"),
+            options = G_ICON_STYLE_OPTIONS,
             selected = localMaterialGIconTheme,
             onSelect = { localMaterialGIconTheme = it },
             indicatorShape = RoundedCornerShape(20.dp)
@@ -248,298 +235,360 @@ internal fun WidgetAppearanceTab(
     }
 
     // The Material design's Inner Pill & Circle switch lives in Color Studio, with the color it forces them to.
-    val isMaterialDesign = localThemeStyle == "Material You (Minimal)" || localThemeStyle == "Material Design"
-
-    WidgetBarShapeSection(fields = fields, isMaterialDesign = isMaterialDesign)
+    WidgetBarShapeSection(fields = fields, isMaterialDesign = isMaterialYou)
 
     if (localMaterialGIconTheme == "Custom G Icon") {
-        SettingsCard(lit = false, title = "Custom Icon Colors") {
-            SettingsRowToggle(
-                title = "Default Google Color Palette",
-                subtitle = "Preserve Multi-Colored Google Logo While Customizing Shortcuts and Action Button.",
-                isChecked = localKeepSystemG,
-                onCheckedChange = { keep -> localKeepSystemG = keep },
-                showDivider = true
-            )
-            SettingsRowToggle(
-                title = "Sync All Colors",
-                subtitle = if (localKeepSystemG) "Set Shortcuts and Action Icon to the Same Color." else "Set the G Icon, Shortcuts and Action Icon to the Same Color.",
-                isChecked = localCustomSyncColors,
-                onCheckedChange = { synced ->
-                    localCustomSyncColors = synced
-                    if (synced) {
-                        localCustomMicColor = localCustomGIconColor
-                        localCustomShortcut1Color = localCustomGIconColor
-                        localCustomShortcut2Color = localCustomGIconColor
-                        localCustomShortcut3Color = localCustomGIconColor
-                        localCustomActionColor = localCustomGIconColor
-                    }
-                },
-                showDivider = true
-            )
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        CustomIconColorsCard(
+            fields = fields,
+            ui = ui,
+            colors = colors,
+            isMaterialYou = isMaterialYou,
+            view = view,
+            hapticEngine = hapticEngine
+        )
+    }
+}
 
-                // 2. Intelligent Shortcut / Element Selector (When Sync All is disabled)
-                val activeElements = remember(localShowGIcon, localKeepSystemG, localShowVoice, localShortcut1, localShortcut2, localShortcut3, localActionIcon, localSlotOrderStr, isMaterialYou, localCustomGIconColor, localCustomMicColor, localCustomShortcut1Color, localCustomShortcut2Color, localCustomShortcut3Color, localCustomActionColor) {
-                    val list = mutableListOf<CustomElementTarget>()
-                    if (localShowGIcon && !localKeepSystemG) {
-                        list.add(CustomElementTarget("g_icon", "G Icon", localCustomGIconColor))
-                    }
-                    val slotOrder = localSlotOrderStr.split(",").filter { it.isNotBlank() }
-                    slotOrder.forEach { key ->
-                        when (key) {
-                            "mic" -> if (localShowVoice) list.add(CustomElementTarget("mic", "Voice Search", localCustomMicColor))
-                            "shortcut1" -> if (localShortcut1 != "None") list.add(CustomElementTarget("shortcut1", shortcutDisplayName(localShortcut1), localCustomShortcut1Color))
-                            "shortcut2" -> if (localShortcut2 != "None") list.add(CustomElementTarget("shortcut2", shortcutDisplayName(localShortcut2), localCustomShortcut2Color))
-                            "shortcut3" -> if (localShortcut3 != "None") list.add(CustomElementTarget("shortcut3", shortcutDisplayName(localShortcut3), localCustomShortcut3Color))
-                        }
-                    }
-                    if (isMaterialYou && localActionIcon != "None") {
-                        val normalizedAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
-                        list.add(CustomElementTarget("action", "Action: $normalizedAction", localCustomActionColor))
-                    }
-                    if (list.isEmpty()) {
-                        if (!localKeepSystemG) {
-                            list.add(CustomElementTarget("g_icon", "G Icon", localCustomGIconColor))
-                        } else {
-                            list.add(CustomElementTarget("mic", "Voice Search", localCustomMicColor))
-                        }
-                    }
-                    list
+@Composable
+private fun CustomIconColorsCard(
+    fields: WidgetDraftFields,
+    ui: WidgetEditorState,
+    colors: WidgetColorSelection,
+    isMaterialYou: Boolean,
+    view: android.view.View,
+    hapticEngine: PixelHapticEngine
+) {
+    var localCustomGIconColor by fields::customGIconColor
+    var localCustomMicColor by fields::customMicColor
+    var localCustomShortcut1Color by fields::customShortcut1Color
+    var localCustomShortcut2Color by fields::customShortcut2Color
+    var localCustomShortcut3Color by fields::customShortcut3Color
+    var localCustomActionColor by fields::customActionColor
+    var localCustomSyncColors by fields::customSyncColors
+    val localShowGIcon by fields::showGIcon
+    val localShowVoice by fields::showVoice
+    val localShortcut1 by fields::shortcut1
+    val localShortcut2 by fields::shortcut2
+    val localShortcut3 by fields::shortcut3
+    val localSlotOrderStr by fields::slotOrderStr
+    var localKeepSystemG by fields::keepSystemG
+    val localActionIcon by fields::actionIcon
+    var showCustomHexDialog by ui::showCustomHexDialog
+    var tempCustomHexInput by ui::tempCustomHexInput
+    var activeCustomColorTarget by colors::activeCustomColorTarget
+    val customIconHue by colors::customIconHue
+    val customIconSat by colors::customIconSat
+    val customIconVal by colors::customIconVal
+
+    fun elementColor(key: String): Int = when (key) {
+        "g_icon" -> localCustomGIconColor
+        "mic" -> localCustomMicColor
+        "shortcut1" -> localCustomShortcut1Color
+        "shortcut2" -> localCustomShortcut2Color
+        "shortcut3" -> localCustomShortcut3Color
+        "action" -> localCustomActionColor
+        else -> localCustomGIconColor
+    }
+
+    SettingsCard(lit = false, title = "Custom Icon Colors") {
+        SettingsRowToggle(
+            title = "Default Google Color Palette",
+            subtitle = "Preserve Multi-Colored Google Logo While Customizing Shortcuts and Action Button.",
+            isChecked = localKeepSystemG,
+            onCheckedChange = { keep -> localKeepSystemG = keep },
+            showDivider = true
+        )
+        SettingsRowToggle(
+            title = "Sync All Colors",
+            subtitle = if (localKeepSystemG) "Set Shortcuts and Action Icon to the Same Color." else "Set the G Icon, Shortcuts and Action Icon to the Same Color.",
+            isChecked = localCustomSyncColors,
+            onCheckedChange = { synced ->
+                localCustomSyncColors = synced
+                if (synced) {
+                    localCustomMicColor = localCustomGIconColor
+                    localCustomShortcut1Color = localCustomGIconColor
+                    localCustomShortcut2Color = localCustomGIconColor
+                    localCustomShortcut3Color = localCustomGIconColor
+                    localCustomActionColor = localCustomGIconColor
                 }
+            },
+            showDivider = true
+        )
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
 
-                LaunchedEffect(activeElements) {
-                    if (activeElements.none { it.key == activeCustomColorTarget }) {
-                        activeCustomColorTarget = activeElements.firstOrNull()?.key ?: "g_icon"
+            // 2. Intelligent Shortcut / Element Selector (When Sync All is disabled).
+            // Keyed only on structural widget elements so dragging custom color sliders never rebuilds this list.
+            val activeElements = remember(
+                localShowGIcon,
+                localKeepSystemG,
+                localShowVoice,
+                localShortcut1,
+                localShortcut2,
+                localShortcut3,
+                localActionIcon,
+                localSlotOrderStr,
+                isMaterialYou
+            ) {
+                val list = mutableListOf<CustomElementTarget>()
+                if (localShowGIcon && !localKeepSystemG) {
+                    list.add(CustomElementTarget("g_icon", "G Icon"))
+                }
+                val slotOrder = localSlotOrderStr.split(",").filter { it.isNotBlank() }
+                slotOrder.forEach { key ->
+                    when (key) {
+                        "mic" -> if (localShowVoice) list.add(CustomElementTarget("mic", "Voice Search"))
+                        "shortcut1" -> if (localShortcut1 != "None") list.add(CustomElementTarget("shortcut1", shortcutDisplayName(localShortcut1)))
+                        "shortcut2" -> if (localShortcut2 != "None") list.add(CustomElementTarget("shortcut2", shortcutDisplayName(localShortcut2)))
+                        "shortcut3" -> if (localShortcut3 != "None") list.add(CustomElementTarget("shortcut3", shortcutDisplayName(localShortcut3)))
                     }
                 }
+                if (isMaterialYou && localActionIcon != "None") {
+                    val normalizedAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
+                    list.add(CustomElementTarget("action", "Action: $normalizedAction"))
+                }
+                if (list.isEmpty()) {
+                    if (!localKeepSystemG) {
+                        list.add(CustomElementTarget("g_icon", "G Icon"))
+                    } else {
+                        list.add(CustomElementTarget("mic", "Voice Search"))
+                    }
+                }
+                list
+            }
 
-                if (!localCustomSyncColors) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        "Choose an Icon to Color",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+            LaunchedEffect(activeElements) {
+                if (activeElements.none { it.key == activeCustomColorTarget }) {
+                    activeCustomColorTarget = activeElements.firstOrNull()?.key ?: "g_icon"
+                }
+            }
 
-                    var elementDropdownExpanded by remember { mutableStateOf(false) }
-                    val currentSelectedElement = activeElements.firstOrNull { it.key == activeCustomColorTarget } ?: activeElements.first()
+            if (!localCustomSyncColors) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    "Choose an Icon to Color",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
 
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Row(
+                var elementDropdownExpanded by remember { mutableStateOf(false) }
+                val currentSelectedElement = activeElements.firstOrNull { it.key == activeCustomColorTarget } ?: activeElements.first()
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                            .bouncyClickable(shape = RoundedCornerShape(20.dp)) {
+                                elementDropdownExpanded = true
+                            }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                    shape = RoundedCornerShape(20.dp)
-                                )
-                                .bouncyClickable(shape = RoundedCornerShape(20.dp)) {
-                                    elementDropdownExpanded = true
-                                }
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(androidx.compose.foundation.shape.CircleShape)
-                                    .background(androidx.compose.ui.graphics.Color(currentSelectedElement.color))
-                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = currentSelectedElement.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = if (elementDropdownExpanded) Symbols.Filled.ArrowDropUp else Symbols.Filled.ArrowDropDown,
-                                contentDescription = "Dropdown",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                                .size(16.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(androidx.compose.ui.graphics.Color(elementColor(currentSelectedElement.key)))
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = currentSelectedElement.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (elementDropdownExpanded) Symbols.Filled.ArrowDropUp else Symbols.Filled.ArrowDropDown,
+                            contentDescription = "Dropdown",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
-                        DropdownMenuPopup(
-                            expanded = elementDropdownExpanded,
-                            onDismissRequest = { elementDropdownExpanded = false },
-                            modifier = Modifier.verticalScroll(rememberScrollState()),
-                            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties()
+                    DropdownMenuPopup(
+                        expanded = elementDropdownExpanded,
+                        onDismissRequest = { elementDropdownExpanded = false },
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties()
+                    ) {
+                        DropdownMenuGroup(
+                            shapes = MenuDefaults.groupShape(0, 1),
+                            containerColor = com.pixel.intelligentsearch.core.ui.MenuStyle.containerColor(),
+                            border = com.pixel.intelligentsearch.core.ui.MenuStyle.border()
                         ) {
-                            DropdownMenuGroup(
-                                shapes = MenuDefaults.groupShape(0, 1),
-                                containerColor = com.pixel.intelligentsearch.core.ui.MenuStyle.containerColor(),
-                                border = com.pixel.intelligentsearch.core.ui.MenuStyle.border()
-                            ) {
-                                activeElements.forEachIndexed { index, element ->
-                                    val isSelected = element.key == activeCustomColorTarget
-                                    val dot: @Composable () -> Unit = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(16.dp)
-                                                .clip(androidx.compose.foundation.shape.CircleShape)
-                                                .background(androidx.compose.ui.graphics.Color(element.color))
-                                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape)
-                                        )
-                                    }
-                                    SelectableDropdownMenuItem(
-                                        selected = isSelected,
-                                        onClick = {
-                                            hapticEngine.performPredictiveBackHaptic(view)
-                                            activeCustomColorTarget = element.key
-                                            elementDropdownExpanded = false
-                                        },
-                                        text = {
-                                            Text(
-                                                text = element.label,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        },
-                                        shapes = MenuDefaults.itemShape(index, activeElements.size),
-                                        colors = MenuDefaults.selectableItemColors(),
-                                        leadingIcon = dot,
-                                        selectedLeadingIcon = dot,
-                                        trailingContent = if (isSelected) {
-                                            {
-                                                Icon(
-                                                    imageVector = Symbols.Filled.Check,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        } else null
+                            activeElements.forEachIndexed { index, element ->
+                                val isSelected = element.key == activeCustomColorTarget
+                                val dotColor = elementColor(element.key)
+                                val dot: @Composable () -> Unit = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(androidx.compose.ui.graphics.Color(dotColor))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape)
                                     )
                                 }
+                                SelectableDropdownMenuItem(
+                                    selected = isSelected,
+                                    onClick = {
+                                        hapticEngine.performPredictiveBackHaptic(view)
+                                        activeCustomColorTarget = element.key
+                                        elementDropdownExpanded = false
+                                    },
+                                    text = {
+                                        Text(
+                                            text = element.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    shapes = MenuDefaults.itemShape(index, activeElements.size),
+                                    colors = MenuDefaults.selectableItemColors(),
+                                    leadingIcon = dot,
+                                    selectedLeadingIcon = dot,
+                                    trailingContent = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Symbols.Filled.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else null
+                                )
                             }
                         }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
-                val normalizedAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
-                val (activeColor, activeLabel) = when {
-                    localCustomSyncColors -> Pair(localCustomGIconColor, "All Icons")
-                    activeCustomColorTarget == "g_icon" -> Pair(localCustomGIconColor, "G Icon")
-                    activeCustomColorTarget == "mic" -> Pair(localCustomMicColor, "Voice Search")
-                    activeCustomColorTarget == "shortcut1" -> Pair(localCustomShortcut1Color, shortcutDisplayName(localShortcut1))
-                    activeCustomColorTarget == "shortcut2" -> Pair(localCustomShortcut2Color, shortcutDisplayName(localShortcut2))
-                    activeCustomColorTarget == "shortcut3" -> Pair(localCustomShortcut3Color, shortcutDisplayName(localShortcut3))
-                    activeCustomColorTarget == "action" -> Pair(localCustomActionColor, "Action: $normalizedAction")
-                    else -> Pair(localCustomGIconColor, "G Icon")
-                }
+            val normalizedAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
+            val activeColor = if (localCustomSyncColors) localCustomGIconColor else elementColor(activeCustomColorTarget)
+            val activeLabel = when {
+                localCustomSyncColors -> "All Icons"
+                activeCustomColorTarget == "g_icon" -> "G Icon"
+                activeCustomColorTarget == "mic" -> "Voice Search"
+                activeCustomColorTarget == "shortcut1" -> shortcutDisplayName(localShortcut1)
+                activeCustomColorTarget == "shortcut2" -> shortcutDisplayName(localShortcut2)
+                activeCustomColorTarget == "shortcut3" -> shortcutDisplayName(localShortcut3)
+                activeCustomColorTarget == "action" -> "Action: $normalizedAction"
+                else -> "G Icon"
+            }
 
-                val updateTargetColor: (Int) -> Unit = { newColor ->
-                    if (localCustomSyncColors) {
-                        localCustomGIconColor = newColor
-                        localCustomMicColor = newColor
-                        localCustomShortcut1Color = newColor
-                        localCustomShortcut2Color = newColor
-                        localCustomShortcut3Color = newColor
-                        localCustomActionColor = newColor
-                    } else {
-                        when (activeCustomColorTarget) {
-                            "g_icon" -> localCustomGIconColor = newColor
-                            "mic" -> localCustomMicColor = newColor
-                            "shortcut1" -> localCustomShortcut1Color = newColor
-                            "shortcut2" -> localCustomShortcut2Color = newColor
-                            "shortcut3" -> localCustomShortcut3Color = newColor
-                            "action" -> localCustomActionColor = newColor
-                            else -> localCustomGIconColor = newColor
-                        }
+            val updateTargetColor: (Int) -> Unit = { newColor ->
+                if (localCustomSyncColors) {
+                    localCustomGIconColor = newColor
+                    localCustomMicColor = newColor
+                    localCustomShortcut1Color = newColor
+                    localCustomShortcut2Color = newColor
+                    localCustomShortcut3Color = newColor
+                    localCustomActionColor = newColor
+                } else {
+                    when (activeCustomColorTarget) {
+                        "g_icon" -> localCustomGIconColor = newColor
+                        "mic" -> localCustomMicColor = newColor
+                        "shortcut1" -> localCustomShortcut1Color = newColor
+                        "shortcut2" -> localCustomShortcut2Color = newColor
+                        "shortcut3" -> localCustomShortcut3Color = newColor
+                        "action" -> localCustomActionColor = newColor
+                        else -> localCustomGIconColor = newColor
                     }
                 }
+            }
 
-                // The sliders follow the color being edited wherever it was set: picking another element, Sync All
-                // Colors, the hex field, another profile or Reset all put a different color here. A color the
-                // sliders picked themselves leaves them where they are.
-                LaunchedEffect(colors, activeColor) { colors.show(activeColor) }
+            // The sliders follow the color being edited wherever it was set: picking another element, Sync All
+            // Colors, the hex field, another profile or Reset all put a different color here. A color the
+            // sliders picked themselves leaves them where they are.
+            LaunchedEffect(colors, activeColor) { colors.show(activeColor) }
 
-                // 3. Hue Slider (matching Color Studio)
-                GradientSliderRow(
-                    icon = Symbols.Filled.Palette,
-                    label = "Hue",
-                    valueText = "${customIconHue.toInt()}°",
-                    gradient = HUE_GRADIENT,
-                    value = customIconHue,
-                    onValueChange = { updateTargetColor(colors.pick(hue = it)) },
-                    valueRange = 0f..360f
-                )
+            // 3. Hue Slider (matching Color Studio)
+            GradientSliderRow(
+                icon = Symbols.Filled.Palette,
+                label = "Hue",
+                valueText = "${customIconHue.toInt()}°",
+                gradient = HUE_GRADIENT,
+                value = customIconHue,
+                onValueChange = { updateTargetColor(colors.pick(hue = it)) },
+                valueRange = 0f..360f
+            )
 
-                Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
+            Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
 
-                // 4. Saturation Slider (matching Color Studio)
-                GradientSliderRow(
-                    icon = Symbols.Filled.WaterDrop,
-                    label = "Saturation",
-                    valueText = "${customIconSat.toInt()}%",
-                    gradient = elementSaturationTrack(customIconHue, customIconVal),
-                    value = customIconSat,
-                    onValueChange = { updateTargetColor(colors.pick(saturation = it)) },
-                    valueRange = 0f..100f
-                )
+            // 4. Saturation Slider (matching Color Studio)
+            GradientSliderRow(
+                icon = Symbols.Filled.WaterDrop,
+                label = "Saturation",
+                valueText = "${customIconSat.toInt()}%",
+                gradient = elementSaturationTrack(customIconHue, customIconVal),
+                value = customIconSat,
+                onValueChange = { updateTargetColor(colors.pick(saturation = it)) },
+                valueRange = 0f..100f
+            )
 
-                Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
+            Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
 
-                // 5. Brightness Slider (matching Color Studio)
-                GradientSliderRow(
-                    icon = Symbols.Outlined.BrightnessMedium,
-                    label = "Brightness",
-                    valueText = "${customIconVal.toInt()}%",
-                    gradient = elementBrightnessTrack(customIconHue, customIconSat),
-                    value = customIconVal,
-                    onValueChange = { updateTargetColor(colors.pick(brightness = it)) },
-                    valueRange = 0f..100f
-                )
+            // 5. Brightness Slider (matching Color Studio)
+            GradientSliderRow(
+                icon = Symbols.Outlined.BrightnessMedium,
+                label = "Brightness",
+                valueText = "${customIconVal.toInt()}%",
+                gradient = elementBrightnessTrack(customIconHue, customIconSat),
+                value = customIconVal,
+                onValueChange = { updateTargetColor(colors.pick(brightness = it)) },
+                valueRange = 0f..100f
+            )
 
-                Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
+            Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
 
-                // 6. Hex Color Pill Bar (matching Color Studio)
-                val activeHex = String.format("#%06X", (0xFFFFFF and activeColor))
-                Row(
+            // 6. Hex Color Pill Bar (matching Color Studio)
+            val activeHex = String.format("#%06X", (0xFFFFFF and activeColor))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                    .clickable {
+                        tempCustomHexInput = activeHex
+                        showCustomHexDialog = true
+                    }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                        .clickable {
-                            tempCustomHexInput = activeHex
-                            showCustomHexDialog = true
-                        }
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(androidx.compose.ui.graphics.Color(activeColor))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, androidx.compose.foundation.shape.CircleShape)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        "$activeLabel  •  $activeHex",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Icon(
-                        Symbols.Filled.Edit,
-                        contentDescription = "Edit Hex",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                        .size(20.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(androidx.compose.ui.graphics.Color(activeColor))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, androidx.compose.foundation.shape.CircleShape)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    "$activeLabel  •  $activeHex",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Icon(
+                    Symbols.Filled.Edit,
+                    contentDescription = "Edit Hex",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -610,7 +659,7 @@ internal fun WidgetSubthemeSelector(
     val pillTile = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     val dynColor = androidx.compose.ui.graphics.Color(computedCustomColorInt)
     val isSystemDesign = themeStyle == "System Default"
-    val subthemeOptions = if (isSystemDesign) listOf("System", "Light", "Dark", "Custom") else listOf("Material", "Custom")
+    val subthemeOptions = if (isSystemDesign) SYSTEM_SUBTHEME_OPTIONS else MATERIAL_SUBTHEME_OPTIONS
     ShellSelector(
         options = subthemeOptions,
         selected = localSubtheme,

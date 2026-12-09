@@ -28,6 +28,30 @@ internal object WidgetPaletteWatch {
         manager != null && PROVIDERS.any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
     }.getOrDefault(false)
 
+    internal class PlacedWidgets(
+        val systemIds: IntArray,
+        val hasMaterial: Boolean,
+        val hasSearchBox: Boolean
+    ) {
+        val anyPlaced: Boolean get() = systemIds.isNotEmpty() || hasMaterial || hasSearchBox
+    }
+
+    /** Placed search bar widgets across all three providers. */
+    internal fun placed(context: Context): PlacedWidgets {
+        val manager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull()
+            ?: return PlacedWidgets(IntArray(0), hasMaterial = false, hasSearchBox = false)
+        val systemIds = runCatching {
+            manager.getAppWidgetIds(ComponentName(context, SearchWidgetProvider::class.java))
+        }.getOrNull() ?: IntArray(0)
+        val hasMaterial = runCatching {
+            manager.getAppWidgetIds(ComponentName(context, SearchWidgetMaterialProvider::class.java)).isNotEmpty()
+        }.getOrDefault(false)
+        val hasSearchBox = runCatching {
+            manager.getAppWidgetIds(ComponentName(context, SearchBoxWidgetProvider::class.java)).isNotEmpty()
+        }.getOrDefault(false)
+        return PlacedWidgets(systemIds, hasMaterial, hasSearchBox)
+    }
+
     /** Leaves the new wallpaper's colors a moment to take effect before the widgets read them. */
     private const val SETTLED_MS = 5_000L
 
@@ -48,6 +72,10 @@ internal object WidgetPaletteWatch {
 
     /** A palette setting changed: redraws the widgets if the colors did, then watches again (a watch fires once). */
     suspend fun changed(context: Context) {
+        if (!anyPlaced(context)) {
+            AppJob.PALETTE_CHANGE.cancel(context)
+            return
+        }
         (context.applicationContext as? App)?.redrawWidgetsIfPaletteChangedSuspend()
         // Replacing it from inside the run that is redrawing ends that run; its work is already done.
         sync(context, keepExisting = false)

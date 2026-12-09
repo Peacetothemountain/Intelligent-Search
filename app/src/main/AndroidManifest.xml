@@ -90,6 +90,11 @@
         <package android:name="org.telegram.messenger" />
         <package android:name="org.telegram.messenger.web" />
         <package android:name="org.thoughtcrime.securesms" />
+        <!-- Launcher apps belt-and-suspenders alongside QUERY_ALL_PACKAGES on strict OEM ROMs -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <!-- Voice & Assist Intents -->
         <intent>
             <action android:name="android.intent.action.DIAL" />
@@ -263,6 +268,24 @@
             <meta-data
                 android:name="android.app.searchable"
                 android:resource="@xml/searchable" />
+        </activity>
+
+        <!-- Exported Discover page entry for third-party launchers (e.g. Nova Launcher gestures/activities) and app shortcuts. -->
+        <activity
+            android:name="com.pixel.intelligentsearch.feature.search.DiscoverActivity"
+            android:label="@string/discover_shortcut_label"
+            android:icon="@drawable/ic_discover_launcher_shortcut"
+            android:roundIcon="@drawable/ic_discover_launcher_shortcut"
+            android:theme="@style/Theme.IntelligentSearch.Overlay.Launcher"
+            android:windowSoftInputMode="adjustResize|stateHidden"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|layoutDirection|smallestScreenSize|density|uiMode|fontScale"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.pixel.intelligentsearch.searchoverlay"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.pixel.intelligentsearch.action.OPEN_DISCOVER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <activity
@@ -514,6 +537,24 @@
             <intent-filter>
                 <action android:name="android.app.appfunctions.AppFunctionService" />
             </intent-filter>
+        </service>
+
+        <!-- Standard Launcher3 WINDOW_OVERLAY (-1 Discover feed) provider so custom launchers supporting
+             third-party feed hooks (Lawnchair, Neo Launcher, Hyperion, Kvaesitso) can swipe right into Discover. -->
+        <service
+            android:name="com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService"
+            android:label="@string/discover_shortcut_label"
+            android:icon="@drawable/ic_discover_launcher_shortcut"
+            android:exported="true"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="com.android.launcher3.WINDOW_OVERLAY" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="app" />
+            </intent-filter>
+            <meta-data
+                android:name="service.api.version"
+                android:value="10" />
         </service>
 
         <!-- Discover's app cards: reads the widgets the user added in its own short-lived process, so widget views and

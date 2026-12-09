@@ -12,6 +12,7 @@ import java.io.FileNotFoundException
 import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 data class IconPackInfo(
     val packageName: String,
@@ -24,6 +25,7 @@ object IconPackManager {
     private data class PackResources(val resources: Resources, val theme: Resources.Theme?)
 
     // Drawables aren't cached here: AppIconLoader caches the downscaled bitmap, which is far smaller.
+    private val cacheGeneration = AtomicLong(0L)
     private val appFilterMapCache = ConcurrentHashMap<String, Map<String, String>>()
     private val packParseLocks = ConcurrentHashMap<String, Any>()
     private val packResourcesCache = ConcurrentHashMap<String, PackResources>()
@@ -88,13 +90,15 @@ object IconPackManager {
 
     private fun getPackResources(context: Context, iconPackPackage: String): PackResources? {
         packResourcesCache[iconPackPackage]?.let { return it }
-        val appContext = context.applicationContext
+        val generation = cacheGeneration.get()
+        val appContext = context.applicationContext ?: context
         val res = runCatching { appContext.packageManager.getResourcesForApplication(iconPackPackage) }.getOrNull() ?: return null
         com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
         val theme = runCatching {
             appContext.createPackageContext(iconPackPackage, Context.CONTEXT_IGNORE_SECURITY).theme
         }.getOrNull()
         val loaded = PackResources(res, theme)
+        if (cacheGeneration.get() != generation) return loaded
         return packResourcesCache.putIfAbsent(iconPackPackage, loaded) ?: loaded
     }
 
@@ -104,17 +108,20 @@ object IconPackManager {
         }
 
         try {
+            val generation = cacheGeneration.get()
             val packRes = getPackResources(context, iconPackPackage) ?: return null
             val iconPackRes = packRes.resources
 
-            val packResIds = resolvedResIdCache.computeIfAbsent(iconPackPackage) { ConcurrentHashMap() }
-            val cachedResId = packResIds[targetPackage]
+            val cachedResId = resolvedResIdCache[iconPackPackage]?.get(targetPackage)
             val resId = if (cachedResId != null) {
                 cachedResId
             } else {
                 val appFilter = getOrParseAppFilter(iconPackPackage, iconPackRes)
-                resolveDrawableResId(context.packageManager, iconPackPackage, iconPackRes, appFilter, targetPackage)
-                    .also { packResIds[targetPackage] = it }
+                val resolved = resolveDrawableResId(context.packageManager, iconPackPackage, iconPackRes, appFilter, targetPackage)
+                if (cacheGeneration.get() == generation) {
+                    resolvedResIdCache.computeIfAbsent(iconPackPackage) { ConcurrentHashMap() }[targetPackage] = resolved
+                }
+                resolved
             }
 
             if (resId != 0) {
@@ -133,9 +140,12 @@ object IconPackManager {
         val lock = packParseLocks.computeIfAbsent(iconPackPackage) { Any() }
         return synchronized(lock) {
             appFilterMapCache[iconPackPackage] ?: run {
+                val generation = cacheGeneration.get()
                 val parsed = parseAppFilter(iconPackPackage, iconPackRes)
                 if (parsed != null) {
-                    appFilterMapCache[iconPackPackage] = parsed
+                    if (cacheGeneration.get() == generation) {
+                        appFilterMapCache[iconPackPackage] = parsed
+                    }
                     parsed
                 } else {
                     emptyMap()
@@ -275,6 +285,7 @@ object IconPackManager {
     }
 
     fun evictPack(packageName: String) {
+        cacheGeneration.incrementAndGet()
         appFilterMapCache.remove(packageName)
         packResourcesCache.remove(packageName)
         resolvedResIdCache.remove(packageName)
@@ -284,8 +295,8 @@ object IconPackManager {
     }
 
     fun clearCache() {
+        cacheGeneration.incrementAndGet()
         appFilterMapCache.clear()
-        packParseLocks.clear()
         packResourcesCache.clear()
         resolvedResIdCache.clear()
         com.pixel.intelligentsearch.core.ui.clearThemedIconCache()

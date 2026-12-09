@@ -71,7 +71,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import com.pixel.intelligentsearch.core.ui.WindowFramePacing
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
 import com.pixel.intelligentsearch.core.ui.progressiveEdgeBlur
-import androidx.compose.ui.draw.drawWithContent
+import com.pixel.intelligentsearch.di.appEntryPoint
+import androidx.compose.ui.draw.drawWithCache
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -95,12 +96,21 @@ fun SearchOverlayScreen(
      */
     onLaunchApp: (packageName: String, user: android.os.UserHandle?, activityName: String?, launch: AppLaunchOptions?) -> Boolean,
     viewModel: SearchViewModel = hiltViewModel(),
-    settingsViewModel: SettingsViewModel = hiltViewModel(),
-    isKeyboardDisabled: Boolean = false
+    settingsViewModel: SettingsViewModel? = null,
+    isKeyboardDisabled: Boolean = false,
+    startInDiscover: Boolean = false
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val settingsState by settingsViewModel.settingsState.collectAsStateWithLifecycle()
+    val settingsState by if (settingsViewModel != null) {
+        settingsViewModel.settingsState.collectAsStateWithLifecycle()
+    } else {
+        val settingsManager = remember(context) { context.appEntryPoint.settingsManager() }
+        val settingsFlow = remember(settingsManager) { settingsManager.settingsFlow }
+        settingsFlow.collectAsStateWithLifecycle(
+            initialValue = remember(settingsManager) { settingsManager.getInitialSettings() }
+        )
+    }
     
     val prefs = remember(context) { context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE) }
     val appWeight by rememberSetting(SettingsManager.SEARCH_WEIGHT_APPS)
@@ -116,10 +126,10 @@ fun SearchOverlayScreen(
     }
     // State the overlay's sections share; the screen binds it under the same names so its code reads the same.
     val savedHasStartedTyping = rememberSaveable { mutableStateOf(false) }
-    // With Show Keyboard When Search Opens off, search opens as if the keyboard had been put away: the field waits for a tap.
-    val savedKeyboardDismissed = rememberSaveable { mutableStateOf(!keyboardUpOnOpen(prefs)) }
+    // With Show Keyboard When Search Opens off (or when opened directly into Discover), the field waits for a tap.
+    val savedKeyboardDismissed = rememberSaveable { mutableStateOf(!keyboardUpOnOpen(prefs) || startInDiscover) }
     val ui = remember {
-        OverlayUiState(savedHasStartedTyping, savedKeyboardDismissed, initialQuery = uiState.query)
+        OverlayUiState(savedHasStartedTyping, savedKeyboardDismissed, initialQuery = uiState.query, initialTodayOpen = startInDiscover)
     }
     var hasStartedTyping by ui::hasStartedTyping
     var textFieldValue by ui::textFieldValue
@@ -460,6 +470,15 @@ fun SearchOverlayScreen(
             ui.todayOpen = false
         }
     }
+    val discoverRequests by viewModel.discoverRequests.collectAsStateWithLifecycle()
+    LaunchedEffect(discoverRequests) {
+        if (!viewModel.takeDiscoverRequest()) return@LaunchedEffect
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        ui.isKeyboardDismissedByUser = true
+        ui.todayClosesAtOnce = false
+        ui.todayOpen = true
+    }
     val voiceRequests by viewModel.voiceRequests.collectAsStateWithLifecycle()
     LaunchedEffect(voiceRequests) {
         // Each request is claimed once, so recreating the screen doesn't start listening again.
@@ -655,8 +674,13 @@ fun SearchOverlayScreen(
         }
     }
     val contactActionTargets = rememberContactActionTargets(settingsState.searchContacts)
-    // Looked up once per window: no calculator app means a calculation's card has nothing to open.
-    val hasCalculatorApp = remember(context) { calculatorAppIntent(context) != null }
+    // Deferred until the first math result so frame 1 with an empty query avoids PackageManager.resolveActivity IPC.
+    val calculatorAppCache = remember(context) { arrayOfNulls<Boolean>(1) }
+    val hasCalculatorApp = if (uiState.mathResult != null) {
+        calculatorAppCache[0] ?: (calculatorAppIntent(context) != null).also { calculatorAppCache[0] = it }
+    } else {
+        calculatorAppCache[0] ?: true
+    }
     
     val filteredApps by remember {
         derivedStateOf {
@@ -797,8 +821,14 @@ fun SearchOverlayScreen(
         spokenQuery = null
     }
 
+    var todayFullyOpaque by remember { mutableStateOf(false) }
+    // derivedStateOf so this only recomposes when the overlay crosses fully-hidden, not on
+    // every frame of the open/close animation.
+    val overlayFullyHidden by remember { derivedStateOf { overlayProgressAnim.value <= 0.001f } }
+    val overlayPaused = overlayFullyHidden || todayFullyOpaque
+
     // Read here so the keyboard's stops and the results list see the same cards and notifications.
-    val glanceItems = rememberGlanceItems(settingsState.hiddenApps, active = uiState.query.isEmpty())
+    val glanceItems = rememberGlanceItems(settingsState.hiddenApps, active = uiState.query.isEmpty() && !overlayPaused)
     // A search limited to one kind of result ("@jo") lists no notifications.
     val notificationHits = rememberNotificationHits(if (uiState.scoped == null) uiState.query else "", settingsState.hiddenApps)
     val submitQueryAction: (String, Boolean) -> Unit = { query, fromVoice -> coroutineScope.launch { submitWhenSettled(query, fromVoice) } }
@@ -879,15 +909,13 @@ fun SearchOverlayScreen(
 
     // The overlay blurs and dims behind an app growing out of its icon, as the home screen does behind a launch.
     val openingBlurPx = with(density) { 28.dp.toPx() }
+    val openingBlurCache = remember { OpeningBlurEffectCache() }
     Box(modifier = Modifier.fillMaxSize()) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                val opening = appOpenings.progress
-                renderEffect = if (opening > 0.01f) {
-                    androidx.compose.ui.graphics.BlurEffect(openingBlurPx * opening, openingBlurPx * opening, androidx.compose.ui.graphics.TileMode.Decal)
-                } else null
+                renderEffect = openingBlurCache.effectFor(openingBlurPx, appOpenings.progress)
             }
             .recordLaunchOrigin(launchOrigin)
             .pointerInput(density) {
@@ -1083,6 +1111,7 @@ fun SearchOverlayScreen(
                 }
         )
 
+        CompositionLocalProvider(LocalOverlayPaused provides overlayPaused) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1097,10 +1126,8 @@ fun SearchOverlayScreen(
                 ),
             contentAlignment = Alignment.BottomCenter
         ) {
+            val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
             if (settingsState.matrixAnimationEnabled) {
-                // derivedStateOf so this only recomposes when the overlay crosses fully-hidden, not on
-                // every frame of the open/close animation.
-                val overlayFullyHidden by remember { derivedStateOf { overlayProgressAnim.value <= 0.001f } }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1110,7 +1137,7 @@ fun SearchOverlayScreen(
                             compositingStrategy = CompositingStrategy.ModulateAlpha
                         }
                 ) {
-                    AnimatedMatrixBackground(isPaused = overlayFullyHidden)
+                    AnimatedMatrixBackground(isPaused = overlayPaused)
                 }
             }
             
@@ -1172,20 +1199,31 @@ fun SearchOverlayScreen(
                             val outlineColor = MaterialTheme.colorScheme.outlineVariant
                             Modifier
                                 .background(MaterialTheme.colorScheme.surface.copy(alpha = surfaceAlpha))
-                                .drawWithContent {
-                                    drawContent()
-                                    // Follows the layer clip's predictive-back radius (read in draw, so
-                                    // the gesture never recomposes); a fixed 24dp outline lost its corners.
-                                    val backProg = predictiveBackProgress.value.coerceIn(0f, 1f)
-                                    val stroke = 1.dp.toPx()
-                                    val radius = androidx.compose.ui.unit.lerp(24.dp, 32.dp, backProg).toPx() - stroke / 2f
-                                    drawRoundRect(
-                                        color = outlineColor,
-                                        topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
-                                        size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
-                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+                                .drawWithCache {
+                                    val strokePx = 1.dp.toPx()
+                                    val halfStroke = strokePx / 2f
+                                    val borderStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx)
+                                    val borderTopLeft = androidx.compose.ui.geometry.Offset(halfStroke, halfStroke)
+                                    val borderSize = androidx.compose.ui.geometry.Size(
+                                        (size.width - strokePx).coerceAtLeast(0f),
+                                        (size.height - strokePx).coerceAtLeast(0f)
                                     )
+                                    val baseRadiusPx = 24.dp.toPx() - halfStroke
+                                    val maxRadiusPx = 32.dp.toPx() - halfStroke
+                                    onDrawWithContent {
+                                        drawContent()
+                                        // Follows the layer clip's predictive-back radius (read in draw, so
+                                        // the gesture never recomposes); a fixed 24dp outline lost its corners.
+                                        val backProg = predictiveBackProgress.value.coerceIn(0f, 1f)
+                                        val radius = baseRadiusPx + (maxRadiusPx - baseRadiusPx) * backProg
+                                        drawRoundRect(
+                                            color = outlineColor,
+                                            topLeft = borderTopLeft,
+                                            size = borderSize,
+                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+                                            style = borderStroke
+                                        )
+                                    }
                                 }
                         } else {
                             Modifier.background(Color.Transparent)
@@ -1206,7 +1244,7 @@ fun SearchOverlayScreen(
                         val contentOffsetPx = with(density) { 20.dp.toPx() }
                         if (!settingsState.bottomSearch) {
                             Spacer(modifier = Modifier.statusBarsPadding())
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(if (themeMode.isFullChristmas) 44.dp else if (themeMode.isFestive) 32.dp else 8.dp))
                             Box(modifier = Modifier.graphicsLayer {
                                 val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
                                 alpha = p
@@ -1279,6 +1317,50 @@ fun SearchOverlayScreen(
                         } catch (_: Exception) {}
                     }
                 }
+                if (themeMode.isFullChristmas) {
+                    com.pixel.intelligentsearch.core.ui.FestiveSnowfallOverlay(isPaused = overlayPaused)
+                }
+                if (themeMode.isFestive) {
+                    val treeSize = if (themeMode.isFullChristmas) 52.dp else 44.dp
+                    if (settingsState.bottomSearch) {
+                        // Two clean top-corner flanking trees stay visible above the keyboard & Quick Apps
+                        // without bleeding through translucent Quick Apps pills near the bottom bar.
+                        val topTreePad = if (themeMode.isFullChristmas) 44.dp else 32.dp
+                        com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
+                            size = treeSize,
+                            ornate = themeMode.isFullChristmas,
+                            isPaused = overlayPaused,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = 12.dp, top = topTreePad)
+                        )
+                        com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
+                            size = treeSize,
+                            ornate = themeMode.isFullChristmas,
+                            isPaused = overlayPaused,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 12.dp, top = topTreePad)
+                        )
+                    } else {
+                        com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
+                            size = treeSize,
+                            ornate = themeMode.isFullChristmas,
+                            isPaused = overlayPaused,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 12.dp, bottom = 12.dp)
+                        )
+                        com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
+                            size = treeSize,
+                            ornate = themeMode.isFullChristmas,
+                            isPaused = overlayPaused,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 12.dp, bottom = 12.dp)
+                        )
+                    }
+                }
                 if (listDetail) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         searchColumn(Modifier.width(listPaneWidth).fillMaxHeight())
@@ -1300,7 +1382,15 @@ fun SearchOverlayScreen(
                 } else {
                     searchColumn(Modifier.fillMaxSize())
                 }
+                if (themeMode.isFestive) {
+                    com.pixel.intelligentsearch.core.ui.FestiveStringLights(
+                        dense = themeMode.isFullChristmas,
+                        isPaused = overlayPaused,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
             }
+        }
         }
 
         // Today, opened from its button in the search bar, over the search. Edge to edge, outside the search's
@@ -1314,10 +1404,15 @@ fun SearchOverlayScreen(
             hiddenApps = settingsState.hiddenApps,
             recentSearches = distinctRecents,
             // Discover took the field's focus and the keyboard as it opened; closing gives them back as search opens
-            // (Show Keyboard When Search Opens), or typing on a keyboard would land nowhere.
+            // (Show Keyboard When Search Opens), or returns directly to the caller when launched via DiscoverActivity.
             onClose = {
-                ui.todayOpen = false
-                isKeyboardDismissedByUser = !keyboardUpOnOpen(prefs)
+                if (startInDiscover) {
+                    viewModel.onQueryChanged("")
+                    finishWithoutTransition(context.findActivity())
+                } else {
+                    ui.todayOpen = false
+                    isKeyboardDismissedByUser = !keyboardUpOnOpen(prefs)
+                }
             },
             onSearch = { query ->
                 ui.todayOpen = false
@@ -1326,7 +1421,8 @@ fun SearchOverlayScreen(
                 hasStartedTyping = true
                 viewModel.onQueryChanged(query)
             },
-            onOpenSettings = { onOpenSettings("appearance") }
+            onOpenSettings = { onOpenSettings("appearance") },
+            onOccludedChanged = { todayFullyOpaque = it }
         )
 
         HistoryClearedSnackbar(
@@ -1411,6 +1507,34 @@ private class PredictiveBackShellShapeCache {
         return RoundedCornerShape(radius).also {
             lastRadius = radius
             shape = it
+        }
+    }
+}
+
+/**
+ * Bucket-caches [androidx.compose.ui.graphics.BlurEffect] across discrete radius steps during app-launch
+ * animations so each animation frame reuses an existing native RenderEffect instead of allocating per frame.
+ */
+private class OpeningBlurEffectCache(private val steps: Int = 14) {
+    private var cachedMaxRadiusPx = -1f
+    private var effects: Array<androidx.compose.ui.graphics.RenderEffect?> = arrayOfNulls(steps + 1)
+
+    fun effectFor(maxRadiusPx: Float, progress: Float): androidx.compose.ui.graphics.RenderEffect? {
+        if (progress <= 0.01f || maxRadiusPx <= 0f) return null
+        if (maxRadiusPx != cachedMaxRadiusPx) {
+            cachedMaxRadiusPx = maxRadiusPx
+            effects = arrayOfNulls(steps + 1)
+        }
+        val bucket = (progress.coerceIn(0f, 1f) * steps + 0.5f).toInt().coerceIn(1, steps)
+        return effects[bucket] ?: run {
+            val radius = maxRadiusPx * (bucket.toFloat() / steps)
+            androidx.compose.ui.graphics.BlurEffect(
+                radius,
+                radius,
+                androidx.compose.ui.graphics.TileMode.Decal
+            ).also {
+                effects[bucket] = it
+            }
         }
     }
 }

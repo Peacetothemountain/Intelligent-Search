@@ -26,11 +26,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.*
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import androidx.core.net.toUri
 import com.pixel.intelligentsearch.feature.tabs.ui.blurBands
 import com.pixel.intelligentsearch.feature.tabs.ui.topBarTint
+import kotlin.math.ceil
 
 // -----------------------------------------------------------------------------------------
 // MAIN SETTINGS
@@ -48,14 +51,12 @@ fun MainSettingsScreen(
 ) {
     var showInfoDialog by remember { mutableStateOf(false) }
     var resumeTick by remember { mutableIntStateOf(0) }
-    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-        resumeTick++
-    }
-
-    // Not while the tutorial covers the page: the clip would decode and redraw unseen, beside the tutorial's own.
-    androidx.lifecycle.compose.LifecycleResumeEffect(bugdroidPlayer, showTutorial) {
-        if (!showTutorial) bugdroidPlayer?.play()
-        onPauseOrDispose { bugdroidPlayer?.pause() }
+    var isResumed by remember { mutableStateOf(false) }
+    val resumedOnce = remember { booleanArrayOf(false) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        isResumed = true
+        if (resumedOnce[0]) resumeTick++ else resumedOnce[0] = true
+        onPauseOrDispose { isResumed = false }
     }
 
     Scaffold(
@@ -73,6 +74,8 @@ fun MainSettingsScreen(
         }
     ) { padding ->
         val scrollState = rememberScrollState()
+        var footerTopPx by remember { mutableFloatStateOf(0f) }
+        var footerBottomPx by remember { mutableFloatStateOf(0f) }
 
         if (showInfoDialog) SearchRoleInfoDialog(context = context, onDismiss = { showInfoDialog = false })
 
@@ -83,7 +86,53 @@ fun MainSettingsScreen(
         val density = LocalDensity.current
         val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
         val topRoom = padding.calculateTopPadding()
-        val topBlur = { (scrollState.value / with(density) { com.pixel.intelligentsearch.feature.tabs.ui.TOP_BLUR_RAMP.toPx() }).coerceIn(0f, 1f) }
+        val topBlurRampPx = with(density) { com.pixel.intelligentsearch.feature.tabs.ui.TOP_BLUR_RAMP.toPx() }
+        val topBlur = remember(scrollState, topBlurRampPx) {
+            { (scrollState.value / topBlurRampPx).coerceIn(0f, 1f) }
+        }
+        val contentTopPadPx = with(density) { ((if (blurOn) topRoom else 0.dp) + 16.dp).toPx() }
+
+        // Pause the bugdroid decoder while the tutorial covers the page or the mascot is scrolled out of the viewport,
+        // avoiding unseen H.264 decoding, shader work, and video-rate redraws at rest.
+        if (bugdroidPlayer != null) {
+            val bugdroidInView by remember(scrollState, contentTopPadPx) {
+                derivedStateOf {
+                    val vp = scrollState.viewportSize
+                    val top = footerTopPx
+                    val bottom = footerBottomPx
+                    if (vp <= 0 || bottom <= top) return@derivedStateOf false
+                    val topInViewport = contentTopPadPx + top - scrollState.value
+                    val bottomInViewport = contentTopPadPx + bottom - scrollState.value
+                    bottomInViewport > 0f && topInViewport < vp.toFloat()
+                }
+            }
+            val shouldPlayBugdroid = isResumed && !showTutorial && bugdroidInView
+            DisposableEffect(bugdroidPlayer, shouldPlayBugdroid) {
+                if (shouldPlayBugdroid) bugdroidPlayer.play() else bugdroidPlayer.pause()
+                onDispose {
+                    if (shouldPlayBugdroid) bugdroidPlayer.pause()
+                }
+            }
+        }
+
+        // Gate the bottom blur band when the last content item sits cleanly above the pill blur region (at the bottom
+        // of the scroll or on tall screens), avoiding continuous full-page blurBands re-recording while the mascot plays.
+        val rawPillBlur = com.pixel.intelligentsearch.feature.tabs.ui.LocalPillBlur.current
+        val bottomBandPx = rawPillBlur?.let { ceil(with(density) { it.height.toPx() }) } ?: 0f
+        val gatedPillBlur = remember(rawPillBlur, scrollState, contentTopPadPx, bottomBandPx) {
+            rawPillBlur?.let { pill ->
+                com.pixel.intelligentsearch.feature.tabs.ui.PillBlur(pill.height) {
+                    val base = pill.strength()
+                    val vp = scrollState.viewportSize
+                    val bottom = footerBottomPx
+                    if (base <= 0f || (vp > 0 && bottom > 0f && contentTopPadPx + bottom - scrollState.value <= vp.toFloat() - bottomBandPx)) {
+                        0f
+                    } else {
+                        base
+                    }
+                }
+            }
+        }
                 Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -95,7 +144,7 @@ fun MainSettingsScreen(
                         .blurBands(
                             top = topRoom + com.pixel.intelligentsearch.feature.tabs.ui.BLUR_SHARP_GAP,
                             topStrength = topBlur,
-                            bottom = com.pixel.intelligentsearch.feature.tabs.ui.LocalPillBlur.current
+                            bottom = gatedPillBlur
                         )
                 )
                 .verticalScroll(scrollState)
@@ -103,10 +152,18 @@ fun MainSettingsScreen(
                 .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-            // Offered until everything is set up or the user says they're done; read again on every visit.
-            val setupSummary = remember(resumeTick) { SetupChecklist.progressIfOffered(context, prefs) }
-            if (setupSummary != null) {
-                val (setupDone, setupTotal) = setupSummary
+            // Offered until everything is set up or the user says they're done; resolved off the main thread while
+            // keeping the last known value across resumes and sub-page returns so the card doesn't jump.
+            val appContext = remember(context) { context.applicationContext ?: context }
+            val setupSummary by produceState(
+                initialValue = SetupChecklist.lastProgress(prefs),
+                appContext, prefs, resumeTick
+            ) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    SetupChecklist.progressIfOffered(appContext, prefs)
+                }
+            }
+            setupSummary?.let { (setupDone, setupTotal) ->
                 SettingsCard {
                     SettingsRow(
                         title = "Finish Setting Up",
@@ -277,6 +334,11 @@ fun MainSettingsScreen(
             
             BoxWithConstraints(
                 modifier = Modifier
+                    .onPlaced { coords ->
+                        val top = coords.positionInParent().y
+                        footerTopPx = top
+                        footerBottomPx = top + coords.size.height
+                    }
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {

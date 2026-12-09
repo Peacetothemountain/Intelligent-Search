@@ -17,13 +17,15 @@ import com.pixel.intelligentsearch.core.profile.MultiProfileManager
 import com.pixel.intelligentsearch.core.system.DirectBootManager
 import com.pixel.intelligentsearch.core.system.SystemToggleManager
 import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
+import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
@@ -57,6 +59,8 @@ class App : Application() {
         const val KEY_LEGACY_CRASH_LOG_VERSION = "legacy_crash_log_version_code"
         /** The Material You palette ([DynamicThemeDetector.paletteFingerprint]) the widgets were last drawn in. */
         const val KEY_WIDGET_PALETTE = "widget_palette"
+        /** Signature of resolved widget shortcut targets on non-Pixel launchers, to skip unchanged cold-start redraws. */
+        const val KEY_WIDGET_TARGET_SIGNATURE = "widget_target_signature"
         const val APPS_SETTLED_MS = 2_000L
         /** Coalesces rapid theme/config bursts (wallpaper change fires both ContentObserver and onConfigurationChanged). */
         const val WIDGET_REDRAW_DEBOUNCE_MS = 150L
@@ -64,6 +68,28 @@ class App : Application() {
         const val HIDDEN_UI_RECLAIM_DELAY_MS = 1_500L
         /** Tracks whether other apps' APK resources were opened since the last legacy GC reclaim. */
         private val externalAppResourcesLoaded = java.util.concurrent.atomic.AtomicBoolean(false)
+        /** Live overlay activities in this process; lets WidgetLaunchReceiver skip appTasks IPC when zero. */
+        private val liveOverlayCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val activeOverlayCount: Int
+            get() = liveOverlayCount.get()
+
+        private val WIDGET_RELEVANT_PACKAGES: Set<String> = setOf(
+            com.pixel.intelligentsearch.core.system.GoogleApps.GOOGLE_APP,
+            com.pixel.intelligentsearch.core.system.GoogleApps.LENS_APP,
+            "com.google.android.apps.lens",
+            com.pixel.intelligentsearch.core.system.GoogleApps.GEMINI_APP,
+            com.pixel.intelligentsearch.core.system.GoogleApps.WEATHER_APP,
+            com.pixel.intelligentsearch.core.system.GoogleApps.TRANSLATE_APP,
+            "com.google.android.apps.books",
+            "com.google.android.apps.labs.language.tailwind",
+            "com.google.android.as",
+            "com.google.android.settings.intelligence",
+            "com.google.android.apps.pixel.nowplaying",
+            "com.shazam.android",
+            "com.melodis.midomiMusicIdentifier.freemium",
+            "com.google.android.apps.nexuslauncher"
+        ) + com.pixel.intelligentsearch.core.security.SafeWebLaunch.TOR_BROWSER_PACKAGES
 
         /** Marks that another app's resources/icons were loaded so Android <18 UI_HIDDEN reclaim can release mapped APKs. */
         fun markExternalAppResourcesLoaded() {
@@ -89,31 +115,78 @@ class App : Application() {
     @Volatile
     private var widgetPalette: String? = null
 
-    /** The system night-mode flag and display density this process last drew the widgets for. */
-    @Volatile
-    private var widgetNightMode: Boolean? = null
-
+    /** The display density this process last drew the widgets for. */
     @Volatile
     private var widgetDensityDpi: Int = 0
+
+    @Volatile
+    private var lastKnownHomePackage: String? = null
 
     private val widgetRedrawHandler by lazy(LazyThreadSafetyMode.PUBLICATION) {
         android.os.Handler(android.os.Looper.getMainLooper())
     }
 
-    @Volatile
+    private val paletteRedrawLock = Any()
     private var pendingWidgetPaletteToPersist: String? = null
+    private var inFlightPaletteRedraw: CompletableDeferred<Unit>? = null
+    private var debouncedRedrawGen: Long = 0L
+    private var debouncedPending: Boolean = false
 
     private val debouncedWidgetRedraw = Runnable {
-        val paletteToPersist = pendingWidgetPaletteToPersist
-        pendingWidgetPaletteToPersist = null
-        DynamicThemeDetector.invalidateCache()
-        com.pixel.intelligentsearch.feature.widget.clearBitmapCache()
-        widgetUpdater.get().updateAll()
-        if (paletteToPersist != null) {
+        val (capturedPalette, gen, deferred) = synchronized(paletteRedrawLock) {
+            val p = pendingWidgetPaletteToPersist
+            pendingWidgetPaletteToPersist = null
+            val d = inFlightPaletteRedraw ?: CompletableDeferred<Unit>().also { inFlightPaletteRedraw = it }
+            Triple(p, debouncedRedrawGen, d)
+        }
+        try {
             appScope.get().launch(kotlinx.coroutines.Dispatchers.IO) {
-                // Before the first unlock this store can't be read; the next start compares again then.
-                runCatching { getSharedPreferences(MAINTENANCE_PREFS, MODE_PRIVATE).edit { putString(KEY_WIDGET_PALETTE, paletteToPersist) } }
+                try {
+                    DynamicThemeDetector.invalidateCache()
+                    com.pixel.intelligentsearch.feature.widget.clearBitmapCache()
+                    val paletteToPersist = capturedPalette ?: DynamicThemeDetector.paletteFingerprint(this@App)
+                    widgetPalette = paletteToPersist
+                    com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.updateAllWidgetsSuspend(this@App)
+                    // Always persist KEY_WIDGET_PALETTE after redraw (before first unlock this store can't be read;
+                    // the next start compares again then).
+                    runCatching {
+                        getSharedPreferences(MAINTENANCE_PREFS, MODE_PRIVATE).edit {
+                            putString(KEY_WIDGET_PALETTE, paletteToPersist)
+                        }
+                    }
+                } finally {
+                    val toComplete = synchronized(paletteRedrawLock) {
+                        if (debouncedRedrawGen == gen) {
+                            debouncedPending = false
+                            if (inFlightPaletteRedraw === deferred) {
+                                inFlightPaletteRedraw = null
+                                deferred
+                            } else {
+                                null
+                            }
+                        } else {
+                            null
+                        }
+                    }
+                    toComplete?.complete(Unit)
+                }
             }
+        } catch (e: Throwable) {
+            val toComplete = synchronized(paletteRedrawLock) {
+                if (debouncedRedrawGen == gen) {
+                    debouncedPending = false
+                    if (inFlightPaletteRedraw === deferred) {
+                        inFlightPaletteRedraw = null
+                        deferred
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+            }
+            toComplete?.complete(Unit)
+            Log.w("App", "Failed to launch debounced widget redraw", e)
         }
     }
 
@@ -126,7 +199,6 @@ class App : Application() {
         runCatching { getSharedPreferences(SettingsManager.PREFS_NAME, MODE_PRIVATE) }
         isMainProcess = true
         appListLocales = resources.configuration.locales
-        widgetNightMode = com.pixel.intelligentsearch.core.theme.ThemeMode.systemIsDark(resources.configuration)
         widgetDensityDpi = resources.configuration.densityDpi
         DynamicThemeDetector.onThemeChangedCallback = {
             redrawWidgetsForConfigChange(newPalette = null)
@@ -215,13 +287,22 @@ class App : Application() {
                     ADPFThermalManager.getInstanceIfCreated()?.onAppBackground()
                 }
             }
-            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {
+                if (isOverlayActivity(activity)) liveOverlayCount.incrementAndGet()
+            }
             override fun onActivityResumed(activity: android.app.Activity) = Unit
             override fun onActivityPaused(activity: android.app.Activity) = Unit
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
-            override fun onActivityDestroyed(activity: android.app.Activity) = Unit
+            override fun onActivityDestroyed(activity: android.app.Activity) {
+                if (isOverlayActivity(activity)) liveOverlayCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+            }
         })
     }
+
+    private fun isOverlayActivity(activity: android.app.Activity): Boolean =
+        activity is MainActivity ||
+            activity is com.pixel.intelligentsearch.feature.widget.VoiceNebulaActivity ||
+            activity is com.pixel.intelligentsearch.feature.gemini.GeminiOverlayActivity
 
     private fun setupStrictMode() {
         val isDebug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -312,51 +393,57 @@ class App : Application() {
             if (isMainProcess) appEntryPoint.corpusIndexManager().let { if (it.isIndexReady.value) it.reindexApps() }
         }
         if (!isMainProcess) return
-        // A new wallpaper's colors, a system light/dark mode switch, or a display-size (density) change reaches this
-        // process as a configuration change once in effect. Redraw widgets whenever palette or density changes; under
-        // ThemeMode.SYSTEM, widgets already carry native Day/Night RemoteViews so a night-only flip needs no redraw.
+        // A new wallpaper's colors or a display-size (density) change reaches this process as a configuration change
+        // once in effect. Neither Day/Night themes (native day/night RemoteViews) nor fixed Dark/Light themes need a
+        // widget redraw on a system dark-mode flip.
         val drawn = widgetPalette
         val palette = DynamicThemeDetector.paletteFingerprint(this)
-        val nightNow = com.pixel.intelligentsearch.core.theme.ThemeMode.systemIsDark(newConfig)
         val densityNow = newConfig.densityDpi
         val paletteChanged = drawn != null && palette != drawn
-        val nightChanged = widgetNightMode != null && nightNow != widgetNightMode
         val densityChanged = widgetDensityDpi != 0 && densityNow != widgetDensityDpi
         if (drawn == null) {
             widgetPalette = palette
         }
-        val needsNightRedraw = nightChanged && run {
-            val themeMode = runCatching {
-                com.pixel.intelligentsearch.core.theme.ThemeMode.from(SettingsManager.storedPrefs(this)[SettingsManager.THEME])
-            }.getOrDefault(com.pixel.intelligentsearch.core.theme.ThemeMode.SYSTEM)
-            themeMode != com.pixel.intelligentsearch.core.theme.ThemeMode.SYSTEM
-        }
-        if (paletteChanged || needsNightRedraw || densityChanged) {
+        if (paletteChanged || densityChanged) {
             widgetPalette = palette
-            widgetNightMode = nightNow
             widgetDensityDpi = densityNow
-            redrawWidgetsForConfigChange(palette.takeIf { paletteChanged })
-        } else if (nightChanged) {
-            widgetNightMode = nightNow
+            redrawWidgetsForConfigChange(palette)
         }
     }
 
     private fun redrawWidgetsForConfigChange(newPalette: String?) {
-        if (newPalette != null) pendingWidgetPaletteToPersist = newPalette
+        synchronized(paletteRedrawLock) {
+            if (newPalette != null) pendingWidgetPaletteToPersist = newPalette
+            debouncedRedrawGen++
+            debouncedPending = true
+            if (inFlightPaletteRedraw == null) {
+                inFlightPaletteRedraw = CompletableDeferred()
+            }
+        }
         widgetRedrawHandler.removeCallbacks(debouncedWidgetRedraw)
-        widgetRedrawHandler.postDelayed(debouncedWidgetRedraw, WIDGET_REDRAW_DEBOUNCE_MS)
+        if (!widgetRedrawHandler.postDelayed(debouncedWidgetRedraw, WIDGET_REDRAW_DEBOUNCE_MS)) {
+            val toComplete = synchronized(paletteRedrawLock) {
+                debouncedPending = false
+                inFlightPaletteRedraw.also { inFlightPaletteRedraw = null }
+            }
+            toComplete?.complete(Unit)
+        }
     }
 
-    @Synchronized
-    private fun consumeChangedPalette(): Boolean {
-        if (!isMainProcess) return false
+    private fun beginPaletteRedrawIfChangedLocked(): Pair<String, CompletableDeferred<Unit>>? {
+        if (!isMainProcess) return null
         val palette = DynamicThemeDetector.paletteFingerprint(this)
         widgetPalette = palette
         val maintenance = getSharedPreferences(MAINTENANCE_PREFS, MODE_PRIVATE)
         val drawn = maintenance.getString(KEY_WIDGET_PALETTE, null)
-        if (drawn == palette) return false
-        maintenance.edit { putString(KEY_WIDGET_PALETTE, palette) }
-        return drawn != null
+        if (drawn == null) {
+            maintenance.edit { putString(KEY_WIDGET_PALETTE, palette) }
+            return null
+        }
+        if (drawn == palette) return null
+        val deferred = CompletableDeferred<Unit>()
+        inFlightPaletteRedraw = deferred
+        return palette to deferred
     }
 
     /**
@@ -365,35 +452,165 @@ class App : Application() {
      * at every start, and by [WidgetPaletteWatch] when a new palette is set while the process isn't running.
      */
     internal fun redrawWidgetsIfPaletteChanged() {
-        if (!consumeChangedPalette()) return
-        DynamicThemeDetector.invalidateCache()
-        com.pixel.intelligentsearch.feature.widget.clearBitmapCache()
-        widgetUpdater.get().updateAll()
-    }
-
-    /** Suspend variant used by [WidgetPaletteWatch] so the JobService waits until widgets finish redrawing. */
-    internal suspend fun redrawWidgetsIfPaletteChangedSuspend() {
-        if (!consumeChangedPalette()) return
-        DynamicThemeDetector.invalidateCache()
-        com.pixel.intelligentsearch.feature.widget.clearBitmapCache()
-        com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.updateAllWidgetsSuspend(this)
+        appScope.get().launch(kotlinx.coroutines.Dispatchers.IO) {
+            redrawWidgetsIfPaletteChangedSuspend()
+        }
     }
 
     /**
+     * Suspend variant used by [WidgetPaletteWatch] and [warmupServices] so callers share any in-flight redraw
+     * and wait until widgets finish redrawing before finishing the JobService.
+     */
+    internal suspend fun redrawWidgetsIfPaletteChangedSuspend() {
+        repeat(2) {
+            val (existing, started) = synchronized(paletteRedrawLock) {
+                if (!isMainProcess) return
+                val inFlight = inFlightPaletteRedraw
+                if (inFlight != null) {
+                    inFlight to null
+                } else {
+                    null to beginPaletteRedrawIfChangedLocked()
+                }
+            }
+            if (existing != null) {
+                existing.await()
+                return@repeat
+            }
+            val (palette, myDeferred) = started ?: return
+            try {
+                DynamicThemeDetector.invalidateCache()
+                com.pixel.intelligentsearch.feature.widget.clearBitmapCache()
+                com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.updateAllWidgetsSuspend(this)
+                runCatching {
+                    getSharedPreferences(MAINTENANCE_PREFS, MODE_PRIVATE).edit {
+                        putString(KEY_WIDGET_PALETTE, palette)
+                    }
+                }
+            } finally {
+                val toComplete = synchronized(paletteRedrawLock) {
+                    if (inFlightPaletteRedraw === myDeferred && !debouncedPending) {
+                        inFlightPaletteRedraw = null
+                        myDeferred
+                    } else {
+                        null
+                    }
+                }
+                toComplete?.complete(Unit)
+            }
+            return
+        }
+    }
+
+    private fun resolveHomePackage(): String? = runCatching {
+        packageManager.resolveActivityCompat(
+            android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+        )?.activityInfo?.packageName
+    }.getOrNull()
+
+    private fun isRelevantWidgetPackageChange(pkgs: Set<String>?): Boolean {
+        if (pkgs == null) return true
+        if (pkgs.isEmpty()) return false
+        for (pkg in pkgs) {
+            if (pkg in WIDGET_RELEVANT_PACKAGES) return true
+        }
+        val prefs = SettingsManager.storedPrefs(this)
+        for (shortcut in com.pixel.intelligentsearch.core.backup.BackupPreferenceSchema.CUSTOMIZABLE_SHORTCUTS) {
+            if (prefs.getString("${shortcut}_custom_type", "default") == "app") {
+                val customPkg = prefs.getString("${shortcut}_custom_value", null)
+                if (!customPkg.isNullOrBlank() && customPkg in pkgs) return true
+            }
+        }
+        val homePkg = resolveHomePackage()
+        if (homePkg != lastKnownHomePackage) {
+            lastKnownHomePackage = homePkg
+            return true
+        }
+        return homePkg != null && homePkg in pkgs
+    }
+
+    private fun computeWidgetTargetSignature(): String {
+        val prefs = SettingsManager.storedPrefs(this)
+        val homePkg = resolveHomePackage().orEmpty()
+        val store = com.pixel.intelligentsearch.core.data.widget.WidgetSettingsStore(prefs)
+        val defaults = com.pixel.intelligentsearch.core.data.widget.WidgetDefaults(0, false)
+        val shortcutNames = LinkedHashSet<String>()
+        var actionIcon: String? = null
+        for (design in com.pixel.intelligentsearch.core.data.widget.WidgetDesign.entries) {
+            val s = store.load(design, defaults)
+            if (s.showVoice) shortcutNames.add("Voice Search")
+            if (s.shortcut1 != "None") shortcutNames.add(s.shortcut1)
+            if (s.shortcut2 != "None") shortcutNames.add(s.shortcut2)
+            if (s.shortcut3 != "None") shortcutNames.add(s.shortcut3)
+            if (design == com.pixel.intelligentsearch.core.data.widget.WidgetDesign.MATERIAL && s.actionIcon != "None") {
+                actionIcon = s.actionIcon
+            }
+        }
+        val sb = StringBuilder(256)
+        sb.append(homePkg).append(';')
+        sb.append("main=").append(
+            intentSignature(com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.mainSearchIntent(this, prefs, 0))
+        ).append(';')
+        for (name in shortcutNames) {
+            val intent = com.pixel.intelligentsearch.feature.widget.getShortcutIntent(this, name)
+            sb.append(name).append('=').append(intentSignature(intent)).append(';')
+        }
+        if (actionIcon != null) {
+            val circleIntent = when (actionIcon) {
+                "Search" -> com.pixel.intelligentsearch.feature.widget.getGeminiSearchIntent(this)
+                "Assistant", "Voice", "Gemini" -> com.pixel.intelligentsearch.feature.widget.getVoiceActionIntent(this)
+                "Now Playing" -> com.pixel.intelligentsearch.feature.widget.getNowPlayingIntent(this)
+                "Google Lens" -> com.pixel.intelligentsearch.feature.widget.getLensSearchIntent(this)
+                else -> com.pixel.intelligentsearch.feature.widget.getGeminiSearchIntent(this)
+            }
+            sb.append("circle=").append(intentSignature(circleIntent))
+        }
+        return sb.toString()
+    }
+
+    private fun intentSignature(intent: android.content.Intent): String =
+        "${intent.action.orEmpty()}|${intent.`package`.orEmpty()}|${intent.component?.flattenToShortString().orEmpty()}|${intent.dataString.orEmpty()}"
+
+    /**
      * A widget's taps point at other apps as they were when it was drawn, so a tap on a shortcut whose app has since
-     * been removed or disabled did nothing. The widgets are drawn again once a burst of changes (an evening of app
-     * updates) has been quiet for a moment. An app removed while this process wasn't running went unheard: with the
-     * Pixel Launcher the failed tap itself redraws the widgets (WidgetLaunchReceiver); with another home app taps open
-     * their targets directly, so there the widgets are drawn once as the process starts.
+     * been removed or disabled did nothing. The widgets are drawn again once a burst of relevant app changes has been
+     * quiet for a moment. On non-Pixel launchers (where taps open targets directly), a persisted target signature
+     * detects offline changes without redrawing widgets on every background cold start.
      */
     private fun redrawWidgetsWhenAppsChange() {
         appScope.get().launch(kotlinx.coroutines.Dispatchers.IO) {
-            val changes = multiProfileManager.get().packageChanges
-            val heard = if (com.pixel.intelligentsearch.feature.widget.WidgetLaunchReceiver.homeIsPixelLauncher(this@App)) changes else changes.onStart { emit(Unit) }
-            heard.collectLatest {
-                delay(APPS_SETTLED_MS)
-                widgetUpdater.get().updateAll()
+            lastKnownHomePackage = resolveHomePackage()
+            val isPixelLauncher = com.pixel.intelligentsearch.feature.widget.WidgetLaunchReceiver.homeIsPixelLauncher(this@App)
+            if (WidgetPaletteWatch.anyPlaced(this@App)) {
+                val maintenance = getSharedPreferences(MAINTENANCE_PREFS, MODE_PRIVATE)
+                val lastSignature = maintenance.getString(KEY_WIDGET_TARGET_SIGNATURE, null)
+                val currentSignature = if (isPixelLauncher) "pixel" else computeWidgetTargetSignature()
+                if (lastSignature != currentSignature) {
+                    if (lastSignature != null) {
+                        widgetUpdater.get().updateAll()
+                    }
+                    maintenance.edit { putString(KEY_WIDGET_TARGET_SIGNATURE, currentSignature) }
+                }
             }
+
+            multiProfileManager.get().changedPackages
+                .onEach {
+                    com.pixel.intelligentsearch.feature.widget.WidgetIntents.invalidateCaches()
+                    com.pixel.intelligentsearch.feature.widget.WidgetLaunchReceiver.clearHomeCache()
+                }
+                .filter { pkgs -> isRelevantWidgetPackageChange(pkgs) }
+                .collectLatest {
+                    delay(APPS_SETTLED_MS)
+                    widgetUpdater.get().updateAll()
+                    if (WidgetPaletteWatch.anyPlaced(this@App)) {
+                        val isPixel = com.pixel.intelligentsearch.feature.widget.WidgetLaunchReceiver.homeIsPixelLauncher(this@App)
+                        val sig = if (isPixel) "pixel" else computeWidgetTargetSignature()
+                        runCatching {
+                            getSharedPreferences(MAINTENANCE_PREFS, MODE_PRIVATE).edit {
+                                putString(KEY_WIDGET_TARGET_SIGNATURE, sig)
+                            }
+                        }
+                    }
+                }
         }
     }
 
@@ -438,15 +655,14 @@ class App : Application() {
                 if (settings.prefs[SettingsManager.AI_ANSWERS_ENABLED]) {
                     runCatching { getSharedPreferences(com.pixel.intelligentsearch.core.security.AiKeyVault.PREFS_FILE, MODE_PRIVATE) }
                 }
-                StartupSync.afterUnlock(this@App, currencyRates.get(), appEntryPoint.liveAnswerEngine())
+                StartupSync.afterUnlock(this@App, currencyRates.get()) { appEntryPoint.liveAnswerEngine() }
                 // A process started only for a widget or the boot receiver shouldn't pay for camera, network and
                 // profile registration on the main thread: the night-mode clean-up needs no toggle manager, and the
                 // profile manager is built lazily.
                 SystemToggleManager.clearLegacyNightModeOverrideIfNeeded(this@App)
-                multiProfileManager.get().refreshProfiles()
                 redrawWidgetsWhenAppsChange()
                 removeRetiredSecretsOnce()
-                redrawWidgetsIfPaletteChanged()
+                redrawWidgetsIfPaletteChangedSuspend()
                 WidgetPaletteWatch.sync(this@App, keepExisting = true)
             } catch (e: Exception) {
                 Log.w("AppWarmup", "Background service warm-up non-fatal error", e)

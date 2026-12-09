@@ -42,7 +42,7 @@ import javax.inject.Singleton
 class CorpusIndexManager @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val sources: com.pixel.intelligentsearch.core.data.DeviceSearchSources,
-    private val searchCoordinator: UnifiedSearchCoordinator,
+    private val searchCoordinator: dagger.Lazy<UnifiedSearchCoordinator>,
     @param:ApplicationScope private val scope: CoroutineScope,
     private val multiProfileManager: dagger.Lazy<com.pixel.intelligentsearch.core.profile.MultiProfileManager>,
     private val selectionMemory: dagger.Lazy<SelectionMemory>
@@ -56,7 +56,7 @@ class CorpusIndexManager @Inject constructor(
     ) : this(
         context = context,
         sources = sources,
-        searchCoordinator = searchCoordinator,
+        searchCoordinator = dagger.Lazy { searchCoordinator },
         scope = scope,
         multiProfileManager = dagger.Lazy { com.pixel.intelligentsearch.core.profile.MultiProfileManager(context) },
         selectionMemory = dagger.Lazy { SelectionMemory(context) }
@@ -67,6 +67,7 @@ class CorpusIndexManager @Inject constructor(
         private const val SETTINGS_PREFS = SettingsManager.PREFS_NAME
         private const val FILES_REFRESH_INTERVAL_MS = 2 * 60 * 1000L
         private const val APP_USAGE_REFRESH_INTERVAL_MS = 5 * 60 * 1000L
+        private const val APP_USAGE_SNAPSHOT_TTL_MS = 30 * 1000L
         private const val CONTACTS_REFRESH_INTERVAL_MS = 60 * 1000L
     }
 
@@ -99,6 +100,7 @@ class CorpusIndexManager @Inject constructor(
     private val appsMutex = Mutex()
     private val contactsMutex = Mutex()
     private val filesMutex = Mutex()
+    private val appUsageMutex = Mutex()
 
     // Folder and photo-picker choices live in settings prefs; any change there rebuilds the file index.
     // SharedPreferences keeps listeners weakly, so the listener must stay referenced from this field.
@@ -110,7 +112,11 @@ class CorpusIndexManager @Inject constructor(
     @Volatile
     private var lastContactsIndexAtMs = 0L
     @Volatile
-    private var lastAppUsageAtMs = 0L
+    private var lastAppUsageAtMs = Long.MIN_VALUE
+    @Volatile
+    private var cachedAppUsage: Map<String, com.pixel.intelligentsearch.core.data.SystemDataProvider.AppUsage>? = null
+    @Volatile
+    private var cachedAppUsageAtMs = Long.MIN_VALUE
 
     /**
      * Bootstraps eager background indexing of all corpuses.
@@ -122,10 +128,12 @@ class CorpusIndexManager @Inject constructor(
         scope.launch(Dispatchers.IO) {
             try {
                 val startMs = System.currentTimeMillis()
+                // Register live system listeners before the first scan so package changes arriving mid-scan are never missed.
+                registerObservers()
 
                 // Concurrently index all corpuses and warm disk-backed memories for instant readiness
                 coroutineScope {
-                    val calcDeferred = async { searchCoordinator.calculatorMemory.preload() }
+                    val calcDeferred = async { searchCoordinator.get().calculatorMemory.preload() }
                     val selectionDeferred = async { selectionMemory.get().preload() }
                     val appsDeferred = async { reindexAppsInternal() }
                     refreshAppUsageIfStale()
@@ -137,9 +145,6 @@ class CorpusIndexManager @Inject constructor(
                 _isIndexReady.value = true
                 val totalMs = System.currentTimeMillis() - startMs
                 Log.d(TAG, "Corpus indexing completed in ${totalMs}ms")
-
-                // Register live system listeners
-                registerObservers()
             } catch (e: CancellationException) {
                 // Cancelled with its scope: allow a later initialize() to start over.
                 isInitialized.set(false)
@@ -173,6 +178,17 @@ class CorpusIndexManager @Inject constructor(
         }
     }
 
+    /**
+     * Ensures the search index stays in sync when another reader (such as [SearchViewModel.loadInitialData])
+     * observed a newer cached app list than [indexedApps]. O(1) no-op when already current.
+     */
+    fun syncAppsIfChanged(currentApps: List<com.pixel.intelligentsearch.core.data.AppItem>) {
+        if (currentApps.isEmpty() || currentApps === indexedApps) return
+        scope.launch(Dispatchers.IO) {
+            reindexAppsInternal(forceRefresh = false)
+        }
+    }
+
     fun reindexContacts() {
         scope.launch(Dispatchers.IO) {
             reindexContactsInternal()
@@ -199,13 +215,40 @@ class CorpusIndexManager @Inject constructor(
         }
     }
 
+    /**
+     * Returns a recent [sources.appUsage] snapshot shared across ranking and quick-app recents,
+     * reusing the cached snapshot when younger than [maxAgeMs] and coalescing concurrent reads.
+     */
+    suspend fun getAppUsageSnapshot(
+        maxAgeMs: Long = APP_USAGE_SNAPSHOT_TTL_MS
+    ): Map<String, com.pixel.intelligentsearch.core.data.SystemDataProvider.AppUsage> {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val current = cachedAppUsage
+        if (current != null && cachedAppUsageAtMs != Long.MIN_VALUE && now - cachedAppUsageAtMs < maxAgeMs) {
+            return current
+        }
+        return appUsageMutex.withLock {
+            val recheckNow = android.os.SystemClock.elapsedRealtime()
+            val recheck = cachedAppUsage
+            if (recheck != null && cachedAppUsageAtMs != Long.MIN_VALUE && recheckNow - cachedAppUsageAtMs < maxAgeMs) {
+                return@withLock recheck
+            }
+            val usage = sources.appUsage()
+            val stampedAt = android.os.SystemClock.elapsedRealtime()
+            cachedAppUsage = usage
+            cachedAppUsageAtMs = stampedAt
+            lastAppUsageAtMs = stampedAt
+            searchCoordinator.get().updateAppUsage(usage)
+            usage
+        }
+    }
+
     /** Re-reads app usage for ranking at most every [APP_USAGE_REFRESH_INTERVAL_MS]; one cheap system call. */
     fun refreshAppUsageIfStale() {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (lastAppUsageAtMs != 0L && now - lastAppUsageAtMs < APP_USAGE_REFRESH_INTERVAL_MS) return
-        lastAppUsageAtMs = now
+        if (lastAppUsageAtMs != Long.MIN_VALUE && now - lastAppUsageAtMs < APP_USAGE_REFRESH_INTERVAL_MS) return
         scope.launch(Dispatchers.IO) {
-            searchCoordinator.updateAppUsage(sources.appUsage())
+            getAppUsageSnapshot(maxAgeMs = APP_USAGE_REFRESH_INTERVAL_MS)
         }
     }
 
@@ -217,7 +260,7 @@ class CorpusIndexManager @Inject constructor(
                 }
                 val apps = sources.allApps(forceRefresh = forceRefresh)
                 if (apps !== indexedApps) {
-                    searchCoordinator.bulkIndexApps(apps)
+                    searchCoordinator.get().bulkIndexApps(apps)
                     indexedApps = apps
                 }
             } catch (e: CancellationException) {
@@ -239,7 +282,7 @@ class CorpusIndexManager @Inject constructor(
                 val contactsOn = context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)[SettingsManager.SEARCH_CONTACTS]
                 val contacts = if (contactsOn) sources.allContacts() else emptyList()
                 // Atomic swap: searches never observe an empty or partially rebuilt contact index.
-                searchCoordinator.replaceContacts(contacts)
+                searchCoordinator.get().replaceContacts(contacts)
                 // When Contacts search is turned off, clear the freshness timestamp so re-enabling within 60s
                 // reindexes immediately. Otherwise only a read made with READ_CONTACTS counts as fresh.
                 if (!contactsOn) {
@@ -270,7 +313,7 @@ class CorpusIndexManager @Inject constructor(
                 val prefs = context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
                 if (!UserGrantedFiles.isFileSearchEnabled(prefs)) {
                     // Files search is off: drop the index instead of walking storage for nothing.
-                    searchCoordinator.replaceFiles(emptyList())
+                    searchCoordinator.get().replaceFiles(emptyList())
                 } else {
                     // Without broad storage permissions (see UserGrantedFiles) MediaStore only returns
                     // this app's own files; the user's chosen folders and photos are the main source.
@@ -284,7 +327,7 @@ class CorpusIndexManager @Inject constructor(
                         grantedDeferred.await() to ownMediaDeferred.await()
                     }
                     val files = (granted + ownMedia).distinctBy { it.uri }
-                    searchCoordinator.replaceFiles(files)
+                    searchCoordinator.get().replaceFiles(files)
                     Log.d(TAG, "Indexed ${files.size} files (${granted.size} from chosen folders and photos)")
                 }
                 lastFilesIndexAtMs = android.os.SystemClock.elapsedRealtime()

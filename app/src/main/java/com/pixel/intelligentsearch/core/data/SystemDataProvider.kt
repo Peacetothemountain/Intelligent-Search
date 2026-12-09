@@ -10,8 +10,6 @@ import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import androidx.annotation.VisibleForTesting
-import androidx.core.graphics.drawable.toDrawable
-import com.pixel.intelligentsearch.core.ui.compactAppIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -39,7 +37,7 @@ enum class ProfileType {
 data class AppItem(
     val name: String,
     val packageName: String,
-    val icon: Drawable,
+    val icon: Drawable? = null,
     val actions: List<AppAction> = emptyList(),
     val userHandle: android.os.UserHandle? = null,
     val profileType: ProfileType = ProfileType.PERSONAL,
@@ -123,8 +121,6 @@ object SystemDataProvider {
     private val APP_ITEM_COMPARATOR: Comparator<AppItem> =
         compareBy<AppItem, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
             .thenBy { it.profileType.ordinal }
-
-    private val EMPTY_ICON: Drawable = android.graphics.Color.TRANSPARENT.toDrawable()
 
     @Volatile
     private var cachedApps: List<AppItem>? = null
@@ -249,7 +245,7 @@ object SystemDataProvider {
         val mergedMap = LinkedHashMap<String, AppItem>()
         try {
             val multiProfileManager = getMultiProfileManager(context)
-            val profileApps = multiProfileManager.getAllProfileAppMetadata(EMPTY_ICON)
+            val profileApps = multiProfileManager.getAllProfileAppMetadata()
             for (app in profileApps) {
                 val activity = "${app.packageName}/${app.activityName.orEmpty()}"
                 val key = if (app.profileType != ProfileType.PERSONAL) "${activity}_${app.userHandle}" else activity
@@ -259,37 +255,30 @@ object SystemDataProvider {
             throw e
         } catch (_: Exception) {}
 
-        val hasPersonalApps = mergedMap.values.any { it.profileType == ProfileType.PERSONAL }
-        if (!hasPersonalApps) {
-            val pm = context.packageManager
-            val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
-            val resolveInfos = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.queryIntentActivities(mainIntent, 0)
-                }
-            } catch (_: Throwable) {
-                emptyList()
-            }
-            resolveInfos.asSequence()
-                .distinctBy { it.activityInfo.packageName to it.activityInfo.name }
-                .forEach {
-                    try {
-                        val label = it.loadLabel(pm).toString()
-                        val packageName = it.activityInfo.packageName
-                        mergedMap["$packageName/${it.activityInfo.name}"] = AppItem(
-                            name = label,
-                            packageName = packageName,
-                            icon = EMPTY_ICON,
-                            activityName = it.activityInfo.name
-                        )
-                    } catch (_: Throwable) {}
-                }
+        // 2. Always merge any personal-profile launcher activities PackageManager exposes that LauncherApps omitted.
+        val pm = context.packageManager
+        val resolveInfos = try {
+            queryPersonalLauncherActivities(pm)
+        } catch (_: Throwable) {
+            emptyList()
         }
+        resolveInfos.asSequence()
+            .distinctBy { it.activityInfo.packageName to it.activityInfo.name }
+            .forEach {
+                val packageName = it.activityInfo.packageName
+                val activityName = it.activityInfo.name
+                val key = "$packageName/$activityName"
+                if (key in mergedMap) return@forEach
+                val label = runCatching { it.loadLabel(pm).toString() }.getOrNull()?.takeIf { s -> s.isNotBlank() }
+                    ?: runCatching { pm.getApplicationLabel(it.activityInfo.applicationInfo).toString() }.getOrNull()?.takeIf { s -> s.isNotBlank() }
+                    ?: packageName
+                mergedMap[key] = AppItem(
+                    name = label,
+                    packageName = packageName,
+                    icon = null,
+                    activityName = activityName
+                )
+            }
         mergedMap.values.sortedWith(APP_ITEM_COMPARATOR)
     }
 
@@ -360,47 +349,54 @@ object SystemDataProvider {
             // Fall through to PackageManager fallback below
         }
 
-        // 2. Only query PackageManager for personal apps if MultiProfileManager returned no personal apps
-        val hasPersonalApps = mergedMap.values.any { it.profileType == ProfileType.PERSONAL }
-        if (!hasPersonalApps) {
-            val pm = context.packageManager
-            val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
+        // 2. Always merge personal-profile launcher activities from PackageManager that LauncherApps omitted
+        //    (e.g. sideloaded APKs like MiXplorer or dynamically switched <activity-alias> icons like Solid Explorer).
+        //    Keys already in mergedMap are skipped before decoding any icon/label, so normal delta cost is negligible.
+        val pm = context.packageManager
+        val resolveInfos = try {
+            queryPersonalLauncherActivities(pm)
+        } catch (e: Throwable) {
+            android.util.Log.w("SystemDataProvider", "IPC binder transaction error querying activities", e)
+            if (mergedMap.isEmpty()) {
+                cachedApps?.let { return it }
             }
-            val resolveInfos = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.queryIntentActivities(mainIntent, 0)
-                }
-            } catch (e: Throwable) {
-                android.util.Log.w("SystemDataProvider", "IPC binder transaction error querying activities", e)
-                if (mergedMap.isEmpty()) {
-                    cachedApps?.let { return it }
-                }
-                emptyList()
-            }
-            if (resolveInfos.isNotEmpty()) com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
-            resolveInfos.asSequence()
-                .distinctBy { it.activityInfo.packageName to it.activityInfo.name }
-                .forEach {
-                    try {
-                        val label = it.loadLabel(pm).toString()
-                        val packageName = it.activityInfo.packageName
-                        val icon = compactAppIcon(it.loadIcon(pm), context.resources)
-                        mergedMap["$packageName/${it.activityInfo.name}"] = AppItem(
-                            name = label,
-                            packageName = packageName,
-                            icon = icon,
-                            actions = getAppActions(packageName),
-                            activityName = it.activityInfo.name
-                        )
-                    } catch (_: Throwable) {}
-                }
+            emptyList()
         }
+        var loadedPmResources = false
+        resolveInfos.asSequence()
+            .distinctBy { it.activityInfo.packageName to it.activityInfo.name }
+            .forEach { ri ->
+                val packageName = ri.activityInfo.packageName
+                val activityName = ri.activityInfo.name
+                val key = "$packageName/$activityName"
+                if (key in mergedMap) return@forEach
+                loadedPmResources = true
+                val label = runCatching { ri.loadLabel(pm).toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: runCatching { pm.getApplicationLabel(ri.activityInfo.applicationInfo).toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: packageName
+                mergedMap[key] = AppItem(
+                    name = label,
+                    packageName = packageName,
+                    icon = null,
+                    actions = getAppActions(packageName),
+                    activityName = activityName
+                )
+            }
+        if (loadedPmResources) com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
 
         return mergedMap.values.sortedWith(APP_ITEM_COMPARATOR)
+    }
+
+    private fun queryPersonalLauncherActivities(pm: PackageManager): List<android.content.pm.ResolveInfo> {
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        }
     }
 
     /** How much an app has been used lately: on how many of the last days, and when it was last in the foreground. */
@@ -473,9 +469,8 @@ object SystemDataProvider {
                     else try {
                         val appInfo = pm.getApplicationInfo(stat.packageName, 0)
                         val name = pm.getApplicationLabel(appInfo).toString()
-                        val icon = compactAppIcon(pm.getApplicationIcon(appInfo), context.resources)
                         com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
-                        AppItem(name = name, packageName = stat.packageName, icon = icon, actions = getAppActions(stat.packageName))
+                        AppItem(name = name, packageName = stat.packageName, icon = null, actions = getAppActions(stat.packageName))
                     } catch (_: Exception) {
                         null
                     }

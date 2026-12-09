@@ -1,5 +1,7 @@
 <resources>
     <string name="settings_shortcut_label">Settings</string>
+    <string name="discover_shortcut_label">Discover</string>
+    <string name="discover_shortcut_long_label">Open Discover page</string>
     <string name="app_name">Intelligent Search</string>
     <string name="search_settings_desc">Intelligent Search settings</string>
     <!-- The entry other apps show in their text selection menu and share sheet. -->

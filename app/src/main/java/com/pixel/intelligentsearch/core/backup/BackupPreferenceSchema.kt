@@ -31,37 +31,17 @@ internal object BackupPreferenceSchema {
     const val MAX_STRING_SET_SIZE = 1_000
 
     /**
-     * Types of keys the app reads with a fixed literal name that aren't declared settings (older spellings, widget
-     * keys). A declared setting ([SettingsManager.keyFor]) needs no entry: its own type is used.
+     * Expected preference types for all known keys: auto-derived from [SettingsManager.ALL] (excluding debug keys),
+     * every per-design widget key in [WidgetSettingsStore.DESIGN_KEY_TYPES], and a small explicit supplement for
+     * legacy shared widget keys and non-[SettingsManager] preferences.
      */
     private val READ_TYPES: Map<String, String> = buildMap {
-        fun typed(type: String, vararg keys: String) { for (key in keys) put(key, type) }
-        typed(
-            "BOOLEAN",
-            "app.fuzzy.search", "app_fuzzy_search", "app_quick_launch", "bottom_search",
-            "bottom_search_result", "contact.direct.call", "contact_direct_call", "context_aware_quick_apps",
-            "diagnostics_overlay_enabled", "force_tutorial", "g_icon_enabled", "live_currency_rates",
-            "matrix_animation_enabled", "never_show_icon_pack_warning", "quick.search.horizontal",
-            "quick_search_horizontal", "quick_search_maps", "quick_search_play_store", "quick_search_wikipedia",
-            "quick_search_youtube", "search.apps", "search.background.show.wall", "search.calculator",
-            "search.contacts", "search.files", "search.files.hidden.files",
-            "search.files.thumbnails", "search.shortcuts", "search.web", "search.web.suggestions", "search_apps",
-            "search_calculator", "search_contacts", "search_files", "search_files_hidden_files",
-            "search_files_thumbnails", "search_overlay_enabled", "search_previous_searches",
-            "search_shortcuts", "search_web", "settings.bottom.search", "settings.bottom.search.result",
-            "settings_back_to_search_overlay", "show.wallpaper",
-            "show_wallpaper", "smart_clipboard_suggestions", "tutorial_completed", "vibration_enabled",
-            "widget_custom_keep_system_g", "widget_custom_sync_colors", "widget_material_custom_color_hct",
-            "widget_material_custom_keep_system_g", "widget_system_custom_color_hct",
-            "widget_material_custom_sync_colors", "widget_material_design_saved", "widget_material_lock_black",
-            "widget_material_show_doodles", "widget_material_show_g_icon", "widget_material_show_voice",
-            "widget_show_g_icon", "widget_show_gemini", "widget_show_voice", "widget_suppress_unsaved_warning",
-            "widget_system_custom_keep_system_g", "widget_system_custom_sync_colors", "widget_system_design_saved",
-            "widget_system_show_doodles", "widget_system_show_g_icon", "widget_system_show_voice", "widget_system_lock_black"
-        )
-        // The element colors older versions shared between the designs, read with getInt (WidgetSettingsStore).
-        for (element in listOf("g_icon", "mic", "shortcut1", "shortcut2", "shortcut3", "action_icon", "shortcuts")) {
-            put("widget_custom_${element}_color", "INT")
+        for (setting in SettingsManager.ALL) {
+            if (isDebugKey(setting.name)) continue
+            val type = typeOf(setting)
+            for (name in setting.allNames) {
+                if (!isDebugKey(name)) put(name, type)
+            }
         }
         // Every key each widget design reads, for every design, whichever one writes it: a key only the Material
         // design saves (its Inner Pill color) is still read for the System design.
@@ -74,34 +54,29 @@ internal object BackupPreferenceSchema {
                 })
             }
         }
+        // The element colors older versions shared between the designs, read with getInt (WidgetSettingsStore).
+        for (element in listOf("g_icon", "mic", "shortcut1", "shortcut2", "shortcut3", "action_icon", "shortcuts")) {
+            put("widget_custom_${element}_color", "INT")
+        }
+        // Explicit supplement for non-SettingsManager preferences and legacy shared widget keys.
+        fun typed(type: String, vararg keys: String) { for (key in keys) put(key, type) }
+        typed(
+            "BOOLEAN",
+            "widget_custom_keep_system_g", "widget_custom_sync_colors",
+            "widget_show_g_icon", "widget_suppress_unsaved_warning"
+        )
         typed(
             "INT",
-            "active_app_search_profile", "background.blur", "background.transparency", "contact_results_count",
-            "file_results_count", "pill.opacity", "search.background.blur", "search.background.transparency",
-            "search.pill.opacity", "search_weight_apps", "search_weight_contacts", "search_weight_files",
-            "search_weight_web", "shortcut_results_count", "tutorial_step", "web_results_count",
-            "widget.background.transparency", "widget_custom_color_opacity", "widget_custom_hue",
-            "widget_custom_lightness", "widget_custom_saturation", "widget_custom_shortcuts_color",
-            "widget_material_background_transparency", "widget_material_custom_color_int",
-            "widget_material_custom_color_opacity", "widget_material_custom_hue", "widget_material_custom_lightness",
-            "widget_material_custom_saturation", "widget_material_lock_pill_color", "widget_system_background_transparency",
-            "widget_system_custom_color_int", "widget_system_custom_color_opacity", "widget_system_custom_hue",
-            "widget_system_custom_lightness", "widget_system_custom_saturation"
+            "active_app_search_profile", "widget.background.transparency",
+            "widget_custom_color_opacity", "widget_custom_hue",
+            "widget_custom_lightness", "widget_custom_saturation"
         )
         typed(
             "STRING",
-            "active_icon_pack", "custom_bangs_json", "custom_icon_packs_order",
-            "custom_icon_pills", "custom_search_engine_url", "night.mode", "search.engine", "search.pills",
-            "search_pills", "search_sections_config_json", "theme", "web_shortcut_trigger_symbol",
-            "widget.theme.style", "widget_action_icon", "widget_material_action_icon", "widget_material_g_icon",
-            "widget_material_material_g_icon", "widget_material_shortcut_1", "widget_material_shortcut_2",
-            "widget_material_shortcut_3", "widget_material_shortcut_order", "widget_material_subtheme",
-            "widget_shortcut_1", "widget_shortcut_2", "widget_shortcut_3", "widget_shortcut_order",
-            "widget_subtheme", "widget_system_material_g_icon", "widget_system_shortcut_1",
-            "widget_system_shortcut_2", "widget_system_shortcut_3", "widget_system_shortcut_order",
-            "widget_system_subtheme", "widget_theme_style"
+            "search_sections_config_json", "widget_action_icon", "widget_material_g_icon",
+            "widget_shortcut_1", "widget_shortcut_2", "widget_shortcut_3",
+            "widget_shortcut_order", "widget_subtheme"
         )
-        typed("STRING_SET", "disabled_web_shortcuts", "hidden_apps")
     }
 
     // The pill profiles' working copies and saved states, named by profile number (SearchPillProfiles).
@@ -126,7 +101,7 @@ internal object BackupPreferenceSchema {
      * it names at runtime; null for keys nothing reads by type. A restore leaves a key with no type here out, unless
      * this phone already stores it, when it must match the type stored.
      */
-    fun expectedType(key: String): String? = SettingsManager.keyFor(key)?.let(::typeOf) ?: READ_TYPES[key] ?: when {
+    fun expectedType(key: String): String? = READ_TYPES[key] ?: SettingsManager.keyFor(key)?.let(::typeOf) ?: when {
         // A widget shortcut's custom action, named after the shortcut.
         key.endsWith("_custom_type") || key.endsWith("_custom_value") -> "STRING"
         PILL_PROFILE_KEY.matches(key) -> "STRING"

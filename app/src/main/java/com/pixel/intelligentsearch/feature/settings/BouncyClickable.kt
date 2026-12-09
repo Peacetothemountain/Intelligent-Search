@@ -1,24 +1,18 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.material3.ripple
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusEventModifierNode
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -32,8 +26,11 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
@@ -43,19 +40,22 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
 import com.pixel.intelligentsearch.core.ui.ClickDebouncer
-import com.pixel.intelligentsearch.core.ui.expressive.expressivePress
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
+import com.pixel.intelligentsearch.core.ui.expressive.ExpressivePressNode
+
+/** Shared bounded Material 3 ripple factory used by [expressiveRowClickable] without per-item allocation. */
+private val ROW_RIPPLE: IndicationNodeFactory = ripple()
 
 /**
  * Material 3 Expressive Tactile Bouncy Clickable.
  *
- * Pressing morphs the control's shape as Android 17's Material 3 Expressive controls do ([expressivePress]),
+ * Pressing morphs the control's shape as Android 17's Material 3 Expressive controls do ([ExpressivePressNode]),
  * touch-down tactile ticks, click completion feedback, shape clipping, and debouncing.
  * Conforms to Android 17 (Canary ZP11) explicit spring damping and stiffness specifications.
  *
- * A tap also shows the theme's ripple ([LocalIndication], a bounded Material ripple), clipped to [shape] when one is
+ * Implemented directly via [ModifierNodeElement] + [DelegatingNode] (zero `Modifier.composed` subcompositions and
+ * a single interaction collector per clickable item).
+ *
+ * A tap also shows the theme's ripple (`LocalIndication`, a bounded Material ripple), clipped to [shape] when one is
  * given and otherwise to the control's bounds. Focused from a keyboard, the control draws a focus ring along the same
  * outline. Haptics are this modifier's own: a tick on touch down and one haptic per click or long press, so the
  * system's long-press haptic is turned off. [role] is what TalkBack announces; a radio option passes
@@ -70,127 +70,329 @@ fun Modifier.bouncyClickable(
     onLongClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     onClick: () -> Unit
-): Modifier = composed {
-    val effectiveInteractionSource = interactionSource ?: remember { MutableInteractionSource() }
-    val isFocused = remember(effectiveInteractionSource) { mutableStateOf(false) }
-    val focusVisible = remember(isFocused) { { isFocused.value } }
-    val indication = LocalIndication.current
-    val focusRingColor = MaterialTheme.colorScheme.secondary
-    val outlineShape = shape as? Shape ?: RectangleShape
-
-    val context = LocalContext.current
-    val view = LocalView.current
-    val currentView by rememberUpdatedState(view)
-    val sensoryEngine = remember(context) { TactileSonicEngine.get(context) }
-
-    // Single collector handles both keyboard focus ring visibility and press-down haptic tick without extra
-    // coroutines or global snapshotFlow observers.
-    LaunchedEffect(effectiveInteractionSource, sensoryEngine) {
-        var pressCount = 0
-        var focusCount = 0
-        var tickJob: Job? = null
-        effectiveInteractionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> {
-                    if (pressCount++ == 0) {
-                        tickJob?.cancel()
-                        tickJob = launch {
-                            yield()
-                            if (pressCount > 0) sensoryEngine.tick(currentView)
-                        }
-                    }
-                }
-                is PressInteraction.Release, is PressInteraction.Cancel -> {
-                    pressCount = (pressCount - 1).coerceAtLeast(0)
-                    if (pressCount == 0) {
-                        tickJob?.cancel()
-                        tickJob = null
-                    }
-                }
-                is FocusInteraction.Focus -> {
-                    if (focusCount++ == 0) isFocused.value = true
-                }
-                is FocusInteraction.Unfocus -> {
-                    focusCount = (focusCount - 1).coerceAtLeast(0)
-                    if (focusCount == 0) isFocused.value = false
-                }
-            }
-        }
-    }
-
-    val currentOnClick by rememberUpdatedState(onClick)
-    val currentOnLongClick by rememberUpdatedState(onLongClick)
-
-    val clickAction = remember(view, sensoryEngine, effectiveInteractionSource) {
-        {
-            if (ClickDebouncer.canClick(120L, effectiveInteractionSource)) {
-                sensoryEngine.click(view)
-                currentOnClick()
-            }
-        }
-    }
-
-    val longClickAction: (() -> Unit)? = remember(view, sensoryEngine, onLongClick != null, effectiveInteractionSource) {
-        if (onLongClick != null) {
-            {
-                if (ClickDebouncer.canClick(120L, effectiveInteractionSource)) {
-                    sensoryEngine.click(view)
-                    currentOnLongClick?.invoke()
-                }
-            }
-        } else null
-    }
-
-    this
+): Modifier {
+    val resolvedShape = shape as? Shape
+    val outlineShape = resolvedShape ?: RectangleShape
+    return this
         .minimumInteractiveComponentSize()
-        // Android 17's press: the control's shape morphs on the fast spatial spring instead of shrinking.
-        .expressivePress(effectiveInteractionSource, shape as? Shape)
         // Ahead of the clickable, so the ring is drawn over the ripple's focus layer rather than under it.
-        .focusRingWithColor(focusRingColor, outlineShape, focusVisible)
-        .combinedClickable(
+        .then(FocusRingOnFocusElement(outlineShape))
+        .then(
+            BouncyClickableElement(
+                shape = resolvedShape,
+                interactionSource = interactionSource,
+                role = role,
+                onClickLabel = onClickLabel,
+                onLongClick = onLongClick,
+                onClick = onClick,
+                debounceMs = 120L,
+                indication = null
+            )
+        )
+}
+
+/**
+ * Material 3 Expressive Row Clickable.
+ * Features bounded ripple, Android 17's press shape morph ([ExpressivePressNode]) and the app's haptics.
+ * Conforms to Android 17 (Canary ZP11) explicit spring damping and stiffness specifications.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.expressiveRowClickable(
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
+): Modifier = this
+    .minimumInteractiveComponentSize()
+    .then(FocusRingOnFocusElement(RectangleShape))
+    .then(
+        BouncyClickableElement(
+            shape = null,
+            interactionSource = null,
+            role = Role.Button,
+            onClickLabel = null,
+            onLongClick = onLongClick,
+            onClick = onClick,
+            debounceMs = 180L,
+            indication = ROW_RIPPLE
+        )
+    )
+
+private data class BouncyClickableElement(
+    val shape: Shape?,
+    val interactionSource: MutableInteractionSource?,
+    val role: Role,
+    val onClickLabel: String?,
+    val onLongClick: (() -> Unit)?,
+    val onClick: () -> Unit,
+    val debounceMs: Long,
+    val indication: IndicationNodeFactory?
+) : ModifierNodeElement<BouncyClickableNode>() {
+    override fun create(): BouncyClickableNode = BouncyClickableNode(
+        shape = shape,
+        externalInteractionSource = interactionSource,
+        role = role,
+        onClickLabel = onClickLabel,
+        onLongClick = onLongClick,
+        onClick = onClick,
+        debounceMs = debounceMs,
+        indication = indication
+    )
+
+    override fun update(node: BouncyClickableNode) {
+        node.update(
+            shape = shape,
+            interactionSource = interactionSource,
             role = role,
             onClickLabel = onClickLabel,
+            onLongClick = onLongClick,
+            onClick = onClick,
+            debounceMs = debounceMs,
+            indication = indication
+        )
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "bouncyClickable"
+        properties["shape"] = shape
+        properties["role"] = role
+        properties["onClickLabel"] = onClickLabel
+        properties["debounceMs"] = debounceMs
+    }
+}
+
+private class BouncyClickableNode(
+    private var shape: Shape?,
+    private var externalInteractionSource: MutableInteractionSource?,
+    private var role: Role,
+    private var onClickLabel: String?,
+    private var onLongClick: (() -> Unit)?,
+    private var onClick: () -> Unit,
+    private var debounceMs: Long,
+    private var indication: IndicationNodeFactory?
+) : DelegatingNode(), CompositionLocalConsumerModifierNode {
+
+    private val internalInteractionSource = MutableInteractionSource()
+    private val effectiveInteractionSource: MutableInteractionSource
+        get() = externalInteractionSource ?: internalInteractionSource
+
+    private var cachedEngineContext: Context? = null
+    private var cachedSensoryEngine: TactileSonicEngine? = null
+
+    private val clickAction: () -> Unit = { handleClick() }
+    private val longClickAction: () -> Unit = { handleLongClick() }
+    private val pressDownTickAction: () -> Unit = { handlePressDownTick() }
+
+    private val expressivePressNode = delegate(
+        ExpressivePressNode(
+            interactionSource = effectiveInteractionSource,
+            rest = shape,
+            enabled = true,
+            onPressDownTick = pressDownTickAction
+        )
+    )
+
+    private val clickableNode: Modifier.Node = delegate(
+        buildCombinedClickableElement(
             interactionSource = effectiveInteractionSource,
             indication = indication,
-            onLongClick = longClickAction,
+            role = role,
+            onClickLabel = onClickLabel,
+            onLongClick = if (onLongClick != null) longClickAction else null,
+            onClick = clickAction
+        ).create()
+    )
+
+    override fun onDetach() {
+        cachedEngineContext = null
+        cachedSensoryEngine = null
+    }
+
+    fun update(
+        shape: Shape?,
+        interactionSource: MutableInteractionSource?,
+        role: Role,
+        onClickLabel: String?,
+        onLongClick: (() -> Unit)?,
+        onClick: () -> Unit,
+        debounceMs: Long,
+        indication: IndicationNodeFactory?
+    ) {
+        val prevSource = effectiveInteractionSource
+        val prevHasLongClick = this.onLongClick != null
+        val clickableConfigChanged =
+            this.externalInteractionSource !== interactionSource ||
+                this.role != role ||
+                this.onClickLabel != onClickLabel ||
+                prevHasLongClick != (onLongClick != null) ||
+                this.indication != indication
+
+        this.externalInteractionSource = interactionSource
+        this.role = role
+        this.onClickLabel = onClickLabel
+        this.onLongClick = onLongClick
+        this.onClick = onClick
+        this.debounceMs = debounceMs
+        this.indication = indication
+
+        val newSource = effectiveInteractionSource
+        if (prevSource !== newSource || this.shape != shape) {
+            this.shape = shape
+            expressivePressNode.update(
+                newSource = newSource,
+                newRest = shape,
+                newEnabled = true,
+                newOnPressDownTick = pressDownTickAction
+            )
+        }
+        if (clickableConfigChanged) {
+            buildCombinedClickableElement(
+                interactionSource = newSource,
+                indication = indication,
+                role = role,
+                onClickLabel = onClickLabel,
+                onLongClick = if (onLongClick != null) longClickAction else null,
+                onClick = clickAction
+            ).update(clickableNode)
+        }
+    }
+
+    private fun sensoryEngineFor(context: Context): TactileSonicEngine {
+        val cached = cachedSensoryEngine
+        if (cached != null && cachedEngineContext === context) return cached
+        return TactileSonicEngine.get(context).also {
+            cachedEngineContext = context
+            cachedSensoryEngine = it
+        }
+    }
+
+    private fun handlePressDownTick() {
+        if (!isAttached) return
+        val context = currentValueOf(LocalContext)
+        val view = currentValueOf(LocalView)
+        sensoryEngineFor(context).tick(view)
+    }
+
+    private fun handleClick() {
+        if (!isAttached) return
+        if (ClickDebouncer.canClick(debounceMs, effectiveInteractionSource)) {
+            val context = currentValueOf(LocalContext)
+            val view = currentValueOf(LocalView)
+            sensoryEngineFor(context).click(view)
+            onClick()
+        }
+    }
+
+    private fun handleLongClick() {
+        if (!isAttached) return
+        val action = onLongClick ?: return
+        if (ClickDebouncer.canClick(debounceMs, effectiveInteractionSource)) {
+            val context = currentValueOf(LocalContext)
+            val view = currentValueOf(LocalView)
+            sensoryEngineFor(context).click(view)
+            action()
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+// Extracts Foundation's internal combinedClickable ModifierNodeElement so BouncyClickableNode can delegate
+// to it directly without Modifier.composed; this is not a public Modifier chain factory.
+@Suppress("UNCHECKED_CAST", "ModifierFactoryExtensionFunction", "ModifierFactoryReturnType")
+private fun buildCombinedClickableElement(
+    interactionSource: MutableInteractionSource,
+    indication: IndicationNodeFactory?,
+    role: Role,
+    onClickLabel: String?,
+    onLongClick: (() -> Unit)?,
+    onClick: () -> Unit
+): ModifierNodeElement<Modifier.Node> {
+    val modifier = if (indication != null) {
+        Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = indication,
+            enabled = true,
+            onClickLabel = onClickLabel,
+            role = role,
+            onLongClick = onLongClick,
             // longClickAction plays the long press's one haptic.
             hapticFeedbackEnabled = false,
-            onClick = clickAction
+            onClick = onClick
         )
+    } else {
+        Modifier.combinedClickable(
+            enabled = true,
+            onClickLabel = onClickLabel,
+            role = role,
+            onLongClick = onLongClick,
+            // longClickAction plays the long press's one haptic.
+            hapticFeedbackEnabled = false,
+            interactionSource = interactionSource,
+            onClick = onClick
+        )
+    }
+    return modifier as ModifierNodeElement<Modifier.Node>
 }
 
 /** The width of [bouncyClickable]'s keyboard focus ring. */
 internal val FOCUS_RING_WIDTH = 3.dp
 
-private fun Modifier.focusRingWithColor(
-    focusRingColor: Color,
-    shape: Shape = RectangleShape,
-    visible: () -> Boolean
-): Modifier = this then FocusRingElement(focusRingColor, shape, visible)
+private data class FocusRingOnFocusElement(
+    val shape: Shape
+) : ModifierNodeElement<FocusRingOnFocusNode>() {
+    override fun create(): FocusRingOnFocusNode = FocusRingOnFocusNode(shape)
+
+    override fun update(node: FocusRingOnFocusNode) {
+        node.update(shape)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "focusRingOnFocus"
+        properties["shape"] = shape
+    }
+}
+
+private class FocusRingOnFocusNode(
+    shape: Shape
+) : DelegatingNode(), FocusEventModifierNode {
+    private var isFocused = false
+    private val ringNode = delegate(FocusRingNode(shape = shape, visible = { isFocused }))
+
+    fun update(shape: Shape) {
+        ringNode.update(shape)
+    }
+
+    override fun onFocusEvent(focusState: FocusState) {
+        val nowFocused = focusState.isFocused
+        if (isFocused != nowFocused) {
+            isFocused = nowFocused
+            ringNode.invalidateDraw()
+        }
+    }
+
+    override fun onDetach() {
+        isFocused = false
+    }
+}
 
 private data class FocusRingElement(
-    val focusRingColor: Color,
     val shape: Shape,
     val visible: () -> Boolean
 ) : ModifierNodeElement<FocusRingNode>() {
-    override fun create(): FocusRingNode = FocusRingNode(focusRingColor, shape, visible)
+    override fun create(): FocusRingNode = FocusRingNode(shape, visible)
 
     override fun update(node: FocusRingNode) {
-        node.update(focusRingColor, shape, visible)
+        node.update(shape, visible)
     }
 
     override fun InspectorInfo.inspectableProperties() {
         name = "focusRing"
-        properties["focusRingColor"] = focusRingColor
         properties["shape"] = shape
     }
 }
 
 private class FocusRingNode(
-    private var focusRingColor: Color,
     private var shape: Shape,
     private var visible: () -> Boolean
-) : Modifier.Node(), DrawModifierNode {
+) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
 
     private var cachedSize: Size = Size.Unspecified
     private var cachedLayoutDirection: LayoutDirection? = null
@@ -202,21 +404,18 @@ private class FocusRingNode(
     private var cachedStroke: Stroke? = null
 
     fun update(
-        focusRingColor: Color,
         shape: Shape,
-        visible: () -> Boolean
+        visible: () -> Boolean = this.visible
     ) {
-        val colorChanged = this.focusRingColor != focusRingColor
         val shapeChanged = this.shape != shape
         val visibleChanged = this.visible != visible
-        this.focusRingColor = focusRingColor
         this.shape = shape
         this.visible = visible
         if (shapeChanged) {
             cachedOutline = null
             cachedShape = null
         }
-        if (colorChanged || shapeChanged || visibleChanged) {
+        if (shapeChanged || visibleChanged) {
             invalidateDraw()
         }
     }
@@ -225,6 +424,7 @@ private class FocusRingNode(
         drawContent()
         if (!visible()) return
 
+        val focusRingColor = currentValueOf(MaterialTheme.LocalMaterialTheme).colorScheme.secondary
         val ringWidth = if (cachedDensity == density && cachedStroke != null) {
             cachedRingWidth
         } else {
@@ -270,100 +470,8 @@ private class FocusRingNode(
  * result the arrow keys highlight, so both look the same. [visible] is read only while drawing, so the ring comes and
  * goes without recomposing; its outline and stroke are made once per size, not on every frame.
  */
-fun Modifier.focusRing(shape: Shape = RectangleShape, visible: () -> Boolean): Modifier = composed {
-    focusRingWithColor(MaterialTheme.colorScheme.secondary, shape, visible)
-}
-
-/**
- * Material 3 Expressive Row Clickable.
- * Features bounded ripple, Android 17's press shape morph ([expressivePress]) and the app's haptics.
- * Conforms to Android 17 (Canary ZP11) explicit spring damping and stiffness specifications.
- */
-@OptIn(ExperimentalFoundationApi::class)
-fun Modifier.expressiveRowClickable(
-    onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit
-): Modifier = composed {
-    val effectiveInteractionSource = remember { MutableInteractionSource() }
-    val isFocused = remember(effectiveInteractionSource) { mutableStateOf(false) }
-    val focusVisible = remember(isFocused) { { isFocused.value } }
-    val focusRingColor = MaterialTheme.colorScheme.secondary
-    val rowRipple = remember { androidx.compose.material3.ripple() }
-
-    val context = LocalContext.current
-    val view = LocalView.current
-    val currentView by rememberUpdatedState(view)
-    val sensoryEngine = remember(context) { TactileSonicEngine.get(context) }
-
-    LaunchedEffect(effectiveInteractionSource, sensoryEngine) {
-        var pressCount = 0
-        var focusCount = 0
-        var tickJob: Job? = null
-        effectiveInteractionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> {
-                    if (pressCount++ == 0) {
-                        tickJob?.cancel()
-                        tickJob = launch {
-                            yield()
-                            if (pressCount > 0) sensoryEngine.tick(currentView)
-                        }
-                    }
-                }
-                is PressInteraction.Release, is PressInteraction.Cancel -> {
-                    pressCount = (pressCount - 1).coerceAtLeast(0)
-                    if (pressCount == 0) {
-                        tickJob?.cancel()
-                        tickJob = null
-                    }
-                }
-                is FocusInteraction.Focus -> {
-                    if (focusCount++ == 0) isFocused.value = true
-                }
-                is FocusInteraction.Unfocus -> {
-                    focusCount = (focusCount - 1).coerceAtLeast(0)
-                    if (focusCount == 0) isFocused.value = false
-                }
-            }
-        }
-    }
-
-    val currentOnClick by rememberUpdatedState(onClick)
-    val currentOnLongClick by rememberUpdatedState(onLongClick)
-
-    val clickAction = remember(view, sensoryEngine, effectiveInteractionSource) {
-        {
-            if (ClickDebouncer.canClick(180L, effectiveInteractionSource)) {
-                sensoryEngine.click(view)
-                currentOnClick()
-            }
-        }
-    }
-
-    val longClickAction: (() -> Unit)? = remember(view, sensoryEngine, onLongClick != null, effectiveInteractionSource) {
-        if (onLongClick != null) {
-            {
-                if (ClickDebouncer.canClick(180L, effectiveInteractionSource)) {
-                    sensoryEngine.click(view)
-                    currentOnLongClick?.invoke()
-                }
-            }
-        } else null
-    }
-
-    this
-        .minimumInteractiveComponentSize()
-        .expressivePress(effectiveInteractionSource)
-        .focusRingWithColor(focusRingColor, RectangleShape, focusVisible)
-        .combinedClickable(
-            role = Role.Button,
-            interactionSource = effectiveInteractionSource,
-            indication = rowRipple,
-            hapticFeedbackEnabled = false,
-            onLongClick = longClickAction,
-            onClick = clickAction
-        )
-}
+fun Modifier.focusRing(shape: Shape = RectangleShape, visible: () -> Boolean): Modifier =
+    this then FocusRingElement(shape, visible)
 
 /**
  * Lets a keyboard reorder a row the user otherwise drags (WCAG 2.1.1): while the row or something in it has focus,
@@ -384,10 +492,5 @@ fun Modifier.reorderKeys(up: (() -> Unit)?, down: (() -> Unit)?, remove: (() -> 
         true
     }
     if (ownFocus == null) return keys
-    return keys.composed {
-        val focused = remember { mutableStateOf(false) }
-        val focusVisible = remember(focused) { { focused.value } }
-        val focusRingColor = MaterialTheme.colorScheme.secondary
-        onFocusChanged { focused.value = it.isFocused }.focusRingWithColor(focusRingColor, ownFocus, focusVisible).focusable()
-    }
+    return keys.then(FocusRingOnFocusElement(ownFocus)).focusable()
 }

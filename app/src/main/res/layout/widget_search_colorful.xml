@@ -155,6 +155,16 @@
                 android:focusable="true" />
 
         </LinearLayout>
+
+        <!-- Festive & Tis the Season pine garland & hanging lights along the upper edge; hidden in all other themes. -->
+        <ImageView
+            android:id="@+id/widget_festive_overlay"
+            android:layout_width="match_parent"
+            android:layout_height="22dp"
+            android:layout_gravity="top"
+            android:scaleType="fitXY"
+            android:visibility="gone"
+            android:importantForAccessibility="no" />
     </FrameLayout>
 
     <!-- Invisible stub IDs to satisfy SearchWidgetProvider references safely without impacting UI -->

@@ -50,6 +50,7 @@ fun SettingsTopBar(
     onTitleFitsInBar: ((Boolean) -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
+    val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
     TopAppBar(
         colors = settingsTopBarColors(),
         title = {
@@ -65,7 +66,17 @@ fun SettingsTopBar(
         navigationIcon = {
             IconButton(onClick = onBack) { Icon(backIcon, contentDescription = backDescription) }
         },
-        actions = actions
+        actions = {
+            actions()
+            if (themeMode.isFestive) {
+                com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
+                    size = if (themeMode.isFullChristmas) 34.dp else 32.dp,
+                    ornate = themeMode.isFullChristmas,
+                    onTap = {},
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+            }
+        }
     )
 }
 

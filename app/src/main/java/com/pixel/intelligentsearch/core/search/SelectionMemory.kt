@@ -111,10 +111,19 @@ class SelectionMemory internal constructor(
 
     /** How often and how lately [key] was opened, or null when it never was. */
     fun usage(key: String?, now: Long = clock(), allowDiskRead: Boolean = true): Usage? {
-        val map = if (allowDiskRead) entries() else entriesIfLoaded()
-        val entry = key?.let { map[it] } ?: return null
+        val entry = entry(key, allowDiskRead) ?: return null
         return Usage(decayed(entry.opens, entry.lastMs, now), entry.lastMs)
     }
+
+    /** Looks up a single remembered [Entry] without allocating a [Usage] wrapper. */
+    internal fun entry(key: String?, allowDiskRead: Boolean = true): Entry? {
+        if (key == null) return null
+        val map = if (allowDiskRead) entries() else entriesIfLoaded()
+        return map[key]
+    }
+
+    /** Current remembered entries map for internal O(|opened|) scans without exposing mutation. */
+    internal fun entriesSnapshot(): Map<String, Entry> = entries()
 
     /**
      * How strongly [key] was picked for [normalizedQuery] ([normalizeQuery]'s form): picks for exactly that text count
@@ -123,10 +132,16 @@ class SelectionMemory internal constructor(
      */
     fun learnedWeight(key: String?, normalizedQuery: String, now: Long = clock(), allowDiskRead: Boolean = true): Float {
         if (normalizedQuery.isEmpty()) return 0f
-        val map = if (allowDiskRead) entries() else entriesIfLoaded()
-        val entry = key?.let { map[it] } ?: return 0f
+        val entry = entry(key, allowDiskRead) ?: return 0f
+        return learnedWeightFromEntry(entry, normalizedQuery, now)
+    }
+
+    internal fun learnedWeightFromEntry(entry: Entry, normalizedQuery: String, now: Long): Float {
+        if (normalizedQuery.isEmpty() || entry.picks.isEmpty()) return 0f
         var total = 0f
-        for (pick in entry.picks) {
+        val picks = entry.picks
+        for (i in picks.indices) {
+            val pick = picks[i]
             val share = when {
                 pick.query == normalizedQuery -> 1f
                 pick.query.startsWith(normalizedQuery) -> TYPED_LESS_SHARE
@@ -147,11 +162,46 @@ class SelectionMemory internal constructor(
         val snap = snapshot() ?: return emptySet()
         if (snap.entries.isEmpty()) return emptySet()
         val keys = LinkedHashSet<String>()
+        forEachCandidateKeyInSnapshot(
+            snap = snap,
+            normalizedQuery = normalizedQuery,
+            frequent = frequent,
+            now = now,
+            onPick = { keys += it },
+            onFrequent = { keys += it }
+        )
+        return keys
+    }
+
+    /**
+     * Delivers remembered candidate keys split into query-matched picks (unconditional) and
+     * frequent-only keys (eligible for fast pre-filtering before full scoring).
+     */
+    internal fun forEachCandidateKey(
+        normalizedQuery: String,
+        frequent: Int = FREQUENT_CANDIDATES,
+        now: Long = clock(),
+        onPick: (String) -> Unit,
+        onFrequent: (String) -> Unit
+    ) {
+        val snap = snapshot() ?: return
+        if (snap.entries.isEmpty()) return
+        forEachCandidateKeyInSnapshot(snap, normalizedQuery, frequent, now, onPick, onFrequent)
+    }
+
+    private fun forEachCandidateKeyInSnapshot(
+        snap: Snapshot,
+        normalizedQuery: String,
+        frequent: Int,
+        now: Long,
+        onPick: (String) -> Unit,
+        onFrequent: (String) -> Unit
+    ) {
         if (normalizedQuery.isNotEmpty()) {
             for ((pickQuery, pairs) in snap.picksByQuery) {
                 if (pickQuery.startsWith(normalizedQuery) || normalizedQuery.startsWith(pickQuery)) {
                     for (i in pairs.indices) {
-                        keys += pairs[i].first
+                        onPick(pairs[i].first)
                     }
                 }
             }
@@ -160,16 +210,17 @@ class SelectionMemory internal constructor(
             if (snap.allPositiveLastMs && now >= snap.maxLastMs) {
                 val count = minOf(frequent, snap.frequentKeys.size)
                 for (i in 0 until count) {
-                    keys += snap.frequentKeys[i]
+                    onFrequent(snap.frequentKeys[i])
                 }
             } else {
-                snap.entries.entries
+                val sorted = snap.entries.entries
                     .sortedByDescending { decayed(it.value.opens, it.value.lastMs, now) }
-                    .take(frequent)
-                    .mapTo(keys) { it.key }
+                val count = minOf(frequent, sorted.size)
+                for (i in 0 until count) {
+                    onFrequent(sorted[i].key)
+                }
             }
         }
-        return keys
     }
 
     /**

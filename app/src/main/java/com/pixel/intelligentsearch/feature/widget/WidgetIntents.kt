@@ -8,8 +8,52 @@ import androidx.core.net.toUri
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.answers.GoogleTranslate
 import com.pixel.intelligentsearch.core.system.GoogleApps
-import com.pixel.intelligentsearch.core.util.queryIntentActivitiesCompat
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
+
+private const val ASSISTANT_STATE_CACHE_TTL_MS = 30_000L
+private val IS_ROBOLECTRIC_INTENTS = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+private val widgetIntentCacheGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+
+private class CachedWidgetIntent(
+    val generation: Int,
+    val template: Intent?
+)
+
+private class CachedAssistantState(
+    val generation: Int,
+    val holdsAssistantRole: Boolean,
+    val noAssistantChosen: Boolean,
+    val timestampMs: Long
+)
+
+@Volatile
+private var cachedVoiceSearch: CachedWidgetIntent? = null
+
+@Volatile
+private var cachedGoogleAppLaunch: CachedWidgetIntent? = null
+
+@Volatile
+private var cachedNowPlayingLocal: CachedWidgetIntent? = null
+
+@Volatile
+private var cachedNowPlayingNonTor: CachedWidgetIntent? = null
+
+@Volatile
+private var cachedAssistantState: CachedAssistantState? = null
+
+/** Drops cached PackageManager-resolved widget intents after packages are installed, updated, removed, or toggled. */
+fun invalidateWidgetIntentCaches() {
+    widgetIntentCacheGeneration.incrementAndGet()
+    cachedVoiceSearch = null
+    cachedGoogleAppLaunch = null
+    cachedNowPlayingLocal = null
+    cachedNowPlayingNonTor = null
+    cachedAssistantState = null
+}
+
+object WidgetIntents {
+    fun invalidateCaches() = invalidateWidgetIntentCaches()
+}
 
 fun getVoiceSearchIntent(context: Context): Intent {
     if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
@@ -18,6 +62,22 @@ fun getVoiceSearchIntent(context: Context): Intent {
     ) {
         return Intent(context, VoiceNebulaActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+    val useCache = !IS_ROBOLECTRIC_INTENTS
+    val gen = widgetIntentCacheGeneration.get()
+    if (useCache) {
+        val entry = cachedVoiceSearch
+        if (entry != null && entry.generation == gen && entry.template != null) {
+            return Intent(entry.template)
+        }
+    }
+    val resolved = resolveVoiceSearchIntent(context)
+    if (useCache && widgetIntentCacheGeneration.get() == gen) {
+        cachedVoiceSearch = CachedWidgetIntent(gen, Intent(resolved))
+    }
+    return resolved
+}
+
+private fun resolveVoiceSearchIntent(context: Context): Intent {
     val googleVoice = Intent(Intent.ACTION_MAIN).apply {
         setClassName(GoogleApps.GOOGLE_APP, GoogleApps.VOICE_SEARCH_ACTIVITY)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -132,8 +192,9 @@ fun launchGeminiCornerOverlay(context: Context): Boolean {
     // launchAssist shows whichever app holds the assistant role. When that is Intelligent Search itself, it would only
     // open this app's own search, so Gemini is reached through the fallbacks below instead. With no assistant chosen
     // (Digital assistant app: None) it opens nothing at all, so the fallbacks take over then too.
-    val isTheAssistant = holdsAssistantRole(context)
-    val noAssistant = !isTheAssistant && noAssistantChosen(context)
+    val assistantState = resolveAssistantState(context)
+    val isTheAssistant = assistantState.holdsAssistantRole
+    val noAssistant = assistantState.noAssistantChosen
     try {
         val searchManager = context.getSystemService(Context.SEARCH_SERVICE) as? android.app.SearchManager
         val launchAssist = launchAssistMethod(searchManager)
@@ -158,6 +219,30 @@ fun launchGeminiCornerOverlay(context: Context): Boolean {
         }
     }
     return false
+}
+
+private fun resolveAssistantState(context: Context): CachedAssistantState {
+    val useCache = !IS_ROBOLECTRIC_INTENTS
+    val gen = widgetIntentCacheGeneration.get()
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (useCache) {
+        val entry = cachedAssistantState
+        if (entry != null && entry.generation == gen && (now - entry.timestampMs) in 0..ASSISTANT_STATE_CACHE_TTL_MS) {
+            return entry
+        }
+    }
+    val holds = holdsAssistantRole(context)
+    val none = !holds && noAssistantChosen(context)
+    val resolved = CachedAssistantState(
+        generation = gen,
+        holdsAssistantRole = holds,
+        noAssistantChosen = none,
+        timestampMs = now
+    )
+    if (useCache && widgetIntentCacheGeneration.get() == gen) {
+        cachedAssistantState = resolved
+    }
+    return resolved
 }
 
 private fun holdsAssistantRole(context: Context): Boolean = runCatching {
@@ -203,8 +288,9 @@ private fun launchAssistMethod(searchManager: android.app.SearchManager?): java.
  * to a search still open to search them.
  */
 fun ownVoiceSearchForAssistant(context: Context): Intent? {
-    val isTheAssistant = holdsAssistantRole(context)
-    val noAssistant = !isTheAssistant && noAssistantChosen(context)
+    val assistantState = resolveAssistantState(context)
+    val isTheAssistant = assistantState.holdsAssistantRole
+    val noAssistant = assistantState.noAssistantChosen
     val searchManager = context.getSystemService(Context.SEARCH_SERVICE) as? android.app.SearchManager
     if (!isTheAssistant && !noAssistant && launchAssistMethod(searchManager) != null) return null
     return assistantFallbacks(context, isTheAssistant || noAssistant)
@@ -393,8 +479,25 @@ fun getCalculatorIntent(context: Context): Intent =
 
 private const val ACTION_LAUNCH_CALCULATOR = "com.pixel.intelligentsearch.LAUNCH_CALCULATOR"
 
+private fun resolveGoogleAppLaunchIntent(context: Context): Intent? {
+    val useCache = !IS_ROBOLECTRIC_INTENTS
+    val gen = widgetIntentCacheGeneration.get()
+    if (useCache) {
+        val entry = cachedGoogleAppLaunch
+        if (entry != null && entry.generation == gen) {
+            return entry.template?.let(::Intent)
+        }
+    }
+    val resolved = context.packageManager.getLaunchIntentForPackage(GoogleApps.GOOGLE_APP)
+        ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+    if (useCache && widgetIntentCacheGeneration.get() == gen) {
+        cachedGoogleAppLaunch = CachedWidgetIntent(gen, resolved?.let(::Intent))
+    }
+    return resolved
+}
+
 /** Whether the Discover shortcut can open Discover: the Google app is installed and can be opened. */
-fun isDiscoverAvailable(context: Context): Boolean = context.packageManager.getLaunchIntentForPackage(GoogleApps.GOOGLE_APP) != null
+fun isDiscoverAvailable(context: Context): Boolean = resolveGoogleAppLaunchIntent(context) != null
 
 /**
  * The Discover shortcut. Google publishes no intent for the Discover feed itself (launchers reach it through a
@@ -403,7 +506,7 @@ fun isDiscoverAvailable(context: Context): Boolean = context.packageManager.getL
  */
 fun getDiscoverIntent(context: Context): Intent =
     torTopicSearch(context, "News")
-        ?: context.packageManager.getLaunchIntentForPackage(GoogleApps.GOOGLE_APP)?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        ?: resolveGoogleAppLaunchIntent(context)
         ?: playStorePage(context, GoogleApps.GOOGLE_APP)
 
 /** The Play Store page of [packageName], for a shortcut whose app isn't installed. */
@@ -450,58 +553,103 @@ internal fun customShortcutUri(address: String): Uri {
 }
 
 fun getNowPlayingIntent(context: Context): Intent {
+    val torSelected = com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
+        com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+    )
+    if (torSelected) {
+        resolveLocalNowPlayingIntent(context)?.let { return it }
+        return torTopicSearch(context, "what song is this")
+            ?: com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent("https://www.google.com/search?q=what+song+is+this".toUri())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    val useCache = !IS_ROBOLECTRIC_INTENTS
+    val gen = widgetIntentCacheGeneration.get()
+    if (useCache) {
+        val entry = cachedNowPlayingNonTor
+        if (entry != null && entry.generation == gen && entry.template != null) {
+            return Intent(entry.template)
+        }
+    }
+
+    val resolved = resolveLocalNowPlayingIntent(context) ?: resolveCloudNowPlayingIntent(context)
+    if (useCache && widgetIntentCacheGeneration.get() == gen) {
+        cachedNowPlayingNonTor = CachedWidgetIntent(gen, Intent(resolved))
+    }
+    return resolved
+}
+
+private fun resolveLocalNowPlayingIntent(context: Context): Intent? {
+    val useCache = !IS_ROBOLECTRIC_INTENTS
+    val gen = widgetIntentCacheGeneration.get()
+    if (useCache) {
+        val entry = cachedNowPlayingLocal
+        if (entry != null && entry.generation == gen) {
+            return entry.template?.let(::Intent)
+        }
+    }
+
     val pm = context.packageManager
+    val resolved: Intent? = run {
+        // 1. Pixel Now Playing History via Android System Intelligence (ASI)
+        try {
+            val asHistoryWithPkg = Intent("com.google.android.as.NOW_PLAYING_HISTORY").apply {
+                setPackage("com.google.android.as")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (pm.resolveActivityCompat(asHistoryWithPkg) != null) {
+                return@run asHistoryWithPkg
+            }
 
-    // 1. Pixel Now Playing History via Android System Intelligence (ASI)
-    try {
-        val asHistoryWithPkg = Intent("com.google.android.as.NOW_PLAYING_HISTORY").apply {
-            setPackage("com.google.android.as")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (pm.resolveActivityCompat(asHistoryWithPkg) != null) {
-            return asHistoryWithPkg
-        }
+            val asHistoryGeneric = Intent("com.google.android.as.NOW_PLAYING_HISTORY").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (pm.resolveActivityCompat(asHistoryGeneric) != null) {
+                return@run asHistoryGeneric
+            }
+        } catch (_: Throwable) {}
 
-        val asHistoryGeneric = Intent("com.google.android.as.NOW_PLAYING_HISTORY").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (pm.resolveActivityCompat(asHistoryGeneric) != null) {
-            return asHistoryGeneric
-        }
-    } catch (_: Throwable) {}
+        // 2. Pixel Now Playing History via Settings Intelligence
+        try {
+            val settingsIntelligenceHistory = Intent("com.google.android.settings.intelligence.NOW_PLAYING_HISTORY").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (pm.resolveActivityCompat(settingsIntelligenceHistory) != null) {
+                return@run settingsIntelligenceHistory
+            }
+        } catch (_: Throwable) {}
 
-    // 2. Pixel Now Playing History via Settings Intelligence
-    try {
-        val settingsIntelligenceHistory = Intent("com.google.android.settings.intelligence.NOW_PLAYING_HISTORY").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (pm.resolveActivityCompat(settingsIntelligenceHistory) != null) {
-            return settingsIntelligenceHistory
-        }
-    } catch (_: Throwable) {}
+        // 3. Android System Settings: Now Playing Page
+        try {
+            val settingsNowPlaying = Intent("android.settings.NOW_PLAYING_SETTINGS").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (pm.resolveActivityCompat(settingsNowPlaying) != null) {
+                return@run settingsNowPlaying
+            }
+        } catch (_: Throwable) {}
 
-    // 3. Android System Settings: Now Playing Page
-    try {
-        val settingsNowPlaying = Intent("android.settings.NOW_PLAYING_SETTINGS").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (pm.resolveActivityCompat(settingsNowPlaying) != null) {
-            return settingsNowPlaying
-        }
-    } catch (_: Throwable) {}
+        // 4. Standalone Pixel Now Playing app
+        try {
+            val nowPlayingIntent = pm.getLaunchIntentForPackage("com.google.android.apps.pixel.nowplaying")?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (nowPlayingIntent != null) {
+                return@run nowPlayingIntent
+            }
+        } catch (_: Throwable) {}
 
-    // 4. Standalone Pixel Now Playing app
-    try {
-        val nowPlayingIntent = pm.getLaunchIntentForPackage("com.google.android.apps.pixel.nowplaying")?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (nowPlayingIntent != null && pm.resolveActivityCompat(nowPlayingIntent) != null) {
-            return nowPlayingIntent
-        }
-    } catch (_: Throwable) {}
+        null
+    }
 
-    // With Tor selected, stop before cloud audio recognition (Google Sound Search / Shazam / SoundHound).
-    torTopicSearch(context, "what song is this")?.let { return it }
+    if (useCache && widgetIntentCacheGeneration.get() == gen) {
+        cachedNowPlayingLocal = CachedWidgetIntent(gen, resolved?.let(::Intent))
+    }
+    return resolved
+}
+
+private fun resolveCloudNowPlayingIntent(context: Context): Intent {
+    val pm = context.packageManager
 
     // 5. Google Sound Search / Assistant Music Search
     try {
@@ -509,14 +657,14 @@ fun getNowPlayingIntent(context: Context): Intent {
             setPackage(GoogleApps.GOOGLE_APP)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (pm.resolveActivityCompat(googleSoundSearchIntent) != null || pm.queryIntentActivitiesCompat(googleSoundSearchIntent).isNotEmpty()) {
+        if (pm.resolveActivityCompat(googleSoundSearchIntent) != null) {
             return googleSoundSearchIntent
         }
 
         val genericSoundSearchIntent = Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (pm.resolveActivityCompat(genericSoundSearchIntent) != null || pm.queryIntentActivitiesCompat(genericSoundSearchIntent).isNotEmpty()) {
+        if (pm.resolveActivityCompat(genericSoundSearchIntent) != null) {
             return genericSoundSearchIntent
         }
     } catch (_: Throwable) {}
@@ -526,7 +674,7 @@ fun getNowPlayingIntent(context: Context): Intent {
         val shazamIntent = pm.getLaunchIntentForPackage("com.shazam.android")?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (shazamIntent != null && pm.resolveActivityCompat(shazamIntent) != null) {
+        if (shazamIntent != null) {
             return shazamIntent
         }
     } catch (_: Throwable) {}
@@ -535,13 +683,12 @@ fun getNowPlayingIntent(context: Context): Intent {
         val soundHoundIntent = pm.getLaunchIntentForPackage("com.melodis.midomiMusicIdentifier.freemium")?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (soundHoundIntent != null && pm.resolveActivityCompat(soundHoundIntent) != null) {
+        if (soundHoundIntent != null) {
             return soundHoundIntent
         }
     } catch (_: Throwable) {}
 
-    // 7. Universal Google voice music search query (Tor Browser only when Tor is selected)
-    return torTopicSearch(context, "what song is this")
-        ?: com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent("https://www.google.com/search?q=what+song+is+this".toUri())
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    // 7. Universal Google voice music search query
+    return com.pixel.intelligentsearch.core.security.CustomSearchUrl.browsableViewIntent("https://www.google.com/search?q=what+song+is+this".toUri())
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }

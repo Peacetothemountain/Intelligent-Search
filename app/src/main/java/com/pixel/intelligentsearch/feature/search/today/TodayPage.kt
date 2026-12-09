@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -181,6 +182,15 @@ private const val OPEN_MS = 560
 
 private const val CLOSE_MS = 380
 
+/** Caches Discover's loaded forecast across open/close within a search session without eager fetching. */
+@Stable
+internal class TodayWeatherCache {
+    var report by mutableStateOf<Pair<WeatherReport, WeatherReport?>?>(null)
+    var loadedAt: Long = 0L
+    var homePlace: String? = null
+    var loadedUnit: com.pixel.intelligentsearch.core.answers.TemperatureUnit? = null
+}
+
 /**
  * The Today page over the search panel, open while [isOpen], opening out of its button in the search bar ([origin], in
  * the window's coordinates) as a growing circle and closing back into it (at once with animations off). Back closes it.
@@ -197,59 +207,29 @@ internal fun TodayLayer(
     recentSearches: List<String>,
     onClose: () -> Unit,
     onSearch: (String) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOccludedChanged: (Boolean) -> Unit = {}
 ) {
     val open = isOpen()
     val animate by rememberAnimationsEnabled()
     val reveal = remember { Animatable(if (open) 1f else 0f) }
     // Whether any of the circle shows, so closing recomposes once at its end rather than on every frame.
     val revealed by remember { derivedStateOf { reveal.value > 0f } }
+    val occluded by remember { derivedStateOf { reveal.value >= 0.999f } }
+    val currentOnOccludedChanged by rememberUpdatedState(onOccludedChanged)
+    val fullyOccluded = open && occluded
+    LaunchedEffect(fullyOccluded) {
+        currentOnOccludedChanged(fullyOccluded)
+    }
+    DisposableEffect(Unit) {
+        onDispose { currentOnOccludedChanged(false) }
+    }
     var layerTopLeft by remember { mutableStateOf(Offset.Zero) }
+    // Keep sources and loaded forecast across close/reopen within the same search session, but defer creating
+    // sources, attaching settings listeners, and fetching weather until Discover is actually opened.
+    val weatherCache = remember { TodayWeatherCache() }
+    val cachedSources = remember { arrayOfNulls<TodaySources>(1) }
 
-    // The weather is read while the search is open with the Discover Overlay on, so the page has
-    // it as it opens; read again on opening once it is a quarter of an hour old.
-    val context = LocalContext.current
-    val sources = LocalTodaySources.current ?: remember(context) { AndroidTodaySources(context) }
-    val comesBack = remember(context) {
-        (context.findActivity() as? WaitsForPermissionGrant)?.let { ComesBackContext(context, it) } ?: context
-    }
-    val discoverOn by rememberSetting(SettingsManager.TODAY_BUTTON)
-    val weatherOn by rememberSetting(SettingsManager.TODAY_WEATHER)
-    val homePlace by rememberSetting(SettingsManager.WEATHER_HOME_LOCATION)
-    val web by rememberSetting(SettingsManager.SEARCH_WEB)
-    val webSuggestions by rememberSetting(SettingsManager.SEARCH_WEB_SUGGESTIONS)
-    val engine by rememberSetting(SettingsManager.SEARCH_ENGINE)
-    val weatherBlocked = com.pixel.intelligentsearch.core.security.NetworkPolicy.webAnswersBlock(web, webSuggestions, engine) != null
-    var weather by remember { mutableStateOf<Pair<WeatherReport, WeatherReport?>?>(null) }
-    var weatherAt by remember { mutableLongStateOf(0L) }
-    var weatherPlace by remember { mutableStateOf(homePlace) }
-    // A forecast in the other scale than Settings' Temperature asks for is read again at once.
-    val temperatureChoice by rememberSetting(SettingsManager.TEMPERATURE_UNIT)
-    LaunchedEffect(discoverOn, weatherOn, open, temperatureChoice, homePlace, web, webSuggestions, engine) {
-        if (!discoverOn || !weatherOn || weatherBlocked) {
-            if (weatherBlocked) {
-                weather = null
-                weatherAt = 0L
-            }
-            return@LaunchedEffect
-        }
-        if (homePlace != weatherPlace) {
-            weather = null
-            weatherAt = 0L
-            weatherPlace = homePlace
-        }
-        val now = System.currentTimeMillis()
-        val unit = com.pixel.intelligentsearch.core.answers.TemperatureUnit.chosen(temperatureChoice, java.util.Locale.getDefault())
-        if (weather == null || now - weatherAt > REFRESH_MS || weather?.first?.unit != unit) {
-            // A report in the other scale goes first: if the new one can't be read, no weather beats old numbers under the new scale.
-            if (weather?.first?.unit != unit) weather = null
-            sources.weather()?.let {
-                weather = it
-                weatherAt = now
-                weatherPlace = homePlace
-            }
-        }
-    }
     LaunchedEffect(open, animate) {
         val spec = when {
             !animate || (!open && closesAtOnce()) -> snap()
@@ -268,6 +248,13 @@ internal fun TodayLayer(
     val revealShape = remember { CircleReveal() }
     Box(Modifier.fillMaxSize().onGloballyPositioned { layerTopLeft = it.positionInRoot() }) {
         if (open || revealed) {
+            val context = LocalContext.current
+            val sources = LocalTodaySources.current
+                ?: cachedSources[0]
+                ?: AndroidTodaySources(context).also { cachedSources[0] = it }
+            val comesBack = remember(context) {
+                (context.findActivity() as? WaitsForPermissionGrant)?.let { ComesBackContext(context, it) } ?: context
+            }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -299,7 +286,7 @@ internal fun TodayLayer(
                             onBack = onClose,
                             onSearch = onSearch,
                             onOpenSettings = onOpenSettings,
-                            preloadedWeather = weather
+                            weatherCache = weatherCache
                         )
                     }
                 }
@@ -366,7 +353,8 @@ internal fun TodayPage(
     onOpenSettings: () -> Unit,
     recentSearches: List<String> = emptyList(),
     onSearch: (String) -> Unit = {},
-    preloadedWeather: Pair<WeatherReport, WeatherReport?>? = null
+    preloadedWeather: Pair<WeatherReport, WeatherReport?>? = null,
+    weatherCache: TodayWeatherCache? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -392,20 +380,44 @@ internal fun TodayPage(
     // Weather with no saved place, and the leave-by time, need the phone's location, so allowing it reads both again.
     val locationOk = rememberPermissionState { com.pixel.intelligentsearch.core.answers.AndroidDeviceLocation(it).permitted() }
     val locationRequest = rememberTodayLocationRequest { }
-    // What the layer read wins whenever it has it, including when it arrives or refreshes after the page has opened;
-    // the page reads for itself only while it has nothing. With Weather off there is none, so no part shows it.
+    // A forecast in the other scale or for a different home place is cleared immediately and refreshed once active;
+    // within REFRESH_MS the cached report stays ready across open/close without repeating location or network work.
     val temperatureChoice by rememberSetting(SettingsManager.TEMPERATURE_UNIT)
-    val ownWeather = produceState<Pair<WeatherReport, WeatherReport?>?>(
-        null,
-        preloadedWeather == null, active, weatherOn, locationOk, temperatureChoice, homePlace, web, webSuggestions, engine
+    val preferredUnit = com.pixel.intelligentsearch.core.answers.TemperatureUnit.chosen(
+        temperatureChoice,
+        androidx.compose.ui.platform.LocalLocale.current.platformLocale
+    )
+    val cache = weatherCache ?: remember { TodayWeatherCache() }
+    LaunchedEffect(
+        sources, cache, preloadedWeather == null, active, weatherOn, locationOk,
+        preferredUnit, homePlace, weatherBlock
     ) {
-        if (weatherBlock != null || !weatherOn) {
-            value = null
-        } else if (preloadedWeather == null && active) {
-            value = sources.weather()
+        if (weatherBlock != null) {
+            cache.report = null
+            cache.loadedAt = 0L
+            return@LaunchedEffect
         }
-    }.value
-    val loadedWeather = (preloadedWeather ?: ownWeather)?.takeIf { weatherOn && weatherBlock == null }
+        if (!weatherOn || preloadedWeather != null || !active) return@LaunchedEffect
+        if (cache.homePlace != homePlace || cache.loadedUnit != preferredUnit) {
+            cache.report = null
+            cache.loadedAt = 0L
+            cache.homePlace = homePlace
+            cache.loadedUnit = preferredUnit
+        }
+        val nowMs = System.currentTimeMillis()
+        if (cache.report == null || nowMs - cache.loadedAt > REFRESH_MS) {
+            sources.weather()?.let {
+                cache.homePlace = homePlace
+                cache.loadedUnit = preferredUnit
+                cache.loadedAt = nowMs
+                cache.report = it
+            }
+        }
+    }
+    val cachedWeather = cache.report?.takeIf {
+        cache.homePlace == homePlace && cache.loadedUnit == preferredUnit
+    }
+    val loadedWeather = (preloadedWeather ?: cachedWeather)?.takeIf { weatherOn && weatherBlock == null }
     val weather = loadedWeather?.first
     val tomorrowWeather = loadedWeather?.second
     val allNotifications = rememberNotifications(sources, active, catchUpOn)
@@ -659,6 +671,7 @@ internal fun TodayPage(
         }
     }
 
+    val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
     Box(
         Modifier
             .fillMaxSize()
@@ -668,6 +681,9 @@ internal fun TodayPage(
             .testTag(TODAY_PAGE_TAG)
     ) {
       LivingLight(warm, moving = active)
+      if (themeMode.isFullChristmas) {
+          com.pixel.intelligentsearch.core.ui.FestiveSnowfallOverlay(isPaused = !active)
+      }
       CompositionLocalProvider(LocalIs24HourFormat provides is24HourState.value) {
       ConfettiHost { ProvideAmbientBudget {
         Column(
@@ -685,7 +701,7 @@ internal fun TodayPage(
             Box(Modifier.graphicsLayer {
                 alpha = (1f - scroll.value / with(density) { 260.dp.toPx() }).coerceIn(0f, 1f)
             }) {
-                Enter(index++, parts) { Greeting(now, weather, sunset, birthdaysToday, warm) }
+                Enter(index++, parts) { Greeting(now, weather, sunset, birthdaysToday, warm, active) }
             }
             // Each part is a card the user can move, resize, shape and hide (long-press), shown in the layout's order. One
             // of the page's own parts is always there while its switch is on; with nothing to show yet it plays the idle
@@ -740,7 +756,7 @@ internal fun TodayPage(
                     CardKind.REST_OF_DAY -> RestOfDay(laterToday, now, sunset)
                     CardKind.WEATHER -> weather?.let { WeatherAhead(it) }
                     CardKind.TILES -> TimerAlarmTiles(timer, alarm?.let { GlanceItem.Alarm(it) }, delivery, now)
-                    CardKind.NOW_PLAYING -> snapshot.media?.let { NowPlaying(it) }
+                    CardKind.NOW_PLAYING -> snapshot.media?.let { NowPlaying(it, isPaused = !active) }
                     CardKind.CATCH_UP -> CatchUp(catchUp, now)
                     CardKind.CONTROLS -> QuickControls(sources.controls)
                     CardKind.PHONE -> PhoneToday(sources, active)
@@ -866,6 +882,37 @@ internal fun TodayPage(
                     }
                 }
             }
+            if (themeMode.isFestive) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    val confettiFooter = LocalConfetti.current
+                    com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
+                        size = if (themeMode.isFullChristmas) 38.dp else 32.dp,
+                        ornate = themeMode.isFullChristmas,
+                        isPaused = !active,
+                        onTap = { pos -> confettiFooter.burst(pos) }
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
+                        size = if (themeMode.isFullChristmas) 48.dp else 40.dp,
+                        ornate = themeMode.isFullChristmas,
+                        isPaused = !active,
+                        onTap = { pos -> confettiFooter.burst(pos) }
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
+                        size = if (themeMode.isFullChristmas) 38.dp else 32.dp,
+                        ornate = themeMode.isFullChristmas,
+                        isPaused = !active,
+                        onTap = { pos -> confettiFooter.burst(pos) }
+                    )
+                }
+            }
         }
       } }
       }
@@ -883,6 +930,13 @@ internal fun TodayPage(
             onOpenSettings = onOpenSettings,
             modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
         )
+        if (themeMode.isFestive) {
+            com.pixel.intelligentsearch.core.ui.FestiveStringLights(
+                dense = themeMode.isFullChristmas,
+                isPaused = !active,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding()
+            )
+        }
         EditButton(
             visible = !editState.editing,
             onClick = { editState.enter(null) },
@@ -1008,7 +1062,7 @@ internal fun dayGreeting(hour: Int): String = when (hour) {
 
 /** The date, a greeting for the time of day, and a chip for each birthday today. */
 @Composable
-private fun Greeting(now: Long, weather: WeatherReport?, sunset: Long?, birthdays: List<GlanceBirthday>, warm: Color) {
+private fun Greeting(now: Long, weather: WeatherReport?, sunset: Long?, birthdays: List<GlanceBirthday>, warm: Color, active: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val config = LocalConfiguration.current
@@ -1019,7 +1073,15 @@ private fun Greeting(now: Long, weather: WeatherReport?, sunset: Long?, birthday
     }
     val greeting = dayGreeting(time.hour)
     val animate by rememberAnimationsEnabled()
-    Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 2.dp)) {
+    val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
+    val confetti = LocalConfetti.current
+    val view = LocalView.current
+    val topHeaderPad = when {
+        themeMode.isFullChristmas -> 42.dp
+        themeMode.isFestive -> 34.dp
+        else -> 10.dp
+    }
+    Column(Modifier.padding(start = 4.dp, end = 4.dp, top = topHeaderPad, bottom = 2.dp)) {
       Row(verticalAlignment = Alignment.Bottom) {
        Column(Modifier.weight(1f)) {
         Text(date, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, color = scheme.onPage)
@@ -1030,6 +1092,15 @@ private fun Greeting(now: Long, weather: WeatherReport?, sunset: Long?, birthday
             modifier = Modifier.padding(top = 2.dp, bottom = 10.dp).semantics { heading() }
         )
        }
+        if (themeMode.isFestive) {
+            com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
+                size = if (themeMode.isFullChristmas) 46.dp else 42.dp,
+                ornate = themeMode.isFullChristmas,
+                isPaused = !active,
+                onTap = { pos -> confetti.burst(pos) },
+                modifier = Modifier.padding(bottom = 12.dp, end = 4.dp)
+            )
+        }
         // The Discover Overlay's own sun, large, rising to now as the page opens, its glow breathing.
         TodayIcon(
             hour = hourOfDay(now),
@@ -1040,13 +1111,34 @@ private fun Greeting(now: Long, weather: WeatherReport?, sunset: Long?, birthday
             modifier = Modifier.padding(bottom = 6.dp).size(88.dp)
         )
       }
-        if (birthdays.isNotEmpty() || weather != null || sunset != null) {
+        if (birthdays.isNotEmpty() || weather != null || sunset != null || themeMode.isFullChristmas) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 // The weather pill is taller, with the moon under it; the pills beside it center on it.
                 itemVerticalAlignment = Alignment.CenterVertically
             ) {
+                if (themeMode.isFullChristmas) {
+                    val countdownLabel = remember(time.toLocalDate(), locale) {
+                        com.pixel.intelligentsearch.core.ui.christmasCountdownText(
+                            today = time.toLocalDate(),
+                            region = locale.country.uppercase(java.util.Locale.ROOT)
+                        )
+                    }
+                    var countdownCenter by remember { mutableStateOf(Offset.Unspecified) }
+                    Box(Modifier.onGloballyPositioned { countdownCenter = it.boundsInWindow().center }) {
+                        TodayChip(
+                            icon = null,
+                            leading = { com.pixel.intelligentsearch.core.ui.FestiveHollySprig(size = 18.dp) },
+                            text = countdownLabel,
+                            detail = null,
+                            onClick = {
+                                PixelHapticEngine.playButtonTap(context, view)
+                                if (countdownCenter != Offset.Unspecified) confetti.burst(countdownCenter)
+                            }
+                        )
+                    }
+                }
                 if (weather != null) {
                     TodayChip(
                         icon = weatherIcon(weather.code, weather.isDay),

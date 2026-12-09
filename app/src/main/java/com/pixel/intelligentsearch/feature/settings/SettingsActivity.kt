@@ -44,13 +44,7 @@ class SettingsActivity : ComponentActivity() {
         // settings session and defeated LTPO. The system raises the rate for scrolling and animations, and
         // the predictive-back gesture boosts it only while it runs.
         super.onCreate(savedInstanceState)
-        // Translucent from the start, so Settings' Gallery tab can look through to the real wallpaper: the tab shows the
-        // wallpaper behind the window only while Gallery is in sight (WallpaperBehindWindow), because a window over the
-        // wallpaper loses Android's back-to-home preview. Made translucent later, the window kept its opaque buffer,
-        // never cleared between frames. Every other page paints its own opaque background, as before.
-        window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
 
-        
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(
                 OVERRIDE_TRANSITION_OPEN,
@@ -107,6 +101,14 @@ class SettingsActivity : ComponentActivity() {
             Route.fromKey(sanitizedScreenKey)
         }
 
+        // Translucent from the start only when Gallery is reachable (Route.Main, or Route.Debug which can fall back to
+        // Main): Gallery's live wallpaper holes (BlendMode.Clear) need an RGBA surface from attach time, and toggling
+        // PixelFormat.OPAQUE <-> TRANSLUCENT dynamically recreates the surface (causing flicker and keeping an opaque
+        // buffer on Android 17). Direct launches to other sub-pages (e.g. Widget Customization) stay opaque.
+        if (initialRoute == Route.Main || initialRoute == Route.Debug) {
+            window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+        }
+
         // The search's screen time, and the Wellbeing and Gallery pages found by searching, open the main page on
         // that tab.
         val initialTab = when (sanitizedScreenKey?.lowercase()?.trim()) {
@@ -125,9 +127,14 @@ class SettingsActivity : ComponentActivity() {
             val settingsViewModel: SettingsViewModel = hiltViewModel()
             val themeFlow = remember(settingsManager) { settingsManager.observe(SettingsManager.THEME) }
             val theme by themeFlow.collectAsStateWithLifecycle(initialValue = remember(settingsManager) { settingsManager[SettingsManager.THEME] })
-            val darkTheme = ThemeMode.from(theme).isDark(isSystemInDarkTheme())
+            val holidayOverrideFlow = remember(settingsManager) { settingsManager.observe(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES) }
+            val includeHolidayThemes by holidayOverrideFlow.collectAsStateWithLifecycle(
+                initialValue = remember(settingsManager) { settingsManager[SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES] }
+            )
+            val activeThemeMode = ThemeMode.resolve(theme, includeHolidayThemes)
+            val darkTheme = activeThemeMode.isDark(isSystemInDarkTheme())
 
-            IntelligentSearchTheme(darkTheme = darkTheme) {
+            IntelligentSearchTheme(darkTheme = darkTheme, themeMode = activeThemeMode) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = androidx.compose.ui.graphics.Color.Transparent,

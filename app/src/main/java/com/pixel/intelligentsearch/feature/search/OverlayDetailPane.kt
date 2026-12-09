@@ -399,7 +399,15 @@ private fun DetailSymbol(icon: ImageVector) {
 @Composable
 private fun DetailAppIcon(app: AppItem, iconPack: String, otherProfile: Boolean, modifier: Modifier = Modifier) {
     val px = with(LocalDensity.current) { DETAIL_PICTURE_SIZE.roundToPx() }
-    val icon = rememberAppIcon(app.packageName, iconPack, otherProfile, fallback = app.icon, sizePx = px)
+    val icon = rememberAppIcon(
+        app.packageName,
+        iconPack,
+        otherProfile,
+        fallback = app.icon,
+        sizePx = px,
+        userHandle = app.userHandle,
+        activityName = app.activityName
+    )
     AppIconImage(icon, modifier.size(DETAIL_PICTURE_SIZE)) { DetailSymbol(Icons.AutoMirrored.Outlined.ArrowForward) }
 }
 

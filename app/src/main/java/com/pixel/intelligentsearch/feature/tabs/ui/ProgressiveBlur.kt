@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -52,6 +53,7 @@ internal fun rememberProgressiveBlurOn(): Boolean {
  * from the bottom of the screen to 24 dp above the pill, and how much of it shows ([strength], 0 to 1), which follows the
  * pill sliding away and back.
  */
+@Stable
 internal class PillBlur(val height: Dp, val strength: () -> Float)
 
 internal val LocalPillBlur = staticCompositionLocalOf<PillBlur?> { null }
@@ -132,11 +134,20 @@ private class Band(val sigma: FloatArray, val fromTop: Boolean, val blurred: Gra
     var full = IntSize.Zero
     var low = IntSize.Zero
     var fade: Brush? = null
+    private var lastH = Float.NaN
+    private var lastDensity = Float.NaN
 
     /** Sets the band up for a page [w] wide and a band [h] tall; false if there is no band. */
     fun size(w: Float, h: Float, density: Density): Boolean {
-        full = IntSize(ceil(w).toInt(), h.toInt())
-        if (full.width <= 0 || full.height <= 0) return false
+        val newFull = IntSize(ceil(w).toInt(), h.toInt())
+        if (newFull.width <= 0 || newFull.height <= 0) {
+            full = IntSize.Zero
+            return false
+        }
+        if (newFull == full && h == lastH && density.density == lastDensity && fade != null) return true
+        full = newFull
+        lastH = h
+        lastDensity = density.density
         val k = BAND_DOWNSCALE
         low = IntSize(ceil(w / k).toInt().coerceAtLeast(1), ceil(h / k).toInt().coerceAtLeast(1))
         val lowDensity = Density(density.density / k, density.fontScale)

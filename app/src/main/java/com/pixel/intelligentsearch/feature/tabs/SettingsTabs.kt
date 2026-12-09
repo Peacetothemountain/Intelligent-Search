@@ -179,7 +179,9 @@ fun SettingsTabs(
     // Far enough that the pill and its shadow are out of sight.
     val hideDistance = with(density) { (PILL_HEIGHT + PILL_BOTTOM_GAP + 32.dp).toPx() + navigationBottom.toPx() }
 
-    val showWallpaper = wallpaperBehind && listOfNotNull(swap.behind, swap.front).any { wantsWallpaper[it] == true }
+    val showWallpaper = wallpaperBehind && (
+        (swap.behind?.let { wantsWallpaper[it] } == true) || (wantsWallpaper[swap.front] == true)
+    )
     // Only while a page that looks through to it is in sight: Settings keeps Android's back-to-home preview.
     WallpaperBehindWindow(showWallpaper)
     DisposableEffect(Unit) { onDispose { covered.clear() } }
@@ -189,7 +191,7 @@ fun SettingsTabs(
             .fillMaxSize()
             // While a page in sight looks through to the real wallpaper, every frame starts from a clear window,
             // so nothing of an earlier frame (or the settings page's own background under this) shows through Gallery.
-            .drawBehind { if (showWallpaper) drawRect(Color.Black, blendMode = BlendMode.Clear) }
+            .then(if (showWallpaper) Modifier.drawBehind { drawRect(Color.Black, blendMode = BlendMode.Clear) } else Modifier)
     ) {
         if (showWallpaper) {
             // The settings page's background and glow were cleared with the rest: the page sliding with Gallery brings
@@ -203,8 +205,11 @@ fun SettingsTabs(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val lit = listOfNotNull(swap.behind, swap.front).filter { it != SettingsTab.Gallery }
-                            .sumOf { swap.shareOf(it).toDouble() }.toFloat()
+                        val behind = swap.behind
+                        val front = swap.front
+                        var lit = 0f
+                        if (behind != null && behind != SettingsTab.Gallery) lit += swap.shareOf(behind)
+                        if (front != SettingsTab.Gallery) lit += swap.shareOf(front)
                         translationY = -(1f - lit) * size.height * 0.45f
                     }
                     .pageGlow(clock = glowClock)

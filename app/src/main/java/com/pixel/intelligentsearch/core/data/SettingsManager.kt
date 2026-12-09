@@ -95,7 +95,9 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
 
         /** Bumped when stored data needs a one-time migration. */
         internal const val STORAGE_VERSION_KEY = "settings_storage_version"
-        private const val CURRENT_STORAGE_VERSION = 1
+        private const val SINGLE_STORE_VERSION = 1
+        private const val CURRENT_STORAGE_VERSION = 2
+        private const val MIRRORED_STORAGE_VERSION_KEY = "direct_boot_mirror_version"
 
         private const val DEFAULT_SEARCH_PILLS = "com.android.chrome,com.google.android.apps.maps," +
             "com.google.android.youtube,com.android.vending,com.google.android.contacts,com.google.android.apps.nbu.files"
@@ -222,6 +224,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         val DEBUG_SIMULATE_LATENCY = BooleanSetting("debug.simulate_latency", false)
         val DEBUG_MOCK_LARGE_DATASET = BooleanSetting("debug.mock_large_dataset", false)
         val DEBUG_MOCK_TRENDING = BooleanSetting("debug.mock_zero_state", false)
+        /** Developer override keeping holiday App Theme options selectable outside the seasonal window. */
+        val DEBUG_INCLUDE_HOLIDAY_THEMES = BooleanSetting("debug.include_holiday_themes", false)
         /** The user's consent to let on-device assistants search contacts (AppFunctions); off by default. */
         val APP_FUNCTIONS_SHARE_CONTACTS = BooleanSetting("appfunctions_share_contacts", false)
         /** Pinned results, as JSON (ResultShortcuts); read through ResultShortcutStore. Older nickname and trigger word fields are ignored. */
@@ -353,7 +357,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             BACK_TO_SEARCH_OVERLAY, DISABLED_WEB_SHORTCUTS, VIBRATION, OVERLAY_SHOW_MIC, DEBUG_UNLOCKED, DEBUG_VERBOSE_LOGGING,
             SHOW_KEYBOARD_ON_OPEN,
             DEBUG_SHOW_PERF_STATS, DEBUG_FORCE_SEARCH_ERROR, DEBUG_SIMULATE_LATENCY, DEBUG_MOCK_LARGE_DATASET,
-            DEBUG_MOCK_TRENDING, APP_FUNCTIONS_SHARE_CONTACTS, GLANCE_ENABLED, GLANCE_ALARM,
+            DEBUG_MOCK_TRENDING, DEBUG_INCLUDE_HOLIDAY_THEMES, APP_FUNCTIONS_SHARE_CONTACTS, GLANCE_ENABLED, GLANCE_ALARM,
             GLANCE_TIMERS, GLANCE_MEDIA, GLANCE_CALENDAR, GLANCE_BIRTHDAYS, GLANCE_CLOCK, GLANCE_CLOCK_STYLE,
             TODAY_BUTTON, TODAY_UP_NEXT, TODAY_WEATHER, TODAY_CATCH_UP, TODAY_CONTROLS, TODAY_PHONE, TODAY_LEFT_OFF,
             TODAY_EXTRAS, TODAY_LEAVE_BY, TODAY_MEMORIES,
@@ -577,20 +581,12 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         return current
     }
 
-    private fun ensureSettingsState(refresh: Boolean): StateFlow<IntelligentSearchSettings> {
+    private fun ensureSettingsState(): StateFlow<IntelligentSearchSettings> {
         val current = ensurePrefsWatcher()
-        val existing = sharedSettingsState
-        if (existing != null) {
-            if (refresh) existing.value = snapshotOf(current)
-            return existing
-        }
+        sharedSettingsState?.let { return it }
         return synchronized(this) {
-            val raced = sharedSettingsState
-            if (raced != null) {
-                if (refresh) raced.value = snapshotOf(current)
-                return raced
-            }
-            MutableStateFlow(snapshotOf(current)).also { sharedSettingsState = it }
+            sharedSettingsState
+                ?: MutableStateFlow(snapshotOf(prefsWatcher?.prefs ?: current)).also { sharedSettingsState = it }
         }
     }
 
@@ -630,7 +626,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
      * [prefs] file (automatically re-attaching if Direct Boot unlocks into credential-encrypted storage).
      */
     val settingsFlow: Flow<IntelligentSearchSettings> = flow {
-        emitAll(ensureSettingsState(refresh = true))
+        emitAll(ensureSettingsState())
     }
 
     /** The settings right now, read synchronously (SharedPreferences keeps them in memory). */
@@ -727,8 +723,11 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
                 copyAll = ::copyAllMirrored,
                 copyOne = ::copyEntry
             )
-            // Full copy first, so the mirror is complete even for values changed by older versions.
-            copyAllMirrored(credentialPrefs, deviceProtectedPrefs)
+            // Full copy once per storage version so cold starts skip parsing and diffing the entire DE XML;
+            // subsequent writes are mirrored incrementally by the listener below.
+            if (deviceProtectedPrefs.getInt(MIRRORED_STORAGE_VERSION_KEY, 0) < CURRENT_STORAGE_VERSION) {
+                copyAllMirrored(credentialPrefs, deviceProtectedPrefs)
+            }
             credentialPrefs.registerOnSharedPreferenceChangeListener(mirror)
             directBootMirror = mirror
         }
@@ -748,12 +747,14 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         val desired = HashMap<String, Any?>()
         from.all.forEach { (name, value) -> if (isMirroredForWidgets(name)) desired[name] = value }
         val existing = to.all
-        if (existing.size == desired.size && desired.all { (k, v) -> existing.containsKey(k) && existing[k] == v }) {
-            return
-        }
+        val alreadySynced = existing[MIRRORED_STORAGE_VERSION_KEY] == CURRENT_STORAGE_VERSION &&
+            existing.size == desired.size + 1 &&
+            desired.all { (k, v) -> existing.containsKey(k) && existing[k] == v }
+        if (alreadySynced) return
         to.edit {
             clear()
             desired.forEach { (name, value) -> putEntry(this, name, value) }
+            putInt(MIRRORED_STORAGE_VERSION_KEY, CURRENT_STORAGE_VERSION)
         }
     }
 
@@ -784,13 +785,16 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
      */
     suspend fun migrateToSingleStore() = withContext(Dispatchers.IO) {
         val sp = ensurePrefsWatcher()
-        if (sp.getInt(STORAGE_VERSION_KEY, 0) < CURRENT_STORAGE_VERSION && !foldIntoSingleStore(sp)) return@withContext
+        val version = sp.getInt(STORAGE_VERSION_KEY, 0)
+        if (version >= CURRENT_STORAGE_VERSION) return@withContext
+        if (version < SINGLE_STORE_VERSION && !foldIntoSingleStore(sp)) return@withContext
         migratePillOpacity(sp)
         migrateQuickPanelMax(sp)
         WidgetProfiles.migrateSavedThemes(sp)
         if (sp.getBoolean(REMOVED_WEATHER_USE_DEVICE_LOCATION, false)) sp.edit { remove(WEATHER_HOME_LOCATION.name) }
         if (REMOVED_NAMES.any(sp::contains)) sp.edit { REMOVED_NAMES.forEach(::remove) }
         java.io.File(context.filesDir, REMOVED_SAVED_LINK_ICONS_DIR).takeIf { it.exists() }?.let { runCatching { it.deleteRecursively() } }
+        sp.edit { putInt(STORAGE_VERSION_KEY, CURRENT_STORAGE_VERSION) }
         sharedSettingsState?.value = snapshotOf(sp)
     }
 
@@ -808,7 +812,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             editor.put(THEME, ThemeMode.from(sp[THEME]).storedValue)
         }
         RETIRED_NAMES.forEach(editor::remove)
-        editor.putInt(STORAGE_VERSION_KEY, CURRENT_STORAGE_VERSION)
+        editor.putInt(STORAGE_VERSION_KEY, SINGLE_STORE_VERSION)
         // The old store may hold the only copy of what was imported: keep it until the import is on disk, and the
         // migration runs again at the next start.
         if (!editor.commit()) return false

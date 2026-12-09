@@ -26,7 +26,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -65,10 +64,6 @@ import androidx.compose.runtime.compositionLocalOf
 import com.pixel.intelligentsearch.core.data.SettingsManager
 
 val LocalSettingsViewModel = staticCompositionLocalOf<SettingsViewModel?> {
-    null
-}
-
-val LocalSettingsState = compositionLocalOf<com.pixel.intelligentsearch.core.data.IntelligentSearchSettings?> {
     null
 }
 
@@ -291,24 +286,6 @@ internal suspend fun awaitOpened(lifecycle: androidx.lifecycle.Lifecycle?) {
 }
 
 @Composable
-private fun ProvideSettingsState(
-    viewModel: SettingsViewModel,
-    content: @Composable () -> Unit
-) {
-    val localSettings = LocalSettingsState.current
-    val settingsState by if (localSettings != null) {
-        rememberUpdatedState(localSettings)
-    } else {
-        viewModel.settingsState.collectAsStateWithLifecycle()
-    }
-    CompositionLocalProvider(
-        LocalSettingsViewModel provides viewModel,
-        LocalSettingsState provides settingsState,
-        content = content
-    )
-}
-
-@Composable
 fun SettingsScreensHub(
     initialRoute: com.pixel.intelligentsearch.core.navigation.Route = com.pixel.intelligentsearch.core.navigation.Route.Main,
     /** The main page's tab to open on (Wellbeing, from the search's screen time). */
@@ -320,7 +297,7 @@ fun SettingsScreensHub(
 ) {
     val viewModel: SettingsViewModel = LocalSettingsViewModel.current ?: androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel()
 
-    ProvideSettingsState(viewModel) {
+    CompositionLocalProvider(LocalSettingsViewModel provides viewModel) {
         val backStack = rememberSaveable(saver = routeBackStackSaver) {
             NavBackStack(initialRoute)
         }
@@ -873,20 +850,41 @@ fun SettingsScreensHub(
                 showTutorial = TutorialManager.isTutorialActive(prefs)
             }
 
+            val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     // Hidden from TalkBack while the tutorial covers it, so it can't be reached or activated.
                     .then(if (showSettingsTutorial) Modifier.clearAndSetSemantics {} else Modifier)
             ) {
-                SettingsNavDisplay(
-                    backStack = backStack,
-                    animationsOn = animationsOnState,
-                    instantPop = instantPopState,
-                    mainOnGallery = mainOnGalleryState,
-                    onPopTop = onPopTop,
-                    entryProvider = entryProvider
-                )
+                if (themeMode.isFullChristmas) {
+                    com.pixel.intelligentsearch.core.ui.FestiveSnowfallOverlay()
+                }
+                val festiveTopInset = when {
+                    themeMode.isFullChristmas -> 36.dp
+                    themeMode.isFestive -> 28.dp
+                    else -> 0.dp
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = festiveTopInset)
+                ) {
+                    SettingsNavDisplay(
+                        backStack = backStack,
+                        animationsOn = animationsOnState,
+                        instantPop = instantPopState,
+                        mainOnGallery = mainOnGalleryState,
+                        onPopTop = onPopTop,
+                        entryProvider = entryProvider
+                    )
+                }
+                if (themeMode.isFestive) {
+                    com.pixel.intelligentsearch.core.ui.FestiveStringLights(
+                        dense = themeMode.isFullChristmas,
+                        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                    )
+                }
             }
             
             if (showSettingsTutorial) {

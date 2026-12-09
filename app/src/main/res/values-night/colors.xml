@@ -3,6 +3,7 @@
     <color name="widget_icon_primary">@android:color/system_accent1_200</color>
     <color name="widget_icon_secondary">@android:color/system_accent2_200</color>
     <color name="widget_icon_tertiary">@android:color/system_accent3_200</color>
+    <color name="discover_shortcut_bg">@android:color/system_accent1_800</color>
     <!-- Material 3's background behind Settings' window (see themes.xml). -->
     <color name="window_background">#FF141218</color>
 </resources>

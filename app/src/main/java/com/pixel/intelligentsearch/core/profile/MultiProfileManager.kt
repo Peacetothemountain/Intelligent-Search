@@ -88,6 +88,14 @@ class MultiProfileManager @Inject constructor(
      */
     val packageChanges: SharedFlow<Unit> = _packageChanges
 
+    private val _changedPackages = MutableSharedFlow<Set<String>?>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * Emits the affected package names for targeted package events, or `null` for bulk events (such as profile or
+     * external storage availability changes) so observers can filter work like widget redraws.
+     */
+    val changedPackages: SharedFlow<Set<String>?> = _changedPackages
+
     /** Monotonic counter bumped on bulk package availability events so [com.pixel.intelligentsearch.core.search.CorpusIndexManager] triggers a full rescan. */
     internal val fullRescanVersion = AtomicLong(0L)
 
@@ -95,27 +103,28 @@ class MultiProfileManager @Inject constructor(
     // process lives, so those events forget the package's icon along with its place in the app list. An event that
     // names one package (or a few) has only those read again ([SystemDataProvider.appChanged]); apps arriving or
     // leaving together (a profile turned on or off, an SD card) have the whole list read again.
-    private val launcherCallback = object : LauncherApps.Callback() {
-        private fun notifyPackageChanged() {
-            com.pixel.intelligentsearch.core.system.GoogleApps.invalidateCache()
-            _packageChanges.tryEmit(Unit)
-        }
+    private fun notifyPackageChanged(packages: Set<String>? = null) {
+        com.pixel.intelligentsearch.core.system.GoogleApps.invalidateCache()
+        _changedPackages.tryEmit(packages)
+        _packageChanges.tryEmit(Unit)
+    }
 
+    private val launcherCallback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             SystemDataProvider.appChanged(packageName, user)
-            notifyPackageChanged()
+            notifyPackageChanged(setOf(packageName))
             evictThemedAppIcon(packageName)
         }
 
         override fun onPackageAdded(packageName: String, user: UserHandle) {
             SystemDataProvider.appChanged(packageName, user)
-            notifyPackageChanged()
+            notifyPackageChanged(setOf(packageName))
             evictThemedAppIcon(packageName)
         }
 
         override fun onPackageChanged(packageName: String, user: UserHandle) {
             SystemDataProvider.appChanged(packageName, user)
-            notifyPackageChanged()
+            notifyPackageChanged(setOf(packageName))
             evictThemedAppIcon(packageName)
         }
 
@@ -123,7 +132,7 @@ class MultiProfileManager @Inject constructor(
             refreshProfilesAsync()
             SystemDataProvider.invalidateAppsCache()
             fullRescanVersion.incrementAndGet()
-            notifyPackageChanged()
+            notifyPackageChanged(null)
             packageNames.forEach(::evictThemedAppIcon)
         }
 
@@ -131,18 +140,18 @@ class MultiProfileManager @Inject constructor(
             refreshProfilesAsync()
             SystemDataProvider.invalidateAppsCache()
             fullRescanVersion.incrementAndGet()
-            notifyPackageChanged()
+            notifyPackageChanged(null)
             packageNames.forEach(::evictThemedAppIcon)
         }
 
         override fun onPackagesSuspended(packageNames: Array<out String>, user: UserHandle) {
             packageNames.forEach { SystemDataProvider.appChanged(it, user) }
-            notifyPackageChanged()
+            notifyPackageChanged(packageNames.toSet().ifEmpty { null })
         }
 
         override fun onPackagesUnsuspended(packageNames: Array<out String>, user: UserHandle) {
             packageNames.forEach { SystemDataProvider.appChanged(it, user) }
-            notifyPackageChanged()
+            notifyPackageChanged(packageNames.toSet().ifEmpty { null })
         }
     }
 
@@ -163,23 +172,50 @@ class MultiProfileManager @Inject constructor(
         }
     }
 
+    /**
+     * Personal-profile package broadcast fallback alongside [LauncherApps.Callback]: on some OEM ROMs,
+     * sideloaded APKs and dynamic `<activity-alias>` icon switches (e.g. Solid Explorer, MiXplorer) can
+     * miss a LauncherApps callback while still firing standard package broadcasts.
+     */
+    private val packageBroadcastReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val packageName = intent?.data?.schemeSpecificPart?.takeIf { it.isNotBlank() } ?: return
+            val action = intent.action ?: return
+            if (action == Intent.ACTION_PACKAGE_REMOVED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
+                return
+            }
+            SystemDataProvider.appChanged(packageName, Process.myUserHandle())
+            notifyPackageChanged(setOf(packageName))
+            evictThemedAppIcon(packageName)
+        }
+    }
+
     private val registrationLock = Any()
     private var isCallbackRegistered = false
     private var isReceiverRegistered = false
+    private var isPackageReceiverRegistered = false
     private val refreshLock = Any()
     private val refreshInFlight = AtomicBoolean(false)
     private val refreshAgain = AtomicBoolean(false)
 
     init {
-        registerCallbackSafely()
-        if (Looper.myLooper() == Looper.getMainLooper()) {
+        if (Build.FINGERPRINT != "robolectric" && Looper.myLooper() == Looper.getMainLooper()) {
             refreshScope.launch {
+                registerCallbackSafely()
                 registerProfileReceiverSafely()
                 refreshProfilesAsync()
             }
         } else {
-            registerProfileReceiverSafely()
-            refreshProfilesAsync()
+            registerCallbackSafely()
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                refreshScope.launch {
+                    registerProfileReceiverSafely()
+                    refreshProfilesAsync()
+                }
+            } else {
+                registerProfileReceiverSafely()
+                refreshProfilesAsync()
+            }
         }
     }
 
@@ -224,6 +260,21 @@ class MultiProfileManager @Inject constructor(
                 isReceiverRegistered = true
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to register profile BroadcastReceiver", e)
+            }
+        }
+        if (!isPackageReceiverRegistered) {
+            try {
+                val pkgFilter = IntentFilter().apply {
+                    addAction(Intent.ACTION_PACKAGE_ADDED)
+                    addAction(Intent.ACTION_PACKAGE_REMOVED)
+                    addAction(Intent.ACTION_PACKAGE_REPLACED)
+                    addAction(Intent.ACTION_PACKAGE_CHANGED)
+                    addDataScheme("package")
+                }
+                ContextCompat.registerReceiver(appContext, packageBroadcastReceiver, pkgFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+                isPackageReceiverRegistered = true
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to register package BroadcastReceiver", e)
             }
         }
     }
@@ -367,7 +418,7 @@ class MultiProfileManager @Inject constructor(
     }
 
     /** Metadata-only profile app list without decoding icons or resolving actions (for AppFunctions). */
-    internal suspend fun getAllProfileAppMetadata(placeholderIcon: Drawable): List<AppItem> = withContext(Dispatchers.IO) {
+    internal suspend fun getAllProfileAppMetadata(): List<AppItem> = withContext(Dispatchers.IO) {
         val la = launcherApps ?: return@withContext emptyList()
         val descriptors = if (_profilesState.value.isEmpty()) refreshProfiles() else _profilesState.value
         val appList = ArrayList<AppItem>()
@@ -385,7 +436,7 @@ class MultiProfileManager @Inject constructor(
                         AppItem(
                             name = activity.label.toString(),
                             packageName = activity.applicationInfo.packageName,
-                            icon = placeholderIcon,
+                            icon = null,
                             userHandle = desc.userHandle,
                             profileType = desc.profileType,
                             isPrivateProfile = desc.profileType == ProfileType.PRIVATE,
@@ -421,22 +472,74 @@ class MultiProfileManager @Inject constructor(
         try {
             val list = la.getActivityList(packageName, user)
             if (list.isNotEmpty()) com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
-            list.map { appItemOf(it, desc) }
+            val items = LinkedHashMap<String, AppItem>(list.size)
+            for (activity in list) {
+                val item = try {
+                    appItemOf(activity, desc)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed to load activity ${activity.componentName} for $packageName", e)
+                    null
+                }
+                if (item != null) {
+                    items[item.activityName.orEmpty()] = item
+                }
+            }
+            // Personal profile fallback: merge any launchable activities PackageManager exposes that LauncherApps
+            // omitted (e.g. sideloaded APKs or dynamically enabled <activity-alias> components on OEM ROMs).
+            if (desc.profileType == ProfileType.PERSONAL) {
+                val pm = appContext.packageManager
+                val queryIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    setPackage(packageName)
+                }
+                val resolves = try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.queryIntentActivities(queryIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.queryIntentActivities(queryIntent, PackageManager.MATCH_ALL)
+                    }
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                if (resolves.isNotEmpty()) com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
+                for (ri in resolves) {
+                    val actName = ri.activityInfo?.name ?: continue
+                    if (actName in items) continue
+                    val label = runCatching { ri.loadLabel(pm).toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: runCatching { pm.getApplicationLabel(ri.activityInfo.applicationInfo).toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: packageName
+                    items[actName] = AppItem(
+                        name = label,
+                        packageName = packageName,
+                        icon = null,
+                        actions = SystemDataProvider.getAppActions(packageName),
+                        userHandle = desc.userHandle,
+                        profileType = ProfileType.PERSONAL,
+                        activityName = actName
+                    )
+                }
+            }
+            items.values.toList()
         } catch (e: Throwable) {
             Log.w(TAG, "Failed to load $packageName for profile $user", e)
             null
         }
     }
 
-    /** One launchable activity as the app list holds it, with its icon kept small ([compactAppIcon]). */
+    /** One launchable activity as the app list holds it; its icon is loaded lazily on demand. */
     private fun appItemOf(activity: LauncherActivityInfo, desc: ProfileDescriptor): AppItem {
         val packageName = activity.applicationInfo.packageName
-        // getBadgedIcon already applies the profile badge; badging it again would draw two badges.
-        val badgedIcon: Drawable = compactAppIcon(activity.getBadgedIcon(0), appContext.resources)
+        val pm = appContext.packageManager
+        val name = runCatching { activity.label?.toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: runCatching { pm.getApplicationLabel(activity.applicationInfo).toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: packageName
         return AppItem(
-            name = activity.label.toString(),
+            name = name,
             packageName = packageName,
-            icon = badgedIcon,
+            icon = null,
             actions = SystemDataProvider.getAppActions(packageName),
             userHandle = desc.userHandle,
             profileType = desc.profileType,
@@ -444,6 +547,109 @@ class MultiProfileManager @Inject constructor(
             isQuietMode = desc.isQuietMode,
             activityName = activity.componentName.className
         )
+    }
+
+    /**
+     * Loads and compacts the badged icon for [packageName] (matching [activityName] when specified) in [userHandle]'s
+     * profile on demand. Uses [LauncherApps.getActivityList] and falls back to [PackageManager.getUserBadgedIcon] so
+     * Work, Private Space, Clone, and personal apps load icons lazily into bounded UI caches instead of pinning
+     * bitmaps across the full app index.
+     */
+    fun loadActivityBadgedIcon(
+        packageName: String,
+        activityName: String? = null,
+        userHandle: UserHandle? = null
+    ): Drawable? {
+        val me = Process.myUserHandle()
+        val targetUser = userHandle ?: me
+        val pm = appContext.packageManager
+        val la = launcherApps
+
+        if (targetUser != me) {
+            val privateDesc = _profilesState.value.firstOrNull {
+                it.userHandle == targetUser && it.profileType == ProfileType.PRIVATE
+            }
+            if (privateDesc != null && isProfileLockedLive(privateDesc)) {
+                privateSpaceLockedCache.set(true)
+                return null
+            }
+        }
+
+        val raw: Drawable? = run {
+            if (la != null) {
+                val activities = runCatching { la.getActivityList(packageName, targetUser) }.getOrNull().orEmpty()
+                val matched = if (activityName != null) {
+                    activities.firstOrNull { it.componentName.className == activityName } ?: activities.firstOrNull()
+                } else {
+                    activities.firstOrNull()
+                }
+                if (matched != null) {
+                    com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
+                    runCatching { matched.getBadgedIcon(0) }.getOrNull()
+                        ?: runCatching { matched.getIcon(0) }.getOrNull()
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } ?: run {
+            com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
+            val baseIcon: Drawable? = (if (activityName != null && targetUser == me) {
+                runCatching { pm.getActivityIcon(ComponentName(packageName, activityName)) }.getOrNull()
+            } else null)
+                ?: runCatching { pm.getApplicationIcon(packageName) }.getOrNull()
+                ?: runCatching { pm.defaultActivityIcon }.getOrNull()
+            if (baseIcon != null && targetUser != me) {
+                runCatching { pm.getUserBadgedIcon(baseIcon, targetUser) }.getOrDefault(baseIcon)
+            } else {
+                baseIcon
+            }
+        }
+
+        if (raw == null) return null
+        return runCatching { compactAppIcon(raw, appContext.resources) }.getOrElse {
+            runCatching { compactAppIcon(pm.defaultActivityIcon, appContext.resources) }.getOrNull()
+        }
+    }
+
+    /**
+     * Resolves the badged icon for [packageName] in a non-personal profile when the caller did not specify a
+     * [UserHandle] (checking cached non-personal profiles while respecting Private Space lock isolation).
+     */
+    internal fun loadOtherProfileBadgedIcon(
+        packageName: String,
+        activityName: String? = null
+    ): Drawable? {
+        val me = Process.myUserHandle()
+        val descriptors = _profilesState.value.ifEmpty { refreshProfiles() }
+        val nonPersonal = descriptors.filter { it.userHandle != me }
+        val la = launcherApps
+        if (la != null) {
+            for (desc in nonPersonal) {
+                if (desc.profileType == ProfileType.PRIVATE) {
+                    val locked = isProfileLockedLive(desc)
+                    privateSpaceLockedCache.set(locked)
+                    if (locked) continue
+                }
+                val activities = runCatching { la.getActivityList(packageName, desc.userHandle) }.getOrNull().orEmpty()
+                val matched = if (activityName != null) {
+                    activities.firstOrNull { it.componentName.className == activityName } ?: activities.firstOrNull()
+                } else {
+                    activities.firstOrNull()
+                }
+                if (matched != null) {
+                    com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
+                    val raw = runCatching { matched.getBadgedIcon(0) }.getOrNull()
+                        ?: runCatching { matched.getIcon(0) }.getOrNull()
+                        ?: continue
+                    return runCatching { compactAppIcon(raw, appContext.resources) }.getOrDefault(raw)
+                }
+            }
+        }
+        val fallbackUser = nonPersonal.firstOrNull { it.profileType != ProfileType.PRIVATE || !it.isLocked }?.userHandle
+            ?: return null
+        return loadActivityBadgedIcon(packageName, activityName, fallbackUser)
     }
 
     private fun isProfileLockedLive(desc: ProfileDescriptor): Boolean = try {
@@ -554,10 +760,10 @@ class MultiProfileManager @Inject constructor(
                 setPackage(packageName)
             }
             val resolves = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.queryIntentActivities(queryIntent, PackageManager.ResolveInfoFlags.of(0))
+                pm.queryIntentActivities(queryIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
             } else {
                 @Suppress("DEPRECATION")
-                pm.queryIntentActivities(queryIntent, 0)
+                pm.queryIntentActivities(queryIntent, PackageManager.MATCH_ALL)
             }
             val targetClass = resolves.firstOrNull()?.activityInfo?.name ?: activityName
             if (targetClass != null) {

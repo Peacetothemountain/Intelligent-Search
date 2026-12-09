@@ -194,7 +194,15 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                     // the personal app, putting the event or alarm in the wrong profile.
                     val otherProfile = match.isOtherProfile()
                     val iconPx = with(LocalDensity.current) { 52.dp.roundToPx() }
-                    val appIcon = rememberAppIcon(match.packageName, settingsState.activeIconPack, otherProfile, fallback = match.icon, sizePx = iconPx)
+                    val appIcon = rememberAppIcon(
+                        match.packageName,
+                        settingsState.activeIconPack,
+                        otherProfile,
+                        fallback = match.icon,
+                        sizePx = iconPx,
+                        userHandle = match.userHandle,
+                        activityName = match.activityName
+                    )
 
                     Column {
                         ResultMenuBox(s, ResultMenuTarget.App(match)) { openMenu ->

@@ -193,8 +193,8 @@ class Dictation(private val context: Context) {
             com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
         )
 
-    private fun listen() {
-        release()
+    private fun listen(keepFeed: Boolean = false) {
+        release(keepFeed = keepFeed)
         live = false
         resetSpeechGateState()
         // Guard early onRmsChanged bursts that some recognizers emit before onReadyForSpeech.
@@ -241,8 +241,10 @@ class Dictation(private val context: Context) {
         recognizer = r
         r.setRecognitionListener(listener)
         // Start MicFeed immediately (before async checkLanguages) so the live equalizer reacts within ~20ms
-        // and the opening syllable buffers into the kernel pipe while language support resolves.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        // and the opening syllable buffers into the kernel pipe while language support resolves. Reuse an
+        // already-running un-handed-off feed across on-device/online fallback so AudioRecord is opened once.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && feed?.isRunning != true) {
+            feed?.stop()
             feed = startMicFeed()
         }
         if (cachedSupport != null && ((onDevice && cachedSupport.onDeviceSupported) || (!onDevice && !cachedSupport.onDeviceSupported))) {
@@ -288,11 +290,11 @@ class Dictation(private val context: Context) {
             if (goOnline) {
                 useOnlineEngine()
                 onDeviceFallback = tag
-                listen()
+                listen(keepFeed = true)
             } else if (backOnDevice) {
                 useOnDeviceEngine(tag)
                 if (offline) stayOnDevice = true
-                listen()
+                listen(keepFeed = true)
             } else {
                 language = tag
                 startListening(r)
@@ -385,6 +387,7 @@ class Dictation(private val context: Context) {
         if (recognizer !== r || listeningStarted) return
         listeningStarted = true
         if (feed?.isRunning != true) {
+            feed?.stop()
             feed = startMicFeed()
         }
         if (feed == null) tones.hold()
@@ -621,15 +624,17 @@ class Dictation(private val context: Context) {
         problem?.invoke(message)
     }
 
-    private fun release() {
+    private fun release(keepFeed: Boolean = false) {
         recognizer?.let { r ->
             if (feed == null) tones.hold()
             runCatching { r.cancel() }
             runCatching { r.destroy() }
         }
         recognizer = null
-        feed?.stop()
-        feed = null
+        if (!keepFeed) {
+            feed?.stop()
+            feed = null
+        }
     }
 
     companion object {

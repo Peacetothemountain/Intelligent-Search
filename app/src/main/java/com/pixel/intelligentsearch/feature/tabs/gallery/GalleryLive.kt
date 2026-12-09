@@ -92,7 +92,7 @@ internal object GalleryLive {
 
     private fun defaults(context: Context, prefs: SharedPreferences): WidgetDefaults {
         val systemDark = ThemeMode.systemIsDark(context.resources.configuration)
-        val dark = ThemeMode.from(prefs[SettingsManager.THEME]).isDark(systemDark)
+        val dark = ThemeMode.resolve(prefs).isDark(systemDark)
         val colors = DynamicThemeDetector.resolveWidgetColors(context, dark)
         return WidgetDefaults(colors.primary, colors.isDynamicActive)
     }
@@ -108,12 +108,12 @@ internal object GalleryLive {
 
     /** The search page's half of a look as the settings have it now, with the theme exactly as stored. */
     private fun liveSearch(prefs: SharedPreferences): SearchLook {
-        val theme = ThemeMode.from(prefs[SettingsManager.THEME])
+        val theme = ThemeMode.resolve(prefs)
         return SearchLook(
             theme = when (theme) {
                 ThemeMode.DARK -> ThemeChoice.Dark
                 ThemeMode.LIGHT -> ThemeChoice.Light
-                ThemeMode.SYSTEM -> ThemeChoice.Keep
+                ThemeMode.SYSTEM, ThemeMode.FESTIVE, ThemeMode.TIS_THE_SEASON -> ThemeChoice.Keep
             },
             wallpaper = prefs[SettingsManager.SHOW_WALLPAPER],
             blur = prefs[SettingsManager.BACKGROUND_BLUR],
@@ -150,7 +150,7 @@ internal object GalleryLive {
             store.load(WidgetDesign.MATERIAL, defaults),
             heroOf(prefs),
             search,
-            search.appTheme ?: ThemeMode.from(prefs[SettingsManager.THEME]).storedValue
+            search.appTheme ?: ThemeMode.resolve(prefs).storedValue
         )
     }
 
@@ -218,7 +218,7 @@ internal object GalleryLive {
         store.save(WidgetDesign.SYSTEM, styled(Design.SYSTEM, l.system, look.system), editor)
         store.save(WidgetDesign.MATERIAL, styled(Design.MATERIAL, l.material, look.material), editor)
         editor.put(SettingsManager.WIDGET_THEME_STYLE, if (look.hero == Design.MATERIAL) WidgetDesign.MATERIAL.themeStyle else WidgetDesign.SYSTEM.themeStyle)
-        editor.put(SettingsManager.THEME, themeValue(s, ThemeMode.from(prefs[SettingsManager.THEME]).storedValue))
+        editor.put(SettingsManager.THEME, themeValue(s, ThemeMode.resolve(prefs).storedValue))
         editor.put(SettingsManager.SHOW_WALLPAPER, s.wallpaper)
         editor.put(SettingsManager.BACKGROUND_BLUR, s.blur.coerceIn(0, 100))
         editor.put(SettingsManager.BACKGROUND_TRANSPARENCY, s.transparency.coerceIn(0, 100))

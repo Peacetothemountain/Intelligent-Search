@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -271,10 +272,21 @@ internal fun DeliveryTile(delivery: TodayDelivery, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val animate by rememberAnimationsEnabled()
+    val wantsPulse = animate && delivery.step < 3
+    var onScreen by remember { mutableStateOf(false) }
+    val containerSize = LocalWindowInfo.current.containerSize
     // Read only where the dot is drawn, so the pulse redraws the dots and never rebuilds the tile.
-    val pulse: LoopReader? = if (animate && delivery.step < 3) rememberLoop(1_800) else null
+    val pulse: LoopReader? = if (wantsPulse && onScreen) rememberLoop(1_800) else null
     Column(
         modifier
+            .then(
+                if (wantsPulse) {
+                    Modifier.onGloballyPositioned {
+                        val visible = it.isInViewport(containerSize)
+                        if (onScreen != visible) onScreen = visible
+                    }
+                } else Modifier
+            )
             .heightIn(min = 108.dp)
             .clip(CardShape)
             .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
@@ -347,11 +359,13 @@ private val CATCH_UP_CATEGORIES = setOf(Notification.CATEGORY_MISSED_CALL, Notif
 private const val CATCH_UP_WINDOW_MS = 12 * 3_600_000L
 private const val CATCH_UP_ROWS = 3
 
+private val ZERO_LOOP = LoopReader { 0f }
+
 /** A slow full turn every 14 seconds while [on] and animations are on, read as a rotation in degrees. */
 @Composable
 internal fun rememberSlowTurn(on: Boolean): LoopReader {
     val animate by rememberAnimationsEnabled()
-    if (!on || !animate) return LoopReader { 0f }
+    if (!on || !animate) return ZERO_LOOP
     val turn = rememberLoop(14_000, LinearEasing)
     return remember(turn) { LoopReader { 360f * turn() } }
 }
@@ -441,14 +455,16 @@ internal fun WeatherAhead(report: WeatherReport) {
     val locale = LocalConfiguration.current.locales[0]
     val is24 = rememberIs24HourFormat()
     var seen by remember { mutableStateOf(false) }
+    var onScreen by remember { mutableStateOf(false) }
     val drawIn = rememberDrawIn(delayMs = 250, durationMs = 1300, start = seen)
     // The fill under the line fades in on its own while the line is still drawing, as in the approved design.
     val fillIn = rememberDrawIn(delayMs = 700, durationMs = 800, start = seen, easing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f))
     val drawn by remember(drawIn) { derivedStateOf { drawIn() >= 1f } }
     val animate by rememberAnimationsEnabled()
+    val containerSize = LocalWindowInfo.current.containerSize
     // Once drawn, the line floats: each hour rises and falls a little in turn, a slow wave every 5 seconds. Read only
     // in the drawing, so the wave redraws the curve and never rebuilds the card.
-    val wave: LoopReader? = if (animate && drawn) rememberLoop(5_000, LinearEasing) else null
+    val wave: LoopReader? = if (animate && drawn && onScreen) rememberLoop(5_000, LinearEasing) else null
     // The wave swells from the still line it starts on; at full height from its first frame, the line would jump.
     val waveIn = rememberDrawIn(delayMs = 0, durationMs = 1200, start = drawn)
     val measurer = rememberTextMeasurer()
@@ -483,6 +499,14 @@ internal fun WeatherAhead(report: WeatherReport) {
             .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
             .bouncyClickable(shape = CardShape) { openWeather(context) }
             .onFirstSeen { seen = true }
+            .then(
+                if (animate) {
+                    Modifier.onGloballyPositioned {
+                        val visible = it.isInViewport(containerSize)
+                        if (onScreen != visible) onScreen = visible
+                    }
+                } else Modifier
+            )
             .padding(14.dp)
     ) {
         // The first hour rain or snow is likely.
@@ -876,13 +900,16 @@ private fun BatteryTile(battery: TodayBattery, modifier: Modifier, seen: Boolean
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val track = scheme.surfaceContainerHighest
             val fill = scheme.primary
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val strokePx = with(density) { 6.dp.toPx() }
+            val trackStroke = remember(strokePx) { Stroke(strokePx) }
+            val fillStroke = remember(strokePx) { Stroke(strokePx, cap = StrokeCap.Round) }
             Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(56.dp)) {
-                    val stroke = 6.dp.toPx()
-                    val inset = stroke / 2
-                    val arc = Size(size.width - stroke, size.height - stroke)
-                    drawArc(track, 0f, 360f, false, Offset(inset, inset), arc, style = Stroke(stroke))
-                    drawArc(fill, -90f, 360f * battery.level / 100f * shown(), false, Offset(inset, inset), arc, style = Stroke(stroke, cap = StrokeCap.Round))
+                    val inset = strokePx / 2
+                    val arc = Size(size.width - strokePx, size.height - strokePx)
+                    drawArc(track, 0f, 360f, false, Offset(inset, inset), arc, style = trackStroke)
+                    drawArc(fill, -90f, 360f * battery.level / 100f * shown(), false, Offset(inset, inset), arc, style = fillStroke)
                 }
                 Text("${battery.level}%", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
             }
@@ -1181,13 +1208,15 @@ internal fun WordOfTheDay(word: TodayWord, onSearch: (String) -> Unit) {
             // Read only where the ring is drawn, so it redraws the ring and never rebuilds the card.
             val ripple: LoopReader? = if (animate && speaking) rememberLoop(1_000) else null
             val ring = scheme.primary
+            val rippleDensity = androidx.compose.ui.platform.LocalDensity.current
+            val rippleStroke = remember(rippleDensity) { Stroke(with(rippleDensity) { 2.dp.toPx() }) }
             Box(
                 Modifier
                     .size(48.dp)
                     .drawBehind {
                         if (ripple != null) {
                             val r = ripple()
-                            drawCircle(ring.copy(alpha = 1f - r), radius = size.minDimension / 2f * (1f + 0.35f * r), style = Stroke(2.dp.toPx()))
+                            drawCircle(ring.copy(alpha = 1f - r), radius = size.minDimension / 2f * (1f + 0.35f * r), style = rippleStroke)
                         }
                     }
                     .bouncyClickable(shape = CircleShape) {

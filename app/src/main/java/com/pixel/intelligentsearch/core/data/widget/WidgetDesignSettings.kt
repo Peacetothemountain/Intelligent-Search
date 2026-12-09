@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.data.widget
 
+import androidx.compose.runtime.Immutable
 import androidx.core.content.edit
 import android.content.SharedPreferences
 import android.graphics.Color
@@ -61,6 +62,7 @@ enum class WidgetDesign(val prefix: String, val themeStyle: String) {
 }
 
 /** Custom colors for each widget element (used by the "Custom" G icon style). */
+@Immutable
 data class WidgetElementColors(
     val gIcon: Int,
     val mic: Int,
@@ -78,6 +80,7 @@ const val DEFAULT_LOCKED_PILL_COLOR: Int = 0xFF121212.toInt()
  * and background transparency are 0..100 (what the sliders show). [lockBlack] and [actionIcon] only apply to
  * the Material design.
  */
+@Immutable
 data class WidgetDesignSettings(
     val subtheme: String,
     val gIconTheme: String,

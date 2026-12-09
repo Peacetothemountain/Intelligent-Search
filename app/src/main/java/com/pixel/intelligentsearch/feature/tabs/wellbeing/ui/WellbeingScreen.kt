@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -85,17 +86,19 @@ import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.WellbeingModel
 import kotlinx.coroutines.launch
 
 /** Where the page is: waiting for its first look, no Usage Access, reading, or ready. */
+@Stable
 sealed interface Load {
     data object Waiting : Load
     data object NoAccess : Load
-    data class Loading(val done: Int, val total: Int, val first: Boolean) : Load
-    class Ready(val model: WellbeingModel, val fresh: Boolean) : Load
+    @Immutable data class Loading(val done: Int, val total: Int, val first: Boolean) : Load
+    @Stable class Ready(val model: WellbeingModel, val fresh: Boolean) : Load
 }
 
 /**
  * What the page's buttons hand to the phone. [openDigitalWellbeing] and [openTimer] are null where nothing on the phone
  * opens them, and their buttons aren't shown.
  */
+@Immutable
 data class WellbeingActions(
     val grantAccess: () -> Unit = {},
     val openDigitalWellbeing: (() -> Unit)? = {},

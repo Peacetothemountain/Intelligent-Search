@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.core.data
 
 import android.content.Context
 import android.util.Log
+import androidx.core.content.edit
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -19,6 +20,7 @@ abstract class IntelligentSearchDatabase : RoomDatabase() {
 
     companion object {
         private const val TAG = "IntelligentSearchDB"
+        private const val KEY_DB_MIGRATED_TO_CE = "db_migrated_to_ce"
         const val DATABASE_NAME = "intelligent_search_database"
 
         /**
@@ -58,16 +60,28 @@ abstract class IntelligentSearchDatabase : RoomDatabase() {
 
             if (isUnlocked && !ceContext.isDeviceProtectedStorage) {
                 try {
-                    val deContext = ceContext.createDeviceProtectedStorageContext()
-                    val deDbFile = deContext.getDatabasePath(DATABASE_NAME)
-                    val ceDbFile = ceContext.getDatabasePath(DATABASE_NAME)
+                    val maintenance = ceContext.getSharedPreferences(
+                        com.pixel.intelligentsearch.App.MAINTENANCE_PREFS,
+                        Context.MODE_PRIVATE
+                    )
+                    if (!maintenance.getBoolean(KEY_DB_MIGRATED_TO_CE, false)) {
+                        val deContext = ceContext.createDeviceProtectedStorageContext()
+                        val deDbFile = deContext.getDatabasePath(DATABASE_NAME)
+                        val ceDbFile = ceContext.getDatabasePath(DATABASE_NAME)
 
-                    if (deDbFile.exists() && !ceDbFile.exists()) {
-                        val moved = ceContext.moveDatabaseFrom(deContext, DATABASE_NAME)
-                        Log.i(TAG, "Search history database migrated from DE to CE storage: $moved")
-                    } else if (deDbFile.exists() && ceDbFile.exists()) {
-                        deContext.deleteDatabase(DATABASE_NAME)
-                        Log.i(TAG, "Redundant pre-unlock DE search history database deleted")
+                        var migrated = true
+                        if (deDbFile.exists() && !ceDbFile.exists()) {
+                            val moved = ceContext.moveDatabaseFrom(deContext, DATABASE_NAME)
+                            migrated = moved
+                            Log.i(TAG, "Search history database migrated from DE to CE storage: $moved")
+                        } else if (deDbFile.exists() && ceDbFile.exists()) {
+                            deContext.deleteDatabase(DATABASE_NAME)
+                            migrated = !deDbFile.exists()
+                            Log.i(TAG, "Redundant pre-unlock DE search history database deleted")
+                        }
+                        if (migrated) {
+                            maintenance.edit { putBoolean(KEY_DB_MIGRATED_TO_CE, true) }
+                        }
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed migrating database from DE to CE storage: ${e.message}")

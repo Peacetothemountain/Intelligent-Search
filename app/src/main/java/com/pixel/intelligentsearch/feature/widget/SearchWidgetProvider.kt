@@ -35,6 +35,7 @@ import android.util.SizeF
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.os.BundleCompat
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
 import com.pixel.intelligentsearch.core.theme.SearchIconColors
@@ -74,6 +75,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 DynamicThemeDetector.invalidateCache()
                 clearBitmapCache()
+                WidgetIntents.invalidateCaches()
                 WidgetLaunchReceiver.clearHomeCache()
                 dispatchDoodleAndUpdateAll(context)
             }
@@ -172,6 +174,13 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) {
+            lastDrawnWidgetState.remove(id)
+        }
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -181,7 +190,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         val appContext = context.applicationContext
         context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
             try {
-                WidgetDoodles.scheduleNextChange(appContext)
+                WidgetDoodles.scheduleNextChange(appContext, keepExisting = true)
                 updateWidgetsSync(appContext, appWidgetManager, appWidgetIds, forcedIsMaterial)
             } catch (e: Throwable) {
                 Log.e(TAG, "Error updating widgets in onUpdate", e)
@@ -197,16 +206,43 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle
     ) {
+        val hostSizes = extractHostSizes(newOptions)
+        val newMask = bucketMaskFromSizes(hostSizes)
+        val newIsSearchBox = isSearchBoxCategory(newOptions)
+        val prev = lastDrawnWidgetState[appWidgetId]
+        val materialFixedByProvider = forcedIsMaterial != null || this is SearchBoxWidgetProvider
+
+        if (prev != null) {
+            val bucketsCovered = (prev.bucketMask and newMask) == newMask
+            val materialMatches = forcedIsMaterial == null || prev.isMaterialYou == forcedIsMaterial
+            val categoryUnchanged = materialFixedByProvider || prev.isSearchBoxCategory == newIsSearchBox
+            if (bucketsCovered && materialMatches && categoryUnchanged) return
+        } else if (materialFixedByProvider && hostSizes.isEmpty()) {
+            return
+        }
+
         val pendingResult = goAsync()
         val appContext = context.applicationContext
-        context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
-            try {
-                updateWidgetsSync(appContext, appWidgetManager, intArrayOf(appWidgetId), forcedIsMaterial)
-            } catch (e: Throwable) {
-                Log.e(TAG, "Error updating widget options", e)
-            } finally {
-                pendingResult?.finish()
+        try {
+            context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
+                try {
+                    updateWidgetsSync(
+                        context = appContext,
+                        appWidgetManager = appWidgetManager,
+                        appWidgetIds = intArrayOf(appWidgetId),
+                        forcedIsMaterial = forcedIsMaterial,
+                        snapshot = WidgetUpdateSnapshot.create(appContext, SettingsManager.storedPrefs(appContext)),
+                        preResolvedOptions = newOptions
+                    )
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Error updating widget options", e)
+                } finally {
+                    runCatching { pendingResult?.finish() }
+                }
             }
+        } catch (e: Throwable) {
+            runCatching { pendingResult?.finish() }
+            Log.e(TAG, "Failed to dispatch widget options update", e)
         }
     }
 
@@ -309,11 +345,11 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             private var cachedDarkColors: DynamicThemeDetector.ResolvedWidgetColors? = null
         ) {
             val lightColors: DynamicThemeDetector.ResolvedWidgetColors
-                get() = cachedLightColors ?: DynamicThemeDetector.resolveWidgetColors(context, isDark = false)
+                get() = cachedLightColors ?: resolveColorsForTheme(context, themeMode, isDark = false)
                     .also { cachedLightColors = it }
 
             val darkColors: DynamicThemeDetector.ResolvedWidgetColors
-                get() = cachedDarkColors ?: DynamicThemeDetector.resolveWidgetColors(context, isDark = true)
+                get() = cachedDarkColors ?: resolveColorsForTheme(context, themeMode, isDark = true)
                     .also { cachedDarkColors = it }
 
             fun colorsFor(dark: Boolean): DynamicThemeDetector.ResolvedWidgetColors =
@@ -336,7 +372,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             private val configs = arrayOfNulls<WidgetDesignConfig>(4)
             private var activityOptionsResolved = false
             private var cachedActivityOptions: Bundle? = null
-            private var cachedCustomShortcutPrefs: Map<String, Any?>? = null
+            private var cachedCustomShortcutPrefs: List<String?>? = null
             private var cachedLightEditorPageColor: Int? = null
             private var cachedDarkEditorPageColor: Int? = null
 
@@ -349,12 +385,17 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 settingsStore.load(design, WidgetDefaults(widgetColors.primary, widgetColors.isDynamicActive))
             }
 
-            fun iconAccents(flag: Boolean): SearchIconColors.Accents =
-                if (flag) {
+            fun iconAccents(flag: Boolean): SearchIconColors.Accents {
+                if (themeMode.isFullChristmas) {
+                    val c = colorsFor(dark = !flag)
+                    return SearchIconColors.Accents(c.primary, c.secondary, c.tertiary)
+                }
+                return if (flag) {
                     cachedIconAccentsTrue ?: SearchIconColors.themeAccents(context, true).also { cachedIconAccentsTrue = it }
                 } else {
                     cachedIconAccentsFalse ?: SearchIconColors.themeAccents(context, false).also { cachedIconAccentsFalse = it }
                 }
+            }
 
             fun getOrResolveConfig(isMaterialYou: Boolean, dark: Boolean): WidgetDesignConfig {
                 val idx = (if (isMaterialYou) 2 else 0) or (if (dark) 1 else 0)
@@ -396,15 +437,20 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 return cachedActivityOptions
             }
 
-            fun customShortcutPrefs(): Map<String, Any?> =
-                cachedCustomShortcutPrefs ?: prefs.all.filterKeys {
-                    it.endsWith("_custom_type") || it.endsWith("_custom_value")
-                }.also { cachedCustomShortcutPrefs = it }
+            fun customShortcutPrefs(): List<String?> =
+                cachedCustomShortcutPrefs ?: listOf(
+                    prefs.getString("Weather_custom_type", null),
+                    prefs.getString("Weather_custom_value", null),
+                    prefs.getString("Sports_custom_type", null),
+                    prefs.getString("Sports_custom_value", null),
+                    prefs.getString("Dictionary_custom_type", null),
+                    prefs.getString("Dictionary_custom_value", null)
+                ).also { cachedCustomShortcutPrefs = it }
 
             fun editorPage(dark: Boolean): Int = if (dark) {
-                cachedDarkEditorPageColor ?: editorPageColor(context, true).also { cachedDarkEditorPageColor = it }
+                cachedDarkEditorPageColor ?: editorPageColor(context, true, themeMode).also { cachedDarkEditorPageColor = it }
             } else {
-                cachedLightEditorPageColor ?: editorPageColor(context, false).also { cachedLightEditorPageColor = it }
+                cachedLightEditorPageColor ?: editorPageColor(context, false, themeMode).also { cachedLightEditorPageColor = it }
             }
 
             companion object {
@@ -414,17 +460,17 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                     preResolvedIsDark: Boolean? = null,
                     preResolvedColors: DynamicThemeDetector.ResolvedWidgetColors? = null
                 ): WidgetUpdateSnapshot {
-                    val themeMode = ThemeMode.from(prefs[SettingsManager.THEME])
+                    val themeMode = ThemeMode.resolve(prefs)
                     val isDark = preResolvedIsDark
                         ?: themeMode.isDark(ThemeMode.systemIsDark(context.resources.configuration))
                     val light = when {
-                        preResolvedColors != null && !isDark -> preResolvedColors
-                        themeMode == ThemeMode.SYSTEM || !isDark -> DynamicThemeDetector.resolveWidgetColors(context, isDark = false)
+                        preResolvedColors != null && !isDark && !themeMode.isFullChristmas -> preResolvedColors
+                        themeMode.followsSystemDark || !isDark -> resolveColorsForTheme(context, themeMode, isDark = false)
                         else -> null
                     }
                     val dark = when {
-                        preResolvedColors != null && isDark -> preResolvedColors
-                        themeMode == ThemeMode.SYSTEM || isDark -> DynamicThemeDetector.resolveWidgetColors(context, isDark = true)
+                        preResolvedColors != null && isDark && !themeMode.isFullChristmas -> preResolvedColors
+                        themeMode.followsSystemDark || isDark -> resolveColorsForTheme(context, themeMode, isDark = true)
                         else -> null
                     }
                     return WidgetUpdateSnapshot(
@@ -559,28 +605,41 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         suspend fun updateAllWidgetsSuspend(context: Context) = withContext(Dispatchers.IO) {
             val appContext = context.applicationContext
             val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@withContext
-            val prefs = SettingsManager.storedPrefs(appContext)
-            val snapshot = WidgetUpdateSnapshot.create(appContext, prefs)
 
             val providers = listOf(
                 SearchWidgetProvider::class.java,
                 SearchWidgetMaterialProvider::class.java,
                 SearchBoxWidgetProvider::class.java
             )
-
+            val placedByProvider = ArrayList<Pair<Class<out SearchWidgetProvider>, IntArray>>(providers.size)
             for (providerClass in providers) {
                 try {
                     val componentName = ComponentName(appContext, providerClass)
                     val appWidgetIds = appWidgetManager.getAppWidgetIds(componentName)
                     if (appWidgetIds != null && appWidgetIds.isNotEmpty()) {
-                        val forcedIsMaterial = when (providerClass) {
-                            SearchWidgetMaterialProvider::class.java -> true
-                            else -> null
-                        }
-                        updateWidgetsSync(appContext, appWidgetManager, appWidgetIds, forcedIsMaterial, snapshot)
+                        placedByProvider.add(providerClass to appWidgetIds)
                     }
                 } catch (e: Throwable) {
                     Log.w(TAG, "Provider query failed for ${providerClass.simpleName}", e)
+                }
+            }
+
+            if (placedByProvider.isEmpty() && Build.VERSION.SDK_INT < 35) {
+                return@withContext
+            }
+
+            val prefs = SettingsManager.storedPrefs(appContext)
+            val snapshot = WidgetUpdateSnapshot.create(appContext, prefs)
+
+            for ((providerClass, appWidgetIds) in placedByProvider) {
+                try {
+                    val forcedIsMaterial = when (providerClass) {
+                        SearchWidgetMaterialProvider::class.java -> true
+                        else -> null
+                    }
+                    updateWidgetsSync(appContext, appWidgetManager, appWidgetIds, forcedIsMaterial, snapshot)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Widget update failed for ${providerClass.simpleName}", e)
                 }
             }
 
@@ -661,7 +720,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             snapshot: WidgetUpdateSnapshot
         ): List<Any?> {
             val themeMode = snapshot.themeMode
-            val otherColors = if (themeMode == ThemeMode.SYSTEM) {
+            val otherColors = if (themeMode.followsSystemDark) {
                 snapshot.colorsFor(!isDark)
             } else {
                 null
@@ -748,24 +807,87 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             snapshot = WidgetUpdateSnapshot.create(context, SettingsManager.storedPrefs(context))
         )
 
+        private const val BIT_ULTRA_COMPACT = 1 shl 0
+        private const val BIT_COMPACT = 1 shl 1
+        private const val BIT_STANDARD = 1 shl 2
+        private const val BIT_EXPANDED = 1 shl 3
+        private const val ALL_BUCKETS_MASK = BIT_ULTRA_COMPACT or BIT_COMPACT or BIT_STANDARD or BIT_EXPANDED
+
+        private data class DrawnWidgetState(
+            val isMaterialYou: Boolean,
+            val isSearchBoxCategory: Boolean,
+            val bucketMask: Int
+        )
+
+        private val lastDrawnWidgetState = ConcurrentHashMap<Int, DrawnWidgetState>()
+
+        private fun isSearchBoxCategory(options: Bundle?): Boolean {
+            val hostCat = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY, -1) ?: -1
+            return hostCat > 0 && ((hostCat and AppWidgetProviderInfo.WIDGET_CATEGORY_SEARCHBOX) != 0)
+        }
+
+        private fun extractHostSizes(options: Bundle?): List<SizeF> {
+            if (options == null) return emptyList()
+            return runCatching {
+                BundleCompat.getParcelableArrayList(
+                    options,
+                    AppWidgetManager.OPTION_APPWIDGET_SIZES,
+                    SizeF::class.java
+                )
+            }.getOrNull()?.filter { it.width > 0f && it.height > 0f }.orEmpty()
+        }
+
+        private fun bucketMaskFromSizes(sizes: List<SizeF>): Int {
+            if (sizes.isEmpty()) return ALL_BUCKETS_MASK
+            var mask = 0
+            for (size in sizes) {
+                mask = mask or when {
+                    size.width >= EXPANDED_WIDTH.width -> BIT_EXPANDED
+                    size.width >= STANDARD_WIDTH.width -> BIT_STANDARD
+                    size.width >= COMPACT_WIDTH.width -> BIT_COMPACT
+                    else -> BIT_ULTRA_COMPACT
+                }
+            }
+            return if (mask == 0) ALL_BUCKETS_MASK else mask
+        }
+
+        private fun widthsForMask(mask: Int): List<SizeF> {
+            if (mask == ALL_BUCKETS_MASK) return ALL_RESPONSIVE_WIDTHS
+            val widths = ArrayList<SizeF>(4)
+            if ((mask and BIT_ULTRA_COMPACT) != 0) widths.add(ULTRA_COMPACT_WIDTH)
+            if ((mask and BIT_COMPACT) != 0) widths.add(COMPACT_WIDTH)
+            if ((mask and BIT_STANDARD) != 0) widths.add(STANDARD_WIDTH)
+            if ((mask and BIT_EXPANDED) != 0) widths.add(EXPANDED_WIDTH)
+            return if (widths.isEmpty()) ALL_RESPONSIVE_WIDTHS else widths
+        }
+
         private fun updateWidgetsSync(
             context: Context,
             appWidgetManager: AppWidgetManager,
             appWidgetIds: IntArray,
             forcedIsMaterial: Boolean?,
-            snapshot: WidgetUpdateSnapshot
+            snapshot: WidgetUpdateSnapshot,
+            preResolvedOptions: Bundle? = null
         ) {
             val prefs = snapshot.prefs
             val widgetThemeStyle = snapshot.widgetThemeStyle
-            val buildViews: (Int, Boolean) -> Map<SizeF, RemoteViews> = if (snapshot.themeMode == ThemeMode.SYSTEM) {
-                ({ id, isMaterial -> buildDayNightResponsiveViews(context, prefs, id, isMaterial, snapshot) })
+            val buildViews: (Int, Boolean, List<SizeF>) -> Map<SizeF, RemoteViews> = if (snapshot.themeMode.followsSystemDark) {
+                ({ id, isMaterial, widths ->
+                    buildDayNightResponsiveViews(context, prefs, id, isMaterial, snapshot, widths = widths)
+                })
             } else {
-                ({ id, isMaterial -> buildResponsiveViews(context, prefs, id, isMaterial, snapshot) })
+                ({ id, isMaterial, widths ->
+                    buildResponsiveViews(context, prefs, id, isMaterial, snapshot, widths = widths)
+                })
             }
 
             for (appWidgetId in appWidgetIds) {
                 try {
-                    val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
+                    val options = if (preResolvedOptions != null && appWidgetIds.size == 1) {
+                        preResolvedOptions
+                    } else {
+                        appWidgetManager.getAppWidgetOptions(appWidgetId)
+                    }
                     val isMaterialYou = resolveIsMaterialYou(
                         appWidgetManager = appWidgetManager,
                         appWidgetId = appWidgetId,
@@ -773,9 +895,16 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                         widgetThemeStyle = widgetThemeStyle,
                         options = options
                     )
+                    val bucketMask = bucketMaskFromSizes(extractHostSizes(options))
+                    val widths = widthsForMask(bucketMask)
 
-                    val responsiveViews = toResponsiveRemoteViews(buildViews(appWidgetId, isMaterialYou))
+                    val responsiveViews = toResponsiveRemoteViews(buildViews(appWidgetId, isMaterialYou, widths))
                     appWidgetManager.updateAppWidget(appWidgetId, responsiveViews)
+                    lastDrawnWidgetState[appWidgetId] = DrawnWidgetState(
+                        isMaterialYou = isMaterialYou,
+                        isSearchBoxCategory = isSearchBoxCategory(options),
+                        bucketMask = bucketMask
+                    )
                 } catch (e: Throwable) {
                     Log.e(TAG, "Failed to update widget $appWidgetId", e)
                 }
@@ -787,6 +916,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         val COMPACT_WIDTH = SizeF(180f, 48f)
         val STANDARD_WIDTH = SizeF(260f, 48f)
         val EXPANDED_WIDTH = SizeF(340f, 48f)
+        private val ALL_RESPONSIVE_WIDTHS = listOf(ULTRA_COMPACT_WIDTH, COMPACT_WIDTH, STANDARD_WIDTH, EXPANDED_WIDTH)
 
         /**
          * The views one widget shows at each supported width, built from the current settings and theme, keyed
@@ -799,7 +929,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             prefs: SharedPreferences = SettingsManager.storedPrefs(context)
         ): Map<SizeF, RemoteViews> {
             val snapshot = WidgetUpdateSnapshot.create(context, prefs)
-            if (snapshot.themeMode == ThemeMode.SYSTEM) {
+            if (snapshot.themeMode.followsSystemDark) {
                 return buildDayNightResponsiveViews(
                     context = context,
                     prefs = prefs,
@@ -821,17 +951,20 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int,
             isMaterialYou: Boolean,
             snapshot: WidgetUpdateSnapshot,
-            withDoodle: Boolean = true
+            withDoodle: Boolean = true,
+            widths: List<SizeF> = ALL_RESPONSIVE_WIDTHS
         ): Map<SizeF, RemoteViews> {
             val lightConfig = snapshot.getOrResolveConfig(isMaterialYou = isMaterialYou, dark = false)
             val darkConfig = snapshot.getOrResolveConfig(isMaterialYou = isMaterialYou, dark = true)
             val doodle = if (withDoodle) currentDoodle(prefs, isMaterialYou) else null
             val pendingIntents = WidgetSlotPendingIntents(appWidgetId, snapshot, doodle)
             val maxItems = maxOf(lightConfig.allActiveItems.size, darkConfig.allActiveItems.size)
-            val byCount = HashMap<Int, RemoteViews>(4)
-            return listOf(ULTRA_COMPACT_WIDTH, COMPACT_WIDTH, STANDARD_WIDTH, EXPANDED_WIDTH).associateWith { width ->
+            val showGarland = snapshot.themeMode.isFestive
+            val byKey = HashMap<Int, RemoteViews>(widths.size)
+            return widths.associateWith { width ->
                 val effectiveCount = minOf(shortcutsAt(width, lightConfig), maxItems)
-                byCount.getOrPut(effectiveCount) {
+                val key = if (showGarland) width.width.toInt() else effectiveCount
+                byKey.getOrPut(key) {
                     buildRemoteViews(
                         context = context,
                         appWidgetId = appWidgetId,
@@ -841,7 +974,8 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                         darkConfig = darkConfig,
                         doodle = doodle,
                         snapshot = snapshot,
-                        pendingIntents = pendingIntents
+                        pendingIntents = pendingIntents,
+                        garlandWidthDp = garlandWidthFor(width)
                     )
                 }
             }
@@ -854,7 +988,8 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int,
             isMaterialYou: Boolean,
             snapshot: WidgetUpdateSnapshot,
-            withDoodle: Boolean = true
+            withDoodle: Boolean = true,
+            widths: List<SizeF> = ALL_RESPONSIVE_WIDTHS
         ): Map<SizeF, RemoteViews> {
             val config = snapshot.getOrResolveConfig(isMaterialYou = isMaterialYou, dark = snapshot.isDark)
 
@@ -867,12 +1002,14 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             val doodle = if (withDoodle) currentDoodle(prefs, isMaterialYou) else null
             val pendingIntents = WidgetSlotPendingIntents(appWidgetId, snapshot, doodle)
             val maxItems = config.allActiveItems.size
-            val byCount = HashMap<Int, RemoteViews>(4)
+            val showGarland = snapshot.themeMode.isFestive
+            val byKey = HashMap<Int, RemoteViews>(widths.size)
             // Strictly positive SizeF keys compliant with Android 12+ RemoteViews validation:
             // SizeF(0f, 0f) is forbidden by AOSP RemoteViews constructor.
-            return listOf(ULTRA_COMPACT_WIDTH, COMPACT_WIDTH, STANDARD_WIDTH, EXPANDED_WIDTH).associateWith { width ->
+            return widths.associateWith { width ->
                 val effectiveCount = minOf(shortcutsAt(width, config), maxItems)
-                byCount.getOrPut(effectiveCount) {
+                val key = if (showGarland) width.width.toInt() else effectiveCount
+                byKey.getOrPut(key) {
                     buildRemoteViews(
                         context = context,
                         appWidgetId = appWidgetId,
@@ -881,7 +1018,8 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                         config = config,
                         doodle = doodle,
                         snapshot = snapshot,
-                        pendingIntents = pendingIntents
+                        pendingIntents = pendingIntents,
+                        garlandWidthDp = garlandWidthFor(width)
                     )
                 }
             }
@@ -902,6 +1040,14 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 }
             }
             return if (deduped.size == 1) deduped.values.first() else RemoteViews(deduped)
+        }
+
+        /** Target garland bitmap width (dp) for each responsive bucket so bulbs never distort across launcher widths. */
+        private fun garlandWidthFor(width: SizeF): Float = when (width) {
+            ULTRA_COMPACT_WIDTH -> 130f
+            COMPACT_WIDTH -> 195f
+            STANDARD_WIDTH -> 284f
+            else -> 380f
         }
 
         /** How many shortcuts fit beside the G at [width]; the Material design's circle icon takes one place. */
@@ -942,7 +1088,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             prefs: SharedPreferences = SettingsManager.storedPrefs(context)
         ): Map<SizeF, RemoteViews> {
             val snapshot = WidgetUpdateSnapshot.create(context, prefs)
-            if (snapshot.themeMode == ThemeMode.SYSTEM) {
+            if (snapshot.themeMode.followsSystemDark) {
                 return buildDayNightResponsiveViews(
                     context = context,
                     prefs = prefs,
@@ -965,7 +1111,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             snapshot: WidgetUpdateSnapshot
         ): RemoteViews {
             val pendingIntents = WidgetSlotPendingIntents(appWidgetId = 0, snapshot = snapshot, doodle = null)
-            if (snapshot.themeMode == ThemeMode.SYSTEM) {
+            if (snapshot.themeMode.followsSystemDark) {
                 val lightConfig = pickerPreviewConfig(
                     snapshot.getOrResolveConfig(isMaterialYou = isMaterialYou, dark = false),
                     snapshot.editorPage(dark = false)
@@ -1018,9 +1164,21 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             )
         }
 
+        private fun resolveColorsForTheme(
+            context: Context,
+            themeMode: ThemeMode,
+            isDark: Boolean
+        ): DynamicThemeDetector.ResolvedWidgetColors =
+            if (themeMode.isFullChristmas) com.pixel.intelligentsearch.core.theme.christmasWidgetColors(isDark)
+            else DynamicThemeDetector.resolveWidgetColors(context, isDark = isDark)
+
         /** The page color Widget Customization's preview stands on: the app theme's background, as the editor draws it. */
-        internal fun editorPageColor(context: Context, isDark: Boolean): Int = runCatching<Int> {
-            val scheme = com.pixel.intelligentsearch.core.theme.appColorScheme(context, isDark)
+        internal fun editorPageColor(
+            context: Context,
+            isDark: Boolean,
+            themeMode: ThemeMode = ThemeMode.SYSTEM
+        ): Int = runCatching<Int> {
+            val scheme = com.pixel.intelligentsearch.core.theme.appColorScheme(context, isDark, themeMode)
             android.graphics.Color.valueOf(scheme.background.red, scheme.background.green, scheme.background.blue).toArgb()
         }.getOrDefault(if (isDark) 0xFF121212.toInt() else 0xFFFFFFFF.toInt())
 
@@ -1029,8 +1187,9 @@ open class SearchWidgetProvider : AppWidgetProvider() {
          * and corners from the design saved in Widget Customization, light or dark as the app's theme is now.
          */
         internal fun resolveWidgetConfig(context: Context, prefs: SharedPreferences, isMaterialYou: Boolean): WidgetDesignConfig {
-            val isDark = ThemeMode.from(prefs[SettingsManager.THEME]).isDark(ThemeMode.systemIsDark(context.resources.configuration))
-            return resolveWidgetConfig(context, prefs, isMaterialYou, isDark, DynamicThemeDetector.resolveWidgetColors(context, isDark))
+            val themeMode = ThemeMode.resolve(prefs)
+            val isDark = themeMode.isDark(ThemeMode.systemIsDark(context.resources.configuration))
+            return resolveWidgetConfig(context, prefs, isMaterialYou, isDark, resolveColorsForTheme(context, themeMode, isDark))
         }
 
         private fun resolveWidgetConfig(
@@ -1043,8 +1202,19 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         ): WidgetDesignConfig {
             // The same reader as Widget Customization, so the widget shows what the editor showed.
             val design = if (isMaterialYou) WidgetDesign.MATERIAL else WidgetDesign.SYSTEM
-            val settings = snapshot?.loadDesignSettings(design, widgetColors)
+            val rawSettings = snapshot?.loadDesignSettings(design, widgetColors)
                 ?: WidgetSettingsStore(prefs).load(design, WidgetDefaults(widgetColors.primary, widgetColors.isDynamicActive))
+            val fullChristmas = (snapshot?.themeMode ?: ThemeMode.resolve(prefs)).isFullChristmas
+            // Tis the Season applies full Christmas colors non-destructively (keeping saved Custom prefs intact).
+            val settings = if (fullChristmas) {
+                rawSettings.copy(
+                    subtheme = if (isMaterialYou) "Material" else "System",
+                    gIconTheme = "Material G Icon",
+                    lockBlack = false
+                )
+            } else {
+                rawSettings
+            }
             val isCustom = settings.subtheme == "Custom"
             val backdrop = WidgetColorRules.backdropAlphas(settings, isMaterialYou)
             val customBar = if (isCustom) WidgetColorRules.customBarColors(settings, isMaterialYou, widgetColors) else null
@@ -1215,13 +1385,29 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             darkConfig: WidgetDesignConfig? = null,
             doodle: Occasion? = null,
             snapshot: WidgetUpdateSnapshot? = null,
-            pendingIntents: WidgetSlotPendingIntents? = null
+            pendingIntents: WidgetSlotPendingIntents? = null,
+            garlandWidthDp: Float = 284f
         ): RemoteViews {
             val layoutId = if (config.isMaterialYou) R.layout.widget_search else R.layout.widget_search_colorful
             val views = RemoteViews(context.packageName, layoutId)
 
             bindShape(views, context, config)
             bindBackdrop(views, config, darkConfig)
+            val showGarland = (snapshot?.themeMode ?: ThemeMode.resolve(prefs)).isFestive
+            if (showGarland) {
+                views.setViewVisibility(R.id.widget_festive_overlay, View.VISIBLE)
+                val outerRadiusDp = config.shape.outerRadius.toFloat()
+                if (darkConfig != null) {
+                    val lightGarland = FestiveWidgetGarlandBitmap.render(garlandWidthDp, outerRadiusDp, isDark = !config.isPillLight)
+                    val darkGarland = FestiveWidgetGarlandBitmap.render(garlandWidthDp, darkConfig.shape.outerRadius.toFloat(), isDark = !darkConfig.isPillLight)
+                    views.setDayNightBitmap(R.id.widget_festive_overlay, lightGarland, darkGarland)
+                } else {
+                    val garland = FestiveWidgetGarlandBitmap.render(garlandWidthDp, outerRadiusDp, isDark = !config.isPillLight)
+                    views.setImageViewBitmap(R.id.widget_festive_overlay, garland)
+                }
+            } else {
+                views.setViewVisibility(R.id.widget_festive_overlay, View.GONE)
+            }
 
             bindGIcon(views, config, darkConfig, context, doodle)
 

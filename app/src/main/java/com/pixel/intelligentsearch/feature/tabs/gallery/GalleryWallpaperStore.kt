@@ -19,6 +19,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -48,7 +50,7 @@ import kotlin.math.sqrt
 /*
  * Where Gallery's wallpapers live once drawn.
  *
- * Each is drawn on the phone at the screen's own size, on a background thread, and kept as lossless WebP in the
+ * Each is drawn on the phone at the screen's own size, on a background thread, and kept as WebP in the
  * app's cache folder, so it is drawn once. Three sizes of each are used:
  * - a small one of the whole picture, drawn in a few milliseconds and kept in memory: what shows first;
  * - the band a card's window looks at, at full sharpness (drawn alone: a third of the work);
@@ -66,7 +68,13 @@ private const val CARD_SHARE = 0.34f
 private const val THUMB_SHARE = 1f / 6f
 
 /** The screen the wallpapers are for: [width] by [height] px, and [fullWidth] px with the part the home screen slides to. */
-internal data class WallpaperSize(val width: Int, val height: Int, val fullWidth: Int = width) {
+@Immutable
+internal data class WallpaperSize(
+    val width: Int,
+    val height: Int,
+    val fullWidth: Int = width,
+    val logicalWidth: Int = width
+) {
     val cardHeight: Int get() = (height * CARD_SHARE).roundToInt()
 
     /** The top of the band a card shows, for a picture whose interest sits at [focus]; on a multiple of 8 px, so wide blurs line up. */
@@ -82,10 +90,21 @@ internal data class WallpaperSize(val width: Int, val height: Int, val fullWidth
         return floatArrayOf((windowWidth - width * scale) / 2f, windowHeight / 2f - center * scale, scale)
     }
 
+    /**
+     * The wider wallpaper width Android asks for (home-screen parallax slack), resolved lazily off-thread so
+     * composition never performs a [WallpaperManager.getDesiredMinimumWidth] Binder IPC on the main thread.
+     */
+    fun resolveFullWidth(context: Context): Int {
+        if (fullWidth > width) return fullWidth
+        val asked = runCatching { WallpaperManager.getInstance(context).desiredMinimumWidth }.getOrDefault(0)
+        return if (asked <= 0) width else (asked.toFloat() / logicalWidth.coerceAtLeast(1) * width).roundToInt().coerceIn(width, width * 5 / 2)
+    }
+
     companion object {
         /**
          * The phone's screen at its sharpest setting (a Pixel set to draw at a lower resolution still gets a
-         * wallpaper for the panel's real one), upright, and the width Android asks wallpapers to have.
+         * wallpaper for the panel's real one), upright, computed synchronously from WindowMetrics without
+         * WallpaperManager Binder IPC.
          */
         fun of(context: Context): WallpaperSize {
             val wm = context.getSystemService(WindowManager::class.java)
@@ -105,9 +124,7 @@ internal data class WallpaperSize(val width: Int, val height: Int, val fullWidth
                     h = mh
                 }
             }
-            val asked = runCatching { WallpaperManager.getInstance(context).desiredMinimumWidth }.getOrDefault(0)
-            val full = if (asked <= 0) w else (asked.toFloat() / nowW * w).roundToInt().coerceIn(w, w * 5 / 2)
-            return WallpaperSize(w, h, full)
+            return WallpaperSize(w, h, fullWidth = w, logicalWidth = nowW)
         }
     }
 }
@@ -116,6 +133,7 @@ internal data class WallpaperSize(val width: Int, val height: Int, val fullWidth
  * What a wallpaper gives: the theme color Android would take from it ([seed]), the color of the part on screen taken
  * as a whole ([main]), and whether its top, under the status bar, is light.
  */
+@Immutable
 internal class WallpaperPalette(val seed: Int, val main: Int, val lightTop: Boolean)
 
 internal object WallpaperColorMath {
@@ -246,9 +264,15 @@ internal fun wallpaperOf(look: Look, dark: Boolean = true): Wallpaper? {
 
 /**
  * Draws, keeps and hands out the wallpapers for one screen size. The maps are Compose state, read while drawing and
- * written on the main thread only; the drawing and the files happen on one background thread.
+ * written on the main thread only; visible full/card/strip requests run on a dedicated urgent thread while thumbs,
+ * palettes, and strip prefills run on a low-priority background thread.
  */
-internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
+@Stable
+internal class WallpaperStore(
+    private val dir: File,
+    val size: WallpaperSize,
+    private val appContext: Context? = null
+) {
     val thumbs = mutableStateMapOf<String, ImageBitmap>()
     val cards = mutableStateMapOf<String, ImageBitmap>()
     val fulls = mutableStateMapOf<String, ImageBitmap>()
@@ -256,12 +280,22 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
     val strips = mutableStateMapOf<String, ImageBitmap>()
     val palettes = mutableStateMapOf<String, WallpaperPalette>()
 
+    private enum class BgTier { THUMB, PALETTE, FILL }
+
     private val main = Handler(Looper.getMainLooper())
     private val lock = ReentrantLock()
-    private val work = lock.newCondition()
-    private val jobs = ArrayDeque<Pair<String, () -> Unit>>()
+    private val urgentWork = lock.newCondition()
+    private val bgWork = lock.newCondition()
+    /** Urgent foreground lane: full-screen previews ahead of visible cards/strips, never blocked by background work. */
+    private val fullJobs = ArrayDeque<Pair<String, () -> Unit>>()
+    private val visibleJobs = ArrayDeque<Pair<String, () -> Unit>>()
+    /** Low-priority background lane: per-item thumbs, then palettes, then Swatch Fan strip prefills. */
+    private val bgThumbJobs = ArrayDeque<Pair<String, () -> Unit>>()
+    private val bgPaletteJobs = ArrayDeque<Pair<String, () -> Unit>>()
+    private val bgFillJobs = ArrayDeque<Pair<String, () -> Unit>>()
     private val waiting = HashSet<String>()
-    private var worker: Thread? = null
+    private var urgentWorker: Thread? = null
+    private var bgWorker: Thread? = null
 
     /** How many windows show each picture now ("card:ink"), and the ones nobody shows, oldest first. */
     private val users = HashMap<String, Int>()
@@ -269,18 +303,29 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
     private val schemes = HashMap<Int, GallerySchemes>()
     private val startedIds = HashSet<String>()
     private var startSeq = 0
-    private var pruned = false
+    /** Incremented on main thread by [trimIdle] so stale in-flight thumb publishes don't repopulate after trim. */
+    private var trimEpoch = 0
+    @Volatile private var pruned = false
+    /** Background-lane cache of palettes read from/written to disk; accessed only on [bgWorker] (or inline). */
+    private var paletteDisk: MutableMap<String, WallpaperPalette>? = null
+    private var paletteDiskDirtyCount = 0
+    @Volatile private var resolvedFullWidth = if (size.fullWidth > size.width) size.fullWidth else 0
 
     /** Set when the screen changed size and another store took over: nothing more is drawn or written for this one. */
     @Volatile private var closed = false
 
-    /** Stops this store: the pictures still waiting aren't drawn, and its background thread ends. */
+    /** Stops this store: the pictures still waiting aren't drawn, and its worker threads end. */
     fun close() {
         closed = true
         lock.withLock {
-            jobs.clear()
+            fullJobs.clear()
+            visibleJobs.clear()
+            bgThumbJobs.clear()
+            bgPaletteJobs.clear()
+            bgFillJobs.clear()
             waiting.clear()
-            work.signalAll()
+            urgentWork.signalAll()
+            bgWork.signalAll()
         }
     }
 
@@ -340,37 +385,84 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
         if (inline || Looper.myLooper() == Looper.getMainLooper()) action() else main.post(action)
     }
 
-    private fun submit(key: String, urgent: Boolean, job: () -> Unit) {
+    private fun submitUrgent(key: String, isFull: Boolean, job: () -> Unit) {
         if (closed) return
         if (inline) return job()
         lock.withLock {
             if (closed) return
             if (!waiting.add(key)) {
-                // Already waiting: an urgent ask moves it to the front.
-                if (urgent) jobs.firstOrNull { it.first == key }?.let { jobs.remove(it); jobs.addFirst(it) }
+                // Already waiting: promote a re-requested visible item to the front of its queue.
+                val q = if (isFull) fullJobs else visibleJobs
+                q.firstOrNull { it.first == key }?.let { q.remove(it); q.addFirst(it) }
                 return
             }
-            if (urgent) jobs.addFirst(key to job) else jobs.addLast(key to job)
-            if (worker == null) {
-                worker = Thread({ loop() }, "gallery-wallpapers").apply {
+            if (isFull) fullJobs.addLast(key to job) else visibleJobs.addFirst(key to job)
+            if (urgentWorker == null) {
+                urgentWorker = Thread({ urgentLoop() }, "gallery-wallpapers-fg").apply {
                     isDaemon = true
-                    priority = Thread.NORM_PRIORITY - 1
+                    priority = Thread.NORM_PRIORITY
                     start()
                 }
             }
-            work.signalAll()
+            urgentWork.signalAll()
         }
     }
 
-    private fun loop() {
+    private fun urgentLoop() {
         while (!closed) {
             val job = lock.withLock {
-                while (jobs.isEmpty() && !closed) work.await()
+                while (fullJobs.isEmpty() && visibleJobs.isEmpty() && !closed) urgentWork.await()
                 if (closed) return
-                jobs.removeFirst()
+                if (fullJobs.isNotEmpty()) fullJobs.removeFirst() else visibleJobs.removeFirst()
             }
-            runCatching { job.second() }
-            lock.withLock { waiting.remove(job.first) }
+            try {
+                runCatching { job.second() }
+            } finally {
+                lock.withLock { waiting.remove(job.first) }
+            }
+        }
+    }
+
+    private fun bgQueue(tier: BgTier) = when (tier) {
+        BgTier.THUMB -> bgThumbJobs
+        BgTier.PALETTE -> bgPaletteJobs
+        BgTier.FILL -> bgFillJobs
+    }
+
+    private fun submitBg(key: String, tier: BgTier, job: () -> Unit) {
+        if (closed) return
+        if (inline) return job()
+        lock.withLock {
+            if (closed) return
+            if (!waiting.add(key)) return
+            bgQueue(tier).addLast(key to job)
+            if (bgWorker == null) {
+                bgWorker = Thread({ bgLoop() }, "gallery-wallpapers-bg").apply {
+                    isDaemon = true
+                    priority = Thread.NORM_PRIORITY - 2
+                    start()
+                }
+            }
+            bgWork.signalAll()
+        }
+    }
+
+    private fun bgLoop() {
+        while (!closed) {
+            val job = lock.withLock {
+                while (bgThumbJobs.isEmpty() && bgPaletteJobs.isEmpty() && bgFillJobs.isEmpty() && !closed) bgWork.await()
+                if (closed) return
+                when {
+                    bgThumbJobs.isNotEmpty() -> bgThumbJobs.removeFirst()
+                    bgPaletteJobs.isNotEmpty() -> bgPaletteJobs.removeFirst()
+                    else -> bgFillJobs.removeFirst()
+                }
+            }
+            try {
+                runCatching { job.second() }
+            } finally {
+                lock.withLock { waiting.remove(job.first) }
+            }
         }
     }
 
@@ -382,14 +474,19 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
     }
 
     /** Written beside the file and moved into place, so a half-written picture is never read back. */
-    private fun write(file: File, bitmap: Bitmap, format: Bitmap.CompressFormat = Bitmap.CompressFormat.WEBP_LOSSLESS) {
+    private fun write(
+        file: File,
+        bitmap: Bitmap,
+        format: Bitmap.CompressFormat = Bitmap.CompressFormat.WEBP_LOSSY,
+        quality: Int = PREVIEW_WEBP_QUALITY
+    ) {
         if (closed) return
         runCatching {
             dir.mkdirs()
             val part = File.createTempFile("v$WALLPAPER_VERSION-${size.width}x${size.height}-", ".part", dir)
             try {
                 val ok = BufferedOutputStream(part.outputStream(), WRITE_BUFFER_BYTES).use {
-                    bitmap.compress(format, 100, it)
+                    bitmap.compress(format, quality, it)
                 }
                 if (!ok || closed || !part.renameTo(file)) part.delete()
             } catch (t: Throwable) {
@@ -425,87 +522,112 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
         write(file, bitmap)
     }
 
+    private fun pruneIfNeeded() {
+        if (pruned) return
+        synchronized(pruneLock) {
+            if (!pruned && !closed) {
+                val stale = System.currentTimeMillis() - 60_000
+                val mine = "-${size.width}x${size.height}-"
+                dir.listFiles()?.forEach {
+                    if (closed) return@synchronized
+                    val name = it.name
+                    val legacyPngCache = name.endsWith("-thumb.png") || name.endsWith("-strip.png") || name.endsWith("-card.png")
+                    if (!name.startsWith("v$WALLPAPER_VERSION-") || !name.contains(mine) || legacyPngCache || (name.endsWith(".part") && it.lastModified() < stale)) it.delete()
+                }
+                if (!closed) pruned = true
+            }
+        }
+    }
+
     /**
      * Called once the page shows: drops pictures an older build left, loads or draws the small pictures and palettes
-     * (persisted to disk so repeat cold visits skip software rendering and Celebi quantization), then pre-fills
-     * strip/card bitmaps for the active theme in the background. Full-resolution bitmaps render lazily on demand.
+     * as individual per-item background jobs (persisted to disk so repeat cold visits skip software rendering and
+     * Celebi quantization), then pre-fills strip bitmaps for Swatch Fan items only. Card and full-resolution bitmaps
+     * render lazily on demand on the urgent lane.
      */
     fun start(ids: List<String>) {
         val active = ids.mapNotNull { WALLPAPERS[it] }.filter { startedIds.add(it.id) }
         if (active.isEmpty()) return
         val seq = ++startSeq
-        // The small pictures first, ahead of anything a card has already asked for: read from disk cache when present.
-        submit("thumbs:$seq", urgent = true) {
-            for (w in active) {
-                if (closed) return@submit
+        val epoch = trimEpoch
+        // Individual per-item thumb jobs on the low-priority lane: read from disk cache when present.
+        for (w in active) {
+            if (thumbs.containsKey(w.id)) continue
+            submitBg("thumb:$epoch:${w.id}", BgTier.THUMB) {
+                if (closed) return@submitBg
                 val thumbFile = file(w.id, "thumb")
                 val cached = read(thumbFile)
                 val raw = cached ?: draw(w, null, THUMB_SHARE)
                 if (closed) {
                     raw.recycle()
-                    return@submit
+                    return@submitBg
                 }
                 val bitmap = raw.asImageBitmap()
-                publish { if (!closed) thumbs[w.id] = bitmap }
+                publish { if (!closed && trimEpoch == epoch) thumbs[w.id] = bitmap }
                 if (cached == null) write(thumbFile, raw)
             }
         }
-        submit("palettes:$seq", urgent = false) {
-            if (closed) return@submit
-            // Pictures an older build left, pictures for another screen size (a foldable's other screen: the app
-            // draws them again if it goes back to it), and any that were cut off half written.
-            if (!pruned) {
-                synchronized(pruneLock) {
-                    if (!pruned && !closed) {
-                        val stale = System.currentTimeMillis() - 60_000
-                        val mine = "-${size.width}x${size.height}-"
-                        dir.listFiles()?.forEach {
-                            if (closed) return@synchronized
-                            val name = it.name
-                            val legacyPngCache = name.endsWith("-thumb.png") || name.endsWith("-strip.png") || name.endsWith("-card.png")
-                            if (!name.startsWith("v$WALLPAPER_VERSION-") || !name.contains(mine) || legacyPngCache || (name.endsWith(".part") && it.lastModified() < stale)) it.delete()
+        val needPalettes = active.filter { !palettes.containsKey(it.id) }
+        if (!pruned || needPalettes.isNotEmpty()) {
+            submitBg("palettes:init:$seq", BgTier.PALETTE) {
+                if (closed) return@submitBg
+                // Pictures an older build left, pictures for another screen size (a foldable's other screen: the app
+                // draws them again if it goes back to it), and any that were cut off half written.
+                pruneIfNeeded()
+                if (closed || needPalettes.isEmpty()) return@submitBg
+                val disk = paletteDisk ?: readPalettes().also { paletteDisk = it }
+                val hits = ArrayList<Pair<String, WallpaperPalette>>()
+                val missing = ArrayList<Wallpaper>()
+                for (w in needPalettes) {
+                    val p = disk[w.id]
+                    if (p != null) hits.add(w.id to p) else missing.add(w)
+                }
+                if (hits.isNotEmpty()) {
+                    publish {
+                        if (!closed) {
+                            for ((id, p) in hits) palettes[id] = p
                         }
-                        if (!closed) pruned = true
+                    }
+                }
+                if (missing.isEmpty()) return@submitBg
+                for (w in missing) {
+                    submitBg("palette:${w.id}", BgTier.PALETTE) {
+                        if (closed) return@submitBg
+                        val currentDisk = paletteDisk ?: readPalettes().also { paletteDisk = it }
+                        val existing = currentDisk[w.id]
+                        val p = existing ?: run {
+                            val computed = palette(w)
+                            if (closed) return@submitBg
+                            currentDisk[w.id] = computed
+                            paletteDiskDirtyCount++
+                            if (paletteDiskDirtyCount >= PALETTE_FLUSH_BATCH) {
+                                writePalettes(currentDisk)
+                                paletteDiskDirtyCount = 0
+                            }
+                            computed
+                        }
+                        publish { if (!closed) palettes[w.id] = p }
+                    }
+                }
+                submitBg("palettes:flush:$seq", BgTier.PALETTE) {
+                    if (closed) return@submitBg
+                    val currentDisk = paletteDisk ?: return@submitBg
+                    if (paletteDiskDirtyCount > 0) {
+                        writePalettes(currentDisk)
+                        paletteDiskDirtyCount = 0
                     }
                 }
             }
-            if (closed) return@submit
-            val cached = readPalettes()
-            val hits = ArrayList<Pair<String, WallpaperPalette>>()
-            val missing = ArrayList<Wallpaper>()
-            for (w in active) {
-                val p = cached[w.id]
-                if (p != null) hits.add(w.id to p) else missing.add(w)
-            }
-            if (hits.isNotEmpty()) {
-                publish {
-                    if (!closed) {
-                        for ((id, p) in hits) palettes[id] = p
-                    }
-                }
-            }
-            var dirty = false
-            for (w in missing) {
-                if (closed) return@submit
-                val palette = palette(w)
-                if (closed) return@submit
-                cached[w.id] = palette
-                dirty = true
-                publish { if (!closed) palettes[w.id] = palette }
-            }
-            if (dirty && !closed) writePalettes(cached)
         }
         if (inline) return
-        // Pre-fill strip and card caches for the active theme; full-screen bitmaps render lazily on demand.
-        for (kind in listOf("strip", "card")) for (w in active) {
-            submit("fill:$kind:${w.id}", urgent = false) {
-                if (closed) return@submit
-                val file = file(w.id, kind)
+        // Pre-fill strip caches for Swatch Fan items only; card and full-screen bitmaps render lazily on demand.
+        for (w in active) {
+            if (w.id.substringBefore('.') !in fanLookIds) continue
+            submitBg("fill:strip:${w.id}", BgTier.FILL) {
+                if (closed) return@submitBg
+                val file = file(w.id, "strip")
                 if (!file.isFile) {
-                    val bitmap = when (kind) {
-                        "card" -> draw(w, cardRegion(w))
-                        else -> draw(w, null, STRIP_SHARE)
-                    }
+                    val bitmap = draw(w, null, STRIP_SHARE)
                     try {
                         write(file, bitmap)
                     } finally {
@@ -540,15 +662,15 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
         else -> fulls
     }
 
-    /** A window starts showing [kind] ("card" or "full") of [id]: it is read or drawn if it isn't in memory. */
+    /** A window starts showing [kind] ("card", "strip", or "full") of [id]: it is read or drawn on the urgent lane if not in memory. */
     fun retain(kind: String, id: String) {
         val key = "$kind:$id"
         users[key] = (users[key] ?: 0) + 1
         spare.remove(key)
         val wallpaper = WALLPAPERS[id] ?: return
         if (map(kind).containsKey(id)) return
-        submit(key, urgent = true) {
-            if (closed) return@submit
+        submitUrgent(key, isFull = kind == "full") {
+            if (closed) return@submitUrgent
             obtain(wallpaper, kind) { bitmap ->
                 val image = bitmap.asImageBitmap()
                 publish { if (!closed && (users.containsKey(key) || spare.contains(key))) map(kind)[id] = image }
@@ -578,13 +700,22 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
         }
     }
 
-    /** Evicts full-resolution, card, and strip bitmaps no window is showing; safe to call from any thread. */
+    /** Evicts idle bitmaps and thumbs so backgrounded processes release native heap; safe to call from any thread. */
     fun trimIdle() = publish {
+        trimEpoch++
         while (spare.isNotEmpty()) {
             val old = spare.removeFirst()
             if (!users.containsKey(old)) {
                 map(old.substringBefore(':')).remove(old.substringAfter(':'))
             }
+        }
+        thumbs.clear()
+        startedIds.clear()
+        lock.withLock {
+            for (job in bgThumbJobs) waiting.remove(job.first)
+            bgThumbJobs.clear()
+            for (job in bgFillJobs) waiting.remove(job.first)
+            bgFillJobs.clear()
         }
     }
 
@@ -592,18 +723,31 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
     fun cached(kind: String, id: String): Boolean = file(id, kind).isFile
 
     /**
-     * The picture to hand Android as the phone's wallpaper, as a PNG file: the screen's part on the left, and to its
-     * right the part the home screen can slide to. Drawn on first use; call off the main thread.
+     * Full export width including home-screen parallax slack, queried lazily off-thread from
+     * [WallpaperManager.getDesiredMinimumWidth] so composition never performs main-thread Binder IPC.
      */
-    fun wallpaperFile(wallpaper: Wallpaper): File {
+    fun exportFullWidth(context: Context? = appContext): Int {
+        if (size.fullWidth > size.width) return size.fullWidth
+        val cached = resolvedFullWidth
+        if (cached > 0) return cached
+        val full = context?.let { size.resolveFullWidth(it) } ?: size.width
+        resolvedFullWidth = full
+        return full
+    }
+
+    /**
+     * The picture to hand Android as the phone's wallpaper, as a lossless PNG file: the screen's part on the left,
+     * and to its right the part the home screen can slide to. Drawn on first use; call off the main thread.
+     */
+    fun wallpaperFile(wallpaper: Wallpaper, context: Context? = appContext): File {
         if (closed) throw IOException("Wallpaper store closed")
-        val isWide = size.fullWidth > size.width
-        val file = pngFile(wallpaper.id, if (isWide) "wide${size.fullWidth}" else "full")
+        val fullWidth = exportFullWidth(context)
+        val isWide = fullWidth > size.width
+        val file = pngFile(wallpaper.id, if (isWide) "wide$fullWidth" else "full")
         if (!file.isFile) {
-            val bitmap = if (isWide) draw(wallpaper, null, fullWidth = size.fullWidth)
-            else read(file(wallpaper.id, "full")) ?: draw(wallpaper, null)
+            val bitmap = draw(wallpaper, null, fullWidth = fullWidth)
             try {
-                write(file, bitmap, Bitmap.CompressFormat.PNG)
+                write(file, bitmap, Bitmap.CompressFormat.PNG, 100)
             } finally {
                 bitmap.recycle()
             }
@@ -615,11 +759,14 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
     companion object {
         private val pruneLock = Any()
         private const val WRITE_BUFFER_BYTES = 16 * 1024
+        private const val PREVIEW_WEBP_QUALITY = 92
+        private const val PALETTE_FLUSH_BATCH = 8
         private const val SPARE_CARDS = 6
         private const val SPARE_FULLS = 1
         private const val SPARE_STRIPS = 8
         /** A strip's picture: the whole wallpaper at this share of the screen's resolution (a strip is about a third of its width). */
         const val STRIP_SHARE = 0.36f
+        private val fanLookIds: Set<String> by lazy { FAN_ORDER.toHashSet() }
 
         /** Tests draw on the calling thread, so a screenshot never waits on a background one. */
         @Volatile var inline = false
@@ -631,8 +778,9 @@ internal class WallpaperStore(private val dir: File, val size: WallpaperSize) {
          * unfolded or folded), the old one leaves memory and its pictures leave the cache folder once the new one starts.
          */
         fun get(context: Context, size: WallpaperSize): WallpaperStore = synchronized(stores) {
+            val app = context.applicationContext
             stores.keys.filter { it != size }.forEach { stores.remove(it)?.close() }
-            stores.getOrPut(size) { WallpaperStore(File(context.applicationContext.cacheDir, "gallery_wallpapers"), size) }
+            stores.getOrPut(size) { WallpaperStore(File(app.cacheDir, "gallery_wallpapers"), size, app) }
         }
 
         /** Drops cached wallpaper bitmaps no open screen is showing, freeing memory while backgrounded. */

@@ -68,6 +68,9 @@ internal class MicFeed private constructor(
     }
     private val stopped = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
+    private val sourceLock = Any()
+    private val handedOff = AtomicBoolean(false)
+    private val sourceClosed = AtomicBoolean(false)
 
     private val pendingSpeechActive = AtomicBoolean(false)
     private val pendingSpeechLevelBits = AtomicInteger(0)
@@ -108,12 +111,30 @@ internal class MicFeed private constructor(
      */
     fun into(intent: Intent, wholeSession: Boolean = false): Intent {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return intent
+        val canHandOff = synchronized(sourceLock) {
+            if (sourceClosed.get()) {
+                false
+            } else {
+                handedOff.set(true)
+                true
+            }
+        }
+        if (!canHandOff) return intent
         intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, source)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, ENCODING)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE)
         if (wholeSession) intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
         return intent
+    }
+
+    private fun closeSourceOnce() {
+        val shouldClose = synchronized(sourceLock) {
+            sourceClosed.compareAndSet(false, true)
+        }
+        if (shouldClose) {
+            runCatching { source.close() }
+        }
     }
 
     /** Stops recording and ends the audio; the engine sees it end as the microphone closing. Safe to call twice. */
@@ -125,7 +146,7 @@ internal class MicFeed private constructor(
         running = false
         isDeliveringSignal = false
         // The read end is the app's to close: the engine got its own copy through the binder.
-        runCatching { source.close() }
+        closeSourceOnce()
         // Wake AudioRecord.read() immediately without blocking Main on pump.join(); the audio thread
         // owns AudioRecord.release() and closing the write end of the pipe.
         val activeRecord = record
@@ -157,6 +178,12 @@ internal class MicFeed private constructor(
             runCatching { toRelease.release() }
         }
         runCatching { sink.close() }
+        val shouldCloseSource = synchronized(sourceLock) {
+            !handedOff.get() && sourceClosed.compareAndSet(false, true)
+        }
+        if (shouldCloseSource) {
+            runCatching { source.close() }
+        }
     }
 
     @SuppressLint("MissingPermission") // MicFeed.start requires RECORD_AUDIO.

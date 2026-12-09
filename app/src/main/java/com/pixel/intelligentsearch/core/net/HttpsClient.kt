@@ -162,9 +162,28 @@ class HttpsClient internal constructor(
             connection.setRequestProperty("Accept", accept)
             connection.connect()
             if (!call.stillWanted()) return null
-            // Anything but 200 (a redirect included, never followed) is a failure, its body unread.
+            val code = connection.responseCode
             when {
-                connection.responseCode != HttpURLConnection.HTTP_OK -> null
+                code != HttpURLConnection.HTTP_OK -> {
+                    // Anything but 200 (a redirect included, never followed) is a failure. When reusing
+                    // connections, drain small error bodies (declared or chunked) so keep-alive sockets stay pooled
+                    // across frequent 404s instead of disconnecting and forcing a fresh TLS handshake.
+                    if (reuseConnections && !call.isCancelled) {
+                        val errorLength = connection.contentLengthLong
+                        if (errorLength <= MAX_ERROR_DRAIN_BYTES.toLong()) {
+                            val err = connection.errorStream
+                            if (err != null) {
+                                val drained = err.use {
+                                    drainCapped(it, MAX_ERROR_DRAIN_BYTES) { call.isCancelled || nanoTime() - deadline > 0 }
+                                }
+                                if (drained && !call.isCancelled) cleanEof = true
+                            } else if (errorLength == 0L && code >= HttpURLConnection.HTTP_BAD_REQUEST) {
+                                cleanEof = true
+                            }
+                        }
+                    }
+                    null
+                }
                 connection.contentLengthLong > maxBytes -> null
                 else -> {
                     val expectedLength = connection.contentLengthLong
@@ -179,7 +198,7 @@ class HttpsClient internal constructor(
             null
         } finally {
             watchdog?.cancel(false)
-            if (reuseConnections && cleanEof) {
+            if (reuseConnections && cleanEof && !call.isCancelled) {
                 call.detach()
             } else {
                 connection.disconnect()
@@ -318,6 +337,7 @@ class HttpsClient internal constructor(
         const val ACCEPT_IMAGE = "image/*"
 
         private const val MAX_ERROR_BYTES = 8 * 1024
+        private const val MAX_ERROR_DRAIN_BYTES = 16 * 1024
         private const val MAX_LINE_CHARS = 256 * 1024
 
         /** Closes exchanges that outlive their deadline. One daemon thread, ended while idle. */
@@ -350,6 +370,19 @@ class HttpsClient internal constructor(
                 if (read < 0) return out.toByteArray()
                 if (out.size() + read > maxBytes) return null
                 out.write(buffer, 0, read)
+            }
+        }
+
+        /** Drains [input] to EOF within [maxBytes], returning true only when clean EOF is reached before [stop]. */
+        private fun drainCapped(input: InputStream, maxBytes: Int, stop: () -> Boolean): Boolean {
+            val buffer = ByteArray(minOf(8 * 1024, maxBytes.coerceAtLeast(1)))
+            var total = 0
+            while (true) {
+                if (stop()) return false
+                val read = input.read(buffer)
+                if (read < 0) return !stop()
+                total += read
+                if (total > maxBytes) return false
             }
         }
 

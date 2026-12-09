@@ -9,6 +9,7 @@ import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Insets
 import android.graphics.PixelFormat
@@ -22,21 +23,15 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.annotation.MainThread
-import androidx.compose.animation.core.Animatable
-import androidx.compose.ui.platform.AndroidUiDispatcher
-import androidx.compose.ui.platform.ComposeView
+import androidx.core.animation.doOnEnd
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.pixel.intelligentsearch.MainActivity
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.put
+import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -64,12 +59,19 @@ object FloatingSearchOverlays {
     /** The button's diameter, and how far it rests in from the edge. */
     internal const val BUTTON_SIZE_DP = 56
     private const val BUTTON_MARGIN_DP = 8
+    private const val SNAP_DURATION_MS = 420L
+    private val SNAP_INTERPOLATOR = UnderdampedSpringInterpolator(
+        dampingRatio = ExpressiveMotionTokens.SPATIAL_DEFAULT_DAMPING,
+        stiffness = ExpressiveMotionTokens.SPATIAL_DEFAULT_STIFFNESS,
+        durationMs = SNAP_DURATION_MS,
+    )
 
     private fun safeAreaInsetTypes(): Int =
         WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
 
     // The window lives as long as the process and holds only the application context (and the window context made
     // from it), so nothing shorter-lived can leak through these.
+    @Volatile
     @SuppressLint("StaticFieldLeak")
     private var button: ButtonWindow? = null
     @SuppressLint("StaticFieldLeak")
@@ -87,6 +89,14 @@ object FloatingSearchOverlays {
 
     /** The button's view while it shows, for tests that act on it as TalkBack would. */
     internal val buttonView: View? get() = button?.view
+
+    /** Refreshes the showing button's colors after an app theme setting change. */
+    @MainThread
+    internal fun refreshTheme(context: Context) {
+        val current = button ?: return
+        val app = context.applicationContext
+        current.applyTheme(LaunchSurfaces.prefs(app), app.resources.configuration)
+    }
 
     /**
      * Brings the button in line with the settings: it shows while its switch is on and the permission granted, and
@@ -174,6 +184,12 @@ object FloatingSearchOverlays {
         private var unlockReceiver: BroadcastReceiver? = null
         private var activityCallbacksRegistered = false
         private var componentCallbacksRegistered = false
+        private var lastOrientation = app.resources.configuration.orientation
+        private var lastScreenWidthDp = app.resources.configuration.screenWidthDp
+        private var lastScreenHeightDp = app.resources.configuration.screenHeightDp
+        private var lastDensityDpi = app.resources.configuration.densityDpi
+        private var lastNightMode = app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        private var lastPaletteFingerprint = DynamicThemeDetector.paletteFingerprint(app)
 
         fun install() {
             if (!activityCallbacksRegistered) {
@@ -238,8 +254,32 @@ object FloatingSearchOverlays {
         }
 
         override fun onConfigurationChanged(newConfig: Configuration) {
-            // Rotation or a new screen size: put the button back where its settings say.
-            button?.place()
+            val orientationChanged = newConfig.orientation != lastOrientation
+            val screenSizeChanged = newConfig.screenWidthDp != lastScreenWidthDp ||
+                newConfig.screenHeightDp != lastScreenHeightDp
+            val densityChanged = newConfig.densityDpi != lastDensityDpi
+            val nightMode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            val nightChanged = nightMode != lastNightMode
+            val paletteFingerprint = DynamicThemeDetector.paletteFingerprint(app)
+            val paletteChanged = paletteFingerprint != lastPaletteFingerprint
+
+            lastOrientation = newConfig.orientation
+            lastScreenWidthDp = newConfig.screenWidthDp
+            lastScreenHeightDp = newConfig.screenHeightDp
+            lastDensityDpi = newConfig.densityDpi
+            lastNightMode = nightMode
+            lastPaletteFingerprint = paletteFingerprint
+
+            if (orientationChanged || screenSizeChanged || densityChanged) {
+                // Rotation, new screen size, or density: put the button back where its settings say.
+                button?.place()
+            }
+            if (paletteChanged) {
+                DynamicThemeDetector.invalidateCache()
+            }
+            if (nightChanged || paletteChanged || densityChanged) {
+                button?.applyTheme(LaunchSurfaces.prefs(app), newConfig)
+            }
         }
 
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -387,10 +427,8 @@ object FloatingSearchOverlays {
     }
 
     private class ButtonWindow(context: Context) : OverlayWindow(context), FloatingSearchButtonView.Host {
-        private val lifecycle = OverlayLifecycleOwner()
         override val view = FloatingSearchButtonView(context, this)
-        private val scope = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)
-        private var snap: Job? = null
+        private var snap: ValueAnimator? = null
         private val size: Int get() = dp(BUTTON_SIZE_DP)
         private val margin: Int get() = dp(BUTTON_MARGIN_DP)
         private var edge = ScreenEdge.RIGHT
@@ -405,28 +443,27 @@ object FloatingSearchOverlays {
         }
 
         override fun add() {
-            val compose = ComposeView(context).apply {
-                setContent { FloatingSearchButton(view.interactions) }
-            }
-            view.addView(compose)
-            lifecycle.attachTo(view)
+            view.applyTheme(LaunchSurfaces.prefs(context))
             super.add()
-            lifecycle.setActive(!hidden)
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
-            lifecycle.setActive(visible)
+            if (!visible) view.resetPressState()
         }
 
         override fun remove() {
             snap?.cancel()
-            scope.cancel()
+            snap = null
             super.remove()
-            lifecycle.destroy()
+        }
+
+        fun applyTheme(prefs: SharedPreferences, config: Configuration = context.resources.configuration) {
+            view.applyTheme(prefs, config)
         }
 
         /** Follows the stored edge and height (a restore, another device's settings), unless it put them there itself. */
-        fun follow(prefs: android.content.SharedPreferences) {
+        fun follow(prefs: SharedPreferences) {
+            view.applyTheme(prefs)
             val storedEdge = ScreenEdge.from(prefs[SettingsManager.FLOATING_BUTTON_EDGE])
             val storedPosition = prefs[SettingsManager.FLOATING_BUTTON_POSITION]
             if (storedEdge == edge && storedPosition == position && attached) return
@@ -438,6 +475,7 @@ object FloatingSearchOverlays {
         override fun place() {
             val area = refreshSafeArea()
             snap?.cancel()
+            snap = null
             val buttonSize = size
             params.width = buttonSize
             params.height = buttonSize
@@ -452,6 +490,7 @@ object FloatingSearchOverlays {
 
         override fun dragTo(x: Int, y: Int) {
             snap?.cancel()
+            snap = null
             val area = currentSafeArea()
             val buttonSize = size
             params.x = FloatingButtonGeometry.clampX(x, buttonSize, area)
@@ -473,20 +512,27 @@ object FloatingSearchOverlays {
             val fromX = params.x
             val fromY = params.y
             snap?.cancel()
-            if (!ValueAnimator.areAnimatorsEnabled()) {
+            snap = null
+            if (!ValueAnimator.areAnimatorsEnabled() || (fromX == target.x && fromY == target.y)) {
                 params.x = target.x
                 params.y = target.y
                 update()
                 return
             }
             // Settles against the edge on the spatial spring, as the app's other moving surfaces do.
-            snap = scope.launch {
-                Animatable(0f).animateTo(1f, ExpressiveMotionTokens.Spatial.ExpressiveDefault()) {
+            val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = SNAP_DURATION_MS
+                interpolator = SNAP_INTERPOLATOR
+                addUpdateListener { anim ->
+                    val value = anim.animatedValue as Float
                     params.x = fromX + ((target.x - fromX) * value).roundToInt()
                     params.y = fromY + ((target.y - fromY) * value).roundToInt()
                     update()
                 }
+                doOnEnd { if (snap === it) snap = null }
             }
+            snap = animator
+            animator.start()
         }
 
         override fun open() = openSearch(context)

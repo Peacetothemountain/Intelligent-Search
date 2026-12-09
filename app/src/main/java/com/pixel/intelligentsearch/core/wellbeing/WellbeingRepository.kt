@@ -76,6 +76,7 @@ class WellbeingRepository(context: Context) {
             store.clear()
             stored = null
             cache = null
+            phoneFilesCache = null
             labelsSynced = false
             shortAfterRead.clear()
         }
@@ -85,6 +86,7 @@ class WellbeingRepository(context: Context) {
         val zone = ZoneId.systemDefault()
         if (cachedZone != null && cachedZone != zone) {
             cache = null
+            phoneFilesCache = null
             shortAfterRead.clear()
         }
         cachedZone = zone
@@ -106,13 +108,29 @@ class WellbeingRepository(context: Context) {
         val c: EventCache
         val fresh = known == null
         // The phone's own day-long files: where each read has to begin, and the phone's own totals to check whole days
-        // against. After the first read cover back to the previous read in case the process lived across days.
+        // against. Cached per calendar day to skip the multi-day queryUsageStats Binder IPC on same-day incremental
+        // refreshes unless crossing midnight or retrying an incomplete past day.
         val filesFrom = if (known == null) {
             readBackFrom.minusDays(1)
         } else {
             minOf(today.minusDays(2), Instant.ofEpochMilli(known.readTo - OVERLAP_MS).atZone(zone).toLocalDate())
         }
-        val files = phoneFiles(usage, filesFrom.atStartOfDay(zone).toInstant().toEpochMilli(), nowMs)
+        val needsPastDayCheck = known != null && hasRetryablePastDay(known, days, today, zone)
+        val cachedFiles = phoneFilesCache
+        val files = if (
+            known != null &&
+            !needsPastDayCheck &&
+            cachedFiles != null &&
+            cachedFiles.day == today &&
+            cachedFiles.zone == zone &&
+            !cachedFiles.fromDate.isAfter(filesFrom)
+        ) {
+            cachedFiles.files
+        } else {
+            phoneFiles(usage, filesFrom.atStartOfDay(zone).toInstant().toEpochMilli(), nowMs).also { fetched ->
+                if (fetched.isNotEmpty()) phoneFilesCache = PhoneFilesCache(today, zone, filesFrom, fetched)
+            }
+        }
         if (known == null) {
             // Read the phone's records a day at a time, so the page can show its progress: from the first day the phone
             // still holds whole that the summary lacks, holds in part, or worked out by older rules (and the day before
@@ -130,9 +148,10 @@ class WellbeingRepository(context: Context) {
                 read(usage, readBegin(files, a), a, b, events)
                 onProgress(i + 1, chunks.size)
             }
+            dedupe(events)
             val readFrom = from.atStartOfDay(zone).toInstant().toEpochMilli()
             // When the phone's records begin: the start of its oldest file of days, or failing that its oldest event.
-            val begin = recordsFrom ?: events.minOfOrNull { it.timeMs } ?: nowMs
+            val begin = recordsFrom ?: events.firstOrNull()?.timeMs ?: nowMs
             c = EventCache(events, readFrom, nowMs, begin)
             cache = c
             // A summary saved by version 1 took the oldest day the records reached as a whole day. Where the phone's
@@ -146,13 +165,19 @@ class WellbeingRepository(context: Context) {
         } else {
             c = known
             // Read again from a little before the last read: an event logged late with an earlier time isn't missed.
+            // Truncate via binary search and sort/dedupe only the new tail slice in O(Delta log Delta).
             val from = c.readTo - OVERLAP_MS
-            c.events.removeAll { it.timeMs >= from }
-            read(usage, readBegin(files, from), from, nowMs, c.events)
+            val cut = lowerBound(c.events, from)
+            if (cut < c.events.size) c.events.subList(cut, c.events.size).clear()
+            val delta = ArrayList<UsageEvent>()
+            read(usage, readBegin(files, from), from, nowMs, delta)
+            if (delta.isNotEmpty()) {
+                dedupe(delta)
+                appendDeduped(c.events, delta)
+            }
             c.readTo = nowMs
         }
         val events = c.events
-        dedupe(events)
 
         // From when the records are whole: where this process began reading them, or, where the phone has already let
         // older days go, the moment its own records begin (partway through a day: that day is not a whole one).
@@ -209,6 +234,7 @@ class WellbeingRepository(context: Context) {
             // A day still short after a whole read of the phone's records isn't read again in this process (the page
             // loads every minute); it stays not whole, and a later process reads it again.
             cache = null
+            phoneFilesCache = null
             return loadLocked(nowMs, onProgress, retry = false)
         }
         if (fresh) shortAfterRead += short
@@ -258,7 +284,8 @@ class WellbeingRepository(context: Context) {
         // Keep only what today and yesterday still need in memory.
         val keepFrom = todayStart - 2 * 24 * 3_600_000L
         if (c.readFrom < keepFrom) {
-            c.events.removeAll { it.timeMs < keepFrom }
+            val drop = lowerBound(c.events, keepFrom)
+            if (drop > 0) c.events.subList(0, drop).clear()
             c.readFrom = keepFrom
         }
         val nowMin = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalTime().toSecondOfDay() / 60.0
@@ -280,8 +307,34 @@ class WellbeingRepository(context: Context) {
         return ours < phoneSec - maxOf(600L, phoneSec / 20)
     }
 
+    /**
+     * Whether any past day covered from midnight in [known] is still missing, incomplete, or computed under older
+     * rules (and not already marked short after a full read), so [shortOfPhone] needs fresh daily files.
+     */
+    private fun hasRetryablePastDay(
+        known: EventCache,
+        days: Map<LocalDate, DaySummary>,
+        today: LocalDate,
+        zone: ZoneId
+    ): Boolean {
+        val coverFrom = maxOf(known.readFrom, known.recordsFrom)
+        var d = Instant.ofEpochMilli(coverFrom).atZone(zone).toLocalDate()
+        while (d.isBefore(today)) {
+            val have = days[d]
+            val canBeWhole = coverFrom <= d.atStartOfDay(zone).toInstant().toEpochMilli() + WHOLE_DAY_SLACK_MS
+            if (canBeWhole && (have == null || !have.complete || have.rules < DayCalculator.RULES) && d !in shortAfterRead) {
+                return true
+            }
+            d = d.plusDays(1)
+        }
+        return false
+    }
+
     /** [recordsFrom]: when the phone's own records begin, as found at the first read. */
     private class EventCache(val events: ArrayList<UsageEvent>, var readFrom: Long, var readTo: Long, val recordsFrom: Long)
+
+    /** Cached daily [PhoneFile]s for one calendar day, skipping repeat Binder IPCs on same-day incremental loads. */
+    private class PhoneFilesCache(val day: LocalDate, val zone: ZoneId, val fromDate: LocalDate, val files: List<PhoneFile>)
 
     /** One of the phone's day-long files: when it begins, its last record, and its apps' time on screen. */
     internal class PhoneFile(val begin: Long, val end: Long, val visibleMs: Map<String, Long>)
@@ -403,6 +456,8 @@ class WellbeingRepository(context: Context) {
         private const val DAY_MS = 24 * 3_600_000L
         /** How far a file may start before a day, or end after it, and still be that day's (a Pixel's start 3 s before). */
         private const val ALIGN_MS = 10 * 60_000L
+        /** Matches DayCalculator's midnight slack for deciding whether cached records can make a past day whole. */
+        private const val WHOLE_DAY_SLACK_MS = 5 * 60_000L
 
         /**
          * Where a read of the records from [t] has to begin. The phone answers a read from its newest file that starts
@@ -425,6 +480,9 @@ class WellbeingRepository(context: Context) {
             return if (d.atStartOfDay(zone).toInstant().toEpochMilli() + 5 * 60_000L >= recordsFrom) d else d.plusDays(1)
         }
 
+        private fun sameEvent(a: UsageEvent, b: UsageEvent): Boolean =
+            a.type == b.type && a.packageName == b.packageName && a.className == b.className && a.instance == b.instance
+
         /**
          * Sorts [events] by time and drops exact repeats (the same moment, kind, app, screen class and screen): a read
          * across two of the phone's files could return an event twice, and its own files hold a few twice too.
@@ -437,8 +495,7 @@ class WellbeingRepository(context: Context) {
                 var dup = false
                 var k = w - 1
                 while (k >= 0 && events[k].timeMs == e.timeMs) {
-                    val o = events[k]
-                    if (o.type == e.type && o.packageName == e.packageName && o.className == e.className && o.instance == e.instance) { dup = true; break }
+                    if (sameEvent(events[k], e)) { dup = true; break }
                     k--
                 }
                 if (!dup) events[w++] = e
@@ -446,11 +503,50 @@ class WellbeingRepository(context: Context) {
             if (w < events.size) events.subList(w, events.size).clear()
         }
 
+        /**
+         * Appends sorted, deduplicated [delta] onto sorted, deduplicated [base], deduplicating any timestamp overlap
+         * at the seam in O(Delta). Falls back to a full [dedupe] only if timestamps were non-monotonic.
+         */
+        private fun appendDeduped(base: ArrayList<UsageEvent>, delta: List<UsageEvent>) {
+            if (delta.isEmpty()) return
+            if (base.isEmpty()) {
+                base.addAll(delta)
+                return
+            }
+            val seamTime = base[base.lastIndex].timeMs
+            val firstNewTime = delta[0].timeMs
+            if (firstNewTime > seamTime) {
+                base.addAll(delta)
+                return
+            }
+            if (firstNewTime < seamTime) {
+                base.addAll(delta)
+                dedupe(base)
+                return
+            }
+            var seamStart = base.lastIndex
+            while (seamStart > 0 && base[seamStart - 1].timeMs == seamTime) seamStart--
+            val baseEnd = base.size
+            var i = 0
+            while (i < delta.size && delta[i].timeMs == seamTime) {
+                val e = delta[i]
+                var dup = false
+                for (k in seamStart until baseEnd) {
+                    if (sameEvent(base[k], e)) { dup = true; break }
+                }
+                if (!dup) base.add(e)
+                i++
+            }
+            if (i < delta.size) base.addAll(delta.subList(i, delta.size))
+        }
+
         private class CountedCache(val app: WeakReference<Context>, val predicate: (String) -> Boolean)
 
         // One copy per process: the page opens and closes many times; the records are read once.
         @Volatile private var cache: EventCache? = null
         @Volatile private var stored: HistoryStore.Contents? = null
+        /** Cached daily PhoneFiles for the current calendar day (under [lock]). */
+        private var phoneFilesCache: PhoneFilesCache? = null
         /** Whether all historical days in [stored] have already had their app labels resolved (under [lock]). */
         private var labelsSynced: Boolean = false
         /** Time zone [cache] and [shortAfterRead] were computed for (under [lock]). */
@@ -470,13 +566,14 @@ class WellbeingRepository(context: Context) {
         private val instanceId: MethodHandle? = runCatching {
             MethodHandles.lookup()
                 .unreflect(UsageEvents.Event::class.java.getMethod("getInstanceId"))
-                .asType(MethodType.methodType(Any::class.java, UsageEvents.Event::class.java))
+                .asType(MethodType.methodType(Int::class.java, UsageEvents.Event::class.java))
         }.getOrNull()
 
         private fun instanceOf(e: UsageEvents.Event): Int {
             val handle = instanceId ?: return 0
             return try {
-                (handle.invoke(e) as? Int) ?: 0
+                // Non-safe cast to Int lets Kotlin emit an unboxed (Event)I polymorphic call with zero Integer boxing.
+                handle.invoke(e) as Int
             } catch (_: Throwable) {
                 0
             }

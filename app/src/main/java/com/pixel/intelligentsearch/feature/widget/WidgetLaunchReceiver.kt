@@ -9,9 +9,13 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.core.content.IntentCompat
+import com.pixel.intelligentsearch.App
 import com.pixel.intelligentsearch.MainActivity
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
+import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.feature.search.SearchActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Opens what a tap on the home screen's search bar opens (the search overlay, Lens, voice, a shortcut) without Pixel
@@ -67,9 +71,22 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             Log.w(TAG, "The launch animation sink couldn't start", e)
         }
-        // Check after launching so the tap never stalls on a PackageManager IPC before startActivity.
-        // If the home app changed since the bar was drawn, redraw so taps go back to direct activities.
-        if (!homeIsPixelLauncher(context)) refreshWidgets(context)
+        // Check after launching so the tap never stalls on a PackageManager IPC before startActivity
+        // or during the overlay's first frame on Main.
+        val cachedIsPixel = cachedHomeIsPixelLauncher(context)
+        if (cachedIsPixel == false) {
+            refreshWidgets(context)
+        } else if (cachedIsPixel == null) {
+            val appContext = context.applicationContext ?: context
+            val dispatched = runCatching {
+                appContext.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
+                    if (!homeIsPixelLauncher(appContext)) refreshWidgets(appContext)
+                }
+            }.isSuccess
+            if (!dispatched && IS_ROBOLECTRIC) {
+                if (!homeIsPixelLauncher(context)) refreshWidgets(context)
+            }
+        }
     }
 
     /**
@@ -78,6 +95,7 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
      * screen under a lavender status bar. Closed here, the bar always opens a fresh one.
      */
     private fun closeLeftoverOverlays(context: Context) {
+        if (App.activeOverlayCount == 0) return
         runCatching {
             val am = context.getSystemService(ActivityManager::class.java) ?: return
             for (task in am.appTasks) {
@@ -125,20 +143,25 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
             com.pixel.intelligentsearch.feature.gemini.GeminiOverlayActivity::class.java.name
         )
 
+        private fun cachedHomeIsPixelLauncher(context: Context): Boolean? {
+            if (IS_ROBOLECTRIC) return null
+            val appCtx = context.applicationContext ?: context
+            val now = android.os.SystemClock.elapsedRealtime()
+            val entry = cachedHome ?: return null
+            return if (entry.appContextRef.get() === appCtx && (now - entry.timestampMs) in 0..HOME_CACHE_TTL_MS) {
+                entry.isPixelLauncher
+            } else {
+                null
+            }
+        }
+
         /**
          * Whether the home screen is Pixel Launcher, which lets a broadcast tap start an activity (it sends widget taps
          * with background activity starts allowed). Other launchers keep activity taps, which always open.
          */
         fun homeIsPixelLauncher(context: Context): Boolean {
+            cachedHomeIsPixelLauncher(context)?.let { return it }
             val appCtx = context.applicationContext ?: context
-            if (!IS_ROBOLECTRIC) {
-                val now = android.os.SystemClock.elapsedRealtime()
-                cachedHome?.let { entry ->
-                    if (entry.appContextRef.get() === appCtx && (now - entry.timestampMs) in 0..HOME_CACHE_TTL_MS) {
-                        return entry.isPixelLauncher
-                    }
-                }
-            }
             val isPixel = runCatching {
                 context.packageManager.resolveActivityCompat(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
                     ?.activityInfo?.packageName == PIXEL_LAUNCHER

@@ -1,8 +1,9 @@
 package com.pixel.intelligentsearch.feature.search
 
-import com.pixel.intelligentsearch.core.data.settings.get
+import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
@@ -52,6 +53,22 @@ internal object SearchIconPaths {
     const val MIC_SHIFT_Y = 0.5f
 }
 
+private val SEARCH_ICON_PREF_KEYS = setOf(
+    "widget_material_material_g_icon",
+    "widget_material_g_icon",
+    "widget_system_material_g_icon",
+    "widget_material_custom_sync_colors",
+    "widget_system_custom_sync_colors",
+    "widget_custom_sync_colors",
+    "widget_material_custom_g_icon_color",
+    "widget_system_custom_g_icon_color",
+    "widget_custom_g_icon_color",
+    "widget_material_custom_action_icon_color",
+    "widget_system_custom_action_icon_color",
+    "widget_custom_action_icon_color",
+    "widget_custom_shortcuts_color"
+)
+
 /**
  * The search icons' colours: the icon theme chosen in Widget Customization (Material, Accented, System four-colour or
  * Custom), with the Material theme drawing on the wallpaper's dynamic colours ([SearchIconColors]). Shared by the lens
@@ -62,47 +79,62 @@ internal fun rememberSearchIconPalette(): SearchIconPalette {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val isLight = scheme.surface.luminance() >= 0.5f
+    val widgetThemeStyle by rememberSetting(SettingsManager.WIDGET_THEME_STYLE)
 
     val prefs = remember(context) { context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE) }
-    // Follow the icon theme of whichever widget design is active, as saved by Widget Customization.
-    val isMaterialWidget = prefs[SettingsManager.WIDGET_THEME_STYLE].startsWith("Material")
-    val effectiveTheme = (if (isMaterialWidget) {
-        prefs.getString("widget_material_material_g_icon", prefs.getString("widget_material_g_icon", null))
-    } else {
-        prefs.getString("widget_system_material_g_icon", null)
-    }) ?: "Material G Icon"
-    // Colours are saved per design; a design never saved falls back to the older shared keys.
-    val designPrefix = if (isMaterialWidget) "widget_material" else "widget_system"
-    fun designInt(element: String, fallback: Int): Int = when {
-        prefs.contains("${designPrefix}_custom_$element") -> prefs.getInt("${designPrefix}_custom_$element", fallback)
-        else -> prefs.getInt("widget_custom_$element", fallback)
-    }
-    val isCustomSync = if (prefs.contains("${designPrefix}_custom_sync_colors")) {
-        prefs.getBoolean("${designPrefix}_custom_sync_colors", false)
-    } else {
-        prefs.getBoolean("widget_custom_sync_colors", false)
-    }
-    val customColor = if (isCustomSync) {
-        designInt("g_icon_color", scheme.primary.toArgb())
-    } else {
-        designInt("action_icon_color", prefs.getInt("widget_custom_shortcuts_color", scheme.primary.toArgb()))
+    var prefVersion by remember(prefs) { mutableIntStateOf(0) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key in SEARCH_ICON_PREF_KEYS) {
+                prefVersion++
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     val accents = remember(context, isLight) { SearchIconColors.themeAccents(context, isLight) }
     val colors = remember(accents, isLight) { SearchIconColors.of(accents, isLight) }
+    val primaryArgb = scheme.primary.toArgb()
 
-    val mic = MicPalette(
-        capsule = Color(colors.micCapsule), stem = Color(colors.micStem),
-        leftCradle = Color(colors.micLeftCradle), rightCradle = Color(colors.micRightCradle),
-    )
-    return when (effectiveTheme) {
-        "Custom G Icon" -> Color(customColor).let { SearchIconPalette(it, it, it, it, mic) }
-        "Accented G Icon" -> Color(accents.primary).let { SearchIconPalette(it, it, it, it, mic) }
-        "System G Icon" -> SearchIconPalette(Color(0xFF4285F4), Color(0xFFFBBC05), Color(0xFF34A853), Color(0xFFEA4335), mic)
-        else -> SearchIconPalette(
-            rim = Color(colors.lensRim), top = Color(colors.lensTop),
-            handle = Color(colors.lensHandle), sparkle = Color(colors.lensSparkle), mic = mic,
+    return remember(prefs, widgetThemeStyle, prefVersion, primaryArgb, accents, colors) {
+        // Follow the icon theme of whichever widget design is active, as saved by Widget Customization.
+        val isMaterialWidget = widgetThemeStyle.startsWith("Material")
+        val effectiveTheme = (if (isMaterialWidget) {
+            prefs.getString("widget_material_material_g_icon", prefs.getString("widget_material_g_icon", null))
+        } else {
+            prefs.getString("widget_system_material_g_icon", null)
+        }) ?: "Material G Icon"
+        // Colours are saved per design; a design never saved falls back to the older shared keys.
+        val designPrefix = if (isMaterialWidget) "widget_material" else "widget_system"
+        fun designInt(element: String, fallback: Int): Int = when {
+            prefs.contains("${designPrefix}_custom_$element") -> prefs.getInt("${designPrefix}_custom_$element", fallback)
+            else -> prefs.getInt("widget_custom_$element", fallback)
+        }
+        val isCustomSync = if (prefs.contains("${designPrefix}_custom_sync_colors")) {
+            prefs.getBoolean("${designPrefix}_custom_sync_colors", false)
+        } else {
+            prefs.getBoolean("widget_custom_sync_colors", false)
+        }
+        val customColor = if (isCustomSync) {
+            designInt("g_icon_color", primaryArgb)
+        } else {
+            designInt("action_icon_color", prefs.getInt("widget_custom_shortcuts_color", primaryArgb))
+        }
+
+        val mic = MicPalette(
+            capsule = Color(colors.micCapsule), stem = Color(colors.micStem),
+            leftCradle = Color(colors.micLeftCradle), rightCradle = Color(colors.micRightCradle),
         )
+        when (effectiveTheme) {
+            "Custom G Icon" -> Color(customColor).let { SearchIconPalette(it, it, it, it, mic) }
+            "Accented G Icon" -> Color(accents.primary).let { SearchIconPalette(it, it, it, it, mic) }
+            "System G Icon" -> SearchIconPalette(Color(0xFF4285F4), Color(0xFFFBBC05), Color(0xFF34A853), Color(0xFFEA4335), mic)
+            else -> SearchIconPalette(
+                rim = Color(colors.lensRim), top = Color(colors.lensTop),
+                handle = Color(colors.lensHandle), sparkle = Color(colors.lensSparkle), mic = mic,
+            )
+        }
     }
 }
 

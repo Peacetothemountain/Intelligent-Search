@@ -55,7 +55,15 @@ fun AppGridItem(
     val otherProfile = app.isOtherProfile()
     val label = app.spokenAppLabel()
     val iconPx = with(LocalDensity.current) { 48.dp.roundToPx() }
-    val appIcon = rememberAppIcon(app.packageName, iconPack, otherProfile, fallback = app.icon, sizePx = iconPx)
+    val appIcon = rememberAppIcon(
+        app.packageName,
+        iconPack,
+        otherProfile,
+        fallback = app.icon,
+        sizePx = iconPx,
+        userHandle = app.userHandle,
+        activityName = app.activityName
+    )
 
     Column(
         modifier = modifier

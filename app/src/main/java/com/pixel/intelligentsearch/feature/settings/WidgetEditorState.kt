@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,6 +32,7 @@ private fun whole(value: Float): Float = value.roundToInt().toFloat()
  * The widget design drafts as plain properties: reading one reads the draft being edited, assigning one updates
  * it. Rebuilt when the user switches design, so [active] always points at that design's draft.
  */
+@Stable
 internal class WidgetDraftFields(active: MutableState<WidgetDesignSettings>, material: MutableState<WidgetDesignSettings>) {
     var subtheme by draftField(active, { it.subtheme }) { d, v -> d.copy(subtheme = v) }
     var materialGIconTheme by draftField(active, { it.gIconTheme }) { d, v -> d.copy(gIconTheme = v) }
@@ -65,6 +67,7 @@ internal class WidgetDraftFields(active: MutableState<WidgetDesignSettings>, mat
 }
 
 /** UI state the widget editor's sections share for as long as the screen is open: dialogs, sheets, drag state. */
+@Stable
 internal class WidgetEditorState(initialSlotItemHeightPx: Float) {
     val pendingCustomShortcutTypes = mutableStateMapOf<String, String>()
     val pendingCustomShortcutValues = mutableStateMapOf<String, String>()
@@ -88,6 +91,7 @@ internal class WidgetEditorState(initialSlotItemHeightPx: Float) {
  * The element being colored by the Custom G style's sliders, and their Hue, Saturation and Brightness (HSV, 0..360 and
  * 0..100); starts over when the user switches design.
  */
+@Stable
 internal class WidgetColorSelection {
     var activeCustomColorTarget by mutableStateOf("g_icon")
     var customIconHue by mutableFloatStateOf(0f)

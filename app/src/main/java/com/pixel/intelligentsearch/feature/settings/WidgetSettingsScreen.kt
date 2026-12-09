@@ -57,12 +57,16 @@ import androidx.core.content.edit
 // WIDGET SETTINGS SCREEN
 // -----------------------------------------------------------------------------------------
 
+@Immutable
 private data class SlotPreviewItem(val slotKey: String, val label: String, val resId: Int)
+
+private val DESIGN_STYLE_OPTIONS = listOf("System Default", "Material You (Minimal)")
 
 /**
  * The live preview's pill: its fill, and whether that fill is light, which picks the colors of the icons on it. The
  * fill is opaque, as the widget's is within its backdrop; the backdrop's own opacity is [WidgetPreviewColors.backdropAlpha].
  */
+@Immutable
 internal data class PreviewPill(val fill: Color, val isLight: Boolean)
 
 /**
@@ -79,11 +83,17 @@ internal fun previewPill(
     isDynamicColorActive: Boolean
 ): PreviewPill {
     val appDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val fullChristmas = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current.isFullChristmas
+    val resolvedLockedPill = if (fullChristmas) {
+        com.pixel.intelligentsearch.core.theme.christmasWidgetColors(appDark).lockedPill
+    } else {
+        DynamicThemeDetector.resolveWidgetColors(LocalContext.current, appDark).lockedPill
+    }
     return previewPill(
         isMaterialDesign, subtheme, lockBlack, accentColor, isDynamicColorActive,
         themedSurface = MaterialTheme.colorScheme.surfaceContainer,
         appDark = appDark,
-        lockedPill = Color(DynamicThemeDetector.resolveWidgetColors(LocalContext.current, appDark).lockedPill)
+        lockedPill = Color(resolvedLockedPill)
     )
 }
 
@@ -131,6 +141,7 @@ internal fun previewPill(
 }
 
 /** The colors the preview is drawn with: this screen's scheme, and whether the app is dark. */
+@Immutable
 internal data class PreviewTheme(
     val primary: Color,
     val primaryContainer: Color,
@@ -139,6 +150,7 @@ internal data class PreviewTheme(
 )
 
 /** Everything the live preview paints for one design, worked out from its draft. */
+@Immutable
 internal data class WidgetPreviewColors(
     /**
      * How opaque the backdrop (the outline, the pill and the circle, drawn as one group under the icons) is, as the
@@ -256,7 +268,11 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     val pendingCustomShortcutValues = ui.pendingCustomShortcutValues
     
     // Discover is the Google app's feed, so it's offered only while the Google app is installed.
-    val discoverAvailable = remember(context) { com.pixel.intelligentsearch.feature.widget.isDiscoverAvailable(context) }
+    val discoverAvailable by produceState(initialValue = false, context) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.pixel.intelligentsearch.feature.widget.isDiscoverAvailable(context)
+        }
+    }
     val appIsDark = MaterialTheme.colorScheme.isDark
     val res = androidx.compose.ui.platform.LocalResources.current
     val shortcutOptions = remember(context, res, discoverAvailable, appIsDark) {
@@ -297,30 +313,13 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         mutableStateOf(widgetStore.load(WidgetDesign.MATERIAL, WidgetDefaults(defaultUserMaterialColor, isDynamicActive)))
     }
 
-    // The design being edited; every "local" value below reads and writes its draft.
+    // The design being edited; isolated sub-composables read its fields so slider drags never recompose the screen.
     val activeDraft = if (isSystem) systemDraft else materialDraft
-
     val fields = remember(isSystem) { WidgetDraftFields(activeDraft, materialDraft) }
-    var localSubtheme by fields::subtheme
-    var localMaterialGIconTheme by fields::materialGIconTheme
     val colors = remember(isSystem) { WidgetColorSelection() }
-    var localShowGIcon by fields::showGIcon
-    var localShowVoice by fields::showVoice
-    var localShortcut1 by fields::shortcut1
-    var localShortcut2 by fields::shortcut2
-    var localShortcut3 by fields::shortcut3
-    var localSlotOrderStr by fields::slotOrderStr
-    var localKeepSystemG by fields::keepSystemG
-    // Material-only settings.
-    var localActionIcon by fields::actionIcon
-
-    // The custom color exactly as the widget will draw it from the saved settings.
-    val computedCustomColorInt = activeDraft.value.customColorInt
-    var draggingSlotKey by ui::draggingSlotKey
     val view = androidx.compose.ui.platform.LocalView.current
     val hapticEngine = remember(context) { com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.get(context) }
     val coroutineScope = rememberCoroutineScope()
-    var selectedTabName by ui::selectedTabName
 
     // What was last loaded or saved, to tell whether there are unsaved changes.
     var savedThemeStyle by remember { mutableStateOf(localThemeStyle) }
@@ -464,8 +463,12 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         )
     }
 
+    var suppressUnsavedWarning by remember(prefs) {
+        mutableStateOf(prefs.getBoolean("widget_suppress_unsaved_warning", false))
+    }
+
     val handleBack = {
-        val suppressed = prefs.getBoolean("widget_suppress_unsaved_warning", false)
+        val suppressed = suppressUnsavedWarning || prefs.getBoolean("widget_suppress_unsaved_warning", false)
         if (hasUnsavedChanges && !suppressed) {
             showUnsavedChangesDialog = true
         } else {
@@ -473,7 +476,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         }
     }
 
-    BackHandler(enabled = hasUnsavedChanges && !prefs.getBoolean("widget_suppress_unsaved_warning", false)) {
+    BackHandler(enabled = hasUnsavedChanges && !suppressUnsavedWarning) {
         showUnsavedChangesDialog = true
     }
 
@@ -492,6 +495,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                 onBack()
             },
             onDontShowAgain = {
+                suppressUnsavedWarning = true
                 prefs.edit { putBoolean("widget_suppress_unsaved_warning", true) }
                 showUnsavedChangesDialog = false
                 onBack()
@@ -524,8 +528,10 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         },
                         onSave = { profiles.saveState(activeProfile, editorDesign()) }
                     )
-                    val canPinWidget = remember(context) {
-                        android.appwidget.AppWidgetManager.getInstance(context)?.isRequestPinAppWidgetSupported == true
+                    val canPinWidget by produceState(initialValue = false, context) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            android.appwidget.AppWidgetManager.getInstance(context)?.isRequestPinAppWidgetSupported == true
+                        }
                     }
                     if (canPinWidget) {
                         IconButton(
@@ -552,11 +558,32 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         var pinnedHeightPx by remember { mutableIntStateOf(0) }
         val pinnedHeight = with(density) { pinnedHeightPx.toDp() }
         val scrollsAsOne = maxHeight < WIDGET_EDITOR_PINNED_MIN_HEIGHT || maxHeight - pinnedHeight < WIDGET_EDITOR_TAB_MIN_HEIGHT
+        val isMaterialDesign = !isSystem
+        // Color Studio holds the search bar's palette (Custom subtheme) and, on the Material design, the Inner
+        // Pill & Circle's: derivedStateOf ensures dragging sliders never recomposes the screen or tab bar.
+        val hasColorStudio by remember(activeDraft, isMaterialDesign) {
+            derivedStateOf { isMaterialDesign || activeDraft.value.subtheme == "Custom" }
+        }
+        val activeTabName by remember(ui, activeDraft, isMaterialDesign) {
+            derivedStateOf {
+                val colorStudioAvailable = isMaterialDesign || activeDraft.value.subtheme == "Custom"
+                when (val name = ui.selectedTabName) {
+                    "Appearance", "Shortcuts" -> name
+                    "Color Studio" -> if (colorStudioAvailable) name else "Appearance"
+                    else -> "Appearance"
+                }
+            }
+        }
+        // Remember the fallback, so a tab that comes back later (picking Custom again) doesn't reopen on its own.
+        LaunchedEffect(activeTabName) {
+            if (ui.selectedTabName != activeTabName) ui.selectedTabName = activeTabName
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (scrollsAsOne) Modifier.verticalScroll(rememberScrollState(), enabled = draggingSlotKey == null)
+                    if (scrollsAsOne) Modifier.verticalScroll(rememberScrollState(), enabled = ui.draggingSlotKey == null)
                     else Modifier
                 )
         ) {
@@ -567,355 +594,584 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     fontWeight = FontWeight.Normal
                 )
             }
-            // Live Preview Card (Pinned at the top for real-time visual feedback), on the preview stage (the page's own
-            // color in dark, the lightest surface in light), with only the matte grain added.
-            val previewShellLook = com.pixel.intelligentsearch.core.ui.expressive.rememberMatteShellLook(
-                containerColor = widgetPreviewStageColor(),
-                border = null
-            )
-            val previewIsMaterialYou = localThemeStyle == "Material You (Minimal)" || localThemeStyle == "Material Design"
-            val previewDraft = activeDraft.value
-            val previewTheme = PreviewTheme(
-                primary = MaterialTheme.colorScheme.primary,
-                primaryContainer = MaterialTheme.colorScheme.primaryContainer,
-                surfaceContainer = MaterialTheme.colorScheme.surfaceContainer,
-                appDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-            )
-            // Worked out by the widget's own rules, so the preview shows what the widget will draw.
-            val previewColors = remember(previewDraft, previewIsMaterialYou, previewTheme, isDynamicActive, context) {
-                widgetPreviewColors(
-                    draft = previewDraft,
-                    isMaterialDesign = previewIsMaterialYou,
-                    theme = previewTheme,
-                    isDynamicColorActive = isDynamicActive,
-                    iconAccents = { isLight -> SearchIconColors.themeAccents(context, isLight) }
-                ) { isDark -> DynamicThemeDetector.resolveWidgetColors(context, isDark) }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .height(150.dp)
-                    .matteShell(previewShellLook, RoundedCornerShape(24.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                    val isCustomTheme = localSubtheme == "Custom"
-                    // The wave behind the preview takes the custom color as picked, opacity and all.
-                    val waveColor = if (isCustomTheme) {
-                        androidx.compose.ui.graphics.Color(computedCustomColorInt)
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    }
-
-                    GeminiCornerSwipeWaveLayer(
-                        colorPrimary = waveColor,
-                        colorSecondary = waveColor,
-                        colorTertiary = waveColor,
-                        colorAccent = waveColor,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
-                    )
-
-                    val effectiveGIconTheme = localMaterialGIconTheme
-                    val isPreviewPillLight = previewColors.pill.isLight
-
-                    val gPrimary = previewColors.accentPrimary
-                    // The Material G style's icons are the search overlay's, worked out from these.
-                    val mPrimary = androidx.compose.ui.graphics.Color(previewColors.materialIconAccents.primary)
-                    val mSecondary = androidx.compose.ui.graphics.Color(previewColors.materialIconAccents.secondary)
-                    val mTertiary = androidx.compose.ui.graphics.Color(previewColors.materialIconAccents.tertiary)
-
-                    // The bar's outline and corners, as the widget draws them.
-                    val barShape = com.pixel.intelligentsearch.feature.widget.WidgetBarShape.of(activeDraft.value, previewIsMaterialYou)
-                    val showsCircle = localActionIcon != "None" && previewIsMaterialYou
-                    // As the widget: the backgrounds are one backdrop behind the icons, faded at once, and the icons
-                    // over it are laid out on the same lines without backgrounds of their own.
-                    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    WidgetPreviewBackdrop(
-                        colors = previewColors,
-                        shape = barShape,
-                        showsCircle = showsCircle,
-                        modifier = Modifier.matchParentSize()
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(barShape.outline.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(barShape.pillHeight.dp)
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-
-                            if (localShowGIcon) {
-                                val isAccented = effectiveGIconTheme == "Accented G Icon"
-                                val isCustom = effectiveGIconTheme == "Custom G Icon" && !localKeepSystemG
-                                val useOriginalGIcon = effectiveGIconTheme == "System G Icon" || (effectiveGIconTheme == "Custom G Icon" && localKeepSystemG)
-                                val customGColorObj = androidx.compose.ui.graphics.Color(previewColors.customIcons.gIcon)
-                                ComposeGIcon(
-                                    modifier = Modifier.size(24.dp),
-                                    primaryColor = if (isCustom) customGColorObj else mPrimary,
-                                    secondaryColor = if (isCustom) customGColorObj else mSecondary,
-                                    tertiaryColor = if (isCustom) customGColorObj else mTertiary,
-                                    isAccented = isAccented || isCustom,
-                                    accentColor = if (isCustom) customGColorObj else gPrimary,
-                                    fallbackTint = if (isCustom) customGColorObj else androidx.compose.ui.graphics.Color.Unspecified,
-                                    useOriginalColors = useOriginalGIcon,
-                                    isPillLight = isPreviewPillLight
-                                )
-                            }
-
-                            Spacer(Modifier.weight(1f))
-                            
-                            val useMaterialYouIcons = previewColors.usesMaterialYouIcons
-                            val slotOrder = localSlotOrderStr.split(",").filter { it.isNotBlank() }
-                            val previewItemsList = mutableListOf<SlotPreviewItem>()
-                            slotOrder.forEach { key ->
-                                when (key) {
-                                    "mic" -> {
-                                        if (localShowVoice) {
-                                            val micRes = if (useMaterialYouIcons) com.pixel.intelligentsearch.R.drawable.ic_mic else com.pixel.intelligentsearch.R.drawable.ic_mic_original
-                                            previewItemsList.add(SlotPreviewItem("mic", "Voice Search", micRes))
-                                        }
-                                    }
-                                    "shortcut1" -> {
-                                        if (localShortcut1 != "None") {
-                                            previewItemsList.add(SlotPreviewItem("shortcut1", localShortcut1, getShortcutIconRes(localShortcut1, useMaterialYouIcons)))
-                                        }
-                                    }
-                                    "shortcut2" -> {
-                                        if (localShortcut2 != "None") {
-                                            previewItemsList.add(SlotPreviewItem("shortcut2", localShortcut2, getShortcutIconRes(localShortcut2, useMaterialYouIcons)))
-                                        }
-                                    }
-                                    "shortcut3" -> {
-                                        if (localShortcut3 != "None") {
-                                            previewItemsList.add(SlotPreviewItem("shortcut3", localShortcut3, getShortcutIconRes(localShortcut3, useMaterialYouIcons)))
-                                        }
-                                    }
-                                }
-                            }
-
-                            val hasCustomShortcuts = effectiveGIconTheme == "Custom G Icon"
-
-                            previewItemsList.forEachIndexed { idx, item ->
-                                if (idx > 0) {
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                }
-                                val isMaterial = effectiveGIconTheme == "Material G Icon"
-
-                                val (scPrimary, scSecondary, scTertiary, scQuaternary) = if (hasCustomShortcuts) {
-                                    val icons = previewColors.customIcons
-                                    val scColor = when (item.slotKey) {
-                                        "mic" -> icons.mic
-                                        "shortcut1" -> icons.shortcut1
-                                        "shortcut2" -> icons.shortcut2
-                                        "shortcut3" -> icons.shortcut3
-                                        else -> icons.gIcon
-                                    }
-                                    val customScColorObj = androidx.compose.ui.graphics.Color(scColor)
-                                    arrayOf(customScColorObj, customScColorObj, customScColorObj, customScColorObj)
-                                } else when (effectiveGIconTheme) {
-                                    "Accented G Icon" -> arrayOf(gPrimary, gPrimary, gPrimary, gPrimary)
-                                    "Material G Icon" -> arrayOf(mPrimary, mSecondary, mTertiary, mPrimary)
-                                    else -> { // System G Icon
-                                        val sysTint = previewColors.systemIconTint
-                                        arrayOf(sysTint, sysTint, sysTint, sysTint)
-                                    }
-                                }
-                                ComposeThemedShortcutIcon(
-                                    resId = item.resId,
-                                    contentDescription = item.label,
-                                    primaryColor = scPrimary,
-                                    secondaryColor = scSecondary,
-                                    tertiaryColor = scTertiary,
-                                    isMaterialTheme = isMaterial,
-                                    modifier = Modifier.size(24.dp),
-                                    isPillLight = isPreviewPillLight,
-                                    fallbackTint = if (isMaterial) gPrimary else scPrimary
-                                )
-                            }
-                        }
-                        
-                        if (showsCircle) {
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier.size(48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val hasCustomAction = effectiveGIconTheme == "Custom G Icon"
-
-                                val (actPrimary, actSecondary, actTertiary, actQuaternary) = if (hasCustomAction) {
-                                    val customActColorObj = androidx.compose.ui.graphics.Color(previewColors.customIcons.action)
-                                    arrayOf(customActColorObj, customActColorObj, customActColorObj, customActColorObj)
-                                } else when (effectiveGIconTheme) {
-                                    "Accented G Icon" -> arrayOf(gPrimary, gPrimary, gPrimary, gPrimary)
-                                    "Material G Icon" -> arrayOf(mPrimary, mSecondary, mTertiary, mPrimary)
-                                    else -> { // System G Icon
-                                        val sysActionTint = previewColors.systemIconTint
-                                        arrayOf(sysActionTint, sysActionTint, sysActionTint, sysActionTint)
-                                    }
-                                }
-                                ComposeActionIcon(
-                                    iconType = localActionIcon,
-                                    modifier = Modifier.size(24.dp),
-                                    primaryColor = actPrimary,
-                                    secondaryColor = actSecondary,
-                                    tertiaryColor = actTertiary,
-                                    quaternaryColor = actQuaternary,
-                                    isMaterialTheme = (effectiveGIconTheme == "Material G Icon"),
-                                    isPillLight = isPreviewPillLight
-                                )
-                            }
-                        }
-                    }
-                    }
-            }
-
-            // Widget Profiles: five whole designs to switch between, as on Application Search.
-            ProfileSelector(
-                count = WidgetProfiles.PROFILE_COUNT,
-                selected = activeProfile,
-                onSelect = { id -> switchProfile(id) },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            WidgetLivePreviewCard(
+                activeDraft = activeDraft,
+                isMaterialDesign = isMaterialDesign,
+                isDynamicActive = isDynamicActive
             )
 
-            // System vs Material Design Switcher, in a settings card as it always was.
-            SettingsCard(
-                // 12dp more inset than the card's own 4dp.
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                lit = false
-            ) {
-                ShellSelector(
-                    options = listOf("System Default", "Material You (Minimal)"),
-                    selected = if (isSystem) "System Default" else "Material You (Minimal)",
-                    // Only shows the other design; its own settings, like the Material design's Inner Pill & Circle
-                    // State, stay as the user left them.
-                    onSelect = { localThemeStyle = it },
-                    itemHeight = 44.dp,
-                    indicatorShape = RoundedCornerShape(24.dp)
-                ) { option, isSel ->
-                    // Wraps between its words at large text rather than spill out of its half.
-                    OneLineLabel(
-                        if (option == "System Default") "System Design" else "Material Design",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
-                    )
-                }
-            }
-
-            // The subtheme pills, above the tabs since they decide what the tabs hold (Color Studio needs Custom).
-            WidgetSubthemeSelector(
-                fields = fields,
+            WidgetTopControls(
+                activeProfile = activeProfile,
+                onSelectProfile = { id -> switchProfile(id) },
                 themeStyle = localThemeStyle,
-                computedCustomColorInt = computedCustomColorInt,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                onSelectThemeStyle = { localThemeStyle = it },
+                fields = fields,
+                activeDraft = activeDraft,
+                hasColorStudio = hasColorStudio,
+                activeTabName = activeTabName,
+                onSelectTab = { ui.selectedTabName = it }
             )
 
-            // Material 3 Expressive Segmented Tab Bar
-            val isCustomActive = localSubtheme == "Custom"
-            // Color Studio holds the search bar's palette (Custom subtheme) and, on the Material design, the Inner
-            // Pill & Circle's: it shows whenever either applies.
-            val hasColorStudio = isCustomActive || previewIsMaterialYou
-            // Each tab's outlined icon, and the filled one it shows while selected.
-            val tabs = remember(hasColorStudio) {
-                listOfNotNull(
-                    Triple("Appearance", Symbols.Outlined.Palette, Symbols.Filled.Palette),
-                    if (hasColorStudio) Triple("Color Studio", Symbols.Outlined.Tune, Symbols.Filled.Tune) else null,
-                    Triple("Shortcuts", Symbols.Outlined.Widgets, Symbols.Filled.Widgets)
-                )
-            }
-
-            // The tab is kept by name, so a design without the open tab (Color Studio needs the Custom subtheme)
-            // falls back to Appearance and the other tabs stay put.
-            val activeTabName = selectedTabName.takeIf { name -> tabs.any { it.first == name } } ?: "Appearance"
-            // Remember the fallback, so a tab that comes back later (picking Custom again) doesn't reopen on its own.
-            LaunchedEffect(activeTabName) {
-                if (selectedTabName != activeTabName) selectedTabName = activeTabName
-            }
-
-            ShellSelector(
-                options = tabs,
-                selected = tabs.first { it.first == activeTabName },
-                onSelect = { selectedTabName = it.first },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                itemHeight = 44.dp,
-                role = androidx.compose.ui.semantics.Role.Tab,
-                // The tab bar's own track, with the matte grain added.
-                containerColor = MaterialTheme.colorScheme.pageTrack(0.5f),
-                shape = RoundedCornerShape(28.dp),
-                indicatorShape = RoundedCornerShape(24.dp)
-            ) { tab, isSel ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isSel) tab.third else tab.second,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = tab.first,
-                        autoSize = oneLineAutoSize(MaterialTheme.typography.labelMedium),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Scrollable Content for Active Tab: its own scroll under the pinned top, or part of the page's.
-            Box(
+            WidgetTabBody(
+                activeTabName = activeTabName,
+                scrollsAsOne = scrollsAsOne,
+                fields = fields,
+                activeDraft = activeDraft,
+                ui = ui,
+                colors = colors,
+                themeStyleState = themeStyleState,
+                isMaterialDesign = isMaterialDesign,
+                isDynamicActive = isDynamicActive,
+                view = view,
+                hapticEngine = hapticEngine,
+                coroutineScope = coroutineScope,
+                density = density,
+                shortcutOptions = shortcutOptions,
+                onShowDoodlesChanged = applyDoodlesNow,
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (scrollsAsOne) Modifier else Modifier.weight(1f))
                     .onPlaced { pinnedHeightPx = it.positionInParent().y.roundToInt() }
-            ) {
-                Column(
-                    modifier = Modifier
-                        .then(
-                            if (scrollsAsOne) Modifier.fillMaxWidth()
-                            else Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = draggingSlotKey == null)
-                        )
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                when (activeTabName) {
-                    "Appearance" -> WidgetAppearanceTab(
-                        fields = fields, ui = ui, colors = colors, themeStyle = themeStyleState,
-                        view = view, hapticEngine = hapticEngine, onShowDoodlesChanged = applyDoodlesNow
-                    )
-
-                    "Color Studio" -> {
-                        // The pill as the bar draws it at Transparency 0, for the Transparency track.
-                        val opaqueBackdrop = WidgetColorRules.backdropAlphas(activeDraft.value.copy(transparency = 0f), previewIsMaterialYou).backdrop
-                        WidgetColorStudioTab(
-                            fields = fields, ui = ui, computedCustomColorInt = computedCustomColorInt,
-                            isMaterialDesign = previewIsMaterialYou,
-                            barBackground = previewColors.pill.fill.copy(alpha = previewColors.pill.fill.alpha * opaqueBackdrop)
-                        )
-                    }
-
-                    "Shortcuts" -> WidgetShortcutsTab(fields = fields, ui = ui, view = view, hapticEngine = hapticEngine, coroutineScope = coroutineScope, density = density, shortcutOptions = shortcutOptions, themeStyle = themeStyleState)
-                }
-            }
-        }
+            )
 
             WidgetEditorDialogs(fields = fields, ui = ui, colors = colors, shortcutOptions = shortcutOptions, prefs = prefs)
         }
         }
     }
+}
+
+@Composable
+private fun WidgetLivePreviewCard(
+    activeDraft: State<WidgetDesignSettings>,
+    isMaterialDesign: Boolean,
+    isDynamicActive: Boolean
+) {
+    val context = LocalContext.current
+    // Live Preview Card (Pinned at the top for real-time visual feedback), on the preview stage (the page's own
+    // color in dark, the lightest surface in light), with only the matte grain added.
+    val previewShellLook = com.pixel.intelligentsearch.core.ui.expressive.rememberMatteShellLook(
+        containerColor = widgetPreviewStageColor(),
+        border = null
+    )
+    val previewDraft = activeDraft.value
+    val computedCustomColorInt = previewDraft.customColorInt
+    val previewTheme = PreviewTheme(
+        primary = MaterialTheme.colorScheme.primary,
+        primaryContainer = MaterialTheme.colorScheme.primaryContainer,
+        surfaceContainer = MaterialTheme.colorScheme.surfaceContainer,
+        appDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    )
+    val activeThemeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
+    val fullChristmasPreview = activeThemeMode.isFullChristmas
+    val festivePreview = activeThemeMode.isFestive
+    val effectivePreviewDraft = if (fullChristmasPreview) {
+        previewDraft.copy(
+            subtheme = if (isMaterialDesign) "Material" else "System",
+            gIconTheme = "Material G Icon",
+            lockBlack = false
+        )
+    } else {
+        previewDraft
+    }
+    // Worked out by the widget's own rules, so the preview shows what the widget will draw.
+    val previewColors = remember(effectivePreviewDraft, isMaterialDesign, previewTheme, isDynamicActive, fullChristmasPreview, context) {
+        widgetPreviewColors(
+            draft = effectivePreviewDraft,
+            isMaterialDesign = isMaterialDesign,
+            theme = previewTheme,
+            isDynamicColorActive = isDynamicActive,
+            iconAccents = { isLight ->
+                if (fullChristmasPreview) {
+                    val c = com.pixel.intelligentsearch.core.theme.christmasWidgetColors(isDark = !isLight)
+                    SearchIconColors.Accents(c.primary, c.secondary, c.tertiary)
+                } else {
+                    SearchIconColors.themeAccents(context, isLight)
+                }
+            }
+        ) { isDark ->
+            if (fullChristmasPreview) com.pixel.intelligentsearch.core.theme.christmasWidgetColors(isDark)
+            else DynamicThemeDetector.resolveWidgetColors(context, isDark)
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .height(150.dp)
+            .matteShell(previewShellLook, RoundedCornerShape(24.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        val isCustomTheme = previewDraft.subtheme == "Custom" && !fullChristmasPreview
+        // The wave behind the preview takes the custom color as picked, opacity and all.
+        val waveColor = if (isCustomTheme) {
+            Color(computedCustomColorInt)
+        } else {
+            MaterialTheme.colorScheme.primary
+        }
+
+        GeminiCornerSwipeWaveLayer(
+            colorPrimary = waveColor,
+            colorSecondary = waveColor,
+            colorTertiary = waveColor,
+            colorAccent = waveColor,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+        )
+
+        val effectiveGIconTheme = if (fullChristmasPreview) "Material G Icon" else previewDraft.gIconTheme
+        val isPreviewPillLight = previewColors.pill.isLight
+
+        val gPrimary = previewColors.accentPrimary
+        // The Material G style's icons are the search overlay's, worked out from these.
+        val mPrimary = Color(previewColors.materialIconAccents.primary)
+        val mSecondary = Color(previewColors.materialIconAccents.secondary)
+        val mTertiary = Color(previewColors.materialIconAccents.tertiary)
+
+        // The bar's outline and corners, as the widget draws them.
+        val barShape = com.pixel.intelligentsearch.feature.widget.WidgetBarShape.of(previewDraft, isMaterialDesign)
+        val showsCircle = previewDraft.actionIcon != "None" && isMaterialDesign
+        // As the widget: the backgrounds are one backdrop behind the icons, faded at once, and the icons
+        // over it are laid out on the same lines without backgrounds of their own.
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            WidgetPreviewBackdrop(
+                colors = previewColors,
+                shape = barShape,
+                showsCircle = showsCircle,
+                modifier = Modifier.matchParentSize()
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(barShape.outline.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(barShape.pillHeight.dp)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (previewDraft.showGIcon) {
+                        val isAccented = effectiveGIconTheme == "Accented G Icon"
+                        val isCustom = effectiveGIconTheme == "Custom G Icon" && !previewDraft.keepSystemG
+                        val useOriginalGIcon = effectiveGIconTheme == "System G Icon" ||
+                            (effectiveGIconTheme == "Custom G Icon" && previewDraft.keepSystemG)
+                        val customGColorObj = Color(previewColors.customIcons.gIcon)
+                        ComposeGIcon(
+                            modifier = Modifier.size(24.dp),
+                            primaryColor = if (isCustom) customGColorObj else mPrimary,
+                            secondaryColor = if (isCustom) customGColorObj else mSecondary,
+                            tertiaryColor = if (isCustom) customGColorObj else mTertiary,
+                            isAccented = isAccented || isCustom,
+                            accentColor = if (isCustom) customGColorObj else gPrimary,
+                            fallbackTint = if (isCustom) customGColorObj else Color.Unspecified,
+                            useOriginalColors = useOriginalGIcon,
+                            isPillLight = isPreviewPillLight
+                        )
+                    }
+
+                    Spacer(Modifier.weight(1f))
+
+                    val useMaterialYouIcons = previewColors.usesMaterialYouIcons
+                    val localSlotOrderStr = previewDraft.slotOrder
+                    val localShowVoice = previewDraft.showVoice
+                    val localShortcut1 = previewDraft.shortcut1
+                    val localShortcut2 = previewDraft.shortcut2
+                    val localShortcut3 = previewDraft.shortcut3
+                    val previewItemsList = remember(
+                        localSlotOrderStr,
+                        localShowVoice,
+                        localShortcut1,
+                        localShortcut2,
+                        localShortcut3,
+                        useMaterialYouIcons
+                    ) {
+                        val slotOrder = localSlotOrderStr.split(",").filter { it.isNotBlank() }
+                        buildList(slotOrder.size) {
+                            slotOrder.forEach { key ->
+                                when (key) {
+                                    "mic" -> {
+                                        if (localShowVoice) {
+                                            val micRes = if (useMaterialYouIcons) {
+                                                com.pixel.intelligentsearch.R.drawable.ic_mic
+                                            } else {
+                                                com.pixel.intelligentsearch.R.drawable.ic_mic_original
+                                            }
+                                            add(SlotPreviewItem("mic", "Voice Search", micRes))
+                                        }
+                                    }
+                                    "shortcut1" -> {
+                                        if (localShortcut1 != "None") {
+                                            add(SlotPreviewItem("shortcut1", localShortcut1, getShortcutIconRes(localShortcut1, useMaterialYouIcons)))
+                                        }
+                                    }
+                                    "shortcut2" -> {
+                                        if (localShortcut2 != "None") {
+                                            add(SlotPreviewItem("shortcut2", localShortcut2, getShortcutIconRes(localShortcut2, useMaterialYouIcons)))
+                                        }
+                                    }
+                                    "shortcut3" -> {
+                                        if (localShortcut3 != "None") {
+                                            add(SlotPreviewItem("shortcut3", localShortcut3, getShortcutIconRes(localShortcut3, useMaterialYouIcons)))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val hasCustomShortcuts = effectiveGIconTheme == "Custom G Icon"
+                    val isMaterial = effectiveGIconTheme == "Material G Icon"
+                    val isAccentedTheme = effectiveGIconTheme == "Accented G Icon"
+                    val sysTint = previewColors.systemIconTint
+
+                    previewItemsList.forEachIndexed { idx, item ->
+                        if (idx > 0) {
+                            Spacer(modifier = Modifier.width(16.dp))
+                        }
+
+                        val scPrimary: Color
+                        val scSecondary: Color
+                        val scTertiary: Color
+                        if (hasCustomShortcuts) {
+                            val icons = previewColors.customIcons
+                            val scColor = when (item.slotKey) {
+                                "mic" -> icons.mic
+                                "shortcut1" -> icons.shortcut1
+                                "shortcut2" -> icons.shortcut2
+                                "shortcut3" -> icons.shortcut3
+                                else -> icons.gIcon
+                            }
+                            val customScColorObj = Color(scColor)
+                            scPrimary = customScColorObj
+                            scSecondary = customScColorObj
+                            scTertiary = customScColorObj
+                        } else if (isAccentedTheme) {
+                            scPrimary = gPrimary
+                            scSecondary = gPrimary
+                            scTertiary = gPrimary
+                        } else if (isMaterial) {
+                            scPrimary = mPrimary
+                            scSecondary = mSecondary
+                            scTertiary = mTertiary
+                        } else {
+                            scPrimary = sysTint
+                            scSecondary = sysTint
+                            scTertiary = sysTint
+                        }
+                        ComposeThemedShortcutIcon(
+                            resId = item.resId,
+                            contentDescription = item.label,
+                            primaryColor = scPrimary,
+                            secondaryColor = scSecondary,
+                            tertiaryColor = scTertiary,
+                            isMaterialTheme = isMaterial,
+                            modifier = Modifier.size(24.dp),
+                            isPillLight = isPreviewPillLight,
+                            fallbackTint = if (isMaterial) gPrimary else scPrimary
+                        )
+                    }
+                }
+
+                if (showsCircle) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val hasCustomAction = effectiveGIconTheme == "Custom G Icon"
+                        val actPrimary: Color
+                        val actSecondary: Color
+                        val actTertiary: Color
+                        val actQuaternary: Color
+                        if (hasCustomAction) {
+                            val customActColorObj = Color(previewColors.customIcons.action)
+                            actPrimary = customActColorObj
+                            actSecondary = customActColorObj
+                            actTertiary = customActColorObj
+                            actQuaternary = customActColorObj
+                        } else when (effectiveGIconTheme) {
+                            "Accented G Icon" -> {
+                                actPrimary = gPrimary
+                                actSecondary = gPrimary
+                                actTertiary = gPrimary
+                                actQuaternary = gPrimary
+                            }
+                            "Material G Icon" -> {
+                                actPrimary = mPrimary
+                                actSecondary = mSecondary
+                                actTertiary = mTertiary
+                                actQuaternary = mPrimary
+                            }
+                            else -> {
+                                val sysActionTint = previewColors.systemIconTint
+                                actPrimary = sysActionTint
+                                actSecondary = sysActionTint
+                                actTertiary = sysActionTint
+                                actQuaternary = sysActionTint
+                            }
+                        }
+                        ComposeActionIcon(
+                            iconType = previewDraft.actionIcon,
+                            modifier = Modifier.size(24.dp),
+                            primaryColor = actPrimary,
+                            secondaryColor = actSecondary,
+                            tertiaryColor = actTertiary,
+                            quaternaryColor = actQuaternary,
+                            isMaterialTheme = (effectiveGIconTheme == "Material G Icon"),
+                            isPillLight = isPreviewPillLight
+                        )
+                    }
+                }
+            }
+            if (festivePreview) {
+                com.pixel.intelligentsearch.core.ui.FestiveWidgetGarlandPreview(
+                    cornerRadiusDp = barShape.outerRadius.toFloat(),
+                    isDarkPill = !isPreviewPillLight,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .clip(RoundedCornerShape(barShape.outerRadius.dp))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetTopControls(
+    activeProfile: Int,
+    onSelectProfile: (Int) -> Unit,
+    themeStyle: String,
+    onSelectThemeStyle: (String) -> Unit,
+    fields: WidgetDraftFields,
+    activeDraft: State<WidgetDesignSettings>,
+    hasColorStudio: Boolean,
+    activeTabName: String,
+    onSelectTab: (String) -> Unit
+) {
+    val isSystem = themeStyle == "System Default"
+
+    // Widget Profiles: five whole designs to switch between, as on Application Search.
+    ProfileSelector(
+        count = WidgetProfiles.PROFILE_COUNT,
+        selected = activeProfile,
+        onSelect = onSelectProfile,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+    )
+
+    // System vs Material Design Switcher, in a settings card as it always was.
+    SettingsCard(
+        // 12dp more inset than the card's own 4dp.
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        lit = false
+    ) {
+        ShellSelector(
+            options = DESIGN_STYLE_OPTIONS,
+            selected = if (isSystem) "System Default" else "Material You (Minimal)",
+            // Only shows the other design; its own settings, like the Material design's Inner Pill & Circle
+            // State, stay as the user left them.
+            onSelect = onSelectThemeStyle,
+            itemHeight = 44.dp,
+            indicatorShape = RoundedCornerShape(24.dp)
+        ) { option, isSel ->
+            // Wraps between its words at large text rather than spill out of its half.
+            OneLineLabel(
+                if (option == "System Default") "System Design" else "Material Design",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
+            )
+        }
+    }
+
+    // The subtheme pills, above the tabs since they decide what the tabs hold (Color Studio needs Custom).
+    WidgetSubthemeBar(
+        fields = fields,
+        activeDraft = activeDraft,
+        themeStyle = themeStyle,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+    )
+
+    // Material 3 Expressive Segmented Tab Bar: each tab's outlined icon, and the filled one it shows while selected.
+    val tabs = remember(hasColorStudio) {
+        listOfNotNull(
+            Triple("Appearance", Symbols.Outlined.Palette, Symbols.Filled.Palette),
+            if (hasColorStudio) Triple("Color Studio", Symbols.Outlined.Tune, Symbols.Filled.Tune) else null,
+            Triple("Shortcuts", Symbols.Outlined.Widgets, Symbols.Filled.Widgets)
+        )
+    }
+
+    ShellSelector(
+        options = tabs,
+        selected = tabs.first { it.first == activeTabName },
+        onSelect = { onSelectTab(it.first) },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        itemHeight = 44.dp,
+        role = androidx.compose.ui.semantics.Role.Tab,
+        // The tab bar's own track, with the matte grain added.
+        containerColor = MaterialTheme.colorScheme.pageTrack(0.5f),
+        shape = RoundedCornerShape(28.dp),
+        indicatorShape = RoundedCornerShape(24.dp)
+    ) { tab, isSel ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        ) {
+            Icon(
+                imageVector = if (isSel) tab.third else tab.second,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = tab.first,
+                autoSize = oneLineAutoSize(MaterialTheme.typography.labelMedium),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun WidgetSubthemeBar(
+    fields: WidgetDraftFields,
+    activeDraft: State<WidgetDesignSettings>,
+    themeStyle: String,
+    modifier: Modifier = Modifier
+) {
+    val computedCustomColorInt by remember(activeDraft) {
+        derivedStateOf { activeDraft.value.customColorInt }
+    }
+    WidgetSubthemeSelector(
+        fields = fields,
+        themeStyle = themeStyle,
+        computedCustomColorInt = computedCustomColorInt,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun WidgetTabBody(
+    activeTabName: String,
+    scrollsAsOne: Boolean,
+    fields: WidgetDraftFields,
+    activeDraft: State<WidgetDesignSettings>,
+    ui: WidgetEditorState,
+    colors: WidgetColorSelection,
+    themeStyleState: MutableState<String>,
+    isMaterialDesign: Boolean,
+    isDynamicActive: Boolean,
+    view: android.view.View,
+    hapticEngine: com.pixel.intelligentsearch.core.haptics.PixelHapticEngine,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+    density: androidx.compose.ui.unit.Density,
+    shortcutOptions: List<Pair<String, ImageVector>>,
+    onShowDoodlesChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // Scrollable Content for Active Tab: its own scroll under the pinned top, or part of the page's.
+    Box(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .then(
+                    if (scrollsAsOne) Modifier.fillMaxWidth()
+                    else Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = ui.draggingSlotKey == null)
+                )
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            when (activeTabName) {
+                "Appearance" -> WidgetAppearanceTab(
+                    fields = fields,
+                    ui = ui,
+                    colors = colors,
+                    themeStyle = themeStyleState,
+                    view = view,
+                    hapticEngine = hapticEngine,
+                    onShowDoodlesChanged = onShowDoodlesChanged
+                )
+
+                "Color Studio" -> WidgetColorStudioTabHost(
+                    fields = fields,
+                    activeDraft = activeDraft,
+                    ui = ui,
+                    isMaterialDesign = isMaterialDesign,
+                    isDynamicActive = isDynamicActive
+                )
+
+                "Shortcuts" -> WidgetShortcutsTab(
+                    fields = fields,
+                    ui = ui,
+                    view = view,
+                    hapticEngine = hapticEngine,
+                    coroutineScope = coroutineScope,
+                    density = density,
+                    shortcutOptions = shortcutOptions,
+                    themeStyle = themeStyleState
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetColorStudioTabHost(
+    fields: WidgetDraftFields,
+    activeDraft: State<WidgetDesignSettings>,
+    ui: WidgetEditorState,
+    isMaterialDesign: Boolean,
+    isDynamicActive: Boolean
+) {
+    val context = LocalContext.current
+    val draft = activeDraft.value
+    val computedCustomColorInt = draft.customColorInt
+    val appDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val fullChristmasPreview = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current.isFullChristmas
+    val effectiveDraft = if (fullChristmasPreview) {
+        draft.copy(
+            subtheme = if (isMaterialDesign) "Material" else "System",
+            gIconTheme = "Material G Icon",
+            lockBlack = false
+        )
+    } else {
+        draft
+    }
+    val themeColors = if (fullChristmasPreview) {
+        com.pixel.intelligentsearch.core.theme.christmasWidgetColors(appDark)
+    } else {
+        DynamicThemeDetector.resolveWidgetColors(context, appDark)
+    }
+    val accentColor = if (effectiveDraft.subtheme == "Custom") {
+        Color(effectiveDraft.customColorInt)
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val pill = previewPill(
+        isMaterialDesign = isMaterialDesign,
+        subtheme = effectiveDraft.subtheme,
+        lockBlack = effectiveDraft.lockBlack,
+        accentColor = accentColor,
+        isDynamicColorActive = isDynamicActive,
+        themedSurface = MaterialTheme.colorScheme.surfaceContainer,
+        appDark = appDark,
+        lockedPill = Color(WidgetColorRules.lockedPill(effectiveDraft, themeColors))
+    )
+    // The pill as the bar draws it at Transparency 0, for the Transparency track.
+    val opaqueBackdrop = WidgetColorRules.backdropAlphas(draft.copy(transparency = 0f), isMaterialDesign).backdrop
+    WidgetColorStudioTab(
+        fields = fields,
+        ui = ui,
+        computedCustomColorInt = computedCustomColorInt,
+        isMaterialDesign = isMaterialDesign,
+        barBackground = pill.fill.copy(alpha = pill.fill.alpha * opaqueBackdrop)
+    )
 }
 
 /**

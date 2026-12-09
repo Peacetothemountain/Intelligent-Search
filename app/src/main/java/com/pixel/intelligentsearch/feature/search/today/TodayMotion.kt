@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.intelligentsearch.R
@@ -99,6 +101,10 @@ internal class Loop(val duration: Long, val easing: Easing, val reverse: Boolean
 
 private const val UNSET = Long.MIN_VALUE
 
+/** Minimum interval between ambient loop ticks (~60 Hz cap so 90/120/144 Hz LTPO panels can step down when idle). */
+private const val LOOP_MIN_STEP_NANOS = 15_500_000L
+private const val LOOP_FRAME_DELAY_MS = 15L
+
 /**
  * One frame loop for all of the page's endless motion: the living light, the sun's glow, the weather line, the sheen
  * and the rest. Each of them ran an infinite transition, a frame loop of its own, so the page woke several coroutines
@@ -128,22 +134,38 @@ internal class LoopClock {
 
     /** Ticks while any loop is in it, and waits without asking for frames while none is. */
     suspend fun run() {
+        var hadFrame = false
         while (true) {
             if (loops.isEmpty()) {
+                hadFrame = false
                 suspendCancellableCoroutine { cont ->
                     waiting = cont
                     cont.invokeOnCancellation { waiting = null }
                 }
             }
+            if (hadFrame) {
+                delay(LOOP_FRAME_DELAY_MS)
+                if (loops.isEmpty()) continue
+            }
             // Animator duration scale, as an infinite transition reads it: a change starts every loop again.
             val s = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
             withInfiniteAnimationFrameNanos { now ->
+                hadFrame = true
+                var changed = false
                 if (s != scale) {
                     scale = s
                     for (loop in loops) loop.start = UNSET
+                    changed = true
                 }
-                for (loop in loops) if (loop.start == UNSET) loop.start = now
-                frameNanos = now
+                for (loop in loops) {
+                    if (loop.start == UNSET) {
+                        loop.start = now
+                        changed = true
+                    }
+                }
+                if (changed || frameNanos == 0L || now < frameNanos || now - frameNanos >= LOOP_MIN_STEP_NANOS) {
+                    frameNanos = now
+                }
             }
         }
     }
@@ -169,9 +191,7 @@ internal val LocalLoopClock = staticCompositionLocalOf<LoopClock?> { null }
 /** Gives [content] one [LoopClock] for all of its endless motion, paused while inactive or thermally throttled. */
 @Composable
 internal fun SharedLoops(active: Boolean = true, content: @Composable () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val thermal = remember(context) { com.pixel.intelligentsearch.core.performance.ADPFThermalManager.getInstance(context) }
-    val throttle by thermal.thermalThrottleLevel.collectAsStateWithLifecycle()
+    val throttle by com.pixel.intelligentsearch.core.performance.ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val hot = throttle >= com.pixel.intelligentsearch.core.performance.ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val running = active && !hot
     val clock = remember { LoopClock() }
@@ -210,9 +230,7 @@ internal fun rememberLoop(durationMs: Int, easing: Easing = FastOutSlowInEasing,
 internal fun LivingLight(warm: Color, modifier: Modifier = Modifier, moving: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
     val animate by rememberAnimationsEnabled()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val thermal = remember(context) { com.pixel.intelligentsearch.core.performance.ADPFThermalManager.getInstance(context) }
-    val throttle by thermal.thermalThrottleLevel.collectAsStateWithLifecycle()
+    val throttle by com.pixel.intelligentsearch.core.performance.ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val hot = throttle >= com.pixel.intelligentsearch.core.performance.ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val dark = scheme.surface.luminance() < 0.5f
     val a = androidx.compose.ui.graphics.lerp(scheme.primaryContainer, scheme.primary, 0.3f).copy(alpha = if (dark) 0.65f else 0.6f)
@@ -273,6 +291,15 @@ private fun DrawScope.glow(brush: Brush, made: Float, x: Float, y: Float, radius
             drawCircle(brush, made, Offset.Zero)
         }
     }
+}
+
+/** Whether these positioned coordinates currently intersect the visible window viewport. */
+internal fun LayoutCoordinates.isInViewport(containerSize: IntSize): Boolean {
+    if (!isAttached) return false
+    val bounds = boundsInWindow()
+    return bounds.width > 0f && bounds.height > 0f &&
+        (containerSize.height <= 0 || (bounds.bottom > 0f && bounds.top < containerSize.height)) &&
+        (containerSize.width <= 0 || (bounds.right > 0f && bounds.left < containerSize.width))
 }
 
 /**
@@ -418,9 +445,9 @@ private fun kotlinx.coroutines.CoroutineScope.launchLater(delayMs: Long, block: 
 }
 
 /** A soft light sweeping across, every five seconds after the first. */
-internal fun Modifier.sheen(): Modifier = composed {
+internal fun Modifier.sheen(active: Boolean = true): Modifier = composed {
     val animate by rememberAnimationsEnabled()
-    if (!animate) return@composed this
+    if (!animate || !active) return@composed this
     val p = rememberLoop(5_000, LinearEasing)
     // Sweeps in the last 30% of each cycle. Until then this holds at 0, and what it is on isn't drawn again.
     val sweep = remember(p) { derivedStateOf { ((p() - 0.7f) / 0.3f).coerceIn(0f, 1f) } }
@@ -444,9 +471,9 @@ internal fun Modifier.sheen(): Modifier = composed {
 }
 
 /** A gentle breath: up to 6% larger and back, every 2.4 seconds. */
-internal fun Modifier.breathe(): Modifier = composed {
+internal fun Modifier.breathe(active: Boolean = true): Modifier = composed {
     val animate by rememberAnimationsEnabled()
-    if (!animate) return@composed this
+    if (!animate || !active) return@composed this
     val breath = rememberLoop(1_200, reverse = true)
     graphicsLayer {
         val s = 1f + 0.06f * breath()
@@ -478,9 +505,14 @@ private class ConfettiState {
 @Composable
 internal fun ConfettiHost(content: @Composable BoxScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val isFestive = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current.isFestive
     val animate by rememberAnimationsEnabled()
     val state = remember { ConfettiState() }
-    val colors = listOf(scheme.primary, scheme.tertiary, Color(0xFFF2B872), Color(0xFF9DD7A6))
+    val colors = if (isFestive) {
+        listOf(Color(0xFFFF3B4E), Color(0xFFFFD85E), Color(0xFF28DB82), Color(0xFFF4FAFF))
+    } else {
+        listOf(scheme.primary, scheme.tertiary, Color(0xFFF2B872), Color(0xFF9DD7A6))
+    }
     SideEffect {
         state.animate = animate
         state.colors = colors

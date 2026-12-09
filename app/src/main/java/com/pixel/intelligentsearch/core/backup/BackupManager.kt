@@ -3,11 +3,11 @@ package com.pixel.intelligentsearch.core.backup
 import com.pixel.intelligentsearch.core.system.WidgetUpdater
 import com.pixel.intelligentsearch.core.data.settings.IntSetting
 import com.pixel.intelligentsearch.core.data.settings.SettingKey
+import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.put
 import android.content.Context
 import android.net.Uri
 import android.util.Log
-import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.currency.CurrencyRateRepository
 import com.pixel.intelligentsearch.core.data.HistoryDao
 import com.pixel.intelligentsearch.core.data.HistoryEntity
@@ -123,6 +123,15 @@ class BackupManager @Inject constructor(
             "searchPills" to SettingsManager.SEARCH_PILLS,
             "activeIconPack" to SettingsManager.ACTIVE_ICON_PACK,
             "customIconPills" to SettingsManager.CUSTOM_ICON_PILLS
+        )
+
+        /**
+         * Backup format markers exported into `sharedPreferencesJson` so [restorePayload] knows which scale and
+         * semantics the exported file uses, while still blocked from being written directly on restore.
+         */
+        private val BACKUP_FORMAT_MARKER_KEYS = setOf(
+            SettingsManager.PILL_OPACITY_LINEAR_KEY,
+            SettingsManager.QUICK_PANEL_CAPS_CHOSEN_APPS_KEY
         )
 
         private fun isBlockedInternalKey(key: String): Boolean {
@@ -284,7 +293,8 @@ class BackupManager @Inject constructor(
         val allCustomPrefs = sharedPrefs.all
         val spJsonObj = JSONObject()
         for ((k, v) in allCustomPrefs) {
-            if (v == null || k in BackupPreferenceSchema.DEVICE_LOCAL_KEYS || k == SettingsManager.STORAGE_VERSION_KEY) continue
+            if (v == null) continue
+            if (k !in BACKUP_FORMAT_MARKER_KEYS && (isBlockedInternalKey(k) || BackupPreferenceSchema.isDebugKey(k))) continue
             val itemObj = JSONObject()
             when (v) {
                 is Boolean -> {
@@ -775,12 +785,21 @@ class BackupManager @Inject constructor(
         fun restoredInt(setting: SettingKey<*>?, value: Int): Int =
             if (setting == SettingsManager.PILL_OPACITY && !pillOpacityIsLinear) SettingsManager.pillOpacityFromOldScale(value) else value
 
+        // Stage Step 1 (rich typed preferences), Step 2/3 (legacy schema-1 snapshot, custom bangs, hidden apps),
+        // and the pre-cap quick panel fit into one atomic SharedPreferences.Editor commit.
+        val editor = sharedPrefs.edit()
+        var stagedRestored = 0
+        var effectiveContextAware = sharedPrefs[SettingsManager.CONTEXT_AWARE_QUICK_APPS]
+        var effectiveSearchPills = sharedPrefs[SettingsManager.SEARCH_PILLS]
+        var effectiveShortcutCount = sharedPrefs[SettingsManager.SHORTCUT_RESULTS_COUNT]
+
+        fun hasKeyInParsedPrefs(setting: SettingKey<*>): Boolean =
+            parsedPrefsJson != null && setting.allNames.any(parsedPrefsJson::has)
+
         // 1. Restore all rich typed preferences from sharedPreferencesJson (Schema 2+)
         if (parsedPrefsJson != null) {
             val spObj = parsedPrefsJson
-            val editor = sharedPrefs.edit()
             val localValues = sharedPrefs.all
-            var typedRestored = 0
             val keys = spObj.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
@@ -806,12 +825,19 @@ class BackupManager @Inject constructor(
                             val boolVal = itemObj.getBoolean("value")
                             if (boolVal && isPrivacyOptInKey(target)) return@runCatching
                             editor.putBoolean(target, boolVal)
+                            if (target == SettingsManager.CONTEXT_AWARE_QUICK_APPS.name) {
+                                effectiveContextAware = boolVal
+                            }
                         }
                         "INT" -> {
                             val intVal = itemObj.getInt("value")
                             val range = (setting as? IntSetting)?.range ?: BackupPreferenceSchema.intRange(key)
                             if (range != null && intVal !in range) return@runCatching
-                            editor.putInt(target, restoredInt(setting, intVal))
+                            val restored = restoredInt(setting, intVal)
+                            editor.putInt(target, restored)
+                            if (target == SettingsManager.SHORTCUT_RESULTS_COUNT.name) {
+                                effectiveShortcutCount = SettingsManager.SHORTCUT_RESULTS_COUNT.sanitize(restored)
+                            }
                         }
                         "LONG" -> editor.putLong(target, itemObj.getLong("value"))
                         "FLOAT" -> {
@@ -832,6 +858,9 @@ class BackupManager @Inject constructor(
                                 runCatching { JSONObject(strVal).optInt("version", 0) }.getOrDefault(0) > SettingsManager.GALLERY_LOOKS_VERSION
                             ) return@runCatching
                             editor.putString(target, strVal)
+                            if (target == SettingsManager.SEARCH_PILLS.name) {
+                                effectiveSearchPills = strVal
+                            }
                         }
                         "STRING_SET" -> {
                             val arr = itemObj.getJSONArray("value")
@@ -848,7 +877,7 @@ class BackupManager @Inject constructor(
                     }
                     // The restored canonical value replaces any old spelling still stored locally.
                     setting?.legacyNames?.forEach(editor::remove)
-                    typedRestored++
+                    stagedRestored++
                 }
             }
             // A widget design's colour sliders from a file older than the HCT seed are HSV, so they mustn't be
@@ -862,56 +891,68 @@ class BackupManager @Inject constructor(
                 val pill = "${design.prefix}_lock_pill_color"
                 if (spObj.has("${design.prefix}_lock_black") && !spObj.has(pill)) editor.remove(pill)
             }
-            if (!editor.commit()) {
-                // Fail closed rather than continuing into a half-restored state if storage writes are failing.
-                Log.w("BackupManager", "Restored typed SharedPreferences could not be saved")
-                return@withContext 0
-            }
-            restoredCount += typedRestored
         }
 
-        // 2 & 3. Batch the DataStore snapshot (schema 1), custom bangs, and hidden apps into a single commit
-        // instead of queuing dozens of separate SharedPreferences apply() writes and listener notifications.
-        val snapshotEditor = sharedPrefs.edit()
-        var snapshotRestored = 0
+        // 2 & 3. Apply legacy preferencesMap only for keys absent from parsedPrefsJson (preserving schema-1
+        // compatibility without redundantly overwriting Step 1), plus custom bangs and hidden apps.
         payload.preferencesMap.forEach { (k, v) ->
-            val restored = BOOLEAN_SETTING_KEYS[k]?.let { key ->
+            if (v.length > BackupPreferenceSchema.MAX_STRING_LENGTH) return@forEach
+            val restored = BOOLEAN_SETTING_KEYS[k]?.takeUnless { hasKeyInParsedPrefs(it) }?.let { key ->
                 v.toBooleanStrictOrNull()
                     ?.takeUnless { it && isPrivacyOptInKey(key.name) }
-                    ?.also { snapshotEditor.put(key, it) }
-            } ?: INT_SETTING_KEYS[k]?.let { key ->
+                    ?.also { boolVal ->
+                        editor.put(key, boolVal)
+                        if (key == SettingsManager.CONTEXT_AWARE_QUICK_APPS) effectiveContextAware = boolVal
+                    }
+            } ?: INT_SETTING_KEYS[k]?.takeUnless { hasKeyInParsedPrefs(it) }?.let { key ->
                 v.toIntOrNull()
                     ?.takeIf { value -> BackupPreferenceSchema.intRange(key.name)?.contains(value) ?: true }
-                    ?.also { snapshotEditor.put(key, restoredInt(key, it)) }
-            } ?: STRING_SETTING_KEYS[k]?.let { key ->
+                    ?.also { intVal ->
+                        val finalVal = restoredInt(key, intVal)
+                        editor.put(key, finalVal)
+                        if (key == SettingsManager.SHORTCUT_RESULTS_COUNT) {
+                            effectiveShortcutCount = SettingsManager.SHORTCUT_RESULTS_COUNT.sanitize(finalVal)
+                        }
+                    }
+            } ?: STRING_SETTING_KEYS[k]?.takeUnless { hasKeyInParsedPrefs(it) }?.let { key ->
                 if (key == SettingsManager.CUSTOM_SEARCH_ENGINE_URL && !isValidCustomSearchUrl(v)) {
                     null
                 } else if (leavesTor(torHere, key.name, v)) {
                     null
                 } else {
-                    snapshotEditor.put(key, v)
+                    editor.put(key, v)
+                    if (key == SettingsManager.SEARCH_PILLS) effectiveSearchPills = v
                     v
                 }
             }
-            if (restored != null) snapshotRestored++
+            if (restored != null) stagedRestored++
         }
 
-        // Restore Custom Bangs & Section Configs (including empty "[]" or emptyList() so clean backups clear prior items)
-        if (payload.customBangsJson.isNotBlank()) {
-            snapshotEditor.put(SettingsManager.CUSTOM_BANGS_JSON, payload.customBangsJson)
-            snapshotRestored++
+        // Restore Custom Bangs & Hidden Apps when absent from parsedPrefsJson (including empty "[]" or emptyList()
+        // so clean backups clear prior items).
+        if (!hasKeyInParsedPrefs(SettingsManager.CUSTOM_BANGS_JSON) && payload.customBangsJson.isNotBlank()) {
+            editor.put(SettingsManager.CUSTOM_BANGS_JSON, payload.customBangsJson)
+            stagedRestored++
         }
 
-        snapshotEditor.put(SettingsManager.HIDDEN_APPS, payload.hiddenApps.toSet())
-        snapshotRestored += payload.hiddenApps.size
-        if (!snapshotEditor.commit()) {
-            Log.w("BackupManager", "Restored snapshot SharedPreferences could not be saved")
-            return@withContext restoredCount
+        if (!hasKeyInParsedPrefs(SettingsManager.HIDDEN_APPS)) {
+            editor.put(SettingsManager.HIDDEN_APPS, payload.hiddenApps.toSet())
+            stagedRestored += payload.hiddenApps.size
         }
-        restoredCount += snapshotRestored
-        if (!quickPanelCapsChosenApps) {
-            sharedPrefs.edit(commit = true) { SettingsManager.fitQuickPanelToChosenApps(sharedPrefs, this) }
+
+        if (!quickPanelCapsChosenApps && !effectiveContextAware) {
+            val chosen = effectiveSearchPills.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct().size
+            if (chosen > effectiveShortcutCount) {
+                editor.put(SettingsManager.SHORTCUT_RESULTS_COUNT, chosen)
+            }
         }
+
+        if (!editor.commit()) {
+            // Fail closed rather than continuing into a half-restored state if storage writes are failing.
+            Log.w("BackupManager", "Restored SharedPreferences could not be saved")
+            return@withContext 0
+        }
+        restoredCount += stagedRestored
 
         // Scheduled work lives outside the settings file: a restored Calculator, Live Currency Rates or search engine
         // setting (Tor) can mean the daily rates download must stop. Applied now the settings are in, so a failure

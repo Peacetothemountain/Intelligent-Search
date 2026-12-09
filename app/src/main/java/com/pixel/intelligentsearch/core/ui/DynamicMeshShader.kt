@@ -154,13 +154,8 @@ internal fun rememberSettableMeshClock(
     frameGapMs: Long = MESH_FRAME_GAP_MS,
     throttleLevelState: State<ADPFThermalManager.ThermalThrottleLevel>? = null
 ): androidx.compose.runtime.MutableFloatState {
-    val resolvedThrottleState = if (throttleLevelState != null) {
-        throttleLevelState
-    } else {
-        val context = androidx.compose.ui.platform.LocalContext.current
-        val adpfThermalManager = remember(context) { ADPFThermalManager.getInstance(context) }
-        adpfThermalManager.thermalThrottleLevel.collectAsStateWithLifecycle()
-    }
+    val resolvedThrottleState = throttleLevelState
+        ?: ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val isThermallyThrottled = resolvedThrottleState.value >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val animationsEnabled by rememberAnimationsEnabled()
     val stoppedForAccessibility = stopsWithAnimationsRemoved && !animationsEnabled
@@ -224,9 +219,7 @@ fun Modifier.materialYouEdgeGlowMesh(
     val lightTertiaryState = androidx.compose.runtime.rememberUpdatedState(scheme.tertiary)
     val strengthState = androidx.compose.runtime.rememberUpdatedState(glowStrength.coerceIn(0f, 1.2f))
 
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val adpfThermalManager = remember(context) { ADPFThermalManager.getInstance(context) }
-    val throttleLevelState = adpfThermalManager.thermalThrottleLevel.collectAsStateWithLifecycle()
+    val throttleLevelState = ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     // Unlike the other mesh backgrounds, this one keeps drifting with animations removed; the overlay screenshots
     // are recorded with it drifting.
     val timeState = rememberMeshClock(

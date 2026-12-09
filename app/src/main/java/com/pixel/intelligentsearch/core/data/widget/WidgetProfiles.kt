@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.core.data.widget
 
 import android.content.SharedPreferences
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.StringSetting
@@ -23,6 +24,7 @@ import kotlinx.serialization.json.put
 import java.util.concurrent.ConcurrentHashMap
 
 /** One widget profile's whole design: the [design] the widget shows, and both designs' customization. */
+@Immutable
 data class WidgetProfileDesign(
     val design: WidgetDesign,
     val system: WidgetDesignSettings,

@@ -15,8 +15,22 @@ class OverlayBaselineProfileGenerator {
 
     @get:Rule val rule = BaselineProfileRule()
 
+    /**
+     * Strict cold-start journeys (`includeInStartupProfile = true`): ONLY cold launch to first rendered frame for
+     * Search and Discover so primary `classes.dex` stays tightly packed with frame-1 bytecode under
+     * `dexLayoutOptimization = true`.
+     */
     @Test
-    fun generate() = rule.collect(packageName = TARGET_PACKAGE, includeInStartupProfile = true) {
+    fun startup() = rule.collect(packageName = TARGET_PACKAGE, includeInStartupProfile = true) {
+        pressHome()
+        openOverlay()
+        pressHome()
+        openDiscover()
+    }
+
+    /** First-query typing & calculation: compiled AOT into `baseline-prof.txt` without bloating `startup-prof.txt`. */
+    @Test
+    fun overlayTyping() = rule.collect(packageName = TARGET_PACKAGE, includeInStartupProfile = false) {
         pressHome()
         openOverlay()
         typeAQuery()

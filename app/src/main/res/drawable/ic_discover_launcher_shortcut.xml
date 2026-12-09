@@ -1,0 +1,45 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Circular Material You container backdrop so home-screen/dock shortcuts look native -->
+    <path
+        android:fillColor="@color/discover_shortcut_bg"
+        android:pathData="M24,2 A22,22 0 1,0 24,46 A22,22 0 1,0 24,2 Z" />
+
+    <!-- Horizon line -->
+    <path
+        android:strokeColor="@color/widget_icon_secondary"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M 11,31.6 L 37,31.6" />
+
+    <!-- Travelled day arc behind the sun -->
+    <path
+        android:strokeColor="@color/widget_icon_tertiary"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M 12.6,31.6 A 11.4,11.4 0 0 1 23.2,20.2" />
+
+    <!-- Remaining arc dots ahead of the sun -->
+    <path
+        android:fillColor="@color/widget_icon_tertiary"
+        android:pathData="M 33.2,25.0 m -1.2,0 a 1.2,1.2 0 1,0 2.4,0 a 1.2,1.2 0 1,0 -2.4,0" />
+    <path
+        android:fillColor="@color/widget_icon_tertiary"
+        android:pathData="M 35.0,28.1 m -1.2,0 a 1.2,1.2 0 1,0 2.4,0 a 1.2,1.2 0 1,0 -2.4,0" />
+
+    <!-- Radiant sun glow -->
+    <path
+        android:fillColor="@color/widget_icon_primary"
+        android:fillAlpha="0.22"
+        android:pathData="M 28.4,21.0 m -4.8,0 a 4.8,4.8 0 1,0 9.6,0 a 4.8,4.8 0 1,0 -9.6,0" />
+
+    <!-- Sun disc on its arc -->
+    <path
+        android:fillColor="@color/widget_icon_primary"
+        android:pathData="M 28.4,21.0 m -3.2,0 a 3.2,3.2 0 1,0 6.4,0 a 3.2,3.2 0 1,0 -6.4,0" />
+
+</vector>

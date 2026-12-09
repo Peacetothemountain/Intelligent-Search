@@ -34,8 +34,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +109,12 @@ internal val LocalGlanceSource = staticCompositionLocalOf<GlanceSource?> { null 
 internal class GlanceClock(val now: () -> Long, val ticks: Boolean, val elapsed: () -> Long = SystemClock::elapsedRealtime)
 
 internal val LocalGlanceClock = staticCompositionLocalOf { GlanceClock(System::currentTimeMillis, ticks = true) }
+
+/**
+ * True while the search overlay is hidden or fully occluded (e.g. by the opaque Discover/Today layer),
+ * pausing background idle-flow shaders, festive clocks, At a Glance clock ticks, and media seek animations.
+ */
+internal val LocalOverlayPaused = compositionLocalOf { false }
 
 /**
  * The time now, updated every [periodMs] (on the whole period) while composed and ticking, and only while the search
@@ -193,7 +201,7 @@ internal fun rememberGlanceItems(hiddenApps: Set<String>, active: Boolean): List
             source.snapshots(toggles, hiddenApps).collect { value = it }
         }
     }
-    val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS, enabled = snapshot.alarm != null || snapshot.events.isNotEmpty())
+    val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS, enabled = active && (snapshot.alarm != null || snapshot.events.isNotEmpty()))
     val items = remember(snapshot, toggles, now) { glanceItems(snapshot, toggles, now) }
     // Once, a week in and after enough use: one line asking for a rating, ahead of the rest.
     val askForRating = rememberRatingAskDue() && toggles.enabled
@@ -266,6 +274,7 @@ internal fun GlanceCard(
     onOpened: () -> Unit,
     modifier: Modifier = Modifier,
     fullWidth: Boolean = false,
+    isPaused: Boolean = LocalOverlayPaused.current,
     highlight: @Composable (key: String) -> Modifier = { Modifier }
 ) {
     val animate by rememberAnimationsEnabled()
@@ -278,14 +287,14 @@ internal fun GlanceCard(
                 .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier.glanceCardWidth())
                 .clip(GlanceCardShape)
                 .materialYouGeminiPlate(cornerRadius = GLANCE_CARD_RADIUS, alpha = plateAlpha)
-                .geminiPlateIdleFlow(idle = true, alpha = plateAlpha)
+                .geminiPlateIdleFlow(idle = !isPaused, alpha = plateAlpha)
                 .then(if (animate) Modifier.animateContentSize(ExpressiveMotionTokens.Spatial.ExpressiveDefault()) else Modifier)
                 .padding(6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            GlanceHeader()
+            GlanceHeader(isPaused = isPaused)
             for (item in items) {
-                key(item.key) { GlanceItemRow(item, onOpened, modifier = highlight(item.key)) }
+                key(item.key) { GlanceItemRow(item, onOpened, modifier = highlight(item.key), isPaused = isPaused) }
             }
         }
     }
@@ -298,7 +307,7 @@ internal fun GlanceCard(
  * large text, so the two never overlap.
  */
 @Composable
-private fun GlanceHeader() {
+private fun GlanceHeader(isPaused: Boolean = false) {
     val showClock by rememberSetting(SettingsManager.GLANCE_CLOCK)
     val clockStyle by rememberSetting(SettingsManager.GLANCE_CLOCK_STYLE)
     Row(
@@ -318,7 +327,17 @@ private fun GlanceHeader() {
                 .semantics { heading() }
                 .testTag(GLANCE_HEADER_TAG)
         )
-        if (showClock) GlanceClockFace(style = GlanceClockStyle.from(clockStyle))
+        if (showClock) {
+            val baseClock = LocalGlanceClock.current
+            if (isPaused && baseClock.ticks) {
+                val pausedClock = remember(baseClock) { GlanceClock(baseClock.now, ticks = false, baseClock.elapsed) }
+                CompositionLocalProvider(LocalGlanceClock provides pausedClock) {
+                    GlanceClockFace(style = GlanceClockStyle.from(clockStyle))
+                }
+            } else {
+                GlanceClockFace(style = GlanceClockStyle.from(clockStyle))
+            }
+        }
     }
 }
 
@@ -331,17 +350,17 @@ internal val GLANCE_HEADER_TOP_INSET = 4.dp
 
 /** One item's row in the card; [modifier] carries the keyboard's ring on it. */
 @Composable
-private fun GlanceItemRow(item: GlanceItem, onOpened: () -> Unit, modifier: Modifier) {
+private fun GlanceItemRow(item: GlanceItem, onOpened: () -> Unit, modifier: Modifier, isPaused: Boolean = false) {
     val context = LocalContext.current
     val open = {
         onOpened()
         openGlanceItem(context, item)
     }
     when (item) {
-        is GlanceItem.Timer -> TimerRow(item.timer, open, modifier)
-        is GlanceItem.Alarm -> AlarmRow(item.alarm.triggerAt, open, modifier)
-        is GlanceItem.Media -> MediaRow(item.media, open, modifier)
-        is GlanceItem.Event -> EventRow(item.event, open, modifier)
+        is GlanceItem.Timer -> TimerRow(item.timer, open, modifier, isPaused = isPaused)
+        is GlanceItem.Alarm -> AlarmRow(item.alarm.triggerAt, open, modifier, isPaused = isPaused)
+        is GlanceItem.Media -> MediaRow(item.media, open, modifier, isPaused = isPaused)
+        is GlanceItem.Event -> EventRow(item.event, open, modifier, isPaused = isPaused)
         is GlanceItem.Birthday -> BirthdayRow(item.birthday, open, modifier)
         GlanceItem.RateAsk -> RateAskRow(onOpened, open, modifier)
     }
@@ -466,8 +485,8 @@ private fun GlanceBadge(icon: ImageVector) {
 
 /** A running timer counting down each second, a timer that has run out, or a stopwatch counting up. */
 @Composable
-private fun TimerRow(timer: GlanceTimer, open: () -> Unit, modifier: Modifier) {
-    val now = rememberGlanceNow(1_000L, enabled = timer.kind != GlanceTimer.Kind.TimesUp)
+private fun TimerRow(timer: GlanceTimer, open: () -> Unit, modifier: Modifier, isPaused: Boolean = false) {
+    val now = rememberGlanceNow(1_000L, enabled = !isPaused && timer.kind != GlanceTimer.Kind.TimesUp)
     val kindLabel = if (timer.kind == GlanceTimer.Kind.Stopwatch) "Stopwatch" else "Timer"
     val label = timer.label.takeIf { it.isNotBlank() && !it.equals(kindLabel, ignoreCase = true) }
     GlanceRow(
@@ -481,9 +500,9 @@ private fun TimerRow(timer: GlanceTimer, open: () -> Unit, modifier: Modifier) {
 
 /** The next alarm, its time in the phone's 12 or 24 hour style; opens the alarm's own page, else the clock's alarms. */
 @Composable
-private fun AlarmRow(triggerAt: Long, open: () -> Unit, modifier: Modifier) {
+private fun AlarmRow(triggerAt: Long, open: () -> Unit, modifier: Modifier, isPaused: Boolean = false) {
     val context = LocalContext.current
-    val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS)
+    val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS, enabled = !isPaused)
     // Formatted again on each tick, so a new time zone or 12 or 24 hour style shows while the search is kept open.
     val time = remember(triggerAt, now) {
         android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(triggerAt))
@@ -502,10 +521,10 @@ private fun AlarmRow(triggerAt: Long, open: () -> Unit, modifier: Modifier) {
  * the pill of Previous, Play or Pause and Next ([GlanceMediaControls]).
  */
 @Composable
-private fun MediaRow(media: GlanceMedia, open: () -> Unit, modifier: Modifier) {
+private fun MediaRow(media: GlanceMedia, open: () -> Unit, modifier: Modifier, isPaused: Boolean = false) {
     Column(Modifier.fillMaxWidth()) {
         MediaTitleRow(media, open, modifier)
-        GlanceMediaControls(media)
+        GlanceMediaControls(media, isPaused = isPaused)
     }
 }
 
@@ -590,9 +609,9 @@ internal fun calendarEventWhen(event: CalendarEvent, time: String, now: Long, zo
 
 /** An upcoming calendar event: its title, then when it is ([calendarEventWhen]); opens the event in the calendar app. */
 @Composable
-private fun EventRow(event: CalendarEvent, open: () -> Unit, modifier: Modifier) {
+private fun EventRow(event: CalendarEvent, open: () -> Unit, modifier: Modifier, isPaused: Boolean = false) {
     val context = LocalContext.current
-    val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS)
+    val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS, enabled = !isPaused)
     // Formatted again on each tick, so a new time zone or 12 or 24 hour style shows while the search is kept open.
     val time = remember(event.beginMillis, now) {
         android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(event.beginMillis))

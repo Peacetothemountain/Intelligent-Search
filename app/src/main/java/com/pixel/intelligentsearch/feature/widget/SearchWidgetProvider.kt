@@ -72,7 +72,11 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         // (broadcasts only the system can send), triggers a full refresh here. (Wallpaper and configuration
         // broadcasts are never delivered to manifest receivers.)
         when (intent.action) {
+            AppWidgetManager.ACTION_APPWIDGET_UPDATE -> {
+                (context.applicationContext as? com.pixel.intelligentsearch.App)?.ensureFullWarmup()
+            }
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                (context.applicationContext as? com.pixel.intelligentsearch.App)?.ensureFullWarmup()
                 DynamicThemeDetector.invalidateCache()
                 clearBitmapCache()
                 WidgetIntents.invalidateCaches()
@@ -82,6 +86,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             // Which doodle the G shows depends on the date where the phone is, and some doodles on its region
             // (the language setting's country).
             Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_LOCALE_CHANGED -> {
+                (context.applicationContext as? com.pixel.intelligentsearch.App)?.ensureFullWarmup()
                 dispatchDoodleAndUpdateAll(context)
             }
         }
@@ -119,6 +124,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
+        (context.applicationContext as? com.pixel.intelligentsearch.App)?.ensureFullWarmup()
         // Placed while the app was already running: watch the palette from now, not from the next start.
         val pendingResult = goAsync()
         if (pendingResult != null) {

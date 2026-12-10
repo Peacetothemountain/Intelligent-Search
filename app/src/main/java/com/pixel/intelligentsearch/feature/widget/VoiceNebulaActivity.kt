@@ -48,7 +48,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
 import com.pixel.intelligentsearch.core.system.GoogleApps
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
@@ -89,18 +93,19 @@ class VoiceNebulaActivity : ComponentActivity() {
     private var heard by mutableStateOf("")
     private var phase by mutableStateOf(Phase.AwaitingPermission)
     private var barTop by mutableIntStateOf(-1)
+    private var torActiveCached: Boolean = false
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             phase = Phase.Listening
             listen()
-        } else if (torActive()) {
+        } else if (torActiveCached) {
             finishQuietly()
         } else {
             openGoogleVoice()
         }
     }
 
-    private fun torActive(): Boolean =
+    private fun readTorActive(): Boolean =
         com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
             com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(this)
         )
@@ -121,24 +126,31 @@ class VoiceNebulaActivity : ComponentActivity() {
                 }
             }
         })
-        if (torActive()) {
-            if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                android.widget.Toast.makeText(
-                    applicationContext,
-                    "Voice search needs on-device speech while Tor is your search engine.",
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
-                finishQuietly()
-                return
-            }
-        } else if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            openGoogleVoice()
-            return
-        }
-        val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        phase = if (hasMic) Phase.Listening else Phase.AwaitingPermission
         setContent { IntelligentSearchTheme(darkTheme = true) { Listening() } }
-        if (hasMic) listen() else askMic.launch(Manifest.permission.RECORD_AUDIO)
+        lifecycleScope.launch {
+            val tor = withContext(Dispatchers.IO) { readTorActive() }
+            torActiveCached = tor
+            if (isFinishing || isDestroyed) return@launch
+            if (tor) {
+                if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this@VoiceNebulaActivity)) {
+                    android.widget.Toast.makeText(
+                        applicationContext,
+                        "Voice search needs on-device speech while Tor is your search engine.",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    finishQuietly()
+                    return@launch
+                }
+            } else if (!SpeechRecognizer.isRecognitionAvailable(this@VoiceNebulaActivity) &&
+                com.pixel.intelligentsearch.feature.voice.otherRecognitionService(this@VoiceNebulaActivity) == null
+            ) {
+                openGoogleVoice()
+                return@launch
+            }
+            val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            phase = if (hasMic) Phase.Listening else Phase.AwaitingPermission
+            if (hasMic) listen() else askMic.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -165,10 +177,16 @@ class VoiceNebulaActivity : ComponentActivity() {
 
     @android.annotation.SuppressLint("MissingPermission") // Only called with the microphone allowed.
     private fun listen(feedAudio: Boolean = true) {
-        val tor = torActive()
+        val tor = torActiveCached
         val r = runCatching {
-            if (tor) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-            else SpeechRecognizer.createSpeechRecognizer(this)
+            if (tor) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            } else {
+                // Route directly to the device's other recognition service so being default assistant doesn't bounce through ourselves.
+                com.pixel.intelligentsearch.feature.voice.otherRecognitionService(this)?.let { other ->
+                    SpeechRecognizer.createSpeechRecognizer(this, other)
+                } ?: SpeechRecognizer.createSpeechRecognizer(this)
+            }
         }.getOrNull() ?: run {
             if (tor) finishQuietly() else openGoogleVoice()
             return
@@ -276,7 +294,7 @@ class VoiceNebulaActivity : ComponentActivity() {
                 }
                 else -> {
                     stopListening()
-                    if (torActive()) close() else openGoogleVoice()
+                    if (torActiveCached) close() else openGoogleVoice()
                 }
             }
         }

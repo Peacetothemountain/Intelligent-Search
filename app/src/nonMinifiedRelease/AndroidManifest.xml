@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Merged only into nonMinifiedRelease for on-device Baseline Profile collection; release keeps all three exported="false". -->
+    <application>
+        <activity
+            android:name="com.pixel.intelligentsearch.feature.gemini.GeminiOverlayActivity"
+            android:exported="true"
+            tools:node="merge"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.pixel.intelligentsearch.feature.widget.WidgetActivity"
+            android:exported="true"
+            tools:node="merge"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.pixel.intelligentsearch.feature.widget.VoiceNebulaActivity"
+            android:exported="true"
+            tools:node="merge"
+            tools:replace="android:exported" />
+    </application>
+</manifest>

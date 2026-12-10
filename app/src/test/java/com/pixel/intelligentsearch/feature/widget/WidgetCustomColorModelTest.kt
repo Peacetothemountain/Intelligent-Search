@@ -6,7 +6,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
-import com.google.android.material.color.utilities.Hct
+import com.pixel.intelligentsearch.core.theme.mcu.Hct
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper

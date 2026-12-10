@@ -108,6 +108,43 @@ object NaturalLanguageIntentParser {
         "forwarding", "notification", "notifications", "alert", "alerts", "blocker", "spam", "download", "update"
     )
 
+    internal data class ParsedRecipientQuery(
+        val wholeTokens: List<String>,
+        val initials: List<String>,
+        val valid: Boolean
+    )
+
+    internal fun parseRecipientQuery(typed: String): ParsedRecipientQuery {
+        val trimmed = typed.trim()
+        if (trimmed.isEmpty()) return ParsedRecipientQuery(emptyList(), emptyList(), valid = false)
+        val wholeTokens = ArrayList<String>(4)
+        val initials = ArrayList<String>(2)
+        for (word in trimmed.split(WHITESPACE_REGEX)) {
+            val tokens = nameTokens(word)
+            if (tokens.isEmpty()) return ParsedRecipientQuery(emptyList(), emptyList(), valid = false)
+            if (INITIAL_REGEX.matches(word)) {
+                initials += tokens.single()
+            } else {
+                wholeTokens.addAll(tokens)
+            }
+        }
+        return ParsedRecipientQuery(wholeTokens, initials, valid = wholeTokens.isNotEmpty())
+    }
+
+    /**
+     * Pre-parsed overload that matches [parsed] against pre-tokenized [contactNameWords] without repeating
+     * Unicode NFD normalization or regex splitting across every candidate contact.
+     */
+    internal fun namesContact(parsed: ParsedRecipientQuery, contactNameWords: List<String>): Boolean {
+        if (!parsed.valid || contactNameWords.isEmpty()) return false
+        val left = contactNameWords.toMutableList()
+        for (token in parsed.wholeTokens) {
+            if (!left.remove(token) && token !in contactNameWords) return false
+        }
+        if (left.size == contactNameWords.size) return false
+        return parsed.initials.all { initial -> left.firstOrNull { it.startsWith(initial) }?.let(left::remove) == true }
+    }
+
     /**
      * Whether [typed] names the contact called [contactName]: every typed word is a whole word of the name, accents
      * aside ("tom" and "tom baker" are Tom Baker, "jose" is José), or a lone letter that starts another of its words
@@ -115,20 +152,9 @@ object NaturalLanguageIntentParser {
      * start of any name, so "to" finds Tom and "art" Arthur; a message only goes to someone named outright.
      */
     internal fun namesContact(typed: String, contactName: String): Boolean {
-        val nameWords = nameTokens(contactName)
-        val left = nameWords.toMutableList()
-        val initials = ArrayList<String>()
-        for (word in typed.trim().split(WHITESPACE_REGEX)) {
-            val tokens = nameTokens(word)
-            if (tokens.isEmpty()) return false
-            if (INITIAL_REGEX.matches(word)) {
-                initials += tokens.single()
-                continue
-            }
-            for (token in tokens) if (!left.remove(token) && token !in nameWords) return false
-        }
-        if (left.size == nameWords.size) return false
-        return initials.all { initial -> left.firstOrNull { it.startsWith(initial) }?.let(left::remove) == true }
+        val parsed = parseRecipientQuery(typed)
+        if (!parsed.valid) return false
+        return namesContact(parsed, nameTokens(contactName))
     }
 
     // A lone letter, maybe with a dot: an initial ("sarah c", "john f.").

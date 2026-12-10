@@ -107,7 +107,11 @@ class UnifiedSearchCoordinator @Inject constructor(
         val metadata: SearchScoringEngine.ScoringMetadata = SearchScoringEngine.ScoringMetadata(),
         val precomputedMetaphone: DoubleMetaphone.MetaphoneResult? = null,
         /** The result's [ResultKeys] name, under which its pin is stored; null when it can't be pinned. */
-        val shortcutKey: String? = null
+        val shortcutKey: String? = null,
+        /** Secondary searchable text (e.g. a contact's email when [subtitle] holds the phone number). */
+        val extraSubtitle: String? = null,
+        /** Additional phone numbers stored on a contact, scored independently from [subtitle]. */
+        val alternatePhoneNumbers: List<String> = emptyList()
     ) {
         internal val rawTitle: String = title.trim()
         val lowerTitle: String = rawTitle.lowercase()
@@ -121,10 +125,29 @@ class UnifiedSearchCoordinator @Inject constructor(
 
         val subtitleLower: String = subtitle?.trim()?.lowercase().orEmpty()
         val subtitleFolded: String = if (subtitleLower.isEmpty()) "" else QueryNormalizer.normalize(subtitleLower)
-        val foldedSearchableText: String = when {
-            foldedTitle.isEmpty() -> subtitleFolded
-            subtitleFolded.isEmpty() -> foldedTitle
-            else -> "$foldedTitle $subtitleFolded"
+        internal val extraSubtitleFolded: String =
+            if (extraSubtitle.isNullOrBlank()) "" else QueryNormalizer.normalize(extraSubtitle.trim().lowercase())
+        internal val hasSearchableSubtitle: Boolean =
+            subtitleLower.isNotEmpty() || extraSubtitleFolded.isNotEmpty() || alternatePhoneNumbers.isNotEmpty()
+        val foldedSearchableText: String = buildString {
+            if (foldedTitle.isNotEmpty()) append(foldedTitle)
+            if (subtitleFolded.isNotEmpty()) {
+                if (isNotEmpty()) append(' ')
+                append(subtitleFolded)
+            }
+            if (extraSubtitleFolded.isNotEmpty()) {
+                if (isNotEmpty()) append(' ')
+                append(extraSubtitleFolded)
+            }
+            if (alternatePhoneNumbers.isNotEmpty()) {
+                for (i in 0 until alternatePhoneNumbers.size) {
+                    val altFolded = QueryNormalizer.normalize(alternatePhoneNumbers[i])
+                    if (altFolded.isNotEmpty()) {
+                        if (isNotEmpty()) append(' ')
+                        append(altFolded)
+                    }
+                }
+            }
         }
 
         internal val titleFirstSoundMask: Int = SearchScoringEngine.firstSoundsMaskOf(lowerTitle)
@@ -171,11 +194,34 @@ class UnifiedSearchCoordinator @Inject constructor(
                 ?: SearchScoringEngine.extractSubtitleTokens(subtitleFolded).also { cachedSubtitleTokens = it }
 
         @Volatile
+        private var cachedExtraSubtitleTokens: List<String>? = null
+        internal val extraSubtitleTokens: List<String>
+            get() = if (extraSubtitleFolded.isEmpty()) {
+                emptyList()
+            } else {
+                cachedExtraSubtitleTokens
+                    ?: SearchScoringEngine.extractSubtitleTokens(extraSubtitleFolded).also { cachedExtraSubtitleTokens = it }
+            }
+
+        @Volatile
         private var cachedSubtitleDigits: String? = null
         val subtitleDigits: String
             get() = cachedSubtitleDigits
                 ?: (if (subtitleLower.isEmpty()) "" else SearchScoringEngine.extractAsciiDigits(subtitleLower))
                     .also { cachedSubtitleDigits = it }
+
+        @Volatile
+        private var cachedExtraSubtitleDigits: List<String>? = null
+        internal val extraSubtitleDigits: List<String>
+            get() {
+                if (alternatePhoneNumbers.isEmpty()) return emptyList()
+                return cachedExtraSubtitleDigits ?: buildList(alternatePhoneNumbers.size) {
+                    for (i in 0 until alternatePhoneNumbers.size) {
+                        val digits = SearchScoringEngine.extractAsciiDigits(alternatePhoneNumbers[i])
+                        if (digits.isNotEmpty()) add(digits)
+                    }
+                }.also { cachedExtraSubtitleDigits = it }
+            }
 
         init {
             if (rawTitle.isEmpty()) {
@@ -213,9 +259,21 @@ class UnifiedSearchCoordinator @Inject constructor(
             val text = foldedSearchableText
             if (text.isEmpty() || queryTokens.isEmpty()) return false
             for (i in 0 until queryTokens.size) {
-                if (!text.contains(queryTokens[i])) return false
+                val token = queryTokens[i]
+                if (text.contains(token)) continue
+                if (token.length >= 3 && token.all(Char::isDigit) && matchesDigitRun(token)) continue
+                return false
             }
             return true
+        }
+
+        private fun matchesDigitRun(tokenDigits: String): Boolean {
+            if (subtitleDigits.contains(tokenDigits)) return true
+            val extras = extraSubtitleDigits
+            for (i in 0 until extras.size) {
+                if (extras[i].contains(tokenDigits)) return true
+            }
+            return false
         }
 
         private fun encodeWords(
@@ -373,6 +431,8 @@ class UnifiedSearchCoordinator @Inject constructor(
             keys.add(file.name to item)
             // Each word of the name as well: "resume" finds "My Resume.pdf".
             for (word in item.foldedTitleWords) keys.add(word to item)
+            // Index non-generic folder path tokens so queries like "tax invoice" or "receipts" reach files by parent folder.
+            collectFileFolderKeys(file.path, file.name, item, keys)
             items.add(item)
             byType.getOrPut(com.pixel.intelligentsearch.core.data.FileTypes.groupOf(file)) { ArrayList() }.add(item)
         }
@@ -542,6 +602,36 @@ class UnifiedSearchCoordinator @Inject constructor(
             precomputedMetaphone = null,
             shortcutKey = ResultKeys.file(file)
         )
+    }
+
+    /**
+     * Indexes meaningful parent-folder tokens from [path] into [out] so searching a folder name
+     * (e.g. "receipts" or "tax invoice") retrieves files under that folder without polluting the
+     * tree with Android storage root boilerplate.
+     */
+    private fun collectFileFolderKeys(
+        path: String,
+        fileName: String,
+        item: SearchItem,
+        out: MutableList<Pair<String, SearchItem>>
+    ) {
+        if (path.isBlank()) return
+        val dirPath = if (fileName.isNotEmpty() && path.endsWith(fileName, ignoreCase = true)) {
+            val end = path.length - fileName.length
+            if (end > 0 && (path[end - 1] == '/' || path[end - 1] == '\\')) path.substring(0, end - 1) else path.substring(0, end)
+        } else {
+            path
+        }
+        if (dirPath.isBlank()) return
+        val normalizedDir = QueryNormalizer.normalize(dirPath)
+        if (normalizedDir.isEmpty()) return
+        val dirTokens = SearchScoringEngine.splitWhitespace(normalizedDir)
+        for (i in 0 until dirTokens.size) {
+            val token = dirTokens[i]
+            if (token.length < 2) continue
+            if (token in FILE_GENERIC_FOLDER_TOKENS || token in SearchScoringEngine.GENERIC_SUBTITLE_TOKENS) continue
+            out.add(token to item)
+        }
     }
 
     /**
@@ -836,6 +926,7 @@ class UnifiedSearchCoordinator @Inject constructor(
     }
 
     private fun newContactItem(contact: ContactItem): SearchItem {
+        val extraEmail = if (contact.phoneNumber.isNotBlank() && contact.email.isNotBlank()) contact.email else null
         return SearchItem(
             id = "contact:${contact.lookupUri}",
             title = contact.name,
@@ -850,13 +941,30 @@ class UnifiedSearchCoordinator @Inject constructor(
                 isFavorite = contact.starred
             ),
             precomputedMetaphone = DoubleMetaphone.encode(contact.name),
-            shortcutKey = ResultKeys.contact(contact)
+            shortcutKey = ResultKeys.contact(contact),
+            extraSubtitle = extraEmail,
+            alternatePhoneNumbers = contact.alternateNumbers
         )
+    }
+
+    private fun indexPhoneDigits(
+        rawNumber: String,
+        item: SearchItem,
+        out: MutableList<Pair<String, SearchItem>>
+    ) {
+        val digits = asciiDigits(rawNumber.filter { it.isDigit() })
+        if (digits.isEmpty()) return
+        out.add(digits to item)
+        // Lookup is prefix-only, so also index the number without its country / trunk code: "415555"
+        // must find a contact saved as +1 415-555-1234.
+        if (digits.length > 10) out.add(digits.takeLast(10) to item)
+        if (digits.length > 7) out.add(digits.takeLast(7) to item)
     }
 
     /**
      * Appends every radix key under which a contact is reachable (full name, normalized name, phone
-     * digits, individual name tokens) to [out] and registers its phonetic codes.
+     * digits including alternate numbers, email tokens, and individual name tokens) to [out] and
+     * registers its phonetic codes.
      */
     private fun collectContactKeys(
         contact: ContactItem,
@@ -869,13 +977,25 @@ class UnifiedSearchCoordinator @Inject constructor(
         if (normalizedContact.isNotEmpty() && !normalizedContact.equals(contact.name, ignoreCase = true)) {
             out.add(normalizedContact to item)
         }
-        val digits = asciiDigits(contact.phoneNumber.filter { it.isDigit() })
         // A contact saved with only an email address has no number to find it by.
-        if (digits.isNotEmpty()) out.add(digits to item)
-        // Lookup is prefix-only, so also index the number without its country / trunk code: "415555"
-        // must find a contact saved as +1 415-555-1234.
-        if (digits.length > 10) out.add(digits.takeLast(10) to item)
-        if (digits.length > 7) out.add(digits.takeLast(7) to item)
+        indexPhoneDigits(contact.phoneNumber, item, out)
+        for (i in 0 until contact.alternateNumbers.size) {
+            indexPhoneDigits(contact.alternateNumbers[i], item, out)
+        }
+        if (contact.email.isNotBlank()) {
+            val trimmedEmail = contact.email.trim().lowercase(java.util.Locale.ROOT)
+            out.add(trimmedEmail to item)
+            val normalizedEmail = QueryNormalizer.normalize(trimmedEmail)
+            if (normalizedEmail.isNotEmpty()) {
+                val emailTokens = SearchScoringEngine.splitWhitespace(normalizedEmail)
+                for (i in 0 until emailTokens.size) {
+                    val token = emailTokens[i]
+                    if (token.length < 2) continue
+                    if (token in SearchScoringEngine.GENERIC_SUBTITLE_TOKENS) continue
+                    out.add(token to item)
+                }
+            }
+        }
 
         // Individual name tokens (first name, last name)
         if (normalizedContact.isNotEmpty()) {
@@ -1063,6 +1183,9 @@ class UnifiedSearchCoordinator @Inject constructor(
         )
     }
 
+    /** True once at least one app batch has been indexed into memory. */
+    fun hasIndexedApps(): Boolean = appRadixTree.size > 0
+
     /**
      * In-memory search for apps (< 1ms).
      */
@@ -1173,13 +1296,58 @@ class UnifiedSearchCoordinator @Inject constructor(
      * wins over those it only starts ("dad" is Dad, not Dad Work), and the same person listed twice with one number
      * counts once.
      */
+    private fun isBasicLatinName(name: String): Boolean {
+        for (i in 0 until name.length) {
+            val c = name[i]
+            // Guard against Turkish/Azerbaijani dotted/dotless 'I' default-locale lowercasing divergence as well as non-Latin scripts.
+            if (c == 'I' || c == 'İ' || c.code >= 0x0250) return false
+        }
+        return true
+    }
+
     private fun namedContact(typed: String): ContactItem? {
-        val named = rankedContacts(typed, prefixLimit = Int.MAX_VALUE) {
-            it.phoneNumber.isNotBlank() && NaturalLanguageIntentParser.namesContact(typed, it.name)
-        }.distinctBy { it.name.lowercase(java.util.Locale.ROOT) to it.phoneNumber.filter { c -> c.isDigit() } }
+        val parsed = NaturalLanguageIntentParser.parseRecipientQuery(typed)
+        if (!parsed.valid) return null
+        val anchorToken = parsed.wholeTokens.maxByOrNull { it.length } ?: return null
         val normalizedTyped = QueryNormalizer.normalize(typed)
-        val whole = named.filter { QueryNormalizer.normalize(it.name).equals(normalizedTyped, ignoreCase = true) }
-        return whole.singleOrNull() ?: named.singleOrNull()
+
+        val candidates = LinkedHashSet<SearchItem>()
+        val anchorHits = contactRadixTree.searchPrefix(anchorToken, limit = NAMED_CONTACT_PREFIX_CAP, STATIC_PRIORITY_ORDER)
+        if (anchorHits.size >= NAMED_CONTACT_PREFIX_CAP) {
+            // Very large directory sharing this short prefix: walk the full subtree so ambiguity suppression stays exact.
+            contactRadixTree.searchPrefix(anchorToken, limit = Int.MAX_VALUE)
+                .filterTo(candidates) { it.domain == SearchScoringEngine.EntityDomain.CONTACT }
+        } else {
+            anchorHits.filterTo(candidates) { it.domain == SearchScoringEngine.EntityDomain.CONTACT }
+        }
+        if (normalizedTyped.isNotEmpty() && normalizedTyped != anchorToken) {
+            contactRadixTree.searchPrefix(normalizedTyped, limit = 64, STATIC_PRIORITY_ORDER)
+                .filterTo(candidates) { it.domain == SearchScoringEngine.EntityDomain.CONTACT }
+        }
+        if (candidates.isEmpty()) return null
+
+        val seenKeys = HashSet<Pair<String, String>>(candidates.size * 2)
+        val named = ArrayList<ContactItem>(4)
+        var wholeMatch: ContactItem? = null
+        var wholeCount = 0
+        for (item in candidates) {
+            val contact = item.payload as? ContactItem ?: continue
+            if (contact.phoneNumber.isBlank()) continue
+            val matches = if (isBasicLatinName(contact.name)) {
+                NaturalLanguageIntentParser.namesContact(parsed, item.foldedTitleWords)
+            } else {
+                NaturalLanguageIntentParser.namesContact(typed, contact.name)
+            }
+            if (!matches) continue
+            val dedupKey = contact.name.lowercase(java.util.Locale.ROOT) to contact.phoneNumber.filter { c -> c.isDigit() }
+            if (!seenKeys.add(dedupKey)) continue
+            named.add(contact)
+            if (item.foldedTitle.equals(normalizedTyped, ignoreCase = true)) {
+                wholeCount++
+                if (wholeCount == 1) wholeMatch = contact else wholeMatch = null
+            }
+        }
+        return wholeMatch ?: named.singleOrNull()
     }
 
     suspend fun executeSearch(
@@ -1340,13 +1508,26 @@ class UnifiedSearchCoordinator @Inject constructor(
             if (searchFiles) candidates.addAll(fileRadixTree.searchPrefix(normalized, limit = 20, STATIC_PRIORITY_ORDER))
         }
 
-        // Multi-token lookup for multi-word queries (e.g. "goo chr", "mixplorer silver")
+        // Multi-token lookup for multi-word queries (e.g. "goo chr", "mixplorer silver", "john smith", "tax invoice")
         val tokens = if (normalized.isEmpty()) emptyList() else normalized.split(' ')
         if (tokens.size > 1) {
-            for (token in tokens) {
+            var anchorIdx = 0
+            var bestScore = -1
+            for (i in 0 until tokens.size) {
+                val t = tokens[i]
+                val genericBonus = if (t in SearchScoringEngine.GENERIC_SUBTITLE_TOKENS || t in FILE_GENERIC_FOLDER_TOKENS) 0 else 100
+                val score = genericBonus + t.length
+                if (score > bestScore) {
+                    bestScore = score
+                    anchorIdx = i
+                }
+            }
+            for (i in 0 until tokens.size) {
+                val token = tokens[i]
+                val cap = if (i == anchorIdx) 128 else 64
                 if (searchApps) addAppPrefixMatches(token, packageLimit = 20, candidates)
-                if (searchContacts) candidates.addAll(contactRadixTree.searchPrefix(token, limit = 10, STATIC_PRIORITY_ORDER))
-                if (searchFiles) candidates.addAll(fileRadixTree.searchPrefix(token, limit = 10, STATIC_PRIORITY_ORDER))
+                if (searchContacts) candidates.addAll(contactRadixTree.searchPrefix(token, limit = cap, STATIC_PRIORITY_ORDER))
+                if (searchFiles) candidates.addAll(fileRadixTree.searchPrefix(token, limit = cap, STATIC_PRIORITY_ORDER))
             }
             // Conjunctive filter: ensure matched candidates contain all query tokens across title + subtitle
             candidates.retainAll { item -> item.containsAllFoldedTokens(tokens) }
@@ -1375,12 +1556,24 @@ class UnifiedSearchCoordinator @Inject constructor(
         if (searchContacts) {
             val queryDigits = preparedQuery.queryDigits
             if (queryDigits.length >= 3) {
-                candidates.addAll(contactRadixTree.searchPrefix(queryDigits, limit = 20, STATIC_PRIORITY_ORDER))
+                // For mixed name+digit queries (e.g. "john 415999"), keep conjunctive token matching so unrelated contacts don't slip back in.
+                val filterMixed = tokens.size > 1 && tokens.any { t -> t.any { !it.isDigit() } }
+                fun addDigitHits(hits: List<SearchItem>) {
+                    if (!filterMixed) {
+                        candidates.addAll(hits)
+                    } else {
+                        for (i in 0 until hits.size) {
+                            val item = hits[i]
+                            if (item.containsAllFoldedTokens(tokens)) candidates.add(item)
+                        }
+                    }
+                }
+                addDigitHits(contactRadixTree.searchPrefix(queryDigits, limit = 20, STATIC_PRIORITY_ORDER))
                 // A number typed with its country code ("+1 415 555 2671") must find one saved without it
                 // ("(415) 555-2671"). Contacts are also indexed under their last 10 and 7 digits, so look those up.
                 if (queryDigits.length > 10) {
-                    candidates.addAll(contactRadixTree.searchPrefix(queryDigits.takeLast(10), limit = 20, STATIC_PRIORITY_ORDER))
-                    candidates.addAll(contactRadixTree.searchPrefix(queryDigits.takeLast(7), limit = 20, STATIC_PRIORITY_ORDER))
+                    addDigitHits(contactRadixTree.searchPrefix(queryDigits.takeLast(10), limit = 20, STATIC_PRIORITY_ORDER))
+                    addDigitHits(contactRadixTree.searchPrefix(queryDigits.takeLast(7), limit = 20, STATIC_PRIORITY_ORDER))
                 }
             }
         }
@@ -1492,6 +1685,14 @@ class UnifiedSearchCoordinator @Inject constructor(
             apps = matchedApps,
             contacts = matchedContacts,
             files = matchedFiles
+        )
+    }
+
+    private companion object {
+        private const val NAMED_CONTACT_PREFIX_CAP = 512
+        private val FILE_GENERIC_FOLDER_TOKENS = setOf(
+            "storage", "emulated", "0", "primary", "sdcard", "android",
+            "data", "media", "tree", "document", "raw", "external", "internal"
         )
     }
 }

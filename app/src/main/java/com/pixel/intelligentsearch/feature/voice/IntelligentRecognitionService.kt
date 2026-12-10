@@ -43,6 +43,8 @@ class IntelligentRecognitionService : RecognitionService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var delegate: SpeechRecognizer? = null
+    /** The caller whose recognition session currently owns [delegate]; notified with ERROR_CLIENT if preempted. */
+    private var activeCallback: Callback? = null
     /** Set once the caller has said it is done speaking, so a session it ended isn't started again elsewhere. */
     private var stopped = false
     /** The recognizer a model download was asked of; released on completion callback, timeout, or [onDestroy]. */
@@ -52,7 +54,12 @@ class IntelligentRecognitionService : RecognitionService() {
     private val supportDelegates = Collections.synchronizedSet(mutableSetOf<SpeechRecognizer>())
 
     override fun onStartListening(recognizerIntent: Intent, listener: Callback) {
+        val preempted = activeCallback?.takeIf { it !== listener }
+        activeCallback = null
         destroyDelegate()
+        if (preempted != null) {
+            safeError(preempted, SpeechRecognizer.ERROR_CLIENT)
+        }
         stopped = false
         val context = attributedContext(listener.callingAttributionSource)
         val created = createDelegate(context)
@@ -63,6 +70,7 @@ class IntelligentRecognitionService : RecognitionService() {
         val recognizer = created.recognizer
         val onDevice = created.onDevice
         delegate = recognizer
+        activeCallback = listener
         // The on-device engine has only the languages downloaded to it; the phone's other engine, which was the
         // default recognizer before Intelligent Search, gets one try at the rest.
         recognizer.setRecognitionListener(
@@ -72,6 +80,7 @@ class IntelligentRecognitionService : RecognitionService() {
                     onDevice && !stopped && delegate === recognizer && listenElsewhere(context, recognizerIntent, listener)
                 },
                 onTerminal = {
+                    if (activeCallback === listener) activeCallback = null
                     if (delegate === recognizer) destroyDelegate()
                 }
             )
@@ -80,6 +89,7 @@ class IntelligentRecognitionService : RecognitionService() {
             recognizer.startListening(recognizerIntent)
         } catch (e: Exception) {
             Log.w(TAG, "Delegate recognizer failed to start", e)
+            activeCallback = null
             safeError(listener, SpeechRecognizer.ERROR_CLIENT)
             destroyDelegate()
         }
@@ -93,6 +103,7 @@ class IntelligentRecognitionService : RecognitionService() {
     }
 
     override fun onCancel(listener: Callback) {
+        if (activeCallback === listener) activeCallback = null
         try {
             delegate?.cancel()
         } catch (_: Exception) {}
@@ -198,7 +209,12 @@ class IntelligentRecognitionService : RecognitionService() {
         }
         for (r in pendingSupport) runCatching { r.destroy() }
         destroyDownloadDelegate()
+        val stranded = activeCallback
+        activeCallback = null
         destroyDelegate()
+        if (stranded != null) {
+            safeError(stranded, SpeechRecognizer.ERROR_CLIENT)
+        }
         super.onDestroy()
     }
 
@@ -247,10 +263,12 @@ class IntelligentRecognitionService : RecognitionService() {
         return try {
             val recognizer = SpeechRecognizer.createSpeechRecognizer(context, other)
             delegate = recognizer
+            activeCallback = listener
             recognizer.setRecognitionListener(
                 RecognitionRelay(
                     sink = CallbackSink(listener),
                     onTerminal = {
+                        if (activeCallback === listener) activeCallback = null
                         if (delegate === recognizer) destroyDelegate()
                     }
                 )

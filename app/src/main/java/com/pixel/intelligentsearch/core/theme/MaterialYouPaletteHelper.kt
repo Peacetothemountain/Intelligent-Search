@@ -2,19 +2,19 @@ package com.pixel.intelligentsearch.core.theme
 
 import androidx.annotation.ColorInt
 import androidx.compose.ui.graphics.Color
-import com.google.android.material.color.utilities.Contrast
-import com.google.android.material.color.utilities.DynamicColor
-import com.google.android.material.color.utilities.DynamicScheme
-import com.google.android.material.color.utilities.Hct
-import com.google.android.material.color.utilities.SchemeContent
-import com.google.android.material.color.utilities.SchemeExpressive
-import com.google.android.material.color.utilities.SchemeFidelity
-import com.google.android.material.color.utilities.SchemeFruitSalad
-import com.google.android.material.color.utilities.SchemeMonochrome
-import com.google.android.material.color.utilities.SchemeNeutral
-import com.google.android.material.color.utilities.SchemeRainbow
-import com.google.android.material.color.utilities.SchemeTonalSpot
-import com.google.android.material.color.utilities.SchemeVibrant
+import com.pixel.intelligentsearch.core.theme.mcu.Contrast
+import com.pixel.intelligentsearch.core.theme.mcu.DynamicColor
+import com.pixel.intelligentsearch.core.theme.mcu.DynamicScheme
+import com.pixel.intelligentsearch.core.theme.mcu.Hct
+import com.pixel.intelligentsearch.core.theme.mcu.SchemeContent
+import com.pixel.intelligentsearch.core.theme.mcu.SchemeExpressive
+import com.pixel.intelligentsearch.core.theme.mcu.SchemeFidelity
+import com.pixel.intelligentsearch.core.theme.mcu.SchemeFruitSalad
+import com.pixel.intelligentsearch.core.theme.mcu.SchemeMonochrome
+import com.pixel.intelligentsearch.core.theme.mcu.SchemeNeutral
+import com.pixel.intelligentsearch.core.theme.mcu.SchemeRainbow
+import com.pixel.intelligentsearch.core.theme.mcu.SchemeTonalSpot
+import com.pixel.intelligentsearch.core.theme.mcu.SchemeVibrant
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -32,13 +32,9 @@ import kotlin.math.pow
  * - MONOCHROME: Pure grayscale tonal scheme for minimalists
  * - RAINBOW & FRUIT_SALAD: Playful multi-hue harmonic accents
  *
- * The `com.google.android.material.color.utilities` package is annotated `@RestrictTo(LIBRARY_GROUP)`
- * by Material Components, i.e. it is not a public, source/binary-stable API. This helper intentionally
- * depends on it because it is the only on-device source of the exact AOSP/Monet HCT tonal schemes.
- * The dependency is pinned via `google-material` in `gradle/libs.versions.toml`; re-verify
- * [MaterialYouPaletteHelperTest] whenever that version is bumped.
+ * Uses the vendored Apache-2.0 Material Color Utilities subset (`core.theme.mcu`) directly without
+ * pulling the Android View Material Components dependency graph.
  */
-@Suppress("RestrictedApi")
 object MaterialYouPaletteHelper {
 
     enum class PaletteStyle {

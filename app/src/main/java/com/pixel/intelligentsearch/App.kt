@@ -50,6 +50,9 @@ class App : Application() {
     lateinit var currencyRates: dagger.Lazy<com.pixel.intelligentsearch.core.currency.CurrencyRateRepository>
 
     @Inject
+    lateinit var aiKeyVault: dagger.Lazy<com.pixel.intelligentsearch.core.security.AiKeyVault>
+
+    @Inject
     @ApplicationScope
     lateinit var appScope: dagger.Lazy<CoroutineScope>
 
@@ -70,9 +73,27 @@ class App : Application() {
         private val externalAppResourcesLoaded = java.util.concurrent.atomic.AtomicBoolean(false)
         /** Live overlay activities in this process; lets WidgetLaunchReceiver skip appTasks IPC when zero. */
         private val liveOverlayCount = java.util.concurrent.atomic.AtomicInteger(0)
+        /** Visible standalone `-1` Discover overlay windows so delayed Activity-stop cache reclaim won't clear active bitmaps. */
+        private val visibleDiscoverOverlayCount = java.util.concurrent.atomic.AtomicInteger(0)
+        /** Whether full UI/widget/index warmup has started in this process (false on headless service binds). */
+        @Volatile
+        private var warmupStartedFlag: Boolean = false
 
         val activeOverlayCount: Int
             get() = liveOverlayCount.get()
+
+        val hasVisibleDiscoverOverlay: Boolean
+            get() = visibleDiscoverOverlayCount.get() > 0
+
+        fun onDiscoverOverlayVisibilityChanged(visible: Boolean) {
+            if (visible) {
+                visibleDiscoverOverlayCount.incrementAndGet()
+            } else {
+                visibleDiscoverOverlayCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+            }
+        }
+
+        fun isFullWarmupStarted(): Boolean = warmupStartedFlag
 
         private val WIDGET_RELEVANT_PACKAGES: Set<String> = setOf(
             com.pixel.intelligentsearch.core.system.GoogleApps.GOOGLE_APP,
@@ -104,6 +125,8 @@ class App : Application() {
     /** True once [onCreate] has initialized the main app process (false in `:reader` and bare unit-test instances). */
     @Volatile
     private var isMainProcess: Boolean = false
+
+    private val fullWarmupStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** The languages the cached app list's labels are in; null until known. */
     private var appListLocales: LocaleList? = null
@@ -209,6 +232,19 @@ class App : Application() {
         registerHiddenUiCacheReclaimer()
         // Gives back the notification channel if a voice search's unmute was dropped after its screen closed.
         registerActivityLifecycleCallbacks(com.pixel.intelligentsearch.feature.voice.QuietEarcons.LeftMutedCheck)
+        // Full background warmup is triggered lazily on the first Activity, boot broadcast, or widget update so
+        // headless service binds (RecognitionService, VoiceInteractionService, AppFunctionService, NotificationAccess)
+        // stay lean without instantiating profile receivers, currency sync, or widget watchers.
+    }
+
+    /**
+     * Triggers one-time background warmup for UI, widget, and boot entry points. Safe and idempotent to call from
+     * any thread; no-op in `:reader` and headless test instances.
+     */
+    internal fun ensureFullWarmup() {
+        if (!isMainProcess) return
+        if (!fullWarmupStarted.compareAndSet(false, true)) return
+        warmupStartedFlag = true
         warmupServices()
     }
 
@@ -225,6 +261,10 @@ class App : Application() {
         }
         com.pixel.intelligentsearch.feature.settings.clearNativeAppIconCache()
         com.pixel.intelligentsearch.feature.search.today.cards.widget.clearAppCardIconCache()
+        com.pixel.intelligentsearch.feature.search.today.cards.site.clearSiteCardBitmaps()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.clear()
+        }
         com.pixel.intelligentsearch.feature.tabs.wellbeing.ui.AppIcons.clear()
         com.pixel.intelligentsearch.feature.tabs.gallery.WallpaperStore.trimIdle()
     }
@@ -268,7 +308,7 @@ class App : Application() {
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         var startedActivities = 0
         val reclaim = Runnable {
-            if (startedActivities == 0) clearHiddenUiCaches()
+            if (startedActivities == 0 && !hasVisibleDiscoverOverlay) clearHiddenUiCaches()
         }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {
@@ -288,6 +328,7 @@ class App : Application() {
                 }
             }
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {
+                ensureFullWarmup()
                 if (isOverlayActivity(activity)) liveOverlayCount.incrementAndGet()
             }
             override fun onActivityResumed(activity: android.app.Activity) = Unit
@@ -653,7 +694,7 @@ class App : Application() {
                 settings.migrateToSingleStore()
                 settings.startDirectBootMirror()
                 if (settings.prefs[SettingsManager.AI_ANSWERS_ENABLED]) {
-                    runCatching { getSharedPreferences(com.pixel.intelligentsearch.core.security.AiKeyVault.PREFS_FILE, MODE_PRIVATE) }
+                    runCatching { aiKeyVault.get().preload() }
                 }
                 StartupSync.afterUnlock(this@App, currencyRates.get()) { appEntryPoint.liveAnswerEngine() }
                 // A process started only for a widget or the boot receiver shouldn't pay for camera, network and

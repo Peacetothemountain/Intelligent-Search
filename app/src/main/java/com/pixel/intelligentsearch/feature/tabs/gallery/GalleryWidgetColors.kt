@@ -1,12 +1,10 @@
-@file:Suppress("RestrictedApi")
-
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
 import androidx.annotation.ColorInt
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import com.google.android.material.color.utilities.Hct
+import com.pixel.intelligentsearch.core.theme.mcu.Hct
 import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper
 import com.pixel.intelligentsearch.core.theme.SearchIconColors
 import com.pixel.intelligentsearch.feature.widget.WidgetBarShape

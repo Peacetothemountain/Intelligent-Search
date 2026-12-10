@@ -301,8 +301,8 @@ fun SettingsScreensHub(
         val backStack = rememberSaveable(saver = routeBackStackSaver) {
             NavBackStack(initialRoute)
         }
-        // Held by the hub so the clip stays loaded while moving between settings pages; MainSettingsScreen plays
-        // it only while it is the resumed page.
+        // Held by the hub so MainSettingsScreen keeps a stable player reference; BugdroidVideo only allocates its
+        // MediaCodec and HandlerThread while playing in the viewport and releases them on pause/route exit.
         val bugdroidPlayer = rememberBugdroidPlayer(BugdroidClip.SETTINGS, autoPlay = false)
 
         // Android's own back animation between pages: each page is remembered as it was last seen when another opens
@@ -342,6 +342,8 @@ fun SettingsScreensHub(
         val mainOnGalleryState = remember { derivedStateOf { mainTab.value == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Gallery } }
         var backToSettingsTab by remember { mutableStateOf(false) }
         val onMainPage = currentRoute == Route.Main
+        val onSettingsTab = onMainPage && mainTab.value == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings
+        val onSettingsMain = onSettingsTab || (currentRoute == Route.Debug && !prefs[SettingsManager.DEBUG_UNLOCKED])
         val onGallery = onMainPage && mainTab.value == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Gallery
         val onGalleryState = rememberUpdatedState(onGallery)
         val glowClock = com.pixel.intelligentsearch.core.ui.rememberSettableMeshClock(
@@ -802,7 +804,8 @@ fun SettingsScreensHub(
                                 ) {
                                     MainSettingsScreen(
                                         prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showSettingsTutorialState.value,
-                                        pillRoom = com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT + com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP
+                                        pillRoom = com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT + com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP,
+                                        isActive = onSettingsMain
                                     )
                                 }
                             }
@@ -837,7 +840,10 @@ fun SettingsScreensHub(
                                         }
                                     )
                                 } else {
-                                    MainSettingsScreen(prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showSettingsTutorialState.value)
+                                    MainSettingsScreen(
+                                        prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showSettingsTutorialState.value,
+                                        isActive = onSettingsMain
+                                    )
                                 }
                             }
                         }

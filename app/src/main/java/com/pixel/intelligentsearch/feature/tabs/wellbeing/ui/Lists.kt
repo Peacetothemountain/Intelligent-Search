@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -32,7 +34,10 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,9 +45,11 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -62,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.core.ui.expressive.MatteGrain
 import com.pixel.intelligentsearch.feature.tabs.ui.pageContainer
 import com.pixel.intelligentsearch.core.wellbeing.Attribution
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.AppRow
@@ -77,14 +85,189 @@ private val panelEnter = expandVertically(spring(0.8f, 380f, IntSize.VisibilityT
 private val panelExit = shrinkVertically(spring(0.8f, 380f, IntSize.VisibilityThreshold), shrinkTowards = Alignment.Top)
 
 /** Colors of a list of fill rows: the row, its fill, the open row's fill and text. */
-private class RowColors(val row: Color, val fill: Color, val openFill: Color, val openText: Color, val text: Color, val ring: Color?)
+@Immutable
+private data class RowColors(val row: Color, val fill: Color, val openFill: Color, val openText: Color, val text: Color, val ring: Color?)
 
 // ---------------------------------------------------------------------- most used
+/**
+ * Emits the Most Used card into the root `LazyColumn`. Collapsed / short lists (at most 5 rows) render as a single
+ * [AppsCard] inside one [MatteCard]; expanding via "Show All N Apps" (or a scoped list with > 5 rows) streams rows
+ * lazily as individual list items inside a continuous matte card frame.
+ */
+internal fun LazyListScope.appsCardItems(
+    m: WellbeingModel,
+    p: Period,
+    view: ViewState,
+    actions: WellbeingActions
+) {
+    val model = m.apps(p, view.sel)
+    val shown = if (view.showAll || model.scoped) model.rows else model.rows.take(5)
+    if (shown.size <= 5) {
+        item(key = "apps", contentType = "apps_card") {
+            AppsCard(m, p, view, actions)
+        }
+        return
+    }
+    val hasToggle = !model.scoped && model.rows.size > 5
+    item(key = "apps:head", contentType = "apps_head") {
+        val c = MaterialTheme.colorScheme
+        val grainAlpha = if (c.isDark) 0.022f else 0.014f
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .appsCardSlice(
+                    container = c.pageContainer,
+                    borderColor = c.outlineVariant.copy(alpha = 0.20f),
+                    grainAlpha = grainAlpha,
+                    topCorners = true,
+                    bottomCorners = false
+                )
+                .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)
+        ) {
+            CardTitle(model.head, Modifier.padding(horizontal = 8.dp))
+        }
+    }
+    itemsIndexed(
+        items = shown,
+        key = { _, r -> "apps:${r.key}" },
+        contentType = { _, _ -> "apps_row" }
+    ) { i, r ->
+        val c = MaterialTheme.colorScheme
+        val grainAlpha = if (c.isDark) 0.022f else 0.014f
+        val isBottomCap = !hasToggle && i == shown.lastIndex
+        val colors = remember(c) {
+            RowColors(c.surfaceContainerHigh, c.secondaryContainer, c.primaryContainer, c.onPrimaryContainer, c.onSurface, null)
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .appsCardSlice(
+                    container = c.pageContainer,
+                    borderColor = c.outlineVariant.copy(alpha = 0.20f),
+                    grainAlpha = grainAlpha,
+                    topCorners = false,
+                    bottomCorners = isBottomCap
+                )
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = if (i == 0) 0.dp else 2.dp,
+                    bottom = if (isBottomCap) 16.dp else 0.dp
+                )
+        ) {
+            CompositionLocalProvider(LocalContentColor provides c.onSurface) {
+                FillRow(m, p, "apps", r, model.max, i, shown.size, view, actions, colors, 40.dp, showDelta = !model.scoped)
+            }
+        }
+    }
+    if (hasToggle) {
+        item(key = "apps:foot", contentType = "apps_foot") {
+            val c = MaterialTheme.colorScheme
+            val grainAlpha = if (c.isDark) 0.022f else 0.014f
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .appsCardSlice(
+                        container = c.pageContainer,
+                        borderColor = c.outlineVariant.copy(alpha = 0.20f),
+                        grainAlpha = grainAlpha,
+                        topCorners = false,
+                        bottomCorners = true
+                    )
+                    .padding(start = 12.dp, end = 12.dp, bottom = 16.dp)
+            ) {
+                CompositionLocalProvider(LocalContentColor provides c.onSurface) {
+                    PreviewButton("Show Fewer", ButtonKind.Text, onClick = { view.showAll = false })
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.appsCardSlice(
+    container: Color,
+    borderColor: Color,
+    grainAlpha: Float,
+    topCorners: Boolean,
+    bottomCorners: Boolean
+): Modifier {
+    val radius = 28.dp
+    val shape = RoundedCornerShape(
+        topStart = if (topCorners) radius else 0.dp,
+        topEnd = if (topCorners) radius else 0.dp,
+        bottomEnd = if (bottomCorners) radius else 0.dp,
+        bottomStart = if (bottomCorners) radius else 0.dp
+    )
+    return this
+        .background(container, shape)
+        .clip(shape)
+        .drawWithCache {
+            val grain = if (grainAlpha > 0f && MatteGrain.drawn) MatteGrain.brush(1) else null
+            val strokePx = 1.dp.toPx()
+            val half = strokePx / 2f
+            val r = (radius.toPx() - half).coerceIn(0f, (minOf(size.width / 2f, size.height) - half).coerceAtLeast(0f))
+            val borderPath = if (topCorners || bottomCorners) {
+                Path().apply {
+                    val w = size.width
+                    val h = size.height
+                    if (topCorners) {
+                        moveTo(half, h)
+                        lineTo(half, half + r)
+                        arcTo(
+                            rect = Rect(half, half, half + 2f * r, half + 2f * r),
+                            startAngleDegrees = 180f,
+                            sweepAngleDegrees = 90f,
+                            forceMoveTo = false
+                        )
+                        lineTo(w - half - r, half)
+                        arcTo(
+                            rect = Rect(w - half - 2f * r, half, w - half, half + 2f * r),
+                            startAngleDegrees = 270f,
+                            sweepAngleDegrees = 90f,
+                            forceMoveTo = false
+                        )
+                        lineTo(w - half, h)
+                    } else {
+                        moveTo(half, 0f)
+                        lineTo(half, h - half - r)
+                        arcTo(
+                            rect = Rect(half, h - half - 2f * r, half + 2f * r, h - half),
+                            startAngleDegrees = 180f,
+                            sweepAngleDegrees = -90f,
+                            forceMoveTo = false
+                        )
+                        lineTo(w - half - r, h - half)
+                        arcTo(
+                            rect = Rect(w - half - 2f * r, h - half - 2f * r, w - half, h - half),
+                            startAngleDegrees = 90f,
+                            sweepAngleDegrees = -90f,
+                            forceMoveTo = false
+                        )
+                        lineTo(w - half, 0f)
+                    }
+                }
+            } else null
+            val stroke = Stroke(width = strokePx)
+            onDrawBehind {
+                if (grain != null) drawRect(grain, alpha = grainAlpha)
+                if (borderPath != null) {
+                    drawPath(borderPath, color = borderColor, style = stroke)
+                } else {
+                    drawLine(borderColor, Offset(half, 0f), Offset(half, size.height), strokeWidth = strokePx)
+                    drawLine(borderColor, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = strokePx)
+                }
+            }
+        }
+}
+
 @Composable
 internal fun AppsCard(m: WellbeingModel, p: Period, view: ViewState, actions: WellbeingActions) {
     val c = MaterialTheme.colorScheme
     val model = m.apps(p, view.sel)
     val shown = if (view.showAll || model.scoped) model.rows else model.rows.take(5)
+    val colors = remember(c) {
+        RowColors(c.surfaceContainerHigh, c.secondaryContainer, c.primaryContainer, c.onPrimaryContainer, c.onSurface, null)
+    }
     MatteCard(Modifier.fillMaxWidth(), padding = 0.dp) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 16.dp)) {
             CardTitle(model.head, Modifier.padding(horizontal = 8.dp))
@@ -98,7 +281,6 @@ internal fun AppsCard(m: WellbeingModel, p: Period, view: ViewState, actions: We
                 }
                 Text(empty, style = WbType.body14, color = c.onSurfaceVariant, modifier = Modifier.padding(8.dp))
             }
-            val colors = RowColors(c.surfaceContainerHigh, c.secondaryContainer, c.primaryContainer, c.onPrimaryContainer, c.onSurface, null)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 shown.forEachIndexed { i, r ->
                     FillRow(m, p, "apps", r, model.max, i, shown.size, view, actions, colors, 40.dp, showDelta = !model.scoped)
@@ -207,7 +389,7 @@ private fun FillRow(
 @Composable
 private fun Panel(m: WellbeingModel, p: Period, key: String, actions: WellbeingActions, ai: Boolean, rowShowsChange: Boolean) {
     val c = MaterialTheme.colorScheme
-    val panel = m.panel(p, key)
+    val panel = remember(m, p, key) { m.panel(p, key) }
     val muted = if (ai) LocalContentColor.current else c.onSurfaceVariant
     val bar = if (ai) c.tertiary else c.primary
     Column(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -304,7 +486,9 @@ internal fun AiCard(m: WellbeingModel, p: Period, view: ViewState, actions: Well
             }
         }
         Gap(14.dp)
-        val colors = RowColors(onContainer.copy(alpha = 0.08f), c.tertiary.copy(alpha = 0.12f), c.tertiary.copy(alpha = 0.12f), onContainer, onContainer, c.tertiary)
+        val colors = remember(c, onContainer) {
+            RowColors(onContainer.copy(alpha = 0.08f), c.tertiary.copy(alpha = 0.12f), c.tertiary.copy(alpha = 0.12f), onContainer, onContainer, c.tertiary)
+        }
         val count = ai.rows.size + if (ai.othersSec > 0) 1 else 0
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             ai.rows.forEachIndexed { i, r -> FillRow(m, p, "ai", r, ai.rows.first().sec, i, count, view, actions, colors, 32.dp, showDelta = false) }

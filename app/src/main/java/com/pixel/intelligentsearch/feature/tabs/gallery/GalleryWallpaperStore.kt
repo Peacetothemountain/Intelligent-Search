@@ -1,5 +1,3 @@
-@file:Suppress("RestrictedApi")
-
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
 import androidx.core.graphics.scale
@@ -30,11 +28,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
-import com.google.android.material.color.utilities.DynamicScheme
-import com.google.android.material.color.utilities.Hct
-import com.google.android.material.color.utilities.QuantizerCelebi
-import com.google.android.material.color.utilities.SchemeTonalSpot
-import com.google.android.material.color.utilities.Score
+import com.pixel.intelligentsearch.core.theme.mcu.DynamicScheme
+import com.pixel.intelligentsearch.core.theme.mcu.Hct
+import com.pixel.intelligentsearch.core.theme.mcu.QuantizerCelebi
+import com.pixel.intelligentsearch.core.theme.mcu.SchemeTonalSpot
+import com.pixel.intelligentsearch.core.theme.mcu.Score
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File

@@ -133,8 +133,8 @@ class MaterialYouPaletteHelperTest {
         val darkenedSecondary = MaterialYouPaletteHelper.darkenForContrast(lightColors.secondary, 26.0)
         val darkenedTertiary = MaterialYouPaletteHelper.darkenForContrast(lightColors.tertiary, 24.0)
 
-        val hctOriginal = com.google.android.material.color.utilities.Hct.fromInt(lightColors.primary)
-        val hctDark = com.google.android.material.color.utilities.Hct.fromInt(darkenedPrimary)
+        val hctOriginal = com.pixel.intelligentsearch.core.theme.mcu.Hct.fromInt(lightColors.primary)
+        val hctDark = com.pixel.intelligentsearch.core.theme.mcu.Hct.fromInt(darkenedPrimary)
 
         // Hue must be preserved within 1 degree
         assertEquals(hctOriginal.hue, hctDark.hue, 1.0)
@@ -175,9 +175,9 @@ class MaterialYouPaletteHelperTest {
         assertEquals(0xFF000000.toInt(), paletteLight.topArc and 0xFF000000.toInt())
 
         // 2. Quadrants must strictly share the user's theme hues (no arbitrary +135° or +220° rainbow rotation)
-        val hctP = com.google.android.material.color.utilities.Hct.fromInt(p)
-        val hctC1 = com.google.android.material.color.utilities.Hct.fromInt(paletteDark.rightArcAndBar)
-        val hctC4 = com.google.android.material.color.utilities.Hct.fromInt(paletteDark.topArc)
+        val hctP = com.pixel.intelligentsearch.core.theme.mcu.Hct.fromInt(p)
+        val hctC1 = com.pixel.intelligentsearch.core.theme.mcu.Hct.fromInt(paletteDark.rightArcAndBar)
+        val hctC4 = com.pixel.intelligentsearch.core.theme.mcu.Hct.fromInt(paletteDark.topArc)
 
         assertEquals("Right arc anchor must match primary hue", hctP.hue, hctC1.hue, 1.0)
         assertEquals("Top arc must share user's primary hue family", hctP.hue, hctC4.hue, 1.0)

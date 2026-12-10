@@ -63,6 +63,12 @@ internal fun androidWidgetCards(context: Context): AndroidWidgetCards =
         instance ?: AndroidWidgetCards(context.applicationContext).also { instance = it }
     }
 
+internal open class DiscoverWidgetHost(context: Context, hostId: Int) : AppWidgetHost(context, hostId) {
+    open fun releaseViews() {
+        clearViews()
+    }
+}
+
 /**
  * Discover's app cards on Android. Widgets are bound to [host] ([WIDGET_HOST_ID]), which nothing shows, and are read in
  * the reader process ([WidgetReaderService]), bound only while a read is on (until every card has a trusted read, or
@@ -70,17 +76,22 @@ internal fun androidWidgetCards(context: Context): AndroidWidgetCards =
  * no-backup storage, so a card shows its last good values at once. All state lives on one background thread, so nothing
  * here touches the main thread but the [cards] flow.
  */
-internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
+internal class AndroidWidgetCards(
+    private val app: Context,
+    private val hostFactory: (Context, Int) -> DiscoverWidgetHost = ::DiscoverWidgetHost
+) : WidgetCards {
     private val thread = HandlerThread("discover-widgets", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
     private val worker = Handler(thread.looper)
     private val workerExecutor = Executor { worker.post(it) }
     private val cacheFile by lazy { File(app.noBackupFilesDir, "discover_app_cards.json") }
 
+    private val hostLazy = lazy { hostFactory(app, WIDGET_HOST_ID) }
+
     /**
      * Discover's widget host in this process: for adding and removing cards, and for showing full app cards as their live
      * widgets ([startLive]) while Discover is open.
      */
-    val host: AppWidgetHost by lazy { AppWidgetHost(app, WIDGET_HOST_ID) }
+    val host: AppWidgetHost get() = hostLazy.value
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -88,6 +99,10 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
     private var liveUsers = 0
     private var liveGen = 0
     private var hostListening = false
+
+    /** Incremented when [stopLive] clears host views so a still-composed [LiveWidget] rebinds on resume. Main thread. */
+    var clearGeneration: Int = 0
+        private set
 
     /** Whether live widgets are showing, read on the worker: the reader would take their updates, so reads wait. */
     @Volatile
@@ -106,10 +121,10 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
         liveOn = true
         val gen = ++liveGen
         worker.post {
-            val wasBound = unbind()
+            val wasBound = unbind(deferAwaiting = true)
             val start = Runnable {
                 if (liveUsers > 0 && liveGen == gen && !hostListening) {
-                    hostListening = runCatching { host.startListening() }.isSuccess
+                    hostListening = runCatching { hostLazy.value.startListening() }.isSuccess
                 }
             }
             // A reader let go just now stops listening from its own process; listen after it has.
@@ -117,14 +132,18 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
         }
     }
 
-    /** A live widget stops showing; the last stops the host listening and runs the reads that waited. Main thread. */
+    /** A live widget stops showing; the last stops the host listening, clears retained views, and runs the reads that waited. Main thread. */
     fun stopLive() {
         if (liveUsers == 0 || --liveUsers > 0) return
         liveOn = false
         liveGen++
         if (hostListening) {
             hostListening = false
-            runCatching { host.stopListening() }
+            runCatching { hostLazy.value.stopListening() }
+        }
+        if (hostLazy.isInitialized()) {
+            runCatching { hostLazy.value.releaseViews() }
+            clearGeneration++
         }
         worker.post {
             if (!liveOn && deferred.isNotEmpty()) {
@@ -148,8 +167,8 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
     private var reader: Messenger? = null
     private val awaiting = LinkedHashSet<Int>()
     private val replies = Messenger(Handler(thread.looper) { msg -> onReply(msg); true })
-    private val cap = Runnable { unbind() }
-    private val grace = Runnable { unbind() }
+    private val cap = Runnable { unbind(deferAwaiting = false) }
+    private val grace = Runnable { unbind(deferAwaiting = false) }
     private val save = Runnable { writeCache() }
 
     init {
@@ -214,6 +233,8 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
             for (id in bound) {
                 if (id !in widgetIds && id !in held) runCatching { host.deleteAppWidgetId(id) }
             }
+            deferred.removeAll { it !in widgetIds && it !in held }
+            awaiting.removeAll { it !in widgetIds && it !in held }
             if (records.keys.removeAll { it !in widgetIds && it !in held }) publish()
         }
     }
@@ -223,6 +244,7 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
         worker.post {
             records.remove(widgetId)
             awaiting.remove(widgetId)
+            deferred.remove(widgetId)
             publish()
             runCatching { host.deleteAppWidgetId(widgetId) }
         }
@@ -372,18 +394,18 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
             }
 
             override fun onBindingDied(name: ComponentName?) {
-                if (connection === this) unbind()
+                if (connection === this) unbind(deferAwaiting = true)
             }
 
             override fun onNullBinding(name: ComponentName?) {
-                if (connection === this) unbind()
+                if (connection === this) unbind(deferAwaiting = false)
             }
         }
         connection = conn
         val bound = runCatching {
             app.bindService(Intent(app, WidgetReaderService::class.java), Context.BIND_AUTO_CREATE, workerExecutor, conn)
         }.getOrDefault(false)
-        if (!bound) unbind()
+        if (!bound) unbind(deferAwaiting = false)
     }
 
     private fun restartCap() {
@@ -398,16 +420,27 @@ internal class AndroidWidgetCards(private val app: Context) : WidgetCards {
         }
     }
 
-    /** Lets the reader go; its process ends with it. Cards that never got a trusted read keep what they show. */
-    private fun unbind(): Boolean {
+    /**
+     * Lets the reader go; its process ends with it. When [deferAwaiting] is true, any widget ids still awaiting a
+     * trusted read are saved in [deferred] so they run once live widgets stop showing.
+     */
+    private fun unbind(deferAwaiting: Boolean = true): Boolean {
         worker.removeCallbacks(cap)
         worker.removeCallbacks(grace)
         val conn = connection ?: return false
         connection = null
         reader = null
+        if (deferAwaiting && awaiting.isNotEmpty()) deferred.addAll(awaiting)
         awaiting.clear()
         runCatching { app.unbindService(conn) }
         return true
+    }
+
+    /** Stops the worker thread; for isolated test instances only. */
+    internal fun shutdownForTest() {
+        worker.removeCallbacksAndMessages(null)
+        main.removeCallbacksAndMessages(null)
+        thread.quitSafely()
     }
 
     // ---------------------------------------------------------------------------------------------------------------

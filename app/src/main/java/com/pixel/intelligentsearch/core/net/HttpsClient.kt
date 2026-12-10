@@ -243,8 +243,26 @@ class HttpsClient internal constructor(
             val code = connection.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
                 val error = runCatching {
-                    connection.errorStream?.use {
-                        readPrefix(it, MAX_ERROR_BYTES) { call.isCancelled || nanoTime() - deadline > 0 }
+                    val err = connection.errorStream
+                    if (err != null) {
+                        err.use { stream ->
+                            val prefix = readPrefixAndDrain(
+                                input = stream,
+                                maxCaptureBytes = MAX_ERROR_BYTES,
+                                maxDrainBytes = if (reuseConnections && !call.isCancelled) MAX_ERROR_DRAIN_BYTES else MAX_ERROR_BYTES
+                            ) { call.isCancelled || nanoTime() - deadline > 0 }
+                            if (reuseConnections && prefix.reachedEof && !call.isCancelled) {
+                                cleanEof = true
+                            }
+                            prefix.bytes
+                        }
+                    } else {
+                        if (reuseConnections && !call.isCancelled &&
+                            connection.contentLengthLong == 0L && code >= HttpURLConnection.HTTP_BAD_REQUEST
+                        ) {
+                            cleanEof = true
+                        }
+                        null
                     }
                 }.getOrNull()
                 return HttpsResponse(code, error?.toString(Charsets.UTF_8).orEmpty())
@@ -386,18 +404,47 @@ class HttpsClient internal constructor(
             }
         }
 
-        /** Up to the first [maxBytes] bytes of [input], stopping early once [maxBytes] is reached or [stop] returns true. */
-        internal fun readPrefix(input: InputStream, maxBytes: Int, stop: () -> Boolean = { false }): ByteArray {
+        private class ErrorPrefixResult(val bytes: ByteArray, val reachedEof: Boolean)
+
+        /**
+         * Captures up to [maxCaptureBytes] of [input] and, when [maxDrainBytes] > [maxCaptureBytes], drains
+         * remaining bytes up to [maxDrainBytes] so small keep-alive error responses reach clean EOF.
+         */
+        private fun readPrefixAndDrain(
+            input: InputStream,
+            maxCaptureBytes: Int,
+            maxDrainBytes: Int,
+            stop: () -> Boolean
+        ): ErrorPrefixResult {
             val out = ByteArrayOutputStream()
-            val buffer = ByteArray(minOf(8 * 1024, maxBytes.coerceAtLeast(1)))
-            while (out.size() < maxBytes) {
+            val buffer = ByteArray(minOf(8 * 1024, maxCaptureBytes.coerceAtLeast(1)))
+            var total = 0
+            var reachedEof = false
+            while (total < maxDrainBytes) {
                 if (stop()) break
-                val remaining = maxBytes - out.size()
-                val read = input.read(buffer, 0, minOf(buffer.size, remaining))
-                if (read < 0) break
-                out.write(buffer, 0, read)
+                val remainingDrain = maxDrainBytes - total
+                val toRead = minOf(buffer.size, remainingDrain)
+                val read = input.read(buffer, 0, toRead)
+                if (read < 0) {
+                    reachedEof = !stop()
+                    break
+                }
+                if (out.size() < maxCaptureBytes) {
+                    val toWrite = minOf(read, maxCaptureBytes - out.size())
+                    out.write(buffer, 0, toWrite)
+                }
+                total += read
             }
-            return out.toByteArray()
+            if (!reachedEof && !stop() && maxDrainBytes > maxCaptureBytes && total <= maxDrainBytes) {
+                // One extra probe when keep-alive draining landed exactly on the cap boundary.
+                val extra = input.read()
+                if (extra < 0) reachedEof = !stop()
+            }
+            return ErrorPrefixResult(out.toByteArray(), reachedEof)
         }
+
+        /** Up to the first [maxBytes] bytes of [input], stopping early once [maxBytes] is reached or [stop] returns true. */
+        internal fun readPrefix(input: InputStream, maxBytes: Int, stop: () -> Boolean = { false }): ByteArray =
+            readPrefixAndDrain(input, maxCaptureBytes = maxBytes, maxDrainBytes = maxBytes, stop = stop).bytes
     }
 }

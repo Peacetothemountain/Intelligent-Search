@@ -126,18 +126,31 @@ class StrongBoxSecurityManager @Inject constructor(
         }
     }
 
+    @Volatile
+    private var cachedDeviceSecurityLevel: HardwareSecurityLevel? = null
+    private val cachedSecurityLevels = java.util.concurrent.ConcurrentHashMap<String, HardwareSecurityLevel>()
+
     /**
      * Where this device's Keystore actually puts new keys (StrongBox, TEE or software), measured from a
-     * probe key rather than inferred from feature flags.
+     * probe key rather than inferred from feature flags. Memoized once probed.
      */
-    fun deviceKeySecurityLevel(): HardwareSecurityLevel =
-        getOrCreateSymmetricKey(KEY_ALIAS_LEVEL_PROBE).second
+    fun deviceKeySecurityLevel(): HardwareSecurityLevel {
+        cachedDeviceSecurityLevel?.let { return it }
+        return synchronized(this) {
+            cachedDeviceSecurityLevel ?: getOrCreateSymmetricKey(KEY_ALIAS_LEVEL_PROBE).second.also {
+                cachedDeviceSecurityLevel = it
+            }
+        }
+    }
 
     /** Deletes keys and stores left by removed features. Safe to call repeatedly. */
     @Synchronized fun removeRetiredSecrets() {
         for (alias in RETIRED_KEY_ALIASES) {
             try {
-                if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+                if (keyStore.containsAlias(alias)) {
+                    keyStore.deleteEntry(alias)
+                    cachedSecurityLevels.remove(alias)
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Could not delete retired key $alias: ${e.message}")
             }
@@ -164,12 +177,13 @@ class StrongBoxSecurityManager @Inject constructor(
     /**
      * Retrieves or generates a symmetric AES-256 key backed by StrongBox discrete hardware,
      * automatically falling back to ARM TrustZone / Knox TEE if StrongBox is unavailable.
+     * Skips KeyInfo metadata IPC when callers only need the [SecretKey].
      */
     @Synchronized
-    fun getOrCreateSymmetricKey(
+    fun getOrCreateSymmetricKeyOnly(
         alias: String,
         purgeIfUnrecoverable: Boolean = true
-    ): Pair<SecretKey, HardwareSecurityLevel> {
+    ): SecretKey {
         if (keyStore.containsAlias(alias)) {
             val entry = try {
                 keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry
@@ -180,8 +194,7 @@ class StrongBoxSecurityManager @Inject constructor(
                 null
             }
             if (entry != null) {
-                val currentLevel = getHardwareSecurityLevel(entry.secretKey)
-                return Pair(entry.secretKey, currentLevel)
+                return entry.secretKey
             }
             val key = try {
                 keyStore.getKey(alias, null) as? SecretKey
@@ -192,8 +205,7 @@ class StrongBoxSecurityManager @Inject constructor(
                 null
             }
             if (key != null) {
-                val currentLevel = getHardwareSecurityLevel(key)
-                return Pair(key, currentLevel)
+                return key
             }
 
             // Key alias exists but cannot be loaded (e.g. invalidated biometric enrollment or corrupt Keymaster state).
@@ -205,24 +217,37 @@ class StrongBoxSecurityManager @Inject constructor(
             deleteKey(alias)
         }
 
+        cachedSecurityLevels.remove(alias)
         return if (isStrongBoxSupported()) {
             try {
                 Log.i(TAG, "Provisioning KeyMint StrongBox AES-256 key for alias: $alias")
-                val key = generateAesKey(alias, isStrongBox = true)
-                Pair(key, getHardwareSecurityLevel(key))
+                generateAesKey(alias, isStrongBox = true)
             } catch (e: Exception) {
                 throwIfTransientKeystoreFailure(e)
                 Log.w(TAG, "StrongBox key provisioning failed (${e.javaClass.simpleName}); executing atomic TEE fallback.", e)
                 strongBoxDisabledDueToFailure = true
                 deleteKey(alias)
-                val key = generateAesKey(alias, isStrongBox = false)
-                Pair(key, getHardwareSecurityLevel(key))
+                generateAesKey(alias, isStrongBox = false)
             }
         } else {
             Log.i(TAG, "StrongBox hardware not present or disabled; utilizing ARM TrustZone TEE KeyStore for alias: $alias")
-            val key = generateAesKey(alias, isStrongBox = false)
-            Pair(key, getHardwareSecurityLevel(key))
+            generateAesKey(alias, isStrongBox = false)
         }
+    }
+
+    /**
+     * Retrieves or generates a symmetric AES-256 key backed by StrongBox discrete hardware,
+     * automatically falling back to ARM TrustZone / Knox TEE if StrongBox is unavailable.
+     */
+    @Synchronized
+    fun getOrCreateSymmetricKey(
+        alias: String,
+        purgeIfUnrecoverable: Boolean = true
+    ): Pair<SecretKey, HardwareSecurityLevel> {
+        val key = getOrCreateSymmetricKeyOnly(alias, purgeIfUnrecoverable)
+        val level = cachedSecurityLevels[alias]
+            ?: getHardwareSecurityLevel(key).also { cachedSecurityLevels[alias] = it }
+        return Pair(key, level)
     }
 
     /**
@@ -296,6 +321,8 @@ class StrongBoxSecurityManager @Inject constructor(
     }
 
     @Synchronized fun deleteKey(alias: String): Boolean {
+        cachedSecurityLevels.remove(alias)
+        if (alias == KEY_ALIAS_LEVEL_PROBE) cachedDeviceSecurityLevel = null
         return try {
             if (keyStore.containsAlias(alias)) {
                 keyStore.deleteEntry(alias)
@@ -344,7 +371,8 @@ class StrongBoxSecurityManager @Inject constructor(
             val sp = context.getSharedPreferences(SAVED_PASSPHRASE_PREFS, Context.MODE_PRIVATE)
             // No alias stored: anything saved predates the pair and sits under its first key or the original one,
             // so the new key goes under the second and can't take either one's place.
-            val current = savedKeyAlias(sp) ?: KEY_ALIAS_SAVED_PASSPHRASE
+            val storedAlias = savedKeyAlias(sp)
+            val current = storedAlias ?: KEY_ALIAS_SAVED_PASSPHRASE
             val next = if (current == KEY_ALIAS_SAVED_PASSPHRASE) KEY_ALIAS_SAVED_PASSPHRASE_ALT else KEY_ALIAS_SAVED_PASSPHRASE
             staging = next
             val key = passphraseKeys.create(next)
@@ -366,9 +394,11 @@ class StrongBoxSecurityManager @Inject constructor(
                 Log.e(TAG, "Failed to store passphrase saved to hardware security chip")
                 return PassphraseSave.FAILED
             }
-            // Only now is the old key unused.
+            // Only now is the old key unused; V1 only needs cleanup when migrating from an un-aliased legacy save.
             passphraseKeys.delete(current)
-            passphraseKeys.delete(KEY_ALIAS_SAVED_PASSPHRASE_V1)
+            if (storedAlias == null) {
+                passphraseKeys.delete(KEY_ALIAS_SAVED_PASSPHRASE_V1)
+            }
             PassphraseSave.SAVED
         } catch (e: android.security.keystore.UserNotAuthenticatedException) {
             // Longer than the window since the last unlock or prompt: not a failure, just a prompt away.

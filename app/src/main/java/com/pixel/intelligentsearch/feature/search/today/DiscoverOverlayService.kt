@@ -346,6 +346,7 @@ class DiscoverOverlayService : Service() {
         private var progress = 0f
         private var launcherResumed = true
         private var pageActive by mutableStateOf(false)
+        private var countedVisible = false
         private var mounted by mutableStateOf(false)
         private var interactive = false
         private var motionPacing = false
@@ -355,6 +356,9 @@ class DiscoverOverlayService : Service() {
             if (attached && !pageActive && progress <= 0.001f && mounted) {
                 mounted = false
                 composeView?.disposeComposition()
+                if (com.pixel.intelligentsearch.App.activeOverlayCount == 0) {
+                    com.pixel.intelligentsearch.feature.search.today.cards.site.clearSiteCardBitmaps()
+                }
             }
         }
 
@@ -478,6 +482,11 @@ class DiscoverOverlayService : Service() {
             cancelAnimator()
             setMotionPacing(false)
             callback?.unlinkToDeath(deathRecipient)
+            val wasMounted = mounted
+            if (countedVisible) {
+                countedVisible = false
+                com.pixel.intelligentsearch.App.onDiscoverOverlayVisibilityChanged(false)
+            }
             pageActive = false
             mounted = false
             composeView?.disposeComposition()
@@ -492,6 +501,9 @@ class DiscoverOverlayService : Service() {
             layoutParams = null
             lifecycleOwner.destroy()
             viewModelStore.clear()
+            if (wasMounted && com.pixel.intelligentsearch.App.activeOverlayCount == 0) {
+                com.pixel.intelligentsearch.feature.search.today.cards.site.clearSiteCardBitmaps()
+            }
         }
 
         private fun isDeviceLocked(): Boolean = runCatching {
@@ -644,6 +656,10 @@ class DiscoverOverlayService : Service() {
             val active = attached && launcherResumed && progress > 0.01f
             if (pageActive != active) {
                 pageActive = active
+            }
+            if (countedVisible != active) {
+                countedVisible = active
+                com.pixel.intelligentsearch.App.onDiscoverOverlayVisibilityChanged(active)
             }
             if (active) {
                 cancelIdleUnmount()

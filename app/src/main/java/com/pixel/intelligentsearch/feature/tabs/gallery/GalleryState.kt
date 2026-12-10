@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
@@ -43,39 +44,68 @@ internal class GalleryState(val today: LocalDate) {
     var opens by mutableIntStateOf(0)
     private var seq = 0
     private var attached = false
+    private var initialLoad: CompletableDeferred<Unit>? = null
+    private var mutationEpoch = 0
+    /** True once the initial off-main settings load has applied. */
+    var loaded by mutableStateOf(false)
+        private set
     /** Every setting a look touches as it was before [before] was replaced: what Undo and the Before tile put back. */
     private var undoTo by mutableStateOf<Look?>(null)
     /** The stored value as this session last wrote or read it: anything else there (a restore) is read in again. */
     @Volatile private var known: String? = null
     /** The prior stored value while an async write of [known] is still in flight, so a resume in between doesn't reload stale data. */
     @Volatile private var pending: String? = null
-    /** Whether the stored value is from a newer schema version, so this session leaves it as it is ([load]). */
+    /** Whether the stored value is from a newer schema version, so this session leaves it as it is ([applyLoad]). */
     @Volatile private var keepStored = false
 
     /**
      * Look of the week, fixed for the whole week: picked once (skipping the look that was on then) and kept on the phone,
      * so applying it doesn't swap it for another look the next time Gallery opens.
      */
-    var hero: Look = lookOfTheWeek(today, current.id)
+    var hero by mutableStateOf(lookOfTheWeek(today, current.id))
         private set
     private val week = weekKey(today)
 
+    private class DiskLoad(
+        val raw: String,
+        val snap: GalleryLive.Live,
+        val disk: GalleryKept?,
+        val newerVersion: Boolean
+    )
+
     /**
-     * Reads what Gallery kept in the app's settings once, before the page first draws, and from then on writes it back
+     * Reads what Gallery kept in the app's settings once off the main thread, and from then on writes it back
      * each time the looks or the row change. The look that is on is the kept one only while the settings still have it
      * (it may have been changed since in Widget Customization or Appearance, or by a restore); otherwise it is the
      * person's own design as the settings have it ([GalleryLive.read]).
      */
-    fun attach(context: Context, scope: CoroutineScope) {
-        if (attached) return
+    fun attach(context: Context, scope: CoroutineScope): Boolean {
+        if (attached) return false
         attached = true
         val app = context.applicationContext
         this.context = app
-        val prefs = GalleryLive.prefs(app)
-        load(app, prefs)
+        val gate = CompletableDeferred<Unit>()
+        initialLoad = gate
         scope.launch {
-            snapshotFlow { GalleryKept(current, before, saved.toList(), seq, row, week to hero.id, undoTo) }
-                .drop(1)
+            val (prefs, data) = try {
+                withContext(Dispatchers.IO) {
+                    val p = GalleryLive.prefs(app)
+                    p to readDisk(app, p)
+                }
+            } catch (t: Throwable) {
+                gate.complete(Unit)
+                throw t
+            }
+            val mutatedEarly = mutationEpoch != 0
+            if (!mutatedEarly) {
+                applyLoad(app, data)
+            } else {
+                mergeLateLoad(app, data)
+            }
+            loaded = true
+            gate.complete(Unit)
+            val snapshots = snapshotFlow { GalleryKept(current, before, saved.toList(), seq, row, week to hero.id, undoTo) }
+            (if (mutatedEarly) snapshots else snapshots.drop(1))
                 .collect { k ->
                     // What is stored by a newer schema version is never written over.
                     if (keepStored) return@collect
@@ -91,44 +121,118 @@ internal class GalleryState(val today: LocalDate) {
                     }
                 }
         }
+        return true
     }
 
-    /** Reads what is stored into the session: the looks, the row, the look of the week and the look that is on. */
-    private fun load(app: Context, prefs: android.content.SharedPreferences) {
-        known = GalleryDisk.raw(prefs)
+    /** Suspends until the initial off-main load started by [attach] has applied. */
+    suspend fun awaitInitialLoad() {
+        initialLoad?.await()
+    }
+
+    /** Reads raw settings, live snapshot, and stored JSON off the main thread. */
+    private fun readDisk(app: Context, prefs: android.content.SharedPreferences): DiskLoad = DiskLoad(
+        raw = GalleryDisk.raw(prefs),
+        snap = GalleryLive.snapshot(app, prefs),
+        disk = GalleryDisk.read(prefs),
+        newerVersion = GalleryDisk.isNewerVersion(prefs)
+    )
+
+    /** Applies what [readDisk] loaded into Compose state on the main thread. */
+    private fun applyLoad(app: Context, data: DiskLoad) {
+        known = data.raw
         pending = null
-        val snap = GalleryLive.snapshot(app, prefs)
-        val liveLook = GalleryLive.refreshG(app, snap)
-        val disk = GalleryDisk.read(prefs)
-        keepStored = GalleryDisk.isNewerVersion(prefs)
-        before = disk?.before
-        undoTo = disk?.undoTo
+        val liveLook = GalleryLive.refreshG(app, data.snap)
+        keepStored = data.newerVersion || data.disk?.partial == true
+        before = data.disk?.before
+        undoTo = data.disk?.undoTo
         saved.clear()
-        disk?.let { k ->
+        data.disk?.let { k ->
             saved.addAll(k.saved)
             seq = maxOf(seq, k.seq)
             row = k.row
         }
-        current = disk?.current?.takeIf { GalleryLive.isOn(snap, it) } ?: liveLook
-        val kept = disk?.hero?.takeIf { it.first == week }?.let { (_, id) -> BUILT_IN_LOOKS.firstOrNull { it.id == id } }
+        current = data.disk?.current?.takeIf { GalleryLive.isOn(data.snap, it) } ?: liveLook
+        val kept = data.disk?.hero?.takeIf { it.first == week }?.let { (_, id) -> BUILT_IN_LOOKS.firstOrNull { it.id == id } }
         hero = kept ?: lookOfTheWeek(today, current.id)
+    }
+
+    /**
+     * Merges disk state loaded by [attach] when the user mutated Gallery before initial IO finished, preserving
+     * previously saved looks and avoiding colliding `s1` IDs without discarding the user's early action.
+     */
+    private fun mergeLateLoad(app: Context, data: DiskLoad) {
+        known = data.raw
+        pending = null
+        keepStored = data.newerVersion || data.disk?.partial == true
+        GalleryLive.refreshG(app, data.snap)
+        val disk = data.disk ?: return
+        seq = maxOf(seq, disk.seq)
+        val diskIds = disk.saved.mapTo(HashSet(disk.saved.size * 2)) { it.id }
+        val earlySaved = saved.toList()
+        val renumberedEarly = earlySaved.map { item ->
+            if (item.id in diskIds) {
+                val moved = item.copy(id = "s${++seq}")
+                if (current.id == item.id) current = moved
+                if (before?.id == item.id) before = moved
+                moved
+            } else {
+                item
+            }
+        }
+        val mergedSaved = ArrayList<Look>(5)
+        for (item in renumberedEarly) {
+            if (mergedSaved.size < 5) mergedSaved.add(item)
+        }
+        for (item in disk.saved) {
+            if (mergedSaved.size >= 5) break
+            if (mergedSaved.none { it.id == item.id }) mergedSaved.add(item)
+        }
+        saved.clear()
+        saved.addAll(mergedSaved)
+        if (before == null) before = disk.before
+        if (undoTo == null) undoTo = disk.undoTo
+        val keptHero = disk.hero?.takeIf { it.first == week }?.let { (_, id) -> BUILT_IN_LOOKS.firstOrNull { it.id == id } }
+        if (keptHero != null) hero = keptHero
+    }
+
+    /** Marks a direct state edit (rename, delete, undo-delete, bar row) so concurrent IO loads respect it. */
+    fun markMutated() {
+        mutationEpoch++
     }
 
     /**
      * Back on the page: the settings may have changed meanwhile (Widget Customization, a restore). A restore replaces
      * what Gallery kept, so a stored value this session didn't write is read in whole, never written over.
      */
-    fun resync() {
+    suspend fun resync() {
         val app = context ?: return
-        val prefs = GalleryLive.prefs(app)
-        val raw = GalleryDisk.raw(prefs)
-        if (raw != known && raw != pending) {
-            load(app, prefs)
+        initialLoad?.await()
+        val startEpoch = mutationEpoch
+        val startKnown = known
+        val startPending = pending
+        val startCurrent = current
+        val (fullLoad, snap) = withContext(Dispatchers.IO) {
+            val prefs = GalleryLive.prefs(app)
+            val raw = GalleryDisk.raw(prefs)
+            if (raw != known && raw != pending) {
+                readDisk(app, prefs) to null
+            } else {
+                null to GalleryLive.snapshot(app, prefs)
+            }
+        }
+        if (mutationEpoch != startEpoch || known != startKnown || pending != startPending || current !== startCurrent) {
             return
         }
-        val snap = GalleryLive.snapshot(app, prefs)
-        val liveLook = GalleryLive.refreshG(app, snap)
-        if (!GalleryLive.isOn(snap, current)) current = liveLook
+        if (fullLoad != null) {
+            if (fullLoad.raw != known && fullLoad.raw != pending) {
+                applyLoad(app, fullLoad)
+            }
+            return
+        }
+        if (snap != null) {
+            val liveLook = GalleryLive.refreshG(app, snap)
+            if (!GalleryLive.isOn(snap, current)) current = liveLook
+        }
     }
 
     /** Puts [look] on the real widget and search page. */
@@ -168,6 +272,7 @@ internal class GalleryState(val today: LocalDate) {
 
     /** Saves [look] into a new slot, or over slot [at]. A hand-made or pasted look becomes the saved look itself. */
     fun store(look: Look, name: String, at: Int? = null): Look {
+        mutationEpoch++
         val own = look.origin == Origin.Mine || look.origin == Origin.Shared || (look.origin == Origin.Saved && !isSaved(look))
         val s = look.copy(
             id = "s${++seq}", name = name, origin = Origin.Saved,
@@ -197,6 +302,7 @@ internal class GalleryState(val today: LocalDate) {
         // A built-in look leaves the theme, the G and the clock as they are, so the way back is the settings as they are
         // now, every field set, not the look that was on.
         val snapshot = context?.let { GalleryLive.read(it) }
+        mutationEpoch++
         write(if (restore) undoTo ?: look else look)
         undoTo = snapshot
         before = prevKept
@@ -210,6 +316,7 @@ internal class GalleryState(val today: LocalDate) {
     fun undo(): Boolean {
         val b = before ?: return false
         val snapshot = context?.let { GalleryLive.read(it) }
+        mutationEpoch++
         write(undoTo ?: b)
         undoTo = snapshot
         before = current
@@ -244,6 +351,8 @@ internal class GallerySession(today: LocalDate, val scope: CoroutineScope) {
 
     /** Where the fan stands (the look upright, or the one it is turning to, by its place in the order): kept with the session, not the page. */
     var fanAt = 0
+    /** Preview state waiting on the initial off-main load (when restoring a saved look after process death). */
+    private var pendingRestore: android.os.Bundle? = null
 
     /** What the screen's saved state keeps: the fan's place, a pasted look (as its code), and the preview if it is open. */
     fun saveUi(): android.os.Bundle = android.os.Bundle().apply {
@@ -267,8 +376,21 @@ internal class GallerySession(today: LocalDate, val scope: CoroutineScope) {
         fanAt = saved.getInt("fanAt").coerceIn(0, FAN_ORDER.size - 1)
         saved.getString("shared")?.let { LookCode.decode(it) }?.let { state.shared = it }
         state.opens = saved.getInt("opens")
-        val id = saved.getString("previewLook") ?: return
-        val look = state.find(id) ?: return
+        if (!restorePreview(saved) && !state.loaded && saved.getString("previewLook") != null) {
+            pendingRestore = android.os.Bundle(saved)
+        }
+    }
+
+    /** Completes a deferred preview restore once [state] has loaded saved looks from disk. */
+    fun finishPendingRestore(): Boolean {
+        val pending = pendingRestore ?: return false
+        pendingRestore = null
+        return !pv.open && restorePreview(pending)
+    }
+
+    private fun restorePreview(saved: android.os.Bundle): Boolean {
+        val id = saved.getString("previewLook") ?: return false
+        val look = state.find(id) ?: return false
         val from = saved.getString("previewFrom") ?: "rack"
         val kept = saved.getStringArrayList("previewList")?.mapNotNull { state.find(it) }
         pv.list = kept?.takeIf { it.isNotEmpty() && it.any { l -> l.id == id } } ?: state.previewList(from, look)
@@ -277,5 +399,6 @@ internal class GallerySession(today: LocalDate, val scope: CoroutineScope) {
         pv.context = from
         pv.search = saved.getBoolean("previewSearch")
         pv.open = true
+        return true
     }
 }

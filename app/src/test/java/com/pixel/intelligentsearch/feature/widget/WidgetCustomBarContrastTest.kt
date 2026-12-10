@@ -1,6 +1,6 @@
 package com.pixel.intelligentsearch.feature.widget
 
-import com.google.android.material.color.utilities.Hct
+import com.pixel.intelligentsearch.core.theme.mcu.Hct
 import com.pixel.intelligentsearch.core.data.widget.WidgetDesignSettings
 import com.pixel.intelligentsearch.core.data.widget.WidgetElementColors
 import androidx.test.core.app.ApplicationProvider

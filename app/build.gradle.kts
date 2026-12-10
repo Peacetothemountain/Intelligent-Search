@@ -67,18 +67,12 @@ android {
             // in proguard-rules.pro; androidx.appfunctions:appfunctions rules remain intact).
             optimization.keepRules {
                 ignoreFrom(
-                    "com.google.android.material:material",
-                    "androidx.coordinatorlayout:coordinatorlayout",
-                    "androidx.recyclerview:recyclerview",
                     "androidx.startup:startup-runtime",
                     "androidx.lifecycle:lifecycle-process",
                     "androidx.appsearch:appsearch",
                     "androidx.versionedparcelable:versionedparcelable",
                     "androidx.window:window",
-                    "androidx.appcompat:appcompat",
                     "androidx.fragment:fragment",
-                    "androidx.transition:transition",
-                    "androidx.vectordrawable:vectordrawable-animated",
                     "androidx.biometric:biometric",
                 )
             }
@@ -197,7 +191,6 @@ room {
 }
 
 dependencies {
-  implementation(libs.google.material)
   // Core
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)

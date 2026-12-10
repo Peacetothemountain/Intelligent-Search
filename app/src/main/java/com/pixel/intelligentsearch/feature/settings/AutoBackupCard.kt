@@ -18,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,25 @@ import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
 import com.pixel.intelligentsearch.di.appEntryPoint
 import kotlinx.coroutines.launch
 
+@Immutable
+private data class AutoBackupUiState(
+    val enabled: Boolean = false,
+    val folderName: String? = null,
+    val lastSuccessMs: Long = 0L,
+    val lastFailure: String? = null
+)
+
+/** Cached AutoBackup handle and last-known status per application context so opening Encrypted Backup does no SharedPrefs IPC on Main. */
+@Volatile
+private var cachedAutoBackup: Pair<java.lang.ref.WeakReference<android.content.Context>, AutoBackup>? = null
+
+@Volatile
+private var cachedAutoBackupUiState: Pair<java.lang.ref.WeakReference<android.content.Context>, AutoBackupUiState>? = null
+
+private fun resolveAutoBackup(appContext: android.content.Context): AutoBackup =
+    cachedAutoBackup?.takeIf { it.first.get() === appContext }?.second
+        ?: AutoBackup(appContext).also { cachedAutoBackup = java.lang.ref.WeakReference(appContext) to it }
+
 /**
  * The Automatic Backup card of the Encrypted Backup page. Turning it on asks for a folder and uses the backup passkey
  * when one is set up ([passkeySetUp]) and the passphrase typed above when there is one, so the weekly backups restore on
@@ -51,26 +71,40 @@ internal fun AutoBackupCard(
     obtainPassphrase: (onReady: (String?) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
-    val autoBackup = remember(context) { AutoBackup(context.applicationContext) }
+    val appContext = context.applicationContext ?: context
     val scope = rememberCoroutineScope()
     // Bumped after every change so the status below is read again.
     var revision by remember { mutableIntStateOf(0) }
     val stateVersion = revision + externalRevision
     // Work can also finish while the card is away (the weekly job, or a run that outlived the card), so the status
     // is read again whenever the page comes back.
-    LifecycleResumeEffect(autoBackup) {
+    LifecycleResumeEffect(appContext) {
         revision++
         onPauseOrDispose { }
     }
     var isRunning by remember { mutableStateOf(false) }
     var enabling by remember { mutableStateOf(false) }
-    val enabled = remember(stateVersion, passkeySetUp) { autoBackup.isEnabled }
-    // A DocumentsProvider query (possibly a slow cloud provider), so it runs off the main thread.
-    val folderName by produceState<String?>(initialValue = null, stateVersion) {
-        value = withContext(Dispatchers.IO) { autoBackup.folderName() }
+    // SharedPreferences + DocumentsProvider queries run off the main thread in one batch.
+    val uiState by produceState(
+        initialValue = cachedAutoBackupUiState?.takeIf { it.first.get() === appContext }?.second ?: AutoBackupUiState(),
+        appContext, stateVersion, passkeySetUp
+    ) {
+        val loaded = withContext(Dispatchers.IO) {
+            val ab = resolveAutoBackup(appContext)
+            AutoBackupUiState(
+                enabled = ab.isEnabled,
+                folderName = ab.folderName(),
+                lastSuccessMs = ab.lastSuccessMs,
+                lastFailure = ab.lastFailure
+            )
+        }
+        cachedAutoBackupUiState = java.lang.ref.WeakReference(appContext) to loaded
+        value = loaded
     }
-    val lastSuccess = remember(stateVersion) { autoBackup.lastSuccessMs }
-    val lastFailure = remember(stateVersion) { autoBackup.lastFailure }
+    val enabled = uiState.enabled
+    val folderName = uiState.folderName
+    val lastSuccess = uiState.lastSuccessMs
+    val lastFailure = uiState.lastFailure
 
     // The passphrase chosen for turning backups on, in memory only while the folder picker is open.
     var pendingPassphrase by remember { mutableStateOf<String?>(null) }
@@ -95,7 +129,7 @@ internal fun AutoBackupCard(
             enabling = true
             scope.launch {
                 val turnedOn = try {
-                    withContext(NonCancellable + Dispatchers.IO) { autoBackup.enableWithPasskey(folder) }
+                    withContext(NonCancellable + Dispatchers.IO) { resolveAutoBackup(appContext).enableWithPasskey(folder) }
                 } finally {
                     enabling = false
                 }
@@ -116,7 +150,7 @@ internal fun AutoBackupCard(
         val secret = passphrase.toCharArray()
         scope.launch {
             val turnedOn = try {
-                withContext(NonCancellable + Dispatchers.IO) { autoBackup.enable(folder, secret) }
+                withContext(NonCancellable + Dispatchers.IO) { resolveAutoBackup(appContext).enable(folder, secret) }
             } finally {
                 enabling = false
             }
@@ -201,18 +235,22 @@ internal fun AutoBackupCard(
             ) {
                 OutlinedButton(
                     onClick = {
+                        if (isRunning || enabling) return@OutlinedButton
                         isRunning = true
                         // Like turning backups on, a run finishes even if the card goes away meanwhile.
                         scope.launch {
-                            val ok = withContext(NonCancellable + Dispatchers.IO) {
-                                autoBackup.runOnce(context.appEntryPoint.backupManager()).isSuccess
+                            val ok = try {
+                                withContext(NonCancellable + Dispatchers.IO) {
+                                    resolveAutoBackup(appContext).runOnce(appContext.appEntryPoint.backupManager()).isSuccess
+                                }
+                            } finally {
+                                isRunning = false
                             }
-                            isRunning = false
                             revision++
                             Toast.makeText(context, if (ok) "Backup saved." else "Backup didn't finish.", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    enabled = !isRunning,
+                    enabled = !isRunning && !enabling,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(percent = 50)
                 ) {
@@ -226,7 +264,7 @@ internal fun AutoBackupCard(
                         enabling = true
                         scope.launch {
                             try {
-                                withContext(NonCancellable + Dispatchers.IO) { autoBackup.disable() }
+                                withContext(NonCancellable + Dispatchers.IO) { resolveAutoBackup(appContext).disableAsync() }
                             } finally {
                                 enabling = false
                             }

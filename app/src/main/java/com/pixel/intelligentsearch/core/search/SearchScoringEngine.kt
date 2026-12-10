@@ -362,7 +362,7 @@ object SearchScoringEngine {
     ): Float {
         val q = preparedQuery.q
         val title = item.lowerTitle
-        if (q.isEmpty() || (title.isEmpty() && item.subtitleLower.isEmpty())) {
+        if (q.isEmpty() || (title.isEmpty() && !item.hasSearchableSubtitle)) {
             return 0.0f
         }
 
@@ -384,7 +384,7 @@ object SearchScoringEngine {
         }
 
         val subtitleMatchScore = if (
-            item.subtitleLower.isNotEmpty() &&
+            item.hasSearchableSubtitle &&
             titleMatchScore < SCORE_EXACT_MATCH * 0.85f &&
             (preparedQuery.queryDigits.length >= 3 || titleMatchScore < SCORE_PREFIX_MAX * 0.85f)
         ) {
@@ -462,7 +462,9 @@ object SearchScoringEngine {
         val q = preparedQuery.q
         if (q.isEmpty()) return false
 
-        if (preparedQuery.queryDigits.length >= 3 && item.subtitleDigits.isNotEmpty()) {
+        if (preparedQuery.queryDigits.length >= 3 &&
+            (item.subtitleDigits.isNotEmpty() || item.extraSubtitleDigits.isNotEmpty())
+        ) {
             return true
         }
 
@@ -505,17 +507,11 @@ object SearchScoringEngine {
         }
 
         val subQueryTokens = preparedQuery.subtitleQueryTokens
-        if (subQueryTokens.isNotEmpty() && item.subtitleLower.isNotEmpty()) {
-            val subTokens = item.subtitleTokens
-            if (subTokens.isNotEmpty()) {
-                val firstQ = subQueryTokens[0]
-                val allowPrefix = firstQ.length >= 3
-                for (i in 0 until subTokens.size) {
-                    val sToken = subTokens[i]
-                    if (sToken == firstQ || (allowPrefix && sToken.startsWith(firstQ))) {
-                        return true
-                    }
-                }
+        if (subQueryTokens.isNotEmpty() && item.hasSearchableSubtitle) {
+            if (anyTokenMatchesSubtitle(subQueryTokens, item.subtitleTokens) ||
+                anyTokenMatchesSubtitle(subQueryTokens, item.extraSubtitleTokens)
+            ) {
+                return true
             }
         }
 
@@ -581,6 +577,74 @@ object SearchScoringEngine {
         return false
     }
 
+    private fun anyTokenMatchesSubtitle(queryTokens: List<String>, subTokens: List<String>): Boolean {
+        if (subTokens.isEmpty()) return false
+        for (qIdx in 0 until queryTokens.size) {
+            val qToken = queryTokens[qIdx]
+            val allowPrefix = qToken.length >= 3
+            for (i in 0 until subTokens.size) {
+                val sToken = subTokens[i]
+                if (sToken == qToken || (allowPrefix && sToken.startsWith(qToken))) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun scoreSubtitleTokenList(
+        queryTokens: List<String>,
+        subWords: List<String>,
+        titleWords: List<String>
+    ): Float {
+        if (subWords.isEmpty()) return 0.0f
+        var allExact = true
+        var allMatched = true
+        var anySubtitleHit = false
+        for (qIdx in 0 until queryTokens.size) {
+            val token = queryTokens[qIdx]
+            var exactFound = false
+            var prefixFound = false
+            for (sIdx in 0 until subWords.size) {
+                val sToken = subWords[sIdx]
+                if (sToken == token) {
+                    exactFound = true
+                    anySubtitleHit = true
+                    break
+                }
+                if (!prefixFound && token.length >= 3 && sToken.startsWith(token)) {
+                    prefixFound = true
+                    anySubtitleHit = true
+                }
+            }
+            if (!exactFound && titleWords.isNotEmpty()) {
+                for (tIdx in 0 until titleWords.size) {
+                    val tToken = titleWords[tIdx]
+                    if (tToken == token) {
+                        exactFound = true
+                        break
+                    }
+                    if (!prefixFound && token.length >= 2 && tToken.startsWith(token)) {
+                        prefixFound = true
+                    }
+                }
+            }
+            if (!exactFound) {
+                if (prefixFound) {
+                    allExact = false
+                } else {
+                    allMatched = false
+                    break
+                }
+            }
+        }
+        return if (allMatched && anySubtitleHit) {
+            if (allExact) SCORE_PREFIX_MAX * 0.85f else SCORE_SUBSTRING_MAX * 0.85f
+        } else {
+            0.0f
+        }
+    }
+
     /**
      * Scores the secondary line using precomputed [UnifiedSearchCoordinator.SearchItem] subtitle fields.
      */
@@ -589,41 +653,19 @@ object SearchScoringEngine {
         item: UnifiedSearchCoordinator.SearchItem,
         titleMatchScore: Float
     ): Float {
-        if (item.subtitleLower.isEmpty()) return 0.0f
+        if (!item.hasSearchableSubtitle) return 0.0f
 
         var score = 0.0f
         val queryTokens = preparedQuery.subtitleQueryTokens
-        if (titleMatchScore < SCORE_PREFIX_MAX * 0.85f && queryTokens.isNotEmpty()) {
-            val subWords = item.subtitleTokens
-            if (subWords.isNotEmpty()) {
-                var allExact = true
-                var allMatched = true
-                for (qIdx in 0 until queryTokens.size) {
-                    val token = queryTokens[qIdx]
-                    var exactFound = false
-                    var prefixFound = false
-                    for (sIdx in 0 until subWords.size) {
-                        val sToken = subWords[sIdx]
-                        if (sToken == token) {
-                            exactFound = true
-                            break
-                        }
-                        if (!prefixFound && token.length >= 3 && sToken.startsWith(token)) {
-                            prefixFound = true
-                        }
-                    }
-                    if (!exactFound) {
-                        if (prefixFound) {
-                            allExact = false
-                        } else {
-                            allMatched = false
-                            break
-                        }
-                    }
-                }
-                if (allMatched) {
-                    score = if (allExact) SCORE_PREFIX_MAX * 0.85f else SCORE_SUBSTRING_MAX * 0.85f
-                }
+        if (queryTokens.isNotEmpty()) {
+            val titleWords = if (queryTokens.size > 1) item.foldedTitleWords else emptyList()
+            if (titleMatchScore < SCORE_PREFIX_MAX * 0.85f) {
+                score = maxOf(score, scoreSubtitleTokenList(queryTokens, item.subtitleTokens, titleWords))
+            }
+            // Only consult a contact's secondary email when the title didn't already match, so an email sharing
+            // the contact's first name never outranks a closer name match.
+            if (titleMatchScore == 0.0f && item.extraSubtitleTokens.isNotEmpty()) {
+                score = maxOf(score, scoreSubtitleTokenList(queryTokens, item.extraSubtitleTokens, titleWords))
             }
         }
 
@@ -632,6 +674,10 @@ object SearchScoringEngine {
             val subDigits = item.subtitleDigits
             if (subDigits.isNotEmpty()) {
                 score = maxOf(score, scoreSubtitleDigits(queryDigits, subDigits))
+            }
+            val altDigits = item.extraSubtitleDigits
+            for (i in 0 until altDigits.size) {
+                score = maxOf(score, scoreSubtitleDigits(queryDigits, altDigits[i]))
             }
         }
 

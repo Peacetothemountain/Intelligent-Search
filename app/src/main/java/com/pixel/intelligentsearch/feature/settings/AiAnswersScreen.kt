@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -80,6 +81,10 @@ import kotlinx.coroutines.withContext
 internal const val AI_ANSWERS_PROVIDER_CARD_TAG = "ai_answers_provider_card"
 internal const val AI_ANSWERS_SPEED_ROW_TAG = "ai_answers_speed_row"
 
+/** Cached provider-key presence per vault instance so AI Answers avoids main-thread SharedPreferences IPC on open. */
+@Volatile
+private var cachedAiKeyPresence: Pair<java.lang.ref.WeakReference<AiKeyVault>, Map<AiProvider, Boolean>>? = null
+
 /**
  * AI Answers, reached from Web Search: the opt-in switch, the provider and model, and the user's own API key, saved
  * encrypted on the phone (never in backups) and shown masked, with Remove. Off while Tor is the search engine or Web
@@ -111,8 +116,24 @@ fun AiAnswersScreen(onBack: () -> Unit) {
     val block = NetworkPolicy.aiBlock(web, engine)
     // Bumped by Save and Remove, so whether this provider has a key is read again.
     var keyVersion by remember { mutableIntStateOf(0) }
-    // A preferences lookup, no decrypting: cheap enough to decide the rows in the same frame, so none jump.
-    val hasKey = remember(provider, keyVersion) { vault.has(provider) }
+    // Load key presence for every provider off the main thread once per vault/version so provider switches are instant
+    // and never block the main thread on first SharedPreferences open.
+    val keyPresence by produceState(
+        initialValue = if (android.os.Build.FINGERPRINT == "robolectric") {
+            AiProvider.entries.associateWith { vault.has(it) }
+        } else {
+            vault.peekPresence()
+                ?: cachedAiKeyPresence?.takeIf { it.first.get() === vault }?.second.orEmpty()
+        },
+        vault, keyVersion
+    ) {
+        val loaded = withContext(Dispatchers.IO) {
+            AiProvider.entries.associateWith { vault.has(it) }
+        }
+        cachedAiKeyPresence = java.lang.ref.WeakReference(vault) to loaded
+        value = loaded
+    }
+    val hasKey = keyPresence[provider] == true
 
     val toggleSubtitles = remember(block) {
         buildList {

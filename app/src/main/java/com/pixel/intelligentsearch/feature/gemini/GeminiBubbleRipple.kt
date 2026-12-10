@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,14 +82,19 @@ private val FALLBACK_SHADOW_WEIGHTS = floatArrayOf(0.08f, 0.13f, 0.20f, 0.26f, 0
  * Process-scoped AGSL shader cache: compiles each [RuntimeShader] once per process rather than
  * synchronously compiling SkSL on the Main Thread every time the Gemini overlay opens.
  *
+ * [acquireBarPlate] / [releaseBarPlate] pools separate [RuntimeShader] instances so simultaneously
+ * drawn plates (e.g. `ShareScreenWithLivePill` and `UnifiedGeminiInputBar`) never clobber each
+ * other's uniforms within a single display list.
+ *
  * Accessed on the UI thread during Compose composition / draw.
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private object GeminiShaderCache {
+internal object GeminiShaderCache {
     class CachedShader(val shader: RuntimeShader, val brush: ShaderBrush)
 
-    private var barPlateResolved = false
-    private var barPlateCached: CachedShader? = null
+    private const val MAX_BAR_PLATE_POOL = 3
+    private val barPlatePool = ArrayDeque<CachedShader>(MAX_BAR_PLATE_POOL)
+    private var barPlateCompileFailed = false
 
     private var starWaveResolved = false
     private var starWaveCached: CachedShader? = null
@@ -99,14 +105,23 @@ private object GeminiShaderCache {
     private var openingEdgeWaveResolved = false
     private var openingEdgeWaveCached: CachedShader? = null
 
-    fun barPlate(): CachedShader? {
-        if (!barPlateResolved) {
-            barPlateCached = compile("BarPlate", AGSL_OFFICIAL_GEMINI_BAR_PLATE)
-            barPlateResolved = true
+    @Synchronized
+    fun acquireBarPlate(): CachedShader? {
+        if (barPlatePool.isNotEmpty()) return barPlatePool.removeLast()
+        if (barPlateCompileFailed) return null
+        return compile("BarPlate", AGSL_OFFICIAL_GEMINI_BAR_PLATE).also {
+            if (it == null) barPlateCompileFailed = true
         }
-        return barPlateCached
     }
 
+    @Synchronized
+    fun releaseBarPlate(shader: CachedShader) {
+        if (barPlatePool.size < MAX_BAR_PLATE_POOL) {
+            barPlatePool.addLast(shader)
+        }
+    }
+
+    @Synchronized
     fun starWave(): CachedShader? {
         if (!starWaveResolved) {
             starWaveCached = compile("StarWave", AGSL_GEMINI_STAR_WAVE)
@@ -115,6 +130,7 @@ private object GeminiShaderCache {
         return starWaveCached
     }
 
+    @Synchronized
     fun glowingOrb(): CachedShader? {
         if (!glowingOrbResolved) {
             glowingOrbCached = compile("Orb", AGSL_GEMINI_GLOWING_ORB)
@@ -123,12 +139,26 @@ private object GeminiShaderCache {
         return glowingOrbCached
     }
 
+    @Synchronized
     fun openingEdgeWave(): CachedShader? {
         if (!openingEdgeWaveResolved) {
             openingEdgeWaveCached = compile("EdgeWave", AGSL_GEMINI_OPENING_EDGE_WAVE)
             openingEdgeWaveResolved = true
         }
         return openingEdgeWaveCached
+    }
+
+    /** Drops cached native RuntimeShader instances when hidden UI caches are trimmed. */
+    @Synchronized
+    fun clear() {
+        barPlatePool.clear()
+        barPlateCompileFailed = false
+        starWaveCached = null
+        starWaveResolved = false
+        glowingOrbCached = null
+        glowingOrbResolved = false
+        openingEdgeWaveCached = null
+        openingEdgeWaveResolved = false
     }
 
     private fun compile(label: String, source: String): CachedShader? =
@@ -340,9 +370,14 @@ internal fun Modifier.officialGeminiBarPlate(
 
     val cachedShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !IS_ROBOLECTRIC) {
-            GeminiShaderCache.barPlate()
+            GeminiShaderCache.acquireBarPlate()
         } else {
             null
+        }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && cachedShader != null) {
+        DisposableEffect(cachedShader) {
+            onDispose { GeminiShaderCache.releaseBarPlate(cachedShader) }
         }
     }
 

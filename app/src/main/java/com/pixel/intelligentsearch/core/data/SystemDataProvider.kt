@@ -101,7 +101,9 @@ data class ContactItem(
      */
     val chatNumber: String = "",
     /** Starred (a favorite) in the Contacts app, which lifts it in search. */
-    val starred: Boolean = false
+    val starred: Boolean = false,
+    /** Additional phone numbers stored on this contact beyond [phoneNumber], kept searchable. */
+    val alternateNumbers: List<String> = emptyList()
 ) {
     /** What a result shows under the name: the number, else the email address of a contact saved with only that. */
     val detail: String get() = phoneNumber.ifBlank { email }
@@ -125,8 +127,13 @@ object SystemDataProvider {
     @Volatile
     private var cachedApps: List<AppItem>? = null
 
+    @Volatile
+    private var cachedAppMetadata: Pair<Long, List<AppItem>>? = null
+
     /** Bumped on [invalidateAppsCache] so an in-flight scan or incremental update cannot publish stale pre-locale labels. */
     private val cacheGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    /** Bumped on both [invalidateAppsCache] and [appChanged] so metadata-only callers stay fresh without draining [changedApps]. */
+    private val metadataGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     /** Uses the Hilt singleton so only one LauncherApps callback and profile cache exist per process. */
     private fun getMultiProfileManager(context: Context): com.pixel.intelligentsearch.core.profile.MultiProfileManager =
@@ -134,8 +141,10 @@ object SystemDataProvider {
 
     fun invalidateAppsCache() {
         cachedApps = null
+        cachedAppMetadata = null
         changedApps.clear()
         cacheGeneration.incrementAndGet()
+        metadataGeneration.incrementAndGet()
     }
 
     /** Apps a package event named since the list was read, as (package, profile); [getAllApps] reads just these again. */
@@ -149,6 +158,7 @@ object SystemDataProvider {
      */
     fun appChanged(packageName: String, user: android.os.UserHandle) {
         changedApps.add(packageName to user)
+        metadataGeneration.incrementAndGet()
     }
 
     /** Reads every launchable app from the device. Replaceable in tests, which count how often a scan runs. */
@@ -238,9 +248,13 @@ object SystemDataProvider {
      * `LauncherApps.getActivityList` directly without decoding icons or building actions.
      */
     suspend fun getAllAppMetadata(context: Context): List<AppItem> = withContext(Dispatchers.IO) {
+        val generation = cacheGeneration.get()
+        val metaGen = metadataGeneration.get()
         if (changedApps.isEmpty()) {
-            val generation = cacheGeneration.get()
             cachedApps?.let { if (cacheGeneration.get() == generation) return@withContext it }
+        }
+        cachedAppMetadata?.let { (cachedGen, items) ->
+            if (cachedGen == metaGen) return@withContext items
         }
         val mergedMap = LinkedHashMap<String, AppItem>()
         try {
@@ -279,7 +293,11 @@ object SystemDataProvider {
                     activityName = activityName
                 )
             }
-        mergedMap.values.sortedWith(APP_ITEM_COMPARATOR)
+        val sorted = mergedMap.values.sortedWith(APP_ITEM_COMPARATOR)
+        if (metadataGeneration.get() == metaGen && cacheGeneration.get() == generation) {
+            cachedAppMetadata = metaGen to sorted
+        }
+        sorted
     }
 
     /**
@@ -670,7 +688,7 @@ object SystemDataProvider {
                 projection,
                 null,
                 null,
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
             )?.use { cursor ->
                 val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
@@ -935,7 +953,7 @@ object SystemDataProvider {
                 projection,
                 null,
                 null,
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
             )?.use { cursor ->
                 val nameIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numberIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
@@ -980,13 +998,16 @@ object SystemDataProvider {
             val numberlessRows = numberlessDeferred.await()
             val emails = emailsDeferred.await()
 
-            val seen = HashSet<String>(phoneRows.size + numberlessRows.size)
+            val indexByKey = HashMap<String, Int>(phoneRows.size + numberlessRows.size)
+            val altNumbersByKey = HashMap<String, MutableList<String>>()
             val result = ArrayList<ContactItem>(phoneRows.size + numberlessRows.size)
             for (row in phoneRows) {
-                val email = emails[row.id].orEmpty()
-                val chat = chatNumbers.bestFor(row.id)?.takeIf { it != row.number }.orEmpty()
                 val key = row.lookupUri.ifEmpty { "${row.name}:${row.number}" }
-                if (seen.add(key)) {
+                val existingIdx = indexByKey[key]
+                if (existingIdx == null) {
+                    val email = emails[row.id].orEmpty()
+                    val chat = chatNumbers.bestFor(row.id)?.takeIf { it != row.number }.orEmpty()
+                    indexByKey[key] = result.size
                     result.add(
                         ContactItem(
                             name = row.name,
@@ -997,14 +1018,22 @@ object SystemDataProvider {
                             starred = row.id in starredIds
                         )
                     )
+                } else if (row.number.isNotBlank() && row.number != result[existingIdx].phoneNumber) {
+                    val alts = altNumbersByKey.getOrPut(key) { ArrayList(2) }
+                    if (row.number !in alts) alts.add(row.number)
                 }
+            }
+            for ((key, alts) in altNumbersByKey) {
+                val idx = indexByKey[key] ?: continue
+                result[idx] = result[idx].copy(alternateNumbers = alts)
             }
             for (row in numberlessRows) {
                 if (row.id in phoneContactIds) continue
                 val email = emails[row.id]
                 if (email.isNullOrBlank()) continue
                 val key = row.lookupUri.ifEmpty { "${row.name}:" }
-                if (seen.add(key)) {
+                if (key !in indexByKey) {
+                    indexByKey[key] = result.size
                     result.add(
                         ContactItem(
                             name = row.name,

@@ -43,7 +43,7 @@ class AiKeyVault internal constructor(
     @Inject constructor(@ApplicationContext context: Context, security: StrongBoxSecurityManager) : this(
         context,
         object : Keys {
-            override fun getOrCreate(): SecretKey = security.getOrCreateSymmetricKey(KEY_ALIAS, purgeIfUnrecoverable = false).first
+            override fun getOrCreate(): SecretKey = security.getOrCreateSymmetricKeyOnly(KEY_ALIAS, purgeIfUnrecoverable = false)
             override fun existing(): SecretKey? = security.getExistingSymmetricKey(KEY_ALIAS)
             override fun delete() {
                 security.deleteKey(KEY_ALIAS)
@@ -63,6 +63,13 @@ class AiKeyVault internal constructor(
     /** Warms the in-memory provider-key presence bitmask off the main thread. */
     fun preload() {
         loadPresenceMask()
+    }
+
+    /** Returns the already-warmed provider-key presence map without performing I/O, or null if not yet loaded. */
+    fun peekPresence(): Map<AiProvider, Boolean>? {
+        val mask = presenceMask
+        if (mask == UNINITIALIZED_MASK) return null
+        return AiProvider.entries.associateWith { (mask and providerBit(it)) != 0 }
     }
 
     private fun loadPresenceMask(): Int {

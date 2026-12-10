@@ -8,13 +8,19 @@ import com.pixel.intelligentsearch.core.net.withHttpsCall
 import com.pixel.intelligentsearch.core.security.AiKeyVault
 import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import java.io.EOFException
 import java.io.IOException
 import java.net.ConnectException
+import java.net.SocketException
 import java.net.UnknownHostException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -111,73 +117,149 @@ class AiAnswers internal constructor(
         }
         send(AiAnswerState.Asking(provider, question))
         val choice = AiChoices.choiceFor(settings, provider)
+        val emitLock = Any()
         val text = StringBuilder()
         var truncated = false
         var finished = false
         var problem: AiProblem? = null
         var emittedFirstChunk = false
         var lastEmitNs = 0L
-        suspend fun post(fast: Boolean): HttpsResponse? = try {
-            val request = AiRequests.build(provider, choice.model, key, question, choice.reasoning, fast)
-            // Typing on cancels this flow; that cancels the call, which closes the connection mid-stream.
-            withHttpsCall { call ->
-                transport.post(request, call) { line ->
-                    for (event in AiRequests.parseLine(provider, line)) {
-                        when (event) {
-                            is AiEvent.Text -> {
-                                text.append(event.text)
-                                val nowNs = System.nanoTime()
-                                if (!emittedFirstChunk || nowNs - lastEmitNs >= STREAM_COALESCE_NS) {
-                                    emittedFirstChunk = true
-                                    lastEmitNs = nowNs
-                                    trySend(AiAnswerState.Answer(provider, question, text.toString()))
+        var emittedLength = 0
+        var streamActive = false
+        var pendingFlush: Job? = null
+        var retryableSocketFailure = false
+
+        fun flushPending() {
+            synchronized(emitLock) {
+                pendingFlush = null
+                if (!streamActive || text.length <= emittedLength) return
+                emittedLength = text.length
+                lastEmitNs = System.nanoTime()
+                trySend(AiAnswerState.Answer(provider, question, text.toString()))
+            }
+        }
+
+        suspend fun stopTrailingFlush() {
+            val toCancel = synchronized(emitLock) {
+                streamActive = false
+                pendingFlush.also { pendingFlush = null }
+            }
+            toCancel?.cancelAndJoin()
+        }
+
+        suspend fun post(fast: Boolean): HttpsResponse? {
+            retryableSocketFailure = false
+            synchronized(emitLock) { streamActive = true }
+            return try {
+                val request = AiRequests.build(provider, choice.model, key, question, choice.reasoning, fast)
+                // Typing on cancels this flow; that cancels the call, which closes the connection mid-stream.
+                withHttpsCall { call ->
+                    transport.post(request, call) { line ->
+                        for (event in AiRequests.parseLine(provider, line)) {
+                            when (event) {
+                                is AiEvent.Text -> {
+                                    var shouldScheduleFlush = false
+                                    var toCancel: Job? = null
+                                    synchronized(emitLock) {
+                                        text.append(event.text)
+                                        val nowNs = System.nanoTime()
+                                        if (!emittedFirstChunk || nowNs - lastEmitNs >= STREAM_COALESCE_NS) {
+                                            emittedFirstChunk = true
+                                            lastEmitNs = nowNs
+                                            emittedLength = text.length
+                                            toCancel = pendingFlush
+                                            pendingFlush = null
+                                            trySend(AiAnswerState.Answer(provider, question, text.toString()))
+                                        } else if (pendingFlush == null) {
+                                            shouldScheduleFlush = true
+                                        }
+                                    }
+                                    toCancel?.cancel()
+                                    if (shouldScheduleFlush) {
+                                        val scheduled = launch {
+                                            delay(STREAM_COALESCE_MS)
+                                            flushPending()
+                                        }
+                                        val keep = synchronized(emitLock) {
+                                            if (streamActive && pendingFlush == null && text.length > emittedLength) {
+                                                pendingFlush = scheduled
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        if (!keep) scheduled.cancel()
+                                    }
                                 }
-                            }
-                            AiEvent.Finished -> finished = true
-                            AiEvent.Truncated -> {
-                                truncated = true
-                                if (text.isEmpty() && problem == null) {
-                                    // A higher level gives more room; at the model's highest there is none to give.
-                                    val top = choice.reasoning == provider.spec(choice.model).reasoning.last()
-                                    problem = if (top) AiProblem.NO_ROOM_AT_TOP else AiProblem.NO_ROOM
+                                AiEvent.Finished -> finished = true
+                                AiEvent.Truncated -> {
+                                    truncated = true
+                                    if (text.isEmpty() && problem == null) {
+                                        // A higher level gives more room; at the model's highest there is none to give.
+                                        val top = choice.reasoning == provider.spec(choice.model).reasoning.last()
+                                        problem = if (top) AiProblem.NO_ROOM_AT_TOP else AiProblem.NO_ROOM
+                                    }
                                 }
+                                AiEvent.Refused -> if (text.isEmpty()) problem = AiProblem.REFUSED
+                                is AiEvent.Error -> if (problem == null) problem = AiProblem.PROVIDER
                             }
-                            AiEvent.Refused -> if (text.isEmpty()) problem = AiProblem.REFUSED
-                            is AiEvent.Error -> if (problem == null) problem = AiProblem.PROVIDER
                         }
                     }
                 }
+            } catch (e: HttpsTimeoutException) {
+                if (text.isEmpty()) problem = AiProblem.TIMEOUT
+                null
+            } catch (e: UnknownHostException) {
+                problem = AiProblem.OFFLINE
+                null
+            } catch (e: ConnectException) {
+                problem = AiProblem.OFFLINE
+                null
+            } catch (e: IOException) {
+                if (text.isEmpty()) {
+                    problem = AiProblem.OFFLINE
+                    if (e is EOFException || e is SocketException) {
+                        retryableSocketFailure = true
+                    }
+                }
+                null
+            } catch (e: SecurityException) {
+                if (text.isEmpty()) problem = AiProblem.OFFLINE
+                null
+            } catch (e: IllegalArgumentException) {
+                // A key saved with a line break or other control character can't go in a header. Not logged: the message
+                // can quote the key.
+                problem = AiProblem.BAD_KEY
+                null
+            } finally {
+                stopTrailingFlush()
             }
-        } catch (e: HttpsTimeoutException) {
-            if (text.isEmpty()) problem = AiProblem.TIMEOUT
-            null
-        } catch (e: UnknownHostException) {
-            problem = AiProblem.OFFLINE
-            null
-        } catch (e: ConnectException) {
-            problem = AiProblem.OFFLINE
-            null
-        } catch (e: IOException) {
-            if (text.isEmpty()) problem = AiProblem.OFFLINE
-            null
-        } catch (e: SecurityException) {
-            if (text.isEmpty()) problem = AiProblem.OFFLINE
-            null
-        } catch (e: IllegalArgumentException) {
-            // A key saved with a line break or other control character can't go in a header. Not logged: the message
-            // can quote the key.
-            problem = AiProblem.BAD_KEY
-            null
         }
-        var response = post(choice.fast)
+        var currentFast = choice.fast
+        var response = post(currentFast)
+        // Retry once before any output on a stale keep-alive socket drop (EOF / reset on pooled connection).
+        if (response == null && retryableSocketFailure && text.isEmpty()) {
+            currentCoroutineContext().ensureActive()
+            problem = null
+            response = post(currentFast)
+        }
         // Fast mode refused before a word came (no room for it right now, or a key it isn't open to): ask once more
         // at standard speed, so choosing Fast never costs the answer. A refused key or model isn't about speed, whatever
         // status says so (Gemini names both with a 400), so it isn't asked twice; a 403 is still asked again, since
         // that is how a key without Gemini's Priority tier is refused.
-        if (choice.fast && response != null && response.code != 200 && text.isEmpty() && !refusesKeyOrModel(response)) {
+        if (currentFast && response != null && response.code != 200 && text.isEmpty() && !refusesKeyOrModel(response)) {
             currentCoroutineContext().ensureActive()
             problem = null
+            currentFast = false
             response = post(fast = false)
+        }
+        // Retry once on transient provider overload (502 / 503 / 529) before any text was streamed.
+        if (response != null && isTransientOverload(response.code) && text.isEmpty()) {
+            currentCoroutineContext().ensureActive()
+            delay(TRANSIENT_RETRY_DELAY_MS)
+            currentCoroutineContext().ensureActive()
+            problem = null
+            response = post(currentFast)
         }
         currentCoroutineContext().ensureActive()
         if (response != null && response.code != 200) problem = problemFor(response)
@@ -236,8 +318,12 @@ class AiAnswers internal constructor(
             return false
         }
 
-        /** Coalesce intermediate streaming chunks to ~30fps while always emitting the first chunk and final state immediately. */
+        /** Coalesce intermediate streaming chunks to ~30fps while always emitting the first chunk, trailing pauses, and final state promptly. */
         private const val STREAM_COALESCE_NS = 33_000_000L
+        private const val STREAM_COALESCE_MS = 33L
+        private const val TRANSIENT_RETRY_DELAY_MS = 250L
+
+        private fun isTransientOverload(code: Int): Boolean = code == 502 || code == 503 || code == 529
 
         const val MAX_QUESTION_LENGTH = 500
 

@@ -227,9 +227,8 @@ private val FIRST_LOOKS: List<Look> = listOf(
 )
 
 /** A fixed color as the editor's Hue, Saturation and Lightness: its HCT hue, its share of the most chroma there, its tone. */
-@Suppress("RestrictedApi")
 private fun hsl(rgb: Long): IntArray {
-    val hct = com.google.android.material.color.utilities.Hct.fromInt(rgb.toInt() or 0xFF000000.toInt())
+    val hct = com.pixel.intelligentsearch.core.theme.mcu.Hct.fromInt(rgb.toInt() or 0xFF000000.toInt())
     val max = com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper.maxChroma(hct.hue, hct.tone)
     val share = if (max <= 0.0) 0 else (hct.chroma / max * 100).toInt().coerceIn(0, 100)
     return intArrayOf(Math.round(hct.hue).toInt() % 360, share, Math.round(hct.tone).toInt().coerceIn(0, 100))

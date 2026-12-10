@@ -126,8 +126,9 @@ private fun shownInFullInList(stop: NavStop, mathHasOtherForms: Boolean): Boolea
  */
 @Composable
 internal fun OverlayDetailPane(s: OverlayScope, modifier: Modifier = Modifier) {
-    val mathResult = s.uiState.mathResult.orEmpty()
-    val query = s.uiState.query
+    val resultsState = s.resultsUiState
+    val mathResult = resultsState.mathResult.orEmpty()
+    val query = resultsState.query
     val forms = remember(mathResult, query) { if (mathResult.isEmpty()) emptyList() else numberForms(mathResult, value = mathValue(query, mathResult)) }
     val stop = detailStop(s.navRows, s.ui.highlightedKey, query) { shownInFullInList(it, forms.isNotEmpty()) }
     val context = LocalContext.current

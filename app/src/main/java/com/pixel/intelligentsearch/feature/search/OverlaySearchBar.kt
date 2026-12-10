@@ -105,7 +105,7 @@ internal fun fieldRoomDp(barDp: Float, discover: Boolean, mic: Boolean): Float =
 internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayPaused.current) {
     val onOpenSettings = s.onOpenSettings
     val viewModel = s.viewModel
-    val uiState = s.uiState
+    val barSlice = s.searchBarSlice
     val settingsState = s.settingsState
     val prefs = s.prefs
     val showTutorial = s.showTutorial
@@ -155,14 +155,15 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             enter = fadeIn(animationSpec = ExpressiveMotionTokens.morphSpring()) + expandVertically(animationSpec = ExpressiveMotionTokens.morphSpring()),
             exit = fadeOut(animationSpec = ExpressiveMotionTokens.morphSpring()) + shrinkVertically(animationSpec = ExpressiveMotionTokens.morphSpring())
         ) {
-            val totalResults = uiState.filteredApps.size + uiState.contacts.size + uiState.files.size + uiState.webSuggestions.size
+            val perfState = s.uiState
+            val totalResults = perfState.filteredApps.size + perfState.contacts.size + perfState.files.size + perfState.webSuggestions.size
             Surface(
                 shape = RoundedCornerShape(percent = 50),
                 color = MaterialTheme.colorScheme.errorContainer,
                 modifier = Modifier.padding(bottom = 0.dp)
             ) {
                 Text(
-                    text = "Latency: ${uiState.lastQueryLatency}ms | Results: $totalResults",
+                    text = "Latency: ${perfState.lastQueryLatency}ms | Results: $totalResults",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onErrorContainer,
@@ -188,7 +189,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             val barDp = (if (barWidthPx > 0) barWidthPx else windowWidthPx - 8.dp.roundToPx()).toDp().value
             fieldRoomDp(barDp, discover = todayButton, mic = showMic) < MIN_FIELD_DP
         }
-        val typingOnNarrowBar = narrowBar && uiState.query.isNotEmpty()
+        val typingOnNarrowBar = narrowBar && barSlice.query.isNotEmpty()
         val fullChristmasBar = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current.isFullChristmas
         val barRowContent: @Composable () -> Unit = {
         Row(
@@ -289,7 +290,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             ) {
                 // From the field's own text, so the hidden part lines up with exactly what the field draws.
                 // In a search limited to one kind of result the name goes on from the words after its marker.
-                val scopeMarker = uiState.scoped?.scope?.marker
+                val scopeMarker = barSlice.scopeMarker
                 val markerLength = if (scopeMarker != null && textFieldValue.text.firstOrNull() == scopeMarker) 1 else 0
                 val ghostTextAnnotated = remember(textFieldValue.text, bestMatchText, markerLength) {
                     ghostText(textFieldValue.text, bestMatchText, markerLength)
@@ -390,7 +391,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     },
                     decorator = { innerTextField ->
                         Box(contentAlignment = Alignment.CenterStart) {
-                            if (uiState.query.isEmpty()) {
+                            if (barSlice.query.isEmpty()) {
                                 // One line: in a field too narrow for it (a small screen at the largest text) it wrapped out of the bar.
                                 // Where the bar's buttons leave the field little room (412 dp phones with Discover on), it
                                 // steps down to fit whole, and only past the smallest size ends with an ellipsis.
@@ -442,7 +443,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             }
 
             AnimatedVisibility(
-                visible = uiState.query.isNotEmpty() && !voice.active,
+                visible = barSlice.query.isNotEmpty() && !voice.active,
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut()
             ) {
@@ -532,7 +533,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
         }
 
         AnimatedVisibility(
-            visible = uiState.bangSuggestions.isNotEmpty(),
+            visible = barSlice.bangSuggestions.isNotEmpty(),
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
@@ -542,12 +543,12 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                uniqueItems(uiState.bangSuggestions, key = { bang -> "bang_${bang.prefix}" }, contentType = { "bang" }) { bang ->
+                uniqueItems(barSlice.bangSuggestions, key = { bang -> "bang_${bang.prefix}" }, contentType = { "bang" }) { bang ->
                     AssistChip(
                         onClick = {
                             // Only the bang word the chips were found for becomes the chip's (whatever its trigger
                             // symbol); the rest of the query stays.
-                            val newQ = replaceBangWord(uiState.query, uiState.bangWordStart, bang.prefix)
+                            val newQ = replaceBangWord(barSlice.query, barSlice.bangWordStart, bang.prefix)
                             textFieldValue = androidx.compose.ui.text.input.TextFieldValue(
                                 text = newQ,
                                 selection = androidx.compose.ui.text.TextRange(newQ.length)

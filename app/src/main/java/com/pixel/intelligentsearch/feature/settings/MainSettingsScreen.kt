@@ -47,7 +47,9 @@ fun MainSettingsScreen(
     bugdroidPlayer: BugdroidVideo? = null,
     showTutorial: Boolean = false,
     /** Room the floating pill takes over the bottom of the page (above the navigation bar), so the end clears it. */
-    pillRoom: androidx.compose.ui.unit.Dp = 0.dp
+    pillRoom: androidx.compose.ui.unit.Dp = 0.dp,
+    /** True while Settings' main page is the active destination (false during exit transitions or other tabs). */
+    isActive: Boolean = true
 ) {
     var showInfoDialog by remember { mutableStateOf(false) }
     var resumeTick by remember { mutableIntStateOf(0) }
@@ -92,21 +94,22 @@ fun MainSettingsScreen(
         }
         val contentTopPadPx = with(density) { ((if (blurOn) topRoom else 0.dp) + 16.dp).toPx() }
 
-        // Pause the bugdroid decoder while the tutorial covers the page or the mascot is scrolled out of the viewport,
-        // avoiding unseen H.264 decoding, shader work, and video-rate redraws at rest.
-        if (bugdroidPlayer != null) {
-            val bugdroidInView by remember(scrollState, contentTopPadPx) {
-                derivedStateOf {
-                    val vp = scrollState.viewportSize
-                    val top = footerTopPx
-                    val bottom = footerBottomPx
-                    if (vp <= 0 || bottom <= top) return@derivedStateOf false
-                    val topInViewport = contentTopPadPx + top - scrollState.value
-                    val bottomInViewport = contentTopPadPx + bottom - scrollState.value
-                    bottomInViewport > 0f && topInViewport < vp.toFloat()
-                }
+        // Defer attaching TextureView and starting the hardware H.264 decoder until the mascot is in the viewport,
+        // releasing the codec and decoder thread whenever scrolled away, covered by the tutorial, or paused.
+        val bugdroidInView by remember(scrollState, contentTopPadPx, bugdroidPlayer) {
+            derivedStateOf {
+                if (bugdroidPlayer == null) return@derivedStateOf false
+                val vp = scrollState.viewportSize
+                val top = footerTopPx
+                val bottom = footerBottomPx
+                if (vp <= 0 || bottom <= top) return@derivedStateOf false
+                val topInViewport = contentTopPadPx + top - scrollState.value
+                val bottomInViewport = contentTopPadPx + bottom - scrollState.value
+                bottomInViewport > 0f && topInViewport < vp.toFloat()
             }
-            val shouldPlayBugdroid = isResumed && !showTutorial && bugdroidInView
+        }
+        val shouldPlayBugdroid = bugdroidPlayer != null && isResumed && isActive && !showTutorial && bugdroidInView
+        if (bugdroidPlayer != null) {
             DisposableEffect(bugdroidPlayer, shouldPlayBugdroid) {
                 if (shouldPlayBugdroid) bugdroidPlayer.play() else bugdroidPlayer.pause()
                 onDispose {
@@ -373,7 +376,8 @@ fun MainSettingsScreen(
                             modifier = Modifier
                                 .width(playerWidth)
                                 .height(playerHeight),
-                            scaleFactor = 0.69f
+                            scaleFactor = 0.69f,
+                            attachVideo = shouldPlayBugdroid
                         )
 
                         Spacer(modifier = Modifier.width(12.dp))

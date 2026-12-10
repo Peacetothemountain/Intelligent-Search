@@ -6,11 +6,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -118,7 +119,7 @@ enum class Sheet { About, Clear }
 class ViewState(
     range: Range = Range.Day, day: java.time.LocalDate? = null, sel: Int? = null, open: String? = null, recap: Boolean = false,
     recapSlide: Int = 0, sheet: Sheet? = null, showAll: Boolean = false, leastFollowed: Boolean = false,
-    lastToday: java.time.LocalDate? = null, scrollTo: Int? = null
+    lastToday: java.time.LocalDate? = null, scrollTo: Int? = null, scrollToIndex: Int? = null
 ) {
     var period by mutableStateOf<Period?>(day?.let { Period(range, it) })
     private var selected by mutableStateOf(sel)
@@ -137,9 +138,10 @@ class ViewState(
     var sheet by mutableStateOf(sheet)
     /** The day that was today when the page last showed; when the date moves on, a page on that day follows it. */
     var lastToday: java.time.LocalDate? = lastToday
-    val scroll = ScrollState(0)
+    val listState = LazyListState()
     /** A scroll position to go back to once the page has its content again (after the activity was recreated). */
     var scrollTo: Int? = scrollTo
+    var scrollToIndex: Int? = scrollToIndex
     /** The period whose chart last rose: coming back to the tab, it doesn't rise again from empty. */
     var risen: Period? = null
 
@@ -150,16 +152,22 @@ class ViewState(
             save = { v ->
                 listOf(
                     v.period?.range?.name, v.period?.day?.toString(), v.sel, v.open, v.recap, v.recapSlide, v.sheet?.name,
-                    v.showAll, v.leastFollowed, v.lastToday?.toString(), v.scrollTo ?: v.scroll.value
+                    v.showAll, v.leastFollowed, v.lastToday?.toString(),
+                    v.scrollTo ?: v.listState.firstVisibleItemScrollOffset,
+                    v.scrollToIndex ?: v.listState.firstVisibleItemIndex
                 )
             },
             restore = { l ->
+                val savedOffset = (l[10] as Int).takeIf { it > 0 }
+                val savedIndex = (l.getOrNull(11) as? Int)?.takeIf { it > 0 }
                 ViewState(
                     range = (l[0] as String?)?.let { Range.valueOf(it) } ?: Range.Day,
                     day = (l[1] as String?)?.let { java.time.LocalDate.parse(it) },
                     sel = l[2] as Int?, open = l[3] as String?, recap = l[4] as Boolean, recapSlide = l[5] as Int,
                     sheet = (l[6] as String?)?.let { Sheet.valueOf(it) }, showAll = l[7] as Boolean, leastFollowed = l[8] as Boolean,
-                    lastToday = (l[9] as String?)?.let { java.time.LocalDate.parse(it) }, scrollTo = (l[10] as Int).takeIf { it > 0 }
+                    lastToday = (l[9] as String?)?.let { java.time.LocalDate.parse(it) },
+                    scrollTo = if (savedOffset != null || savedIndex != null) (savedOffset ?: 0) else null,
+                    scrollToIndex = savedIndex
                 )
             }
         )
@@ -181,7 +189,7 @@ fun WellbeingScreen(
     snack: Snack? = null,
     onSnackDone: () -> Unit = {}
 ) {
-    val scroll = view.scroll
+    val listState = view.listState
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val pad = chrome.contentPadding
@@ -209,11 +217,17 @@ fun WellbeingScreen(
     }
     // Back where it was after the activity was recreated, once there is something to scroll.
     LaunchedEffect(model != null) {
-        val to = view.scrollTo ?: return@LaunchedEffect
-        if (model == null) return@LaunchedEffect
-        snapshotFlow { scroll.maxValue }.first { it > 0 }
-        scroll.scrollTo(minOf(to, scroll.maxValue))
+        val toIndex = view.scrollToIndex
+        val toOffset = view.scrollTo
+        if ((toIndex == null && toOffset == null) || model == null) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 }
+        val maxIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+        listState.scrollToItem((toIndex ?: 0).coerceIn(0, maxIndex), (toOffset ?: 0).coerceAtLeast(0))
+        view.scrollToIndex = null
         view.scrollTo = null
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.canScrollBackward }.collect { if (!it) chrome.revealPill() }
     }
 
     // The tutorial's Wellbeing step: the page scrolls, if it must and can, to keep the part in the step's spotlight
@@ -227,7 +241,7 @@ fun WellbeingScreen(
         val over = target.bottom + with(density) { 16.dp.toPx() } - cardTop
         val room = target.top - with(density) { (pad.calculateTopPadding() + 72.dp).toPx() }
         val by = minOf(over, room)
-        if (by > 0f) scroll.animateScrollBy(by, Springs.spatial())
+        if (by > 0f) listState.animateScrollBy(by, Springs.spatial())
     }
 
     val covered = view.recap || view.sheet != null
@@ -244,31 +258,96 @@ fun WellbeingScreen(
                 .focusProperties { onEnter = { if (covered) cancelFocusChange() } }
                 .focusGroup()
         ) {
-            val headerGone by remember { derivedStateOf { scroll.value > with(density) { 64.dp.toPx() } } }
+            val headerGonePx = with(density) { 64.dp.toPx() }
+            val headerGone by remember(listState, headerGonePx) {
+                derivedStateOf {
+                    listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > headerGonePx
+                }
+            }
             PageTopBar(
                 if (headerGone && model != null && period != null) model.title(period) else "Wellbeing",
                 onBack = chrome.onBack,
                 modifier = Modifier.padding(top = pad.calculateTopPadding()),
-                onTitleClick = { scope.launch { scroll.animateScrollTo(0, Springs.spatial()) } },
+                onTitleClick = {
+                    scope.launch {
+                        if (listState.firstVisibleItemIndex > 6) listState.scrollToItem(6)
+                        listState.animateScrollToItem(0)
+                    }
+                },
                 paneTitle = "Wellbeing"
             ) {
                 TopBarAction(Symbols.Info, "About These Numbers", { view.sheet = Sheet.About })
             }
-            Column(
-                Modifier.weight(1f).fillMaxWidth()
-                    .blurBands(bottom = LocalPillBlur.current)
-                    .verticalScroll(scroll)
-                    .padding(start = PageGutter, end = PageGutter, bottom = pad.calculateBottomPadding() + 24.dp)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .blurBands(bottom = LocalPillBlur.current),
+                contentPadding = PaddingValues(
+                    start = PageGutter,
+                    end = PageGutter,
+                    bottom = pad.calculateBottomPadding() + 24.dp
+                )
             ) {
                 when (load) {
                     Load.Waiting -> {}
-                    Load.NoAccess -> { FirstRunCard(actions.grantAccess); LimitsCard(actions); Footer(view) }
-                    is Load.Loading -> { LoadingCard(load); LimitsCard(actions); Footer(view) }
+                    Load.NoAccess -> {
+                        item(key = "firstRun", contentType = "firstRun") { FirstRunCard(actions.grantAccess) }
+                        if (actions.openDigitalWellbeing != null) {
+                            item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
+                        }
+                        item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
+                    }
+                    is Load.Loading -> {
+                        item(key = "loading", contentType = "loading") { LoadingCard(load) }
+                        if (actions.openDigitalWellbeing != null) {
+                            item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
+                        }
+                        item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
+                    }
                     is Load.Ready -> if (period != null) {
-                        PeriodHeader(model!!, period, view)
-                        ReadyPage(model, period, view, actions, intro = load.fresh)
-                        LimitsCard(actions)
-                        Footer(view)
+                        val readyModel = load.model
+                        item(key = "header", contentType = "header") {
+                            Column(Modifier.fillMaxWidth()) { PeriodHeader(readyModel, period, view) }
+                        }
+                        item(key = "hero", contentType = "hero") {
+                            Column(Modifier.fillMaxWidth()) {
+                                Box(Modifier.tutorialSpot(TutorialManager.WELLBEING_STEP)) { HeroCard(readyModel, period, load.fresh) }
+                                Gap(2.dp)
+                            }
+                        }
+                        item(key = "chart", contentType = "chart") {
+                            Column(Modifier.fillMaxWidth()) {
+                                ChartCard(readyModel, period, view, load.fresh)
+                                Gap(12.dp)
+                            }
+                        }
+                        if (readyModel.isCurrent(period) && period.range != Range.Month) {
+                            item(key = "recap", contentType = "recap") {
+                                Column(Modifier.fillMaxWidth()) {
+                                    RecapEntry(readyModel) { view.recapSlide = 0; view.recap = true }
+                                    Gap(12.dp)
+                                }
+                            }
+                        }
+                        appsCardItems(readyModel, period, view, actions)
+                        item(key = "ai", contentType = "ai") {
+                            Column(Modifier.fillMaxWidth()) {
+                                Gap(12.dp)
+                                AiCard(readyModel, period, view, actions)
+                            }
+                        }
+                        item(key = "interruptions", contentType = "interruptions") {
+                            Column(Modifier.fillMaxWidth()) {
+                                Gap(12.dp)
+                                InterruptionsCard(readyModel, period, view, actions)
+                            }
+                        }
+                        if (actions.openDigitalWellbeing != null) {
+                            item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
+                        }
+                        item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
                     }
                 }
             }
@@ -332,20 +411,6 @@ private fun RangeSelector(selected: Range, onSelect: (Range) -> Unit) {
 }
 
 // ---------------------------------------------------------------------- the page
-@Composable
-private fun ReadyPage(m: WellbeingModel, p: Period, view: ViewState, actions: WellbeingActions, intro: Boolean) {
-    Box(Modifier.tutorialSpot(TutorialManager.WELLBEING_STEP)) { HeroCard(m, p, intro) }
-    Gap(2.dp)
-    ChartCard(m, p, view, intro)
-    Gap(12.dp)
-    if (m.isCurrent(p) && p.range != Range.Month) { RecapEntry(m) { view.recapSlide = 0; view.recap = true }; Gap(12.dp) }
-    AppsCard(m, p, view, actions)
-    Gap(12.dp)
-    AiCard(m, p, view, actions)
-    Gap(12.dp)
-    InterruptionsCard(m, p, view, actions)
-}
-
 @Composable
 internal fun LimitsCard(actions: WellbeingActions) {
     // Limits are set in Digital Wellbeing: on a phone without it, there is nothing for this card to open.

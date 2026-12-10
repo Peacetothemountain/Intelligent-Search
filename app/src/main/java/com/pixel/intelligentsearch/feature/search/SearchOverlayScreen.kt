@@ -674,13 +674,17 @@ fun SearchOverlayScreen(
         }
     }
     val contactActionTargets = rememberContactActionTargets(settingsState.searchContacts)
-    // Deferred until the first math result so frame 1 with an empty query avoids PackageManager.resolveActivity IPC.
-    val calculatorAppCache = remember(context) { arrayOfNulls<Boolean>(1) }
-    val hasCalculatorApp = if (uiState.mathResult != null) {
-        calculatorAppCache[0] ?: (calculatorAppIntent(context) != null).also { calculatorAppCache[0] = it }
-    } else {
-        calculatorAppCache[0] ?: true
+    // Resolved once off the main thread on the first math result so neither frame 1 nor keystrokes block on PackageManager IPC.
+    var calculatorAppResolved by remember(context) { mutableStateOf<Boolean?>(null) }
+    val hasMathResult = uiState.mathResult != null
+    LaunchedEffect(context, hasMathResult) {
+        if (hasMathResult && calculatorAppResolved == null) {
+            calculatorAppResolved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                calculatorAppIntent(context) != null
+            }
+        }
     }
+    val hasCalculatorApp = calculatorAppResolved ?: true
     
     val filteredApps by remember {
         derivedStateOf {
@@ -832,7 +836,7 @@ fun SearchOverlayScreen(
     // A search limited to one kind of result ("@jo") lists no notifications.
     val notificationHits = rememberNotificationHits(if (uiState.scoped == null) uiState.query else "", settingsState.hiddenApps)
     val submitQueryAction: (String, Boolean) -> Unit = { query, fromVoice -> coroutineScope.launch { submitWhenSettled(query, fromVoice) } }
-    val sections = remember(viewModel, prefs, ui, focusRequester, voice, searchResultsListState, launchIcons, hasCalculatorApp) {
+    val sections = remember(viewModel, prefs, ui, focusRequester, voice, searchResultsListState, launchIcons) {
         OverlayScope(
             onOpenSettings = onOpenSettings,
             viewModel = viewModel,
@@ -894,6 +898,7 @@ fun SearchOverlayScreen(
         bestMatchText = bestMatchText,
         filteredContacts = filteredContacts,
         contactActionTargets = contactActionTargets,
+        hasCalculatorApp = hasCalculatorApp,
         filteredApps = filteredApps,
         filteredFiles = filteredFiles,
         distinctRecents = distinctRecents,
@@ -1112,13 +1117,27 @@ fun SearchOverlayScreen(
         )
 
         CompositionLocalProvider(LocalOverlayPaused provides overlayPaused) {
+        // Keep the full-screen Matrix backdrop outside IME insets so keyboard open/close frames never resize it.
+        if (settingsState.matrixAnimationEnabled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout))
+                    .graphicsLayer {
+                        alpha = overlayProgressAnim.value.coerceIn(0f, 1f)
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    }
+            ) {
+                AnimatedMatrixBackground(isPaused = overlayPaused)
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 // While the tutorial covers the screen, TalkBack can't reach or activate what lies beneath.
                 .then(if (showTutorial) Modifier.clearAndSetSemantics {} else Modifier)
                 .windowInsetsPadding(
-                    if (!isKeyboardDisabled) {
+                    if (!isKeyboardDisabled && settingsState.bottomSearch) {
                         WindowInsets.ime.union(WindowInsets.navigationBars).union(WindowInsets.displayCutout)
                     } else {
                         WindowInsets.navigationBars.union(WindowInsets.displayCutout)
@@ -1127,19 +1146,6 @@ fun SearchOverlayScreen(
             contentAlignment = Alignment.BottomCenter
         ) {
             val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
-            if (settingsState.matrixAnimationEnabled) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = overlayProgressAnim.value.coerceIn(0f, 1f)
-                            // Full size, and resized by the keyboard as it rises: no offscreen copy for the fade.
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                        }
-                ) {
-                    AnimatedMatrixBackground(isPaused = overlayPaused)
-                }
-            }
             
             val surfaceAlpha = if (isShowWallpaper) ((100 - settingsState.backgroundTransparency) / 100f).coerceIn(0f, 1f) else 1f
             // Expanded screens (an unfolded Pixel Fold or a tablet in landscape) get list and detail: the search bar,
@@ -1256,14 +1262,18 @@ fun SearchOverlayScreen(
                                 alpha = a
                                 translationY = (1f - a) * contentOffsetPx
                             }) { quickAppPanelContent() }
-                            Box(modifier = Modifier.weight(1f).graphicsLayer {
-                                val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
-                                val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
-                                alpha = a
-                                // Its height follows the keyboard as it rises, as the panel's does.
-                                compositingStrategy = CompositingStrategy.ModulateAlpha
-                                translationY = (1f - a) * contentOffsetPx
-                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(if (!isKeyboardDisabled) Modifier.windowInsetsPadding(WindowInsets.ime) else Modifier)
+                                    .graphicsLayer {
+                                        val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
+                                        val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
+                                        alpha = a
+                                        // Its height follows the keyboard as it rises, as the panel's does.
+                                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                                        translationY = (1f - a) * contentOffsetPx
+                                    }
                             ) {
                                 searchResultsContent()
                             }
@@ -1369,6 +1379,13 @@ fun SearchOverlayScreen(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .statusBarsPadding()
+                                .then(
+                                    if (!isKeyboardDisabled && !settingsState.bottomSearch) {
+                                        Modifier.windowInsetsPadding(WindowInsets.ime)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .graphicsLayer {
                                     val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
                                     val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f

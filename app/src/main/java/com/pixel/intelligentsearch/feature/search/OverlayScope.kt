@@ -173,7 +173,7 @@ internal class OverlayScope(
     /** The Call, Message, Email and chat buttons this device can answer, for contact results. */
     contactActionTargets: ContactActionTargets,
     /** Whether an app on the phone opens as the calculator; without one, a calculation offers no Open Calculator. */
-    val hasCalculatorApp: Boolean = true,
+    hasCalculatorApp: Boolean = true,
     filteredApps: List<AppItem>,
     filteredFiles: List<FileItem>,
     distinctRecents: List<String>,
@@ -183,6 +183,20 @@ internal class OverlayScope(
     notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification> = emptyList()
 ) {
     var uiState: SearchUiState by mutableStateOf(uiState)
+        private set
+    /** Results state with streaming AI answer body omitted so 30fps AI chunks only recompose AiAnswerSlot. */
+    var resultsUiState: SearchUiState by mutableStateOf(stripAiAnswer(uiState))
+        private set
+    var hasAiAnswer: Boolean by mutableStateOf(uiState.aiAnswer != null)
+        private set
+    var aiAnswer: com.pixel.intelligentsearch.core.ai.AiAnswerState? by mutableStateOf(uiState.aiAnswer)
+        private set
+    /** Non-streaming AI answer metadata for keyboard nav / detail pane so 30fps text chunks never rebuild navRows. */
+    var aiAnswerNav: com.pixel.intelligentsearch.core.ai.AiAnswerState? by mutableStateOf(toAiAnswerNav(uiState.aiAnswer))
+        private set
+    var searchBarSlice: SearchBarSlice by mutableStateOf(toSearchBarSlice(uiState))
+        private set
+    var quickAppsSlice: QuickAppsSlice by mutableStateOf(toQuickAppsSlice(uiState))
         private set
     var settingsState: IntelligentSearchSettings by mutableStateOf(settingsState)
         private set
@@ -209,6 +223,8 @@ internal class OverlayScope(
     var filteredContacts: List<ContactItem> by mutableStateOf(filteredContacts)
         private set
     var contactActionTargets: ContactActionTargets by mutableStateOf(contactActionTargets)
+        private set
+    var hasCalculatorApp: Boolean by mutableStateOf(hasCalculatorApp)
         private set
     var filteredApps: List<AppItem> by mutableStateOf(filteredApps)
         private set
@@ -266,6 +282,7 @@ internal class OverlayScope(
         bestMatchText: String?,
         filteredContacts: List<ContactItem>,
         contactActionTargets: ContactActionTargets,
+        hasCalculatorApp: Boolean,
         filteredApps: List<AppItem>,
         filteredFiles: List<FileItem>,
         distinctRecents: List<String>,
@@ -282,6 +299,12 @@ internal class OverlayScope(
         submitQueryImpl = submitQuery
 
         this.uiState = uiState
+        this.resultsUiState = stripAiAnswer(uiState)
+        this.hasAiAnswer = uiState.aiAnswer != null
+        this.aiAnswer = uiState.aiAnswer
+        this.aiAnswerNav = toAiAnswerNav(uiState.aiAnswer)
+        this.searchBarSlice = toSearchBarSlice(uiState)
+        this.quickAppsSlice = toQuickAppsSlice(uiState)
         this.settingsState = settingsState
         this.showTutorial = showTutorial
         this.searchProviderName = searchProviderName
@@ -295,6 +318,7 @@ internal class OverlayScope(
         this.bestMatchText = bestMatchText
         this.filteredContacts = filteredContacts
         this.contactActionTargets = contactActionTargets
+        this.hasCalculatorApp = hasCalculatorApp
         this.filteredApps = filteredApps
         this.filteredFiles = filteredFiles
         this.distinctRecents = distinctRecents
@@ -302,8 +326,46 @@ internal class OverlayScope(
         this.notificationHits = notificationHits
     }
 
+    internal data class SearchBarSlice(
+        val query: String,
+        val scopeMarker: Char?,
+        val bangSuggestions: List<com.pixel.intelligentsearch.core.bangs.SearchBang>,
+        val bangWordStart: Int
+    )
+
+    internal data class QuickAppsSlice(
+        val isScoped: Boolean,
+        val recentApps: List<AppItem>,
+        val allApps: List<AppItem>
+    )
+
     private val navRowsState = derivedStateOf { navSources(this).rows() }
 
     /** What the arrow keys can reach in the results now, a row per result ([OverlayKeyboardNav]). */
     val navRows: List<List<NavStop>> get() = navRowsState.value
+
+    private companion object {
+        fun stripAiAnswer(state: SearchUiState): SearchUiState =
+            if (state.aiAnswer == null) state else state.copy(aiAnswer = null)
+
+        fun toAiAnswerNav(answer: com.pixel.intelligentsearch.core.ai.AiAnswerState?): com.pixel.intelligentsearch.core.ai.AiAnswerState? =
+            when (answer) {
+                is com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer ->
+                    if (answer.text.isEmpty()) answer else answer.copy(text = "")
+                else -> answer
+            }
+
+        fun toSearchBarSlice(state: SearchUiState): SearchBarSlice = SearchBarSlice(
+            query = state.query,
+            scopeMarker = state.scoped?.scope?.marker,
+            bangSuggestions = state.bangSuggestions,
+            bangWordStart = state.bangWordStart
+        )
+
+        fun toQuickAppsSlice(state: SearchUiState): QuickAppsSlice = QuickAppsSlice(
+            isScoped = state.scoped != null,
+            recentApps = state.recentApps,
+            allApps = state.allApps
+        )
+    }
 }

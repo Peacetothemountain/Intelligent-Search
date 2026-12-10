@@ -23,6 +23,7 @@ class DirectBootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        (context.applicationContext as? com.pixel.intelligentsearch.App)?.ensureFullWarmup()
         directBootManager.onUserUnlocked()
         SystemDataProvider.invalidateAppsCache()
         // goAsync keeps the low-priority boot-time process alive until the redraw finishes.

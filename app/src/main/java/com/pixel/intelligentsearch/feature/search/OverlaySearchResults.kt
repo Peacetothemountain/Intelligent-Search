@@ -127,7 +127,9 @@ internal fun OverlaySearchResults(s: OverlayScope) {
 private fun ResultRows(s: OverlayScope) {
     val onOpenSettings = s.onOpenSettings
     val viewModel = s.viewModel
-    val uiState = s.uiState
+    // Reads the AI-body-stripped slice so 30fps AI streaming chunks only recompose AiAnswerSlot, not ResultRows.
+    val uiState = s.resultsUiState
+    val hasAiAnswer = s.hasAiAnswer
     val settingsState = s.settingsState
     val appWeight = s.appWeight
     val webWeight = s.webWeight
@@ -417,28 +419,24 @@ private fun ResultRows(s: OverlayScope) {
 
         // AI Answers: "Ask Claude" for a question, sending it only when tapped; then its answer, for this query only.
         val aiOffer = uiState.askAi
-        val aiAnswer = uiState.aiAnswer
         val question = com.pixel.intelligentsearch.core.ai.AiAnswers.questionIn(uiState.query)
-        if (aiAnswer != null) {
+        if (hasAiAnswer) {
             resultRow(key = ResultListKeys.AI_ANSWER, contentType = "ai_answer") {
-                HighlightedCard(s, ResultListKeys.AI_ANSWER) {
-                    AiAnswerCard(
-                        aiAnswer,
-                        model = rememberAiModel(aiAnswer.provider),
-                        onOpenSettings = { page ->
-                            hasStartedTyping = false
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
-                            onOpenSettings(page)
-                        },
-                        onRetry = { viewModel.askAi() }
-                    ) {
+                AiAnswerSlot(
+                    s = s,
+                    onOpenSettings = { page ->
                         hasStartedTyping = false
                         focusManager.clearFocus(force = true)
                         keyboardController?.hide()
-                        launchSafeIntent(context, com.pixel.intelligentsearch.core.bangs.AiAssistants.launchIntent(context, aiAnswer.provider.assistant, aiAnswer.question))
+                        onOpenSettings(page)
+                    },
+                    onOpenAssistant = { answer ->
+                        hasStartedTyping = false
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                        launchSafeIntent(context, com.pixel.intelligentsearch.core.bangs.AiAssistants.launchIntent(context, answer.provider.assistant, answer.question))
                     }
-                }
+                )
             }
         } else if (aiOffer != null && question != null) {
             resultRow(key = ResultListKeys.ASK_AI, contentType = "direct_action") {
@@ -825,6 +823,25 @@ private fun ResultRows(s: OverlayScope) {
     }
 }
 
+/** Isolated slot for streaming AI answers so ~30fps chunk updates recompose only this row, not the entire results list. */
+@Composable
+private fun AiAnswerSlot(
+    s: OverlayScope,
+    onOpenSettings: (String) -> Unit,
+    onOpenAssistant: (com.pixel.intelligentsearch.core.ai.AiAnswerState) -> Unit
+) {
+    val aiAnswer = s.aiAnswer ?: return
+    HighlightedCard(s, ResultListKeys.AI_ANSWER) {
+        AiAnswerCard(
+            aiAnswer,
+            model = rememberAiModel(aiAnswer.provider),
+            onOpenSettings = onOpenSettings,
+            onRetry = { s.viewModel.askAi() },
+            onContinue = { onOpenAssistant(aiAnswer) }
+        )
+    }
+}
+
 /** Below this window height (the height Material counts as compact: a phone on its side) a window is short. */
 private val SHORT_WINDOW_HEIGHT = 480.dp
 
@@ -842,7 +859,7 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
     val context = LocalContext.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val query = s.uiState.query
+    val query = s.searchBarSlice.query
     when (instantAnswer.iconType) {
         "conversion" -> {
             ConversionOneBox(conversionText = instantAnswer.title)

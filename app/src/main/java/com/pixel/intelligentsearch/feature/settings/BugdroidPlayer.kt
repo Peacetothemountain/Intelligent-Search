@@ -192,7 +192,8 @@ fun BugdroidPlayer(
     player: BugdroidVideo?,
     clip: BugdroidClip,
     modifier: Modifier = Modifier,
-    scaleFactor: Float = 1.0f
+    scaleFactor: Float = 1.0f,
+    attachVideo: Boolean = true
 ) {
     val dark = MaterialTheme.colorScheme.isDark
     val edgeFade = with(LocalDensity.current) { SHADOW_EDGE_FADE.toPx() }
@@ -201,8 +202,9 @@ fun BugdroidPlayer(
     val videoLayer = rememberGraphicsLayer()
     val shadowLayer = rememberGraphicsLayer()
 
-    // The poster stays until the view has drawn a frame of the video, and goes on the frame after.
+    // The poster stays until the view has drawn a frame of the video, and returns whenever playback stops.
     var videoShowing by remember(player) { mutableStateOf(false) }
+    val frameToken = remember(player) { intArrayOf(0) }
 
     Box(
         modifier = modifier
@@ -227,42 +229,60 @@ fun BugdroidPlayer(
                 drawLayer(videoLayer)
             }
     ) {
-        AndroidView(
-            factory = { ctx ->
-                TextureView(ctx).apply {
-                    isOpaque = false
-                    val state = BugdroidViewState()
-                    tag = state
-                    addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                        applyClipTransformIfNeeded(
-                            view as TextureView,
-                            state,
-                            state.clip ?: clip,
-                            if (state.scaleFactor.isNaN()) scaleFactor else state.scaleFactor
-                        )
+        if (player != null && attachVideo) {
+            AndroidView(
+                factory = { ctx ->
+                    TextureView(ctx).apply {
+                        isOpaque = false
+                        val state = BugdroidViewState()
+                        tag = state
+                        addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                            applyClipTransformIfNeeded(
+                                view as TextureView,
+                                state,
+                                state.clip ?: clip,
+                                if (state.scaleFactor.isNaN()) scaleFactor else state.scaleFactor
+                            )
+                        }
                     }
-                }
-            },
-            update = { view ->
-                val state = (view.tag as? BugdroidViewState) ?: BugdroidViewState().also { view.tag = it }
-                // The player follows the view's surface itself; only attach when the player changes.
-                if (state.player !== player) {
-                    state.player?.detach(view)
-                    player?.attach(view) { view.postOnAnimation { videoShowing = true } }
-                    state.player = player
-                }
-                applyClipTransformIfNeeded(view, state, clip, scaleFactor)
-            },
-            onRelease = { view ->
-                val state = view.tag as? BugdroidViewState
-                state?.player?.detach(view)
-                state?.player = null
-                view.tag = null
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                },
+                update = { view ->
+                    val state = (view.tag as? BugdroidViewState) ?: BugdroidViewState().also { view.tag = it }
+                    // The player follows the view's surface itself; only attach when the player changes.
+                    if (state.player !== player) {
+                        state.player?.detach(view)
+                        frameToken[0]++
+                        videoShowing = false
+                        player.attach(
+                            view,
+                            onFrameShown = {
+                                val token = frameToken[0]
+                                view.postOnAnimation {
+                                    if (frameToken[0] == token) videoShowing = true
+                                }
+                            },
+                            onFrameCleared = {
+                                frameToken[0]++
+                                videoShowing = false
+                            }
+                        )
+                        state.player = player
+                    }
+                    applyClipTransformIfNeeded(view, state, clip, scaleFactor)
+                },
+                onRelease = { view ->
+                    val state = view.tag as? BugdroidViewState
+                    state?.player?.detach(view)
+                    state?.player = null
+                    view.tag = null
+                    frameToken[0]++
+                    videoShowing = false
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         // Drawn over the video, unkeyed like it, so the key turns both into the same bugdroid with the same shadow.
-        if (player != null && bugdroidShaders != null && !videoShowing) {
+        if (player != null && bugdroidShaders != null && (!attachVideo || !videoShowing)) {
             val poster = ImageBitmap.imageResource(clip.posterRes)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val rect = clip.videoRectInView(size.width, size.height, scaleFactor)

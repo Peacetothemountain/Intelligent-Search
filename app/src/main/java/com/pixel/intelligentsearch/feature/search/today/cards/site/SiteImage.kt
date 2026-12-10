@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -29,16 +30,33 @@ private const val SOURCE_MAX_SIDE = 16_384
 internal fun decodeSiteImage(bytes: ByteArray): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    val width = bounds.outWidth
-    val height = bounds.outHeight
+    val options = decodeOptionsFor(bounds.outWidth, bounds.outHeight) ?: return null
+    val decoded = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) }.getOrNull() ?: return null
+    return scaleToSiteMax(decoded)
+}
+
+/** Decodes a cached website card image directly from [file] without buffering the compressed file in memory. */
+internal fun decodeSiteImage(file: File): Bitmap? {
+    if (!file.isFile) return null
+    val path = file.path
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    val options = decodeOptionsFor(bounds.outWidth, bounds.outHeight) ?: return null
+    val decoded = runCatching { BitmapFactory.decodeFile(path, options) }.getOrNull() ?: return null
+    return scaleToSiteMax(decoded)
+}
+
+private fun decodeOptionsFor(width: Int, height: Int): BitmapFactory.Options? {
     if (width < 8 || height < 8 || width > SOURCE_MAX_SIDE || height > SOURCE_MAX_SIDE) return null
     var sample = 1
     while (max(width, height) / (sample * 2) >= SITE_IMAGE_MAX_SIDE) sample *= 2
-    val options = BitmapFactory.Options().apply {
+    return BitmapFactory.Options().apply {
         inSampleSize = sample
         inPreferredConfig = Bitmap.Config.ARGB_8888
     }
-    val decoded = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) }.getOrNull() ?: return null
+}
+
+private fun scaleToSiteMax(decoded: Bitmap): Bitmap {
     val longest = max(decoded.width, decoded.height)
     if (longest <= SITE_IMAGE_MAX_SIDE) return decoded
     val scale = SITE_IMAGE_MAX_SIDE.toFloat() / longest

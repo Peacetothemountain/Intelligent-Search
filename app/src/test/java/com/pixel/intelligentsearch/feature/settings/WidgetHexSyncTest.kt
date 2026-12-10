@@ -1,6 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import com.google.android.material.color.utilities.Hct
+import com.pixel.intelligentsearch.core.theme.mcu.Hct
 import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

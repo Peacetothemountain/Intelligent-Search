@@ -58,19 +58,48 @@ internal fun subthemePillLabelColor(fill: Color, surface: Color): Color {
     return if (onBlack >= onWhite) Color.Black else Color.White
 }
 
+private const val HEX_DIGITS = "0123456789ABCDEF"
+
+private fun formatRgbHex(colorInt: Int): String {
+    val rgb = 0xFFFFFF and colorInt
+    val chars = CharArray(7)
+    chars[0] = '#'
+    chars[1] = HEX_DIGITS[(rgb ushr 20) and 0xF]
+    chars[2] = HEX_DIGITS[(rgb ushr 16) and 0xF]
+    chars[3] = HEX_DIGITS[(rgb ushr 12) and 0xF]
+    chars[4] = HEX_DIGITS[(rgb ushr 8) and 0xF]
+    chars[5] = HEX_DIGITS[(rgb ushr 4) and 0xF]
+    chars[6] = HEX_DIGITS[rgb and 0xF]
+    return String(chars)
+}
+
 /**
  * The Custom G style's Saturation track: from grey to the most colorful at the [hue] and [brightness] (0..360 and
  * 0..100) the other two sliders have set, so every point on it is the color the slider picks there.
  */
 internal fun elementSaturationTrack(hue: Float, brightness: Float): List<Color> {
     val value = (brightness / 100f).coerceIn(0f, 1f)
-    return listOf(0f, 1f).map { Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, it, value))) }
+    val hsv = FloatArray(3)
+    hsv[0] = hue
+    hsv[2] = value
+    hsv[1] = 0f
+    val low = Color(android.graphics.Color.HSVToColor(hsv))
+    hsv[1] = 1f
+    val high = Color(android.graphics.Color.HSVToColor(hsv))
+    return listOf(low, high)
 }
 
 /** The Custom G style's Brightness track: from black to the brightest at the [hue] and [saturation] set. */
 internal fun elementBrightnessTrack(hue: Float, saturation: Float): List<Color> {
     val share = (saturation / 100f).coerceIn(0f, 1f)
-    return listOf(0f, 1f).map { Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, share, it))) }
+    val hsv = FloatArray(3)
+    hsv[0] = hue
+    hsv[1] = share
+    hsv[2] = 0f
+    val low = Color(android.graphics.Color.HSVToColor(hsv))
+    hsv[2] = 1f
+    val high = Color(android.graphics.Color.HSVToColor(hsv))
+    return listOf(low, high)
 }
 
 /**
@@ -514,6 +543,13 @@ private fun CustomIconColorsCard(
             // sliders picked themselves leaves them where they are.
             LaunchedEffect(colors, activeColor) { colors.show(activeColor) }
 
+            val saturationGradient = remember(customIconHue, customIconVal) {
+                elementSaturationTrack(customIconHue, customIconVal)
+            }
+            val brightnessGradient = remember(customIconHue, customIconSat) {
+                elementBrightnessTrack(customIconHue, customIconSat)
+            }
+
             // 3. Hue Slider (matching Color Studio)
             GradientSliderRow(
                 icon = Symbols.Filled.Palette,
@@ -532,7 +568,7 @@ private fun CustomIconColorsCard(
                 icon = Symbols.Filled.WaterDrop,
                 label = "Saturation",
                 valueText = "${customIconSat.toInt()}%",
-                gradient = elementSaturationTrack(customIconHue, customIconVal),
+                gradient = saturationGradient,
                 value = customIconSat,
                 onValueChange = { updateTargetColor(colors.pick(saturation = it)) },
                 valueRange = 0f..100f
@@ -545,7 +581,7 @@ private fun CustomIconColorsCard(
                 icon = Symbols.Outlined.BrightnessMedium,
                 label = "Brightness",
                 valueText = "${customIconVal.toInt()}%",
-                gradient = elementBrightnessTrack(customIconHue, customIconSat),
+                gradient = brightnessGradient,
                 value = customIconVal,
                 onValueChange = { updateTargetColor(colors.pick(brightness = it)) },
                 valueRange = 0f..100f
@@ -554,7 +590,7 @@ private fun CustomIconColorsCard(
             Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
 
             // 6. Hex Color Pill Bar (matching Color Studio)
-            val activeHex = String.format("#%06X", (0xFFFFFF and activeColor))
+            val activeHex = remember(activeColor) { formatRgbHex(activeColor) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -658,6 +694,11 @@ internal fun WidgetSubthemeSelector(
     val pageColor = MaterialTheme.colorScheme.background
     val pillTile = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     val dynColor = androidx.compose.ui.graphics.Color(computedCustomColorInt)
+    val customUnselectedBrush = remember(dynColor) {
+        androidx.compose.ui.graphics.Brush.horizontalGradient(
+            colors = listOf(dynColor.copy(alpha = 0.5f), dynColor)
+        )
+    }
     val isSystemDesign = themeStyle == "System Default"
     val subthemeOptions = if (isSystemDesign) SYSTEM_SUBTHEME_OPTIONS else MATERIAL_SUBTHEME_OPTIONS
     ShellSelector(
@@ -683,9 +724,7 @@ internal fun WidgetSubthemeSelector(
                 modifier = Modifier
                     .matchParentSize()
                     .background(
-                        brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
-                            colors = listOf(dynColor.copy(alpha = 0.5f), dynColor)
-                        ),
+                        brush = customUnselectedBrush,
                         shape = RoundedCornerShape(32.dp)
                     )
             )

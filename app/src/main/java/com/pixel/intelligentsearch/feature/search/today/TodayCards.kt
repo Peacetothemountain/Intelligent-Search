@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -196,7 +197,7 @@ internal fun TodayChip(
 
 /** The next event: how long until it starts, when and where, and one tap to directions (when it has a place) or the event. */
 @Composable
-internal fun UpNextCard(event: CalendarEvent, now: Long, trip: TodayTrip?, askLocation: (() -> Unit)?) {
+internal fun UpNextCard(event: CalendarEvent, now: () -> Long, trip: TodayTrip?, askLocation: (() -> Unit)?) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val config = LocalConfiguration.current
@@ -233,13 +234,7 @@ internal fun UpNextCard(event: CalendarEvent, now: Long, trip: TodayTrip?, askLo
                 color = scheme.onPrimaryContainer,
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                Durations.until(event.beginMillis - now).replaceFirstChar { it.lowercase() },
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onPrimary,
-                modifier = Modifier.breathe(active = onScreen).clip(CircleShape).background(scheme.primary).padding(horizontal = 10.dp, vertical = 4.dp)
-            )
+            UpNextCountdown(event.beginMillis, now, onScreen)
         }
         Text(
             event.title,
@@ -299,12 +294,27 @@ internal fun UpNextCard(event: CalendarEvent, now: Long, trip: TodayTrip?, askLo
     }
 }
 
+@Composable
+private fun UpNextCountdown(beginMillis: Long, now: () -> Long, onScreen: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val label by remember(beginMillis, now) {
+        derivedStateOf { Durations.until(beginMillis - now()).replaceFirstChar { it.lowercase() } }
+    }
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = scheme.onPrimary,
+        modifier = Modifier.breathe(active = onScreen).clip(CircleShape).background(scheme.primary).padding(horizontal = 10.dp, vertical = 4.dp)
+    )
+}
+
 /**
  * When to leave: the time, a bar filling over the hour before it, and about how long the trip takes. Past the time
  * it says to leave now.
  */
 @Composable
-private fun LeaveBy(trip: TodayTrip, now: Long) {
+private fun LeaveBy(trip: TodayTrip, now: () -> Long) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val config = LocalConfiguration.current
@@ -313,7 +323,12 @@ private fun LeaveBy(trip: TodayTrip, now: Long) {
         android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(trip.leaveAt))
     }
     val window = 60 * 60_000L
-    val target = ((now - (trip.leaveAt - window)).toFloat() / window).coerceIn(0f, 1f)
+    val target by remember(trip.leaveAt, now) {
+        derivedStateOf { ((now() - (trip.leaveAt - window)).toFloat() / window).coerceIn(0f, 1f) }
+    }
+    val leaveNow by remember(trip.leaveAt, now) {
+        derivedStateOf { trip.leaveAt <= now() }
+    }
     val animate by rememberAnimationsEnabled()
     // Read as the bar is laid out, so filling it never rebuilds the card.
     val fill = animateFloatAsState(target, if (animate) tween(800, delayMillis = 300) else snap(), label = "leave by")
@@ -324,7 +339,7 @@ private fun LeaveBy(trip: TodayTrip, now: Long) {
     Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (trip.leaveAt <= now) "Leave now" else "Leave by $time",
+                if (leaveNow) "Leave now" else "Leave by $time",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onPrimaryContainer
             )
@@ -377,21 +392,13 @@ private fun PillButton(label: String, icon: ImageVector, filled: Boolean, onClic
  * dot for now.
  */
 @Composable
-internal fun RestOfDay(calendar: List<CalendarEvent>, now: Long, sunset: Long?) {
+internal fun RestOfDay(calendar: List<CalendarEvent>, now: () -> Long, sunset: Long?) {
     // The next three of the day's events (the count says how many there are), with sunset among them as a warm pin
     // when it is still ahead: four labels at most, which fit two above the line and two below.
     val events = remember(calendar, sunset) {
         (calendar.take(3) + listOfNotNull(sunset?.let { CalendarEvent(SUNSET, "", -1L, it) })).sortedBy { it.beginMillis }
     }
     val scheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    val config = LocalConfiguration.current
-    val is24 = rememberIs24HourFormat()
-    // From a little before now to a little after the last event.
-    val start = now - 20 * 60_000L
-    val end = maxOf((events.lastOrNull()?.beginMillis ?: now) + 45 * 60_000L, now + 3 * 3_600_000L)
-    fun at(ms: Long) = ((ms - start).toFloat() / (end - start)).coerceIn(0.03f, 0.97f)
-    val timeFormat = remember(context, config, is24) { android.text.format.DateFormat.getTimeFormat(context) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -402,55 +409,70 @@ internal fun RestOfDay(calendar: List<CalendarEvent>, now: Long, sunset: Long?) 
         Row(verticalAlignment = Alignment.CenterVertically) {
             CardLabel(Icons.Outlined.Schedule, "Rest of your day", detail = if (calendar.size == 1) "1 event" else "${calendar.size} events", modifier = Modifier.weight(1f))
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp).height(96.dp)) {
-            val width = maxWidth
-            val line = scheme.surfaceContainerHighest
-            val fill = scheme.primary
-            val pin = scheme.onSurfaceVariant
-            val pinFill = scheme.surfaceContainer
-            val warm = if (scheme.surface.luminance() < 0.5f) Color(0xFFF2B872) else Color(0xFFB5651D)
-            val nowAt = at(now)
-            val density = LocalDensity.current
-            val pinStroke = remember(density) { Stroke(with(density) { 2.5.dp.toPx() }) }
-            Canvas(Modifier.fillMaxSize()) {
-                val y = 44.dp.toPx()
-                val stroke = 4.dp.toPx()
-                drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(fill, Offset(0f, y), Offset(size.width * nowAt, y), strokeWidth = stroke, cap = StrokeCap.Round)
-                for (event in events) {
-                    val x = size.width * at(event.beginMillis)
-                    drawCircle(pinFill, 5.dp.toPx(), Offset(x, y))
-                    drawCircle(if (event.eventId == -1L) warm else pin, 5.dp.toPx() - 1.25.dp.toPx(), Offset(x, y), style = pinStroke)
-                }
-                drawCircle(fill.copy(alpha = 0.25f), 12.dp.toPx(), Offset(size.width * nowAt, y))
-                drawCircle(fill, 8.dp.toPx(), Offset(size.width * nowAt, y))
+        RestOfDayTimeline(events, now)
+    }
+}
+
+@Composable
+private fun RestOfDayTimeline(events: List<CalendarEvent>, now: () -> Long) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val config = LocalConfiguration.current
+    val is24 = rememberIs24HourFormat()
+    val currentNow = now()
+    // From a little before now to a little after the last event.
+    val start = currentNow - 20 * 60_000L
+    val end = maxOf((events.lastOrNull()?.beginMillis ?: currentNow) + 45 * 60_000L, currentNow + 3 * 3_600_000L)
+    fun at(ms: Long) = ((ms - start).toFloat() / (end - start)).coerceIn(0.03f, 0.97f)
+    val timeFormat = remember(context, config, is24) { android.text.format.DateFormat.getTimeFormat(context) }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp).height(96.dp)) {
+        val width = maxWidth
+        val line = scheme.surfaceContainerHighest
+        val fill = scheme.primary
+        val pin = scheme.onSurfaceVariant
+        val pinFill = scheme.surfaceContainer
+        val warm = if (scheme.surface.luminance() < 0.5f) Color(0xFFF2B872) else Color(0xFFB5651D)
+        val nowAt = at(currentNow)
+        val density = LocalDensity.current
+        val pinStroke = remember(density) { Stroke(with(density) { 2.5.dp.toPx() }) }
+        Canvas(Modifier.fillMaxSize()) {
+            val y = 44.dp.toPx()
+            val stroke = 4.dp.toPx()
+            drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(fill, Offset(0f, y), Offset(size.width * nowAt, y), strokeWidth = stroke, cap = StrokeCap.Round)
+            for (event in events) {
+                val x = size.width * at(event.beginMillis)
+                drawCircle(pinFill, 5.dp.toPx(), Offset(x, y))
+                drawCircle(if (event.eventId == -1L) warm else pin, 5.dp.toPx() - 1.25.dp.toPx(), Offset(x, y), style = pinStroke)
             }
-            // Each label takes the row across from the one before it, or the other row when that one has no room left;
-            // a label with no room in either keeps only its pin, so no two labels ever cover each other.
-            val labelWidth = 96.dp
-            if (width >= labelWidth) {
-                val maxX = (width - labelWidth).coerceAtLeast(0.dp)
-                var aboveEnd = (-1).dp
-                var belowEnd = (-1).dp
-                var preferAbove = true
-                events.forEach { event ->
-                    val x = (width * at(event.beginMillis) - labelWidth / 2).coerceIn(0.dp, maxX)
-                    val above = when {
-                        x >= (if (preferAbove) aboveEnd else belowEnd) -> preferAbove
-                        x >= (if (preferAbove) belowEnd else aboveEnd) -> !preferAbove
-                        else -> return@forEach
-                    }
-                    if (above) aboveEnd = x + labelWidth else belowEnd = x + labelWidth
-                    preferAbove = !above
-                    Column(
-                        Modifier
-                            .width(labelWidth)
-                            .offset(x = x, y = if (above) 0.dp else 54.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(event.title, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                        Text(timeFormat.format(java.util.Date(event.beginMillis)), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                    }
+            drawCircle(fill.copy(alpha = 0.25f), 12.dp.toPx(), Offset(size.width * nowAt, y))
+            drawCircle(fill, 8.dp.toPx(), Offset(size.width * nowAt, y))
+        }
+        // Each label takes the row across from the one before it, or the other row when that one has no room left;
+        // a label with no room in either keeps only its pin, so no two labels ever cover each other.
+        val labelWidth = 96.dp
+        if (width >= labelWidth) {
+            val maxX = (width - labelWidth).coerceAtLeast(0.dp)
+            var aboveEnd = (-1).dp
+            var belowEnd = (-1).dp
+            var preferAbove = true
+            events.forEach { event ->
+                val x = (width * at(event.beginMillis) - labelWidth / 2).coerceIn(0.dp, maxX)
+                val above = when {
+                    x >= (if (preferAbove) aboveEnd else belowEnd) -> preferAbove
+                    x >= (if (preferAbove) belowEnd else aboveEnd) -> !preferAbove
+                    else -> return@forEach
+                }
+                if (above) aboveEnd = x + labelWidth else belowEnd = x + labelWidth
+                preferAbove = !above
+                Column(
+                    Modifier
+                        .width(labelWidth)
+                        .offset(x = x, y = if (above) 0.dp else 54.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(event.title, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Text(timeFormat.format(java.util.Date(event.beginMillis)), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                 }
             }
         }
@@ -459,7 +481,7 @@ internal fun RestOfDay(calendar: List<CalendarEvent>, now: Long, sunset: Long?) 
 
 /** A running timer (counting down each second, a ring sweeping each minute) and the next alarm, side by side at the taller one's height. */
 @Composable
-internal fun TimerAlarmTiles(timer: GlanceTimer?, alarm: GlanceItem.Alarm?, delivery: TodayDelivery?, now: Long) {
+internal fun TimerAlarmTiles(timer: GlanceTimer?, alarm: GlanceItem.Alarm?, delivery: TodayDelivery?, now: () -> Long) {
     val tiles = listOfNotNull<@Composable (Modifier) -> Unit>(
         timer?.let { { m: Modifier -> TimerTile(it, m) } },
         delivery?.let { { m: Modifier -> DeliveryTile(it, m) } },
@@ -531,7 +553,7 @@ private fun TimerTile(timer: GlanceTimer, modifier: Modifier) {
 }
 
 @Composable
-private fun AlarmTile(alarm: GlanceItem.Alarm, now: Long, modifier: Modifier) {
+private fun AlarmTile(alarm: GlanceItem.Alarm, now: () -> Long, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val config = LocalConfiguration.current
@@ -541,8 +563,16 @@ private fun AlarmTile(alarm: GlanceItem.Alarm, now: Long, modifier: Modifier) {
     }
     Tile(Icons.Outlined.Alarm, "Alarm", onClick = { openGlanceItem(context, alarm) }, modifier = modifier) {
         Text(time, style = MaterialTheme.typography.headlineMedium, color = scheme.onSurface, modifier = Modifier.padding(top = 6.dp))
-        Text(Durations.until(alarm.alarm.triggerAt - now), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        AlarmUntilText(alarm.alarm.triggerAt, now)
     }
+}
+
+@Composable
+private fun AlarmUntilText(triggerAt: Long, now: () -> Long) {
+    val until by remember(triggerAt, now) {
+        derivedStateOf { Durations.until(triggerAt - now()) }
+    }
+    Text(until, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** What is playing: the cover, title and artist (a tap opens the player), Play or Pause, and the flowing seek bar. */

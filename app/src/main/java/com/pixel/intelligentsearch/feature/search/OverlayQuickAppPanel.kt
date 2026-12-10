@@ -27,9 +27,9 @@ import com.pixel.intelligentsearch.core.data.*
 @Composable
 internal fun OverlayQuickAppPanel(s: OverlayScope) {
     val viewModel = s.viewModel
-    val uiState = s.uiState
+    val quickApps = s.quickAppsSlice
     // A search limited to contacts, files or settings shows only those; an app pill would search with the symbol in it.
-    if (uiState.scoped != null) return
+    if (quickApps.isScoped) return
     val settingsState = s.settingsState
     val performLaunch = s.performLaunch
     val launchIcons = s.launchIcons
@@ -43,27 +43,27 @@ internal fun OverlayQuickAppPanel(s: OverlayScope) {
             settingsState.searchPills,
             settingsState.shortcutResultsCount,
             settingsState.hiddenApps,
-            uiState.recentApps
+            quickApps.recentApps
         ) {
             quickPanelApps(
                 settingsState.contextAwareQuickApps,
                 settingsState.searchPills,
-                uiState.recentApps.map { it.packageName },
+                quickApps.recentApps.map { it.packageName },
                 settingsState.shortcutResultsCount,
                 settingsState.hiddenApps
             )
         }
         // Names the overlay already has for its apps, so most pills never ask PackageManager for one. A package with
         // two icons (Phone and Contacts) is named by the screen its pill opens, looked up off the main thread.
-        val severalIcons = remember(uiState.allApps) {
-            uiState.allApps.groupBy { it.packageName }
+        val severalIcons = remember(quickApps.allApps) {
+            quickApps.allApps.groupBy { it.packageName }
                 .filterValues { icons -> icons.any { it.activityName != icons.first().activityName } }.keys
         }
-        val knownNames = remember(uiState.recentApps, uiState.allApps, severalIcons) {
+        val knownNames = remember(quickApps.recentApps, quickApps.allApps, severalIcons) {
             buildMap {
                 // A recent app's name can be either icon's, so a package with two is named by its pill's screen alone.
-                for (app in uiState.recentApps) if (app.packageName !in severalIcons) putIfAbsent(app.packageName, app.name)
-                for (app in uiState.allApps) if (app.packageName !in severalIcons) putIfAbsent(app.packageName, app.name)
+                for (app in quickApps.recentApps) if (app.packageName !in severalIcons) putIfAbsent(app.packageName, app.name)
+                for (app in quickApps.allApps) if (app.packageName !in severalIcons) putIfAbsent(app.packageName, app.name)
             }
         }
         val dynamicScale = if (pillPackages.size > 6) (6f / pillPackages.size.toFloat()).coerceIn(0.6f, 1f) else 1f
@@ -81,7 +81,7 @@ internal fun OverlayQuickAppPanel(s: OverlayScope) {
                             appLabel = if (packageName in severalIcons) ::launchScreenName else ::getAppName,
                             launchIcon = LaunchIconTarget(launchIcons, iconKey)
                         ) {
-                            val searchStr = uiState.query
+                            val searchStr = s.uiState.query
                             if (searchStr.isEmpty()) {
                                 performLaunch(packageName, null, null, LaunchSource.tap(iconKey))
                             } else {

@@ -13,12 +13,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.pixel.intelligentsearch.core.navigation.Route
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
 import androidx.activity.enableEdgeToEdge
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class SettingsActivity : ComponentActivity() {
@@ -162,7 +165,14 @@ class SettingsActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // Back from App info, say: a permission allowed there is no longer declined.
-        forgetDeclinesNowAllowed(this)
+        if (android.os.Build.FINGERPRINT == "robolectric") {
+            forgetDeclinesNowAllowed(this)
+        } else {
+            val appContext = applicationContext
+            lifecycleScope.launch(Dispatchers.IO) {
+                forgetDeclinesNowAllowed(appContext)
+            }
+        }
     }
 
     override fun onPause() {

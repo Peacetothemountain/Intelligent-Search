@@ -80,6 +80,13 @@ private class PendingBackupExport(val uri: Uri, val passphrase: String?)
 @Volatile
 private var cachedBackupHardwareInfo: Pair<java.lang.ref.WeakReference<android.content.Context>, com.pixel.intelligentsearch.core.security.SecurityHardwareInfo>? = null
 
+/** Cached BackupPasskey handle and last-known setup state per application context to keep SharedPrefs off Main. */
+@Volatile
+private var cachedBackupPasskey: Pair<java.lang.ref.WeakReference<android.content.Context>, com.pixel.intelligentsearch.core.backup.BackupPasskey>? = null
+
+@Volatile
+private var cachedBackupPasskeySetUp: Pair<java.lang.ref.WeakReference<android.content.Context>, Boolean>? = null
+
 @Composable
 fun BackupRestoreScreen(
     prefs: SharedPreferences,
@@ -114,8 +121,25 @@ fun BackupRestoreScreen(
     val keyHolder = hardwareInfo?.keyHolderShortName ?: "Hardware Keystore"
     var showNoPassphraseWarningDialog by remember { mutableStateOf(false) }
     // The backup passkey: when set up, every backup opens with it (and with the passphrase too, when one is given).
-    val backupPasskey = remember(context) { com.pixel.intelligentsearch.core.backup.BackupPasskey(context.applicationContext) }
-    var passkeySetUp by remember { mutableStateOf(backupPasskey.isSetUp) }
+    // Loaded off the main thread so BackupPasskey's SharedPreferences open never blocks composition.
+    var backupPasskey by remember(appContext) {
+        mutableStateOf(cachedBackupPasskey?.takeIf { it.first.get() === appContext }?.second)
+    }
+    var passkeySetUp by remember(appContext) {
+        mutableStateOf(cachedBackupPasskeySetUp?.takeIf { it.first.get() === appContext }?.second == true)
+    }
+    LaunchedEffect(appContext) {
+        val (loadedPasskey, isSetUp) = withContext(Dispatchers.IO) {
+            val pk = cachedBackupPasskey?.takeIf { it.first.get() === appContext }?.second
+                ?: com.pixel.intelligentsearch.core.backup.BackupPasskey(appContext).also {
+                    cachedBackupPasskey = java.lang.ref.WeakReference(appContext) to it
+                }
+            pk to pk.isSetUp
+        }
+        cachedBackupPasskeySetUp = java.lang.ref.WeakReference(appContext) to isSetUp
+        backupPasskey = loadedPasskey
+        passkeySetUp = isSetUp
+    }
     val passkeySupported = com.pixel.intelligentsearch.core.backup.CredentialManagerPasskeyPrf.isSupported
     var showRestorePassphraseDialog by remember { mutableStateOf(false) }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
@@ -333,8 +357,13 @@ fun BackupRestoreScreen(
             if (passkeySlot != null && passkeySupported) {
                 // Android's passkey sheet, then the screen lock; the passphrase is the way in when that doesn't work.
                 restoring = true
+                val pk = backupPasskey ?: withContext(Dispatchers.IO) {
+                    com.pixel.intelligentsearch.core.backup.BackupPasskey(appContext).also {
+                        cachedBackupPasskey = java.lang.ref.WeakReference(appContext) to it
+                    }
+                }.also { backupPasskey = it }
                 val key = try {
-                    backupPasskey.unlock(activity, passkeySlot)
+                    pk.unlock(activity, passkeySlot)
                 } catch (e: com.pixel.intelligentsearch.core.backup.PasskeyException) {
                     restoring = false
                     if (!e.cancelled) safeShowToast(e.message ?: "Couldn't use the passkey")
@@ -467,6 +496,7 @@ fun BackupRestoreScreen(
                 passkeySupported = passkeySupported,
                 onPasskeyChanged = {
                     passkeySetUp = it
+                    cachedBackupPasskeySetUp = java.lang.ref.WeakReference(appContext) to it
                     autoBackupRevision++
                 },
                 isPassphraseSavedOnChip = isPassphraseSavedOnChip,
@@ -554,7 +584,7 @@ fun BackupRestoreScreen(
 @Composable
 private fun PassphraseCard(
     passphraseField: TextFieldState,
-    backupPasskey: com.pixel.intelligentsearch.core.backup.BackupPasskey,
+    backupPasskey: com.pixel.intelligentsearch.core.backup.BackupPasskey?,
     passkeySetUp: Boolean,
     passkeySupported: Boolean,
     onPasskeyChanged: (Boolean) -> Unit,
@@ -579,12 +609,30 @@ private fun PassphraseCard(
         BackupCardTitle("Encryption")
         BackupCardDescription(encryptionCardDescription(passkeySupported, passkeySetUp, keyHolder))
         // A passkey first, the passphrase as the other way in (or the only one, below Android 14).
-        PasskeyRow(
-            passkey = backupPasskey,
-            passkeySetUp = passkeySetUp,
-            supported = passkeySupported,
-            onChanged = onPasskeyChanged
-        )
+        if (backupPasskey != null) {
+            PasskeyRow(
+                passkey = backupPasskey,
+                passkeySetUp = passkeySetUp,
+                supported = passkeySupported,
+                onChanged = onPasskeyChanged
+            )
+        } else if (passkeySupported) {
+            // Preserve identical button geometry while BackupPasskey initializes off the main thread.
+            androidx.compose.foundation.layout.Column(modifier = Modifier.testTag("backup_passkey")) {
+                FilledTonalButton(
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                    shape = RoundedCornerShape(percent = 50)
+                ) {
+                    Icon(Symbols.Outlined.Key, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Create Passkey")
+                }
+            }
+        }
         // Autofill's highlight is drawn over the whole field, so clipping the field to its own pill shape makes
         // the highlight a pill; the colour is a light, see-through tint of the theme instead of yellow.
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.LocalAutofillHighlightBrush provides androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))) {

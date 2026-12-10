@@ -71,7 +71,7 @@ import javax.inject.Inject
 class GeminiOverlayActivity : ComponentActivity() {
 
     @Inject
-    lateinit var aiAnswers: AiAnswers
+    lateinit var aiAnswersLazy: dagger.Lazy<AiAnswers>
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val finishDismissRunnable = Runnable { finishQuietly() }
@@ -713,12 +713,10 @@ class GeminiOverlayActivity : ComponentActivity() {
         }
 
         val candidate = if (AiAnswers.questionIn(text) != null) text else "ask $text"
-        val canAnswerInline = !GeminiOverlayHandoff.requiresGeminiApp(text) &&
-            aiAnswers.provider == AiProvider.GEMINI &&
-            aiAnswers.unavailableReason() == null &&
-            AiAnswers.questionIn(candidate) != null
-
-        if (canAnswerInline) {
+        val aiAnswers = if (!GeminiOverlayHandoff.requiresGeminiApp(text) && AiAnswers.questionIn(candidate) != null) {
+            aiAnswersLazy.get()
+        } else null
+        if (aiAnswers != null && aiAnswers.provider == AiProvider.GEMINI && aiAnswers.unavailableReason() == null) {
             isAskBarExpanded = true
             autoFocusAskBar = false
             mode = GeminiOverlayMode.AskBar

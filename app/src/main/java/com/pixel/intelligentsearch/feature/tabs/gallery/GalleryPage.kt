@@ -136,32 +136,45 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val state = session.state
     val pv = session.pv
     val appContext = LocalContext.current.applicationContext
-    // The looks are kept on the phone: read once before the page first draws, written back as they change.
-    remember(session) { state.attach(appContext, session.scope); true }
+    // The looks are kept on the phone: loaded once off the main thread, written back as they change.
+    val justAttached = remember(session, appContext) { state.attach(appContext, session.scope) }
+    val skipFirstResync = remember(session) { booleanArrayOf(justAttached) }
+    LaunchedEffect(state.loaded) {
+        if (state.loaded && session.finishPendingRestore()) {
+            pv.snapOpen()
+        }
+    }
     // The phone's own wallpaper. It changes only from the sheet Set wallpaper opens, and can be put back when the
     // phone let the old one be copied first.
     var keptWallpaper by remember { mutableStateOf(false) }
     // Back on the page: the look that is on may have been changed meanwhile in Widget Customization or Appearance,
     // and the phone's wallpaper may have been changed outside the app.
     androidx.lifecycle.compose.LifecycleResumeEffect(state, appContext) {
-        state.resync()
+        val isInitialResume = skipFirstResync[0]
+        skipFirstResync[0] = false
+        val resumeSync = session.scope.launch {
+            if (isInitialResume) state.awaitInitialLoad() else state.resync()
+            // An open preview (Customize from Yours Now, then Save and Back) shows the looks as they are now, not the ones it
+            // took when it opened: Yours Now is the settings as they are, and the look that is on may have changed.
+            if (pv.open && !pv.closing) {
+                val shown = pv.look
+                val fresh = when {
+                    pv.context == "shared" || shown == null -> pv.list.map { state.find(it.id) ?: it }
+                    else -> state.previewList(pv.context, state.find(shown.id) ?: shown)
+                }
+                val at = fresh.indexOfFirst { it.id == shown?.id }
+                pv.endStack()
+                pv.list = fresh
+                pv.index = if (at >= 0) at else pv.index.coerceIn(0, (fresh.size - 1).coerceAtLeast(0))
+            }
+        }
         val wallpaperCheck = session.scope.launch {
             keptWallpaper = withContext(Dispatchers.IO) { PhoneWallpaper.kept(appContext) }
         }
-        // An open preview (Customize from Yours Now, then Save and Back) shows the looks as they are now, not the ones it
-        // took when it opened: Yours Now is the settings as they are, and the look that is on may have changed.
-        if (pv.open && !pv.closing) {
-            val shown = pv.look
-            val fresh = when {
-                pv.context == "shared" || shown == null -> pv.list.map { state.find(it.id) ?: it }
-                else -> state.previewList(pv.context, state.find(shown.id) ?: shown)
-            }
-            val at = fresh.indexOfFirst { it.id == shown?.id }
-            pv.endStack()
-            pv.list = fresh
-            pv.index = if (at >= 0) at else pv.index.coerceIn(0, (fresh.size - 1).coerceAtLeast(0))
+        onPauseOrDispose {
+            resumeSync.cancel()
+            wallpaperCheck.cancel()
         }
-        onPauseOrDispose { wallpaperCheck.cancel() }
     }
     // The fan's place, a pasted look and the open preview are kept in the screen's saved state, so Android closing the app
     // in the background (or rebuilding the screen) brings Gallery back as it was left.
@@ -201,14 +214,41 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     val scenes = remember { HashMap<String, LayoutCoordinates>() }
     val bars = remember { HashMap<String, LayoutCoordinates>() }
 
-    // Android's wallpaper behind the window only while a window here can look through to it: always on Your
-    // wallpaper; on the looks' own wallpapers only while one of the owner's own looks (which have none) is on the page
-    // or in the preview; never when the mesh is drawn behind (Colors only, split screen, PiP, screenshot tests).
-    // Otherwise the shell keeps the window's back-to-home preview.
-    val hasClearHoles = backdrop != Backdrop.LookWallpaper ||
-        (listOfNotNull(state.current, state.before, state.hero) + state.saved).any { wallpaperOf(it) == null } ||
-        (pv.open && (-1..1).any { d -> pv.list.getOrNull(pv.index + d)?.let { wallpaperOf(it) == null } == true }) ||
-        (pv.open && pv.stack.any { wallpaperOf(it.look) == null })
+    // Android's wallpaper behind the window (and the offscreen compositing layer for BlendMode.Clear holes)
+    // only while a window that actually clears through to it is visible on screen: always outside LookWallpaper
+    // mode; in LookWallpaper mode only while a visible popup, active preview look/transition, or visible Hero/Yours
+    // section holds a look without its own wallpaper. Never when the mesh stands in behind.
+    val hasClearHoles by remember(backdrop, state, pv, listState) {
+        derivedStateOf {
+            if (backdrop != Backdrop.LookWallpaper) return@derivedStateOf true
+            val currentPop = pop
+            if (currentPop is Pop.Share && wallpaperOf(currentPop.look) == null) return@derivedStateOf true
+            if (currentPop is Pop.Dialog && currentPop.picks?.any { wallpaperOf(it) == null } == true) return@derivedStateOf true
+            if (pv.open) {
+                val activeLook = pv.look
+                if (activeLook != null && wallpaperOf(activeLook) == null) return@derivedStateOf true
+                val off = pv.pageOffset.value
+                if (off != 0f) {
+                    val neighborDir = if (off > 0f) -1 else 1
+                    val neighbor = pv.list.getOrNull(pv.index + neighborDir)
+                    if (neighbor != null && wallpaperOf(neighbor) == null) return@derivedStateOf true
+                }
+                if (pv.stack.any { wallpaperOf(it.look) == null }) return@derivedStateOf true
+                if (pv.covering) return@derivedStateOf false
+            }
+            val visibleItems = listState.layoutInfo.visibleItemsInfo
+            val heroVisible = visibleItems.isEmpty() || visibleItems.any { it.key == "hero" }
+            if (heroVisible && wallpaperOf(state.hero) == null) return@derivedStateOf true
+            val yoursVisible = visibleItems.isEmpty() || visibleItems.any { it.key == "yours" }
+            if (yoursVisible && (
+                    wallpaperOf(state.current) == null ||
+                        state.before?.let { wallpaperOf(it) == null } == true ||
+                        state.saved.any { wallpaperOf(it) == null }
+                    )
+            ) return@derivedStateOf true
+            false
+        }
+    }
     val holes = !meshBehind && hasClearHoles
     LaunchedEffect(holes) { chrome.showWallpaper(holes) }
     ShowWallpaperBehindWindow(holes)
@@ -425,6 +465,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                 if (n.isBlank()) "Give it a name."
                 else if (state.nameTaken(n, except = l.id)) "You already have a look called “${n.trim()}”. Give this one another name."
                 else {
+                    state.markMutated()
                     val k = state.saved.indexOfFirst { it.id == l.id }
                     val renamed = l.copy(name = n.trim())
                     if (k >= 0) state.saved[k] = renamed
@@ -457,12 +498,14 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                 items += MenuItem(Symbols.Delete, "Delete") {
                     val k = state.saved.indexOfFirst { it.id == look.id }
                     if (k >= 0) {
+                        state.markMutated()
                         state.saved.removeAt(k)
                         val detached = if (state.current.id == look.id) {
                             state.current.copy(id = GalleryLive.LIVE_ID, origin = Origin.Mine).also { state.current = it }
                         } else null
                         show(Snack("“${look.name}” deleted.", "Undo") {
                             if (state.saved.size < 5 && state.saved.none { it.id == look.id }) {
+                                state.markMutated()
                                 val restored = look.copy(name = state.freeName(look.name))
                                 state.saved.add(k.coerceAtMost(state.saved.size), restored)
                                 if (detached != null && state.current === detached) state.current = restored
@@ -696,8 +739,15 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                     }
                 )
             }
-            // Offscreen layer only while a window clears its shape (BlendMode.Clear); skipped in LookWallpaper mode when no holes exist.
-            Box(Modifier.fillMaxSize().then(if (hasClearHoles) Modifier.offscreenLayer() else Modifier)) {
+            // Offscreen compositing layer only while a visible window clears its shape (BlendMode.Clear); skipped otherwise.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (hasClearHoles) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        else Modifier
+                    )
+            ) {
                 // The top bar: back, the small title once the big one has scrolled away, and How Looks Work.
                 val topBar = @Composable { m: Modifier ->
                     GalleryTopBar(
@@ -849,17 +899,6 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             }
         }
     }
-}
-
-/**
- * Draws the element and everything in it into one offscreen layer (an explicit saveLayer, which hardware and software
- * canvases both honor), so a window's BlendMode.Clear clears the page there and nothing behind the page.
- */
-private fun Modifier.offscreenLayer(): Modifier = drawWithContent {
-    val canvas = drawContext.canvas
-    canvas.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero, size), androidx.compose.ui.graphics.Paint())
-    drawContent()
-    canvas.restore()
 }
 
 /** What shows behind a popup while the system blurs: the page blurred this much, under a black scrim this strong. */

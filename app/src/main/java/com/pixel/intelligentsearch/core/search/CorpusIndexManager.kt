@@ -65,10 +65,11 @@ class CorpusIndexManager @Inject constructor(
     companion object {
         private const val TAG = "CorpusIndexManager"
         private const val SETTINGS_PREFS = SettingsManager.PREFS_NAME
-        private const val FILES_REFRESH_INTERVAL_MS = 2 * 60 * 1000L
+        private const val FILES_REFRESH_INTERVAL_MS = 10 * 60 * 1000L
         private const val APP_USAGE_REFRESH_INTERVAL_MS = 5 * 60 * 1000L
         private const val APP_USAGE_SNAPSHOT_TTL_MS = 30 * 1000L
         private const val CONTACTS_REFRESH_INTERVAL_MS = 60 * 1000L
+        private const val CONTACTS_OBSERVER_DEBOUNCE_MS = 5000L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -95,6 +96,12 @@ class CorpusIndexManager @Inject constructor(
     /** The app list last indexed: a re-read that changed nothing (an event for a package with no launcher icon) is skipped. */
     @Volatile
     private var indexedApps: List<com.pixel.intelligentsearch.core.data.AppItem>? = null
+    @Volatile
+    private var lastFilesFingerprint: Long? = null
+    @Volatile
+    private var lastFilesCount: Int = -1
+    @Volatile
+    private var lastContactsWatermark: Pair<Int, Long>? = null
     @Volatile
     private var contactsDebounceJob: Job? = null
     private val appsMutex = Mutex()
@@ -271,7 +278,10 @@ class CorpusIndexManager @Inject constructor(
         }
     }
 
-    private suspend fun reindexContactsInternal(onlyIfOlderThanMs: Long? = null) {
+    private suspend fun reindexContactsInternal(
+        onlyIfOlderThanMs: Long? = null,
+        skipIfWatermarkUnchanged: Boolean = false
+    ) {
         contactsMutex.withLock {
             // 0 means never read; the uptime clock is itself small just after boot, so it must not count as recent.
             if (onlyIfOlderThanMs != null && lastContactsIndexAtMs != 0L &&
@@ -280,17 +290,26 @@ class CorpusIndexManager @Inject constructor(
             try {
                 // With contact search off nothing is indexed, so no surface (global search included) can show them.
                 val contactsOn = context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)[SettingsManager.SEARCH_CONTACTS]
+                val hasPermission = context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                val watermarkBefore = if (contactsOn && hasPermission) queryContactsWatermark() else null
+                if (contactsOn && hasPermission && skipIfWatermarkUnchanged &&
+                    watermarkBefore != null && watermarkBefore == lastContactsWatermark
+                ) {
+                    return
+                }
                 val contacts = if (contactsOn) sources.allContacts() else emptyList()
                 // Atomic swap: searches never observe an empty or partially rebuilt contact index.
                 searchCoordinator.get().replaceContacts(contacts)
                 // When Contacts search is turned off, clear the freshness timestamp so re-enabling within 60s
-                // reindexes immediately. Otherwise only a read made with READ_CONTACTS counts as fresh.
+                // reindexes immediately. Otherwise store the pre-read watermark so any edit racing with allContacts()
+                // still triggers the next observer refresh.
                 if (!contactsOn) {
                     lastContactsIndexAtMs = 0L
-                } else if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
+                    lastContactsWatermark = null
+                } else if (hasPermission) {
                     lastContactsIndexAtMs = android.os.SystemClock.elapsedRealtime()
+                    lastContactsWatermark = watermarkBefore
                     com.pixel.intelligentsearch.core.glance.Birthdays.onContactsChanged()
                     watchContacts()
                 }
@@ -303,6 +322,42 @@ class CorpusIndexManager @Inject constructor(
         }
     }
 
+    /** Cheap contact-provider watermark (row count + latest update timestamp) to skip no-op observer sync storms. */
+    private fun queryContactsWatermark(): Pair<Int, Long>? = try {
+        var count = 0
+        var maxUpdated = 0L
+        context.contentResolver.query(
+            ContactsContract.Contacts.CONTENT_URI,
+            arrayOf(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            count = cursor.count
+            val tsIdx = cursor.getColumnIndex(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP)
+            if (tsIdx >= 0) {
+                while (cursor.moveToNext()) {
+                    val ts = cursor.getLong(tsIdx)
+                    if (ts > maxUpdated) maxUpdated = ts
+                }
+            }
+        }
+        if (count == 0 && maxUpdated == 0L) null else count to maxUpdated
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun computeFilesFingerprint(files: List<com.pixel.intelligentsearch.core.data.FileItem>): Long {
+        var hash = 1469598103934665603L
+        for (file in files) {
+            hash = (hash xor file.uri.hashCode().toLong()) * 1099511628211L
+            hash = (hash xor file.lastModifiedMs) * 1099511628211L
+            hash = (hash xor file.name.hashCode().toLong()) * 1099511628211L
+            hash = (hash xor file.path.hashCode().toLong()) * 1099511628211L
+        }
+        return hash
+    }
+
     private suspend fun reindexFilesInternal(onlyIfOlderThanMs: Long? = null) {
         filesMutex.withLock {
             // 0 means never indexed; the uptime clock is itself small just after boot, so it must not count as recent.
@@ -313,7 +368,11 @@ class CorpusIndexManager @Inject constructor(
                 val prefs = context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
                 if (!UserGrantedFiles.isFileSearchEnabled(prefs)) {
                     // Files search is off: drop the index instead of walking storage for nothing.
-                    searchCoordinator.get().replaceFiles(emptyList())
+                    if (lastFilesCount != 0) {
+                        searchCoordinator.get().replaceFiles(emptyList())
+                        lastFilesCount = 0
+                        lastFilesFingerprint = 0L
+                    }
                 } else {
                     // Without broad storage permissions (see UserGrantedFiles) MediaStore only returns
                     // this app's own files; the user's chosen folders and photos are the main source.
@@ -327,7 +386,12 @@ class CorpusIndexManager @Inject constructor(
                         grantedDeferred.await() to ownMediaDeferred.await()
                     }
                     val files = (granted + ownMedia).distinctBy { it.uri }
-                    searchCoordinator.get().replaceFiles(files)
+                    val fp = computeFilesFingerprint(files)
+                    if (files.size != lastFilesCount || fp != lastFilesFingerprint) {
+                        searchCoordinator.get().replaceFiles(files)
+                        lastFilesCount = files.size
+                        lastFilesFingerprint = fp
+                    }
                     Log.d(TAG, "Indexed ${files.size} files (${granted.size} from chosen folders and photos)")
                 }
                 lastFilesIndexAtMs = android.os.SystemClock.elapsedRealtime()
@@ -351,8 +415,8 @@ class CorpusIndexManager @Inject constructor(
                 com.pixel.intelligentsearch.core.glance.Birthdays.onContactsChanged()
                 contactsDebounceJob?.cancel()
                 contactsDebounceJob = scope.launch(Dispatchers.IO) {
-                    delay(1000L)
-                    reindexContactsInternal()
+                    delay(CONTACTS_OBSERVER_DEBOUNCE_MS)
+                    reindexContactsInternal(skipIfWatermarkUnchanged = true)
                 }
             }
         }

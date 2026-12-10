@@ -72,11 +72,9 @@ fun MacrobenchmarkScope.browseSettings() {
     }
 }
 
-/** Opens the Search Overlay, taps into the Discover / Today cards view, scrolls through cards, and closes it. */
+/** Opens Discover directly via its exported launcher activity, flings through cards, and closes it. */
 fun MacrobenchmarkScope.browseDiscover() {
-    openOverlay()
-    val discoverButton = device.wait(Until.findObject(By.desc("Discover")), 5_000) ?: return
-    discoverButton.click()
+    openDiscover()
     device.waitForIdle()
     flingVertical()
     device.pressBack()
@@ -84,8 +82,8 @@ fun MacrobenchmarkScope.browseDiscover() {
 }
 
 /**
- * Opens Settings, scrolls the main page, then exercises the Gallery and Wellbeing tabs from the floating pill
- * (down-fling then up-fling keeps the floating pill visible for tab switches).
+ * Opens Settings, scrolls the main page, then exercises the Gallery (horizontal look/swatch swipes + vertical scroll)
+ * and Wellbeing (LazyColumn fling) tabs from the floating pill.
  */
 fun MacrobenchmarkScope.browseSettingsTabs() {
     startActivityAndWait()
@@ -104,6 +102,16 @@ fun MacrobenchmarkScope.browseSettingsTabs() {
             ?: continue
         tabButton.click()
         device.waitForIdle()
+        if (tab == "Gallery") {
+            // Swipe across looks / swatch fan horizontally so GalleryPreview, SwatchFan, and MCU tones are compiled AOT.
+            val y = device.displayHeight / 2
+            val xRight = (device.displayWidth * 0.80f).toInt()
+            val xLeft = (device.displayWidth * 0.20f).toInt()
+            runCatching { device.swipe(xRight, y, xLeft, y, 18) }
+            device.waitForIdle()
+            runCatching { device.swipe(xLeft, y, xRight, y, 18) }
+            device.waitForIdle()
+        }
         flingVertical()
     }
 
@@ -112,16 +120,35 @@ fun MacrobenchmarkScope.browseSettingsTabs() {
 }
 
 /**
- * Exercises secondary overlay entry points (`WidgetActivity`, `GeminiOverlayActivity`, `VoiceNebulaActivity`) when
- * the test runner has permission to launch them, ignoring non-exported launch denials cleanly on unrooted devices.
+ * Exercises secondary overlay entry points (`GeminiOverlayActivity`, `WidgetActivity`, `VoiceNebulaActivity`) when
+ * exported in the nonMinifiedRelease profile build, ignoring non-exported launch denials cleanly on unrooted devices.
  */
 fun MacrobenchmarkScope.exerciseSecondaryOverlays() {
-    val overlayActivities = listOf(
+    // Launch Gemini overlay, let its opening aurora ripple & pill draw, open AskBar via the center pill area, then back out.
+    runCatching {
+        startActivityAndWait(
+            Intent()
+                .setComponent(ComponentName(TARGET_PACKAGE, "$TARGET_PACKAGE.feature.gemini.GeminiOverlayActivity"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
+        device.waitForIdle()
+        // Tap Ask Gemini trigger if present to also compile the AskBar morph & officialGeminiBarPlate path.
+        device.findObject(By.descContains("Ask"))?.let {
+            it.click()
+            device.waitForIdle()
+        }
+        device.pressBack()
+        device.waitForIdle()
+        device.pressBack()
+        device.waitForIdle()
+    }
+    pressHome()
+
+    val otherOverlays = listOf(
         "$TARGET_PACKAGE.feature.widget.WidgetActivity",
-        "$TARGET_PACKAGE.feature.gemini.GeminiOverlayActivity",
         "$TARGET_PACKAGE.feature.widget.VoiceNebulaActivity"
     )
-    for (className in overlayActivities) {
+    for (className in otherOverlays) {
         runCatching {
             startActivityAndWait(
                 Intent()

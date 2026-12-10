@@ -404,7 +404,7 @@ internal fun calculatorAppIntent(context: android.content.Context): Intent? =
 
 /** What the keyboard can reach in the overlay [s] shows now, mirroring OverlaySearchResults' sections. */
 internal fun navSources(s: OverlayScope): NavSources {
-    val uiState = s.uiState
+    val uiState = s.resultsUiState
     val settings = s.settingsState
     val query = uiState.query
     val answers = buildList {
@@ -424,7 +424,7 @@ internal fun navSources(s: OverlayScope): NavSources {
         spellingSuggestion = uiState.spellingSuggestion,
         directActions = uiState.directActions,
         aiAsk = uiState.askAi?.let { provider -> AiAnswers.questionIn(query)?.let { provider to it } },
-        aiAnswer = uiState.aiAnswer,
+        aiAnswer = s.aiAnswerNav,
         glance = if (query.isEmpty()) s.glanceItems else emptyList(),
         bestMatch = s.bestMatch,
         pinned = if (query.isEmpty()) uiState.pinned else emptyList(),
@@ -457,13 +457,13 @@ internal fun firstResultListKey(
     sectionOrder: List<String>? = null,
     displaySuggestions: List<WebSuggestion>? = null
 ): String? {
-    val uiState = s.uiState
+    val uiState = s.resultsUiState
     val settings = s.settingsState
     val query = uiState.query
     if (uiState.scoped != null) return ResultListKeys.SCOPE_CHIP
     if (uiState.spellingSuggestion != null) return ResultListKeys.DID_YOU_MEAN
     uiState.directActions.firstOrNull()?.let { return ResultListKeys.directAction(it) }
-    if (uiState.aiAnswer != null) return ResultListKeys.AI_ANSWER
+    if (s.hasAiAnswer) return ResultListKeys.AI_ANSWER
     if (uiState.askAi != null && AiAnswers.questionIn(query) != null) return ResultListKeys.ASK_AI
     if (query.isEmpty() && s.glanceItems.isNotEmpty()) return ResultListKeys.GLANCE
     if (s.bestMatch != null) return ResultListKeys.BEST_MATCH

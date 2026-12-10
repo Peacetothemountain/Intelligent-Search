@@ -490,7 +490,9 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     val barH = barHOf(look)
     val topRowTop = statusTop + with(density) { 8.dp.toPx() }
     val topEnd = topRowTop + topRowH
-    SideEffect { pv.topEnd = topEnd }
+    SideEffect {
+        if (pv.topEnd != topEnd) pv.topEnd = topEnd
+    }
     val tbTop = pageHeight - navBottom - with(density) { 16.dp.toPx() } - toolbarH
     // The sample search page's bar always shows: where the room between the top row and the labels over the toolbar
     // is too short for it (a phone on its side with large text), the "Sample results" label gives its room up.
@@ -503,11 +505,14 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     val c5 = c0 + room.coerceAtLeast(0f)
     val rows = (0..5).map { c0 + (c5 - c0) * it / 5f }
     val notesTop = tbTop - with(density) { 8.dp.toPx() } - noteMax
+    val barTop = rows[state.row] - barH / 2
+    val barBottom = rows[state.row] + barH / 2
+    val lowReach = pageHeight - notesTop
     SideEffect {
-        pv.barTop = rows[state.row] - barH / 2
-        pv.barBottom = rows[state.row] + barH / 2
-        pv.notesTop = notesTop
-        pv.lowReach = pageHeight - notesTop
+        if (pv.barTop != barTop) pv.barTop = barTop
+        if (pv.barBottom != barBottom) pv.barBottom = barBottom
+        if (pv.notesTop != notesTop) pv.notesTop = notesTop
+        if (pv.lowReach != lowReach) pv.lowReach = lowReach
     }
     // Bare, the lowest row's bar goes down to where a home screen's bottom bar sits, with the buttons below it.
     val bareCenter = pageHeight - navBottom - with(density) { 24.dp.toPx() } - barH / 2
@@ -791,8 +796,8 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                                     stateDescription = "Row ${state.row + 1} of 6"
                                     onClick("Preview the search page") { setSearch(true); true }
                                     customActions = listOf(
-                                        CustomAccessibilityAction("Move up") { state.row = (state.row - 1).coerceAtLeast(0); true },
-                                        CustomAccessibilityAction("Move down") { state.row = (state.row + 1).coerceAtMost(5); true }
+                                        CustomAccessibilityAction("Move up") { state.markMutated(); state.row = (state.row - 1).coerceAtLeast(0); true },
+                                        CustomAccessibilityAction("Move down") { state.markMutated(); state.row = (state.row + 1).coerceAtMost(5); true }
                                     )
                                 }
                                 // A tap on the bar opens search, with the app's one vibration on touch down and on the tap,
@@ -811,6 +816,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                                         },
                                         onDragEnd = {
                                             val center = barY.value + barH / 2
+                                            state.markMutated()
                                             state.row = rows.indices.minBy { abs(rows[it] - center) }
                                             pv.bare = false
                                             dragging = false

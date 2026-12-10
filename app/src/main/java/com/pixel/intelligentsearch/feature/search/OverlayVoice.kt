@@ -279,16 +279,15 @@ internal class RamblerGlowColors(val body: Color, val line: Color)
  * towards the tertiary (twenty-odd degrees on), with more chroma than any tonal palette colour and the same tone in both
  * themes; the line along the bottom is the same hue, lighter. The check button is the secondary colour.
  */
-@Suppress("RestrictedApi")
 internal fun ramblerGlowColors(primary: Color, tertiary: Color): RamblerGlowColors {
-    val from = com.google.android.material.color.utilities.Hct.fromInt(primary.toArgb()).hue
-    val to = com.google.android.material.color.utilities.Hct.fromInt(tertiary.toArgb()).hue
+    val from = com.pixel.intelligentsearch.core.theme.mcu.Hct.fromInt(primary.toArgb()).hue
+    val to = com.pixel.intelligentsearch.core.theme.mcu.Hct.fromInt(tertiary.toArgb()).hue
     // Shortest way round the hue circle.
     val turn = ((to - from + 540.0) % 360.0) - 180.0
     val hue = (from + turn * GLOW_HUE_TURN + 360.0) % 360.0
     return RamblerGlowColors(
-        body = Color(com.google.android.material.color.utilities.Hct.from(hue, 45.0, 75.0).toInt()),
-        line = Color(com.google.android.material.color.utilities.Hct.from(hue, 45.0, 82.0).toInt()),
+        body = Color(com.pixel.intelligentsearch.core.theme.mcu.Hct.from(hue, 45.0, 75.0).toInt()),
+        line = Color(com.pixel.intelligentsearch.core.theme.mcu.Hct.from(hue, 45.0, 82.0).toInt()),
     )
 }
 

@@ -17,7 +17,6 @@ navigation3 = "1.2.2"
 serializationJson = "1.13.0"
 room = "2.8.5"
 datastore = "1.3.0"
-material = "1.14.0"
 profileinstaller = "1.4.1"
 graphicsShapes = "1.1.0"
 appfunctions = "1.0.0"
@@ -63,7 +62,6 @@ hilt-lifecycle-viewmodel-compose = { module = "androidx.hilt:hilt-lifecycle-view
 androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
 androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationJson" }
-google-material = { module = "com.google.android.material:material", version.ref = "material" }
 androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
 androidx-graphics-shapes = { module = "androidx.graphics:graphics-shapes", version.ref = "graphicsShapes" }
 androidx-appfunctions = { module = "androidx.appfunctions:appfunctions", version.ref = "appfunctions" }

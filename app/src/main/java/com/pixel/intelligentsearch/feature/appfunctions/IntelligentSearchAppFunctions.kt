@@ -11,9 +11,12 @@ import androidx.appfunctions.AppFunctionDeclaration
 import androidx.appfunctions.AppFunctionSerializable
 import androidx.appfunctions.AppFunctionService
 import androidx.appfunctions.AppFunctionServiceEntryPoint
+import com.pixel.intelligentsearch.App
 import com.pixel.intelligentsearch.core.data.IntelligentSearchSettings
 import com.pixel.intelligentsearch.core.data.SystemDataProvider
 import com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine
+import com.pixel.intelligentsearch.core.search.QueryNormalizer
+import com.pixel.intelligentsearch.di.appEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -83,11 +86,31 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
         val appSearchConfig = readSettingOrNull { prefs ->
             if (!prefs[SettingsManager.SEARCH_APPS]) null else prefs[SettingsManager.HIDDEN_APPS]
         } ?: return@withContext emptyList()
+        val safeLimit = limit.coerceIn(1, 20)
+        // Use the warm in-memory search index when the main app has already warmed up (ranking, acronyms, phonetics);
+        // keep cold headless AppFunctionService binds lean by scanning cached metadata directly.
+        if (App.isFullWarmupStarted()) {
+            val indexedHits = runCatching {
+                val coordinator = applicationContext.appEntryPoint.unifiedSearchCoordinator()
+                if (coordinator.hasIndexedApps()) {
+                    coordinator.searchApps(needle, limit = safeLimit + appSearchConfig.size + 4)
+                        .asSequence()
+                        .filter { it.packageName !in appSearchConfig && !it.isPrivateProfile }
+                        .distinctBy { it.packageName }
+                        .take(safeLimit)
+                        .map { AppSearchResult(name = it.name, packageName = it.packageName) }
+                        .toList()
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (indexedHits != null) return@withContext indexedHits
+        }
         appSearchResults(
             searchApps = true,
             hiddenApps = appSearchConfig,
             query = needle,
-            limit = limit
+            limit = safeLimit
         ) { SystemDataProvider.getAllAppMetadata(applicationContext) }
     }
 
@@ -165,19 +188,43 @@ private suspend fun appSearchResults(
 ): List<AppSearchResult> {
     val needle = query.trim().take(128)
     if (needle.isEmpty() || !searchApps) return emptyList()
-    return allApps()
-        .asSequence()
-        .filter { it.packageName !in hiddenApps && !it.isPrivateProfile }
-        .filter { it.name.contains(needle, ignoreCase = true) }
-        .distinctBy { it.packageName }
-        .sortedWith(
-            compareByDescending<com.pixel.intelligentsearch.core.data.AppItem> {
-                it.name.startsWith(needle, ignoreCase = true)
-            }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
-        )
-        .take(limit.coerceIn(1, 20))
-        .map { AppSearchResult(name = it.name, packageName = it.packageName) }
-        .toList()
+    val foldedNeedle = QueryNormalizer.normalize(needle)
+    val safeLimit = limit.coerceIn(1, 20)
+    val ranked = ArrayList<Pair<Int, com.pixel.intelligentsearch.core.data.AppItem>>()
+    for (app in allApps()) {
+        if (app.packageName in hiddenApps || app.isPrivateProfile) continue
+        val tier = appMatchTier(app.name, needle, foldedNeedle)
+        if (tier > 0) ranked.add(tier to app)
+    }
+    ranked.sortWith(
+        compareByDescending<Pair<Int, com.pixel.intelligentsearch.core.data.AppItem>> { it.first }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.second.name }
+    )
+    val seen = HashSet<String>(safeLimit * 2)
+    val results = ArrayList<AppSearchResult>(minOf(safeLimit, ranked.size))
+    for (i in 0 until ranked.size) {
+        val app = ranked[i].second
+        if (seen.add(app.packageName)) {
+            results.add(AppSearchResult(name = app.name, packageName = app.packageName))
+            if (results.size >= safeLimit) break
+        }
+    }
+    return results
+}
+
+private fun appMatchTier(name: String, rawNeedle: String, foldedNeedle: String): Int {
+    if (name.startsWith(rawNeedle, ignoreCase = true)) return 4
+    val foldedName = QueryNormalizer.normalize(name)
+    if (foldedNeedle.isNotEmpty() && foldedName.startsWith(foldedNeedle)) return 4
+    if (foldedNeedle.length in 2..6 && !foldedNeedle.contains(' ')) {
+        val initials = QueryNormalizer.extractInitials(name)
+        val camel = QueryNormalizer.extractCamelCaseInitials(name)
+        if (initials == foldedNeedle || camel == foldedNeedle) return 3
+        if (initials.startsWith(foldedNeedle) || camel.startsWith(foldedNeedle)) return 2
+    }
+    if (name.contains(rawNeedle, ignoreCase = true)) return 2
+    if (foldedNeedle.isNotEmpty() && foldedName.contains(foldedNeedle)) return 1
+    return 0
 }
 
 /**

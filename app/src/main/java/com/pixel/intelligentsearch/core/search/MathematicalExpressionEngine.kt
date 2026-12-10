@@ -104,13 +104,29 @@ object MathematicalExpressionEngine {
     // ---------------------------------------------------------------------------------------------
 
     private const val MATH_TRIGGER_CHARS = "+-*/%^!()×÷√²³−~&|<>$€£¥₹°"
+    private const val CURRENCY_SYMBOL_CHARS = "$€£¥₹"
+    private const val SCIENTIFIC_TRIGGER_CHARS = "+-*/%^!()×÷√π²³"
+    private val BASE_TARGET_WORDS = setOf("hex", "hexadecimal", "dec", "decimal", "bin", "binary", "oct", "octal")
+    /** Additional ISO 4217 currency codes served by live ECB/exchange feeds beyond [CurrencyRates.BUILT_IN]. */
+    private val LIVE_ISO_CURRENCY_CODES = setOf(
+        "bgn", "czk", "dkk", "huf", "pln", "ron", "isk", "try", "idr", "ils", "myr", "php", "thb",
+        "twd", "vnd", "cop", "clp", "pen", "ars", "egp", "ngn", "pkr", "bdt", "uah", "rub", "qar",
+        "kwd", "omr", "bhd", "jod", "mad"
+    )
+
+    private fun isConversionTargetWord(word: String): Boolean {
+        if (word in BASE_TARGET_WORDS || word in LIVE_ISO_CURRENCY_CODES) return true
+        if (isUnitName(word)) return true
+        return word.length > 3 && word.endsWith('s') && isUnitName(word.dropLast(1))
+    }
 
     /**
-     * Cheap zero-regex early-out so plain app/contact searches like "chrome" or "google maps" skip all regex passes.
-     * Any query with digits or math/currency symbols passes immediately; multi-word queries without them pass only if
-     * they contain a conversion keyword ("to"/"in"/"into") or a spoken number word.
+     * Cheap zero-regex early-out so plain app/contact/English searches like "chrome", "how to make pasta",
+     * or "sign in" skip all regex passes. Any query with digits or math/currency symbols passes immediately;
+     * digit-free multi-word queries pass only if they contain a spoken number word, or a conversion keyword
+     * ("to"/"in"/"into") followed by a recognized target unit/currency/base word.
      */
-    private fun mayBeMathOrConversion(raw: String): Boolean {
+    internal fun mayBeMathOrConversion(raw: String): Boolean {
         var hasWhitespace = false
         for (i in 0 until raw.length) {
             val c = raw[i]
@@ -118,6 +134,9 @@ object MathematicalExpressionEngine {
             if (c.isWhitespace()) hasWhitespace = true
         }
         if (!hasWhitespace) return false
+        var hasConversionKeyword = false
+        var lastWordStart = -1
+        var lastWordEnd = -1
         var wordStart = -1
         for (i in 0..raw.length) {
             val isLetter = i < raw.length && (raw[i] in 'a'..'z' || raw[i] in 'A'..'Z')
@@ -125,20 +144,22 @@ object MathematicalExpressionEngine {
                 if (wordStart < 0) wordStart = i
             } else if (wordStart >= 0) {
                 val len = i - wordStart
+                lastWordStart = wordStart
+                lastWordEnd = i
                 if (len == 2 && (raw.regionMatches(wordStart, "to", 0, 2, ignoreCase = true) ||
                         raw.regionMatches(wordStart, "in", 0, 2, ignoreCase = true))) {
-                    return true
-                }
-                if (len == 4 && raw.regionMatches(wordStart, "into", 0, 4, ignoreCase = true)) {
-                    return true
-                }
-                if (len in 3..9 && SpokenNumbers.isStarterWord(raw.substring(wordStart, i).lowercase(Locale.ROOT))) {
+                    hasConversionKeyword = true
+                } else if (len == 4 && raw.regionMatches(wordStart, "into", 0, 4, ignoreCase = true)) {
+                    hasConversionKeyword = true
+                } else if (len in 3..9 && SpokenNumbers.isStarterWord(raw.substring(wordStart, i).lowercase(Locale.ROOT))) {
                     return true
                 }
                 wordStart = -1
             }
         }
-        return false
+        if (!hasConversionKeyword || lastWordStart < 0) return false
+        val lastWord = raw.substring(lastWordStart, lastWordEnd).lowercase(Locale.ROOT)
+        return isConversionTargetWord(lastWord)
     }
 
     private val REGEX_QUESTION_PREFIX = Regex("^(?:what(?:'s|’s|s| is)|how much is|calculate|compute)\\s+", RegexOption.IGNORE_CASE)
@@ -271,29 +292,60 @@ object MathematicalExpressionEngine {
     private val REGEX_FUNC_NO_PAREN = Regex("^(sqrt|cbrt|sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|ln|log|log10|log2|abs|round|floor|ceil|rad|deg)\\s+([+-]?[0-9.,]+(?:[eE][-+]?[0-9]+)?)$", RegexOption.IGNORE_CASE)
 
     private fun evaluateScientific(input: String): MathEvaluationResult.Computation? {
+        // Fast-reject inputs with no digits and no math operators/symbols before running regex passes.
+        var hasDigit = false
+        var hasTrigger = false
+        var hasCurrency = false
+        for (i in 0 until input.length) {
+            val c = input[i]
+            if (c in '0'..'9') hasDigit = true
+            else if (c in SCIENTIFIC_TRIGGER_CHARS) hasTrigger = true
+            if (c in CURRENCY_SYMBOL_CHARS) hasCurrency = true
+        }
+        if (!hasDigit && !hasTrigger) return null
         // "$5 + €5" adds two currencies, which the sum would add as plain numbers: no answer rather than a wrong one.
-        if (REGEX_CURRENCY_SIGN.findAll(input).map { it.value }.distinct().count() > 1) return null
-        val trimmed = input.trim().replace(REGEX_ROOT_OF_NUMBER, "sqrt($1)").replace("√", "sqrt")
-        val funcMatch = REGEX_FUNC_NO_PAREN.matchEntire(trimmed)
+        if (hasCurrency && REGEX_CURRENCY_SIGN.findAll(input).map { it.value }.distinct().count() > 1) return null
+        val trimmedBase = input.trim()
+        val trimmed = if ('√' in trimmedBase) {
+            trimmedBase.replace(REGEX_ROOT_OF_NUMBER, "sqrt($1)").replace("√", "sqrt")
+        } else {
+            trimmedBase
+        }
+        val funcMatch = if (hasDigit && ' ' in trimmed) REGEX_FUNC_NO_PAREN.matchEntire(trimmed) else null
         val normalizedInput = if (funcMatch != null) {
             "${funcMatch.groupValues[1]}(${funcMatch.groupValues[2]})"
         } else {
             trimmed
         }
 
-        val withNormalizedOperators = normalizedInput
-            .replace("×", "*")
-            .replace("÷", "/")
-            .replace(REGEX_MULTIPLICATION_X, "*")
-            .replace("π", "pi")
-            .replace("²", "^2")
-            .replace("³", "^3")
-            .replace(REGEX_DEGREES, "rad($1)")
-            .replace(REGEX_MOD_WORD, "%")
-            .replace(REGEX_CURRENCY_SIGN, "")
-            .replace(REGEX_PERCENT_OFF, "($2)-($1)%")
-            .replace(REGEX_PERCENT_OF, "%*")
-            .let { text -> if (spaceGroupsDigits()) text.replace(REGEX_SPACE_GROUPED_NUMBER) { it.value.filter(Char::isDigit) } else text }
+        var withNormalizedOperators = normalizedInput
+        if ('×' in withNormalizedOperators) withNormalizedOperators = withNormalizedOperators.replace("×", "*")
+        if ('÷' in withNormalizedOperators) withNormalizedOperators = withNormalizedOperators.replace("÷", "/")
+        if ('x' in withNormalizedOperators || 'X' in withNormalizedOperators) {
+            withNormalizedOperators = withNormalizedOperators.replace(REGEX_MULTIPLICATION_X, "*")
+        }
+        if ('π' in withNormalizedOperators) withNormalizedOperators = withNormalizedOperators.replace("π", "pi")
+        if ('²' in withNormalizedOperators) withNormalizedOperators = withNormalizedOperators.replace("²", "^2")
+        if ('³' in withNormalizedOperators) withNormalizedOperators = withNormalizedOperators.replace("³", "^3")
+        if ('°' in withNormalizedOperators || withNormalizedOperators.contains("deg", ignoreCase = true)) {
+            withNormalizedOperators = withNormalizedOperators.replace(REGEX_DEGREES, "rad($1)")
+        }
+        if (withNormalizedOperators.contains("mod", ignoreCase = true)) {
+            withNormalizedOperators = withNormalizedOperators.replace(REGEX_MOD_WORD, "%")
+        }
+        if (hasCurrency) {
+            withNormalizedOperators = withNormalizedOperators.replace(REGEX_CURRENCY_SIGN, "")
+        }
+        if ('%' in withNormalizedOperators) {
+            withNormalizedOperators = withNormalizedOperators
+                .replace(REGEX_PERCENT_OFF, "($2)-($1)%")
+                .replace(REGEX_PERCENT_OF, "%*")
+        }
+        if (spaceGroupsDigits() &&
+            (' ' in withNormalizedOperators || '\u00A0' in withNormalizedOperators || '\u202F' in withNormalizedOperators)
+        ) {
+            withNormalizedOperators = withNormalizedOperators.replace(REGEX_SPACE_GROUPED_NUMBER) { it.value.filter(Char::isDigit) }
+        }
 
         if (REGEX_SPACE_SEPARATED_NUMBERS.containsMatchIn(withNormalizedOperators)) return null
 
@@ -1091,40 +1143,69 @@ object MathematicalExpressionEngine {
     private fun evaluateUnitConversion(query: String, currencyRates: () -> CurrencyRates): MathEvaluationResult.UnitConversion? {
         if ('(' in query || ')' in query) return null
         if (!query.contains("to", ignoreCase = true) && !query.contains("in", ignoreCase = true)) return null
+        val hasCurrencySymbol = query.any { it in CURRENCY_SYMBOL_CHARS }
         // Shift prefix currency symbols (e.g. "$100 to eur" -> "100 $ to eur")
-        val prefixShifted = query.trim()
-            .replace(REGEX_CURRENCY_PREFIX, "$2 $1")
-
-        // "$" and "¥" are read the phone's region's way when the conversion is worked out ([regionalCurrency]).
-        val normalizedQuery = prefixShifted
-            .replace("$", " $DOLLAR_SIGN ")
-            .replace("€", " eur ")
-            .replace("£", " gbp ")
-            .replace("¥", " $YEN_SIGN ")
-            .replace("₹", " inr ")
-            .replace(REGEX_WHITESPACE, " ")
-            .replace('²', '2')
-            .replace(REGEX_DEGREES_SCALE, "")
-            .replace('³', '3')
-            .replace(REGEX_CURRENCY_PHRASE) { phrase ->
+        var normalized = query.trim()
+        if (hasCurrencySymbol) {
+            normalized = normalized.replace(REGEX_CURRENCY_PREFIX, "$2 $1")
+            // "$" and "¥" are read the phone's region's way when the conversion is worked out ([regionalCurrency]).
+            if ('$' in normalized) normalized = normalized.replace("$", " $DOLLAR_SIGN ")
+            if ('€' in normalized) normalized = normalized.replace("€", " eur ")
+            if ('£' in normalized) normalized = normalized.replace("£", " gbp ")
+            if ('¥' in normalized) normalized = normalized.replace("¥", " $YEN_SIGN ")
+            if ('₹' in normalized) normalized = normalized.replace("₹", " inr ")
+        }
+        normalized = normalized.replace(REGEX_WHITESPACE, " ")
+        if ('²' in normalized) normalized = normalized.replace('²', '2')
+        if ('°' in normalized || normalized.contains("deg", ignoreCase = true)) {
+            normalized = normalized.replace(REGEX_DEGREES_SCALE, "")
+        }
+        if ('³' in normalized) normalized = normalized.replace('³', '3')
+        if (' ' in normalized) {
+            normalized = normalized.replace(REGEX_CURRENCY_PHRASE) { phrase ->
                 val name = phrase.value.lowercase(Locale.ROOT).replace(REGEX_WHITESPACE, " ")
                 CURRENCY_PHRASES[name] ?: CURRENCY_PHRASES[name.removeSuffix("s")] ?: phrase.value
             }
-            .replace(REGEX_FLUID_OUNCE, "fl_oz")
-            .replace(REGEX_NAUTICAL_MILE, "nmi")
-            .replace(REGEX_SQUARE_OR_CUBIC_UNIT) { unit ->
-                val prefix = if (unit.groupValues[1].lowercase(Locale.ROOT).startsWith("s")) "sq_" else "cu_"
-                prefix + shortLength(unit.groupValues[2].lowercase(Locale.ROOT))
+            if (normalized.contains("fl", ignoreCase = true) || normalized.contains("fluid", ignoreCase = true)) {
+                normalized = normalized.replace(REGEX_FLUID_OUNCE, "fl_oz")
             }
-            .replace(REGEX_VOLUME_SYSTEM) { unit ->
-                val system = unit.groupValues[1].lowercase(Locale.ROOT)
-                val prefix = if (system == "us" || system == "u.s." || system == "american") "us_" else "imp_"
-                // Ignoring case, "gallonſ" (a long s) matches too but is no name in the table: left as typed.
-                volumeSystemUnits[unit.groupValues[2].lowercase(Locale.ROOT)]?.let { prefix + it } ?: unit.value
+            if (normalized.contains("nautical", ignoreCase = true)) {
+                normalized = normalized.replace(REGEX_NAUTICAL_MILE, "nmi")
             }
-            .replace(REGEX_METRIC_TON, "tonne")
-            .replace(REGEX_SHORT_OR_LONG_TON, "$1_ton")
-            .trim()
+            if (normalized.contains("sq", ignoreCase = true) || normalized.contains("cu", ignoreCase = true)) {
+                normalized = normalized.replace(REGEX_SQUARE_OR_CUBIC_UNIT) { unit ->
+                    val prefix = if (unit.groupValues[1].lowercase(Locale.ROOT).startsWith("s")) "sq_" else "cu_"
+                    prefix + shortLength(unit.groupValues[2].lowercase(Locale.ROOT))
+                }
+            }
+            if (normalized.contains("us", ignoreCase = true) || normalized.contains("u.s.", ignoreCase = true) ||
+                normalized.contains("american", ignoreCase = true) || normalized.contains("imp", ignoreCase = true) ||
+                normalized.contains("uk", ignoreCase = true) || normalized.contains("british", ignoreCase = true)
+            ) {
+                normalized = normalized.replace(REGEX_VOLUME_SYSTEM) { unit ->
+                    val system = unit.groupValues[1].lowercase(Locale.ROOT)
+                    val prefix = if (system == "us" || system == "u.s." || system == "american") "us_" else "imp_"
+                    // Ignoring case, "gallonſ" (a long s) matches too but is no name in the table: left as typed.
+                    volumeSystemUnits[unit.groupValues[2].lowercase(Locale.ROOT)]?.let { prefix + it } ?: unit.value
+                }
+            }
+            if (normalized.contains("ton", ignoreCase = true)) {
+                normalized = normalized
+                    .replace(REGEX_METRIC_TON, "tonne")
+                    .replace(REGEX_SHORT_OR_LONG_TON, "$1_ton")
+            }
+        }
+        val normalizedQuery = normalized.trim()
+        val hasDigit = normalizedQuery.any(Char::isDigit)
+        if (!hasDigit) {
+            return REGEX_BARE_CURRENCY_CONVERSION.find(normalizedQuery)?.let { bare ->
+                val (from, to) = bare.destructured
+                KITCHEN_MEASURES[from.lowercase(Locale.ROOT)]?.let { measure ->
+                    return evaluateUnitConversion("1 $measure to $to", currencyRates)
+                }
+                convertCurrency(1.0, from.lowercase(Locale.ROOT), to.lowercase(Locale.ROOT), currencyRates)
+            }
+        }
 
         // "2.5k usd to eur": thousands ("k") or millions ("m") of a currency. "5m to ft" is still metres.
         REGEX_CURRENCY_THOUSANDS.matchEntire(normalizedQuery)?.let { amount ->

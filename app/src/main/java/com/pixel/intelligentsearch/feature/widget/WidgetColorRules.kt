@@ -1,6 +1,6 @@
 package com.pixel.intelligentsearch.feature.widget
 
-import com.google.android.material.color.utilities.Hct
+import com.pixel.intelligentsearch.core.theme.mcu.Hct
 import com.pixel.intelligentsearch.core.data.widget.WidgetDesignSettings
 import com.pixel.intelligentsearch.core.data.widget.WidgetElementColors
 import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
@@ -12,7 +12,6 @@ import kotlin.math.roundToInt
  * The color rules the widget and the widget editor's live preview share, so the preview paints what the widget
  * draws for the same settings. Slider values are as [WidgetDesignSettings] holds them: hue 0..360, the rest 0..100.
  */
-@Suppress("RestrictedApi")
 internal object WidgetColorRules {
 
     /**

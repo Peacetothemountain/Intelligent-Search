@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.ViewModelProvider
@@ -29,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowChoreographer
 import javax.inject.Singleton
@@ -81,5 +83,56 @@ class StartVoiceExtraTest {
     @Test
     fun theAssistantGestureStillOpensSearchListening() {
         assertTrue(asksToListen(WidgetActivity::class.java))
+    }
+
+    @Test
+    fun lockedDeviceDefersVoiceUntilKeyguardDismissSucceeds() {
+        val keyguard = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        keyguard.setKeyguardLocked(true)
+        val intent = Intent(context, WidgetActivity::class.java)
+            .putExtra("voice_source", "assistant_overlay")
+            .putExtra(IntelligentVoiceInteractionSession.EXTRA_START_VOICE, true)
+        val controller = Robolectric.buildActivity(WidgetActivity::class.java, intent).create().start()
+        val vm = ViewModelProvider(controller.get())[SearchViewModel::class.java]
+
+        assertFalse("voice must not start while keyguard is locked", vm.takeVoiceRequest())
+
+        keyguard.setKeyguardLocked(false)
+        assertTrue("voice starts once keyguard dismiss succeeds", vm.takeVoiceRequest())
+        controller.destroy()
+    }
+
+    @Test
+    fun cancelledKeyguardDismissClearsPendingVoiceRequest() {
+        val keyguard = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        keyguard.setKeyguardLocked(true)
+        val intent = Intent(context, WidgetActivity::class.java)
+            .putExtra("voice_source", "assistant_overlay")
+            .putExtra(IntelligentVoiceInteractionSession.EXTRA_START_VOICE, true)
+        val controller = Robolectric.buildActivity(WidgetActivity::class.java, intent).create().start()
+        val vm = ViewModelProvider(controller.get())[SearchViewModel::class.java]
+
+        // Calling setKeyguardLocked(true) in ShadowKeyguardManager fires onDismissCancelled().
+        keyguard.setKeyguardLocked(true)
+        assertFalse(vm.takeVoiceRequest())
+        assertTrue(controller.get().isFinishing)
+        controller.destroy()
+    }
+
+    @Test
+    fun newNonVoiceIntentBeforeUnlockClearsPendingVoiceRequest() {
+        val keyguard = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        keyguard.setKeyguardLocked(true)
+        val voiceIntent = Intent(context, WidgetActivity::class.java)
+            .putExtra("voice_source", "assistant_overlay")
+            .putExtra(IntelligentVoiceInteractionSession.EXTRA_START_VOICE, true)
+        val controller = Robolectric.buildActivity(WidgetActivity::class.java, voiceIntent).create().start()
+        val vm = ViewModelProvider(controller.get())[SearchViewModel::class.java]
+        assertFalse(vm.takeVoiceRequest())
+
+        controller.newIntent(Intent(context, WidgetActivity::class.java))
+        keyguard.setKeyguardLocked(false)
+        assertFalse("non-voice intent must clear pending lock-screen voice request", vm.takeVoiceRequest())
+        controller.destroy()
     }
 }

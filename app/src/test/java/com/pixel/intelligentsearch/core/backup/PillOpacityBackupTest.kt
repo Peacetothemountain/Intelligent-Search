@@ -37,7 +37,9 @@ class PillOpacityBackupTest {
     @Before fun setUp() {
         prefs.edit().clear().commit()
         settings = SettingsManager(context)
-        backup = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        backup = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
     }
 
     @After fun tearDown() = db.close()
@@ -122,7 +124,7 @@ class PillOpacityBackupTest {
         if (sharedPreferences != null) payload.put("sharedPreferencesJson", sharedPreferences.toString())
         val salt = BackupCryptoEngine.generateRandomSalt()
         val iv = BackupCryptoEngine.generateRandomIv()
-        val key = BackupCryptoEngine.deriveKeyFromPassphrase(PASSPHRASE.toCharArray(), salt)
+        val key = BackupCryptoEngine.deriveKeyFromPassphrase(PASSPHRASE.toCharArray(), salt, BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS)
         val cipherBytes = BackupCryptoEngine.encryptPayload(payload.toString(), key, iv)
         val envelope = JSONObject()
             .put("format", "INTELLIGENT_SEARCH_ENCRYPTED_BACKUP")
@@ -130,7 +132,7 @@ class PillOpacityBackupTest {
             .put("isHardwareBacked", false)
             .put(
                 "kdf",
-                JSONObject().put("iterations", BackupCryptoEngine.PBKDF2_ITERATIONS)
+                JSONObject().put("iterations", BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS)
                     .put("saltBase64", BackupCryptoEngine.encodeBase64(salt))
             )
             .put("cipher", JSONObject().put("ivBase64", BackupCryptoEngine.encodeBase64(iv)))

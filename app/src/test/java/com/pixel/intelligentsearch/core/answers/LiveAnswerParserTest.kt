@@ -4,6 +4,7 @@ import com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Define
 import com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.ScreenTime
 import com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Translate
 import com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Weather
+import com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Wikipedia
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -405,5 +406,91 @@ class LiveAnswerParserTest {
         assertEquals(Weather(null, ForecastDay.TODAY), parse("What’s the weather"))
         assertEquals(Weather(null, ForecastDay.TOMORROW), parse("What’s the weather tomorrow"))
         assertEquals(parse("what's the weather in boston"), parse("What’s the weather in Boston"))
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Weather unit suffixes & comma-qualified places
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun weatherUnitSuffixesAreExtractedWithoutPollutingThePlace() {
+        assertEquals(Weather("tokyo", ForecastDay.TODAY, TemperatureUnit.CELSIUS), parse("weather tokyo in c"))
+        assertEquals(Weather("london", ForecastDay.TODAY, TemperatureUnit.FAHRENHEIT), parse("weather london in f"))
+        assertEquals(Weather(null, ForecastDay.TODAY, TemperatureUnit.CELSIUS), parse("weather in c"))
+        assertEquals(Weather(null, ForecastDay.TODAY, TemperatureUnit.FAHRENHEIT), parse("weather in f"))
+        assertEquals(Weather("tokyo", ForecastDay.TODAY, TemperatureUnit.CELSIUS), parse("weather tokyo °c"))
+        assertEquals(Weather("london", ForecastDay.TODAY, TemperatureUnit.FAHRENHEIT), parse("weather london °f"))
+        assertEquals(Weather("tokyo", ForecastDay.TOMORROW, TemperatureUnit.CELSIUS), parse("weather tokyo in c tomorrow"))
+        assertEquals(Weather("portland, maine", ForecastDay.TODAY, TemperatureUnit.FAHRENHEIT), parse("weather in portland, maine in f"))
+        assertEquals(Weather("portland, or", ForecastDay.TODAY), parse("weather in portland, or"))
+        assertEquals(Weather("paris, texas", ForecastDay.TODAY), parse("weather in paris, texas"))
+        // City names starting with c or f are untouched.
+        assertEquals(Weather("chicago", ForecastDay.TODAY, null), parse("weather in chicago"))
+        assertEquals(Weather("frankfurt", ForecastDay.TODAY, null), parse("weather in frankfurt"))
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Translation parser edge cases & aliases
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun translationParserHandlesQuotesSpacesLeadingLanguagesAndAliases() {
+        assertEquals(Translate("good morning", "es", null), parse("translate \"good morning\" to spanish"))
+        assertEquals(Translate("Hello, how are you?", "fr", null), parse("translate \"Hello, how are you?\" to french"))
+        assertEquals(Translate("Good Morning", "es", null), parse("   translate   Good   Morning   to   Spanish   "))
+        assertEquals(Translate("hello world", "de", null), parse("translate \"  hello world  \" to german"))
+        assertEquals(Translate("good morning", "es", null), parse("translate to spanish good morning"))
+        assertEquals(Translate("hello", "fr", null), parse("translate into french: hello"))
+        assertEquals(Translate("gato", "en", "es"), parse("translate from spanish to english gato"))
+        assertEquals(Translate("bonjour", null, "fr"), parse("translate bonjour from french"))
+        assertEquals(Translate("hello", "es", null), parse("translate: hello to spanish"))
+        assertEquals(Translate("serendipity", "es", null), parse("\"serendipity\" in spanish"))
+        assertEquals(Translate("open the door", "fr", null), parse("\"open the door\" in french"))
+        assertEquals(Translate("tell me", "es", null), parse("what is \"tell me\" in spanish"))
+        assertEquals(Translate("english", "es", null), parse("translate \"english\" to spanish"))
+        assertEquals(Translate("thank you", "ja", null), parse("how do u say thank you in japanese"))
+        assertEquals(Translate("cat", "de", null), parse("whats cat in german"))
+        assertEquals(Translate("water", "es", null), parse("what is the word for water in spanish"))
+        assertEquals(Translate("I’m Late", "it", null), parse("translate I’m Late to italian"))
+        // Language aliases
+        assertEquals(Translate("hello", "ja", null), parse("translate hello to nihongo"))
+        assertEquals(Translate("hello", "es", null), parse("translate hello to castellano"))
+        assertEquals(Translate("hello", "sv", null), parse("translate hello to svenska"))
+        assertEquals(Translate("hello", "id", null), parse("translate hello to bahasa indonesia"))
+        assertEquals(Translate("hello", "zh", null), parse("translate hello to traditional chinese"))
+        // Language-only translate queries without text stay searches.
+        assertNull(parse("translate to spanish"))
+        assertNull(parse("translate from english to spanish"))
+        assertNull(parse("translate from spanish"))
+        assertNull(parse("translate english to spanish"))
+        // Bare accented single word with question mark.
+        assertEquals(Define("café", explicit = false), parse("café?"))
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Wikipedia
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun wikipediaKnowledgeQueriesParseWithoutStealingOtherAnswers() {
+        assertEquals(Wikipedia("Albert Einstein"), parse("who is Albert Einstein"))
+        assertEquals(Wikipedia("marie curie"), parse("who is marie curie?"))
+        assertEquals(Wikipedia("photosynthesis"), parse("what is photosynthesis"))
+        assertEquals(Wikipedia("black hole"), parse("what is a black hole?"))
+        assertEquals(Wikipedia("kotlin"), parse("wiki kotlin"))
+        assertEquals(Wikipedia("Albert Einstein"), parse("wikipedia Albert Einstein"))
+        assertEquals(Wikipedia("C++"), parse("what is C++"))
+
+        // Other instant-answer types keep precedence or stay null for local evaluators.
+        assertEquals(Define("serendipity", explicit = true), parse("what is the meaning of serendipity"))
+        assertEquals(Translate("cat", "de", null), parse("what is cat in german"))
+        assertEquals(Weather(null, ForecastDay.TODAY), parse("what's the weather"))
+        assertEquals(ScreenTime, parse("what's my screen time"))
+        for (nonWiki in listOf(
+            "what is 2 + 2", "what's nine times nine", "what is 100 usd in eur", "what is usd to eur",
+            "what is my ip", "what is the time in tokyo", "what's up?", "who is that?", "what is this?"
+        )) {
+            assertNull(nonWiki, parse(nonWiki))
+        }
     }
 }

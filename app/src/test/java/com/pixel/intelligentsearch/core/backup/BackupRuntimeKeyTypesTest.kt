@@ -26,7 +26,9 @@ class BackupRuntimeKeyTypesTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
-        val backupManager = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        val backupManager = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         val uri = Uri.fromFile(File(context.cacheDir, "backup.json"))
 
         prefs.edit()

@@ -7,8 +7,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.Close
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -78,7 +77,7 @@ class LayoutAuditTest {
         val issues = audit {
             Row {
                 Box(Modifier.size(30.dp).clickable {}.semantics { contentDescription = "small" })
-                IconButton(onClick = {}) { Icon(Icons.Default.Close, contentDescription = "close") }
+                IconButton(onClick = {}) { Icon(Symbols.Filled.Close, contentDescription = "close") }
             }
         }
         val small = issues.filter { it.kind == LayoutAudit.Kind.SMALL_TOUCH_TARGET }
@@ -102,7 +101,7 @@ class LayoutAuditTest {
         val nested = audit {
             Row(Modifier.clickable {}.padding(8.dp)) {
                 Text("Row")
-                IconButton(onClick = {}) { Icon(Icons.Default.Close, contentDescription = "close") }
+                IconButton(onClick = {}) { Icon(Symbols.Filled.Close, contentDescription = "close") }
             }
         }
         assertTrue(nested.none { it.kind == LayoutAudit.Kind.OVERLAPPING_TARGETS })

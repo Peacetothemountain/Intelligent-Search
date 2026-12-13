@@ -49,13 +49,15 @@ class LiveCurrencyRatesSettingTest {
     private fun dailyWorkEnqueued() = AppJob.CURRENCY_DAILY.isPending(context)
     private fun dailyWorkCancelled() = eventually { !AppJob.CURRENCY_DAILY.isPending(context) }
 
-    /** Whether [check] holds within a second, for work a switch hands to a background thread. */
+    /** Whether [check] holds within a bounded wait, idling the main looper for background switch work. */
     private fun eventually(check: () -> Boolean): Boolean {
-        val deadline = System.currentTimeMillis() + 1_000
+        val deadline = System.currentTimeMillis() + 5_000
         while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
             if (check()) return true
             Thread.sleep(10)
         }
+        shadowOf(Looper.getMainLooper()).idle()
         return check()
     }
 

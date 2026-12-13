@@ -51,6 +51,7 @@ import com.pixel.intelligentsearch.core.security.BiometricSearchGate
 import com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager
 import com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager.PassphraseSave
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
+import com.pixel.intelligentsearch.screenshots.awaitBackgroundWork
 import com.pixel.intelligentsearch.screenshots.disableHandRolledAnimations
 import com.pixel.intelligentsearch.screenshots.settle
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -159,7 +160,8 @@ class BackupRestoreScreenTest {
      */
     private fun advance(steps: Int = 10) = repeat(steps) {
         // Background work (reading the file header) runs in real time.
-        Thread.sleep(50)
+        awaitBackgroundWork(50)
+        shadowOf(Looper.getMainLooper()).idle()
         Snapshot.sendApplyNotifications()
         compose.mainClock.advanceTimeBy(100)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))

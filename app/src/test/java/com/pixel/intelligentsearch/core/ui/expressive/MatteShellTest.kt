@@ -24,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper
 import com.pixel.intelligentsearch.core.theme.pageContainer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -177,6 +180,38 @@ class MatteShellTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    fun shellShadowPaintCacheAndGrainBrushReuseInstancesWithoutReallocating() {
+        ShellShadowPaintCache.clearForTest()
+        try {
+            val shadowArgb = Color.Black.copy(alpha = 0.30f).toArgb()
+            val first = ShellShadowPaintCache.get(shadowArgb, 10f)
+            val second = ShellShadowPaintCache.get(shadowArgb, 10f)
+            assertSame(first, second)
+            assertNotNull(first.maskFilter)
+            assertSame(first.maskFilter, second.maskFilter)
+            assertEquals(1, ShellShadowPaintCache.sizeForTest())
+
+            val unblurredA = ShellShadowPaintCache.get(shadowArgb, 0f)
+            val unblurredB = ShellShadowPaintCache.get(shadowArgb, -2f)
+            assertSame(unblurredA, unblurredB)
+            assertNull(unblurredA.maskFilter)
+            assertEquals(2, ShellShadowPaintCache.sizeForTest())
+
+            // Grain brush and tile caches return the exact same ShaderBrush / ImageBitmap instances.
+            assertSame(MatteGrain.brush(1), MatteGrain.brush(1))
+            assertSame(MatteGrain.tile(1), MatteGrain.tile(1))
+
+            // Paint cache stays strictly bounded even across many distinct color/radius keys.
+            for (i in 0 until 48) {
+                ShellShadowPaintCache.get(shadowArgb + i, 4f + i)
+            }
+            assertTrue("cache size ${ShellShadowPaintCache.sizeForTest()}", ShellShadowPaintCache.sizeForTest() <= 32)
+        } finally {
+            ShellShadowPaintCache.clearForTest()
         }
     }
 }

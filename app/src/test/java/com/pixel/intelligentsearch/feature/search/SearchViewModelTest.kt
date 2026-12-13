@@ -110,7 +110,7 @@ class SearchViewModelTest {
     @Inject lateinit var sources: DeviceSearchSources
     private val device get() = sources as FakeDeviceSearchSources
 
-    private lateinit var scenario: ActivityScenario<HiltTestActivity>
+    private var scenario: ActivityScenario<HiltTestActivity>? = null
     private lateinit var viewModel: SearchViewModel
     private val prefs get() = ApplicationProvider.getApplicationContext<Context>()
         .getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
@@ -122,12 +122,18 @@ class SearchViewModelTest {
     }
 
     @After
-    fun resumeFrames() = ShadowChoreographer.setPaused(false)
+    fun tearDown() {
+        scenario?.close()
+        scenario = null
+        ShadowChoreographer.setPaused(false)
+    }
 
     /** Creates the ViewModel the way the overlay does, after the test has set its settings. */
     private fun start() {
-        scenario = ActivityScenario.launch(HiltTestActivity::class.java)
-        scenario.onActivity { viewModel = ViewModelProvider(it)[SearchViewModel::class.java] }
+        scenario?.close()
+        val launched = ActivityScenario.launch(HiltTestActivity::class.java)
+        scenario = launched
+        launched.onActivity { viewModel = ViewModelProvider(it)[SearchViewModel::class.java] }
     }
 
     /**
@@ -138,7 +144,7 @@ class SearchViewModelTest {
         com.pixel.intelligentsearch.feature.settings.TutorialManager.completeTutorial(prefs)
         start()
         ShadowChoreographer.setPaused(true)
-        scenario.onActivity { activity ->
+        checkNotNull(scenario).onActivity { activity ->
             activity.setContent {
                 IntelligentSearchTheme(darkTheme = false) {
                     SearchOverlayScreen(onOpenSettings = {}, onLaunchApp = { _, _, _, _ -> true }, viewModel = viewModel, isKeyboardDisabled = true)
@@ -149,8 +155,9 @@ class SearchViewModelTest {
 
     /** The user leaves the overlay for another app and comes back to it. */
     private fun leaveAndReturn() {
-        scenario.moveToState(Lifecycle.State.CREATED)
-        scenario.moveToState(Lifecycle.State.RESUMED)
+        val active = checkNotNull(scenario)
+        active.moveToState(Lifecycle.State.CREATED)
+        active.moveToState(Lifecycle.State.RESUMED)
     }
 
     private fun await(what: String, condition: (SearchUiState) -> Boolean) = viewModel.awaitState(what, condition)
@@ -662,5 +669,176 @@ class SearchViewModelTest {
         leaveAndReturn()
 
         await("usage re-read") { device.appUsageReads.get() > reads }
+    }
+
+    @Test
+    fun reloadOnResumeRefreshesAiOfferAfterSettingsChanges() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vaultPrefs = context.getSharedPreferences(
+            com.pixel.intelligentsearch.core.security.AiKeyVault.PREFS_FILE,
+            Context.MODE_PRIVATE
+        )
+        vaultPrefs.edit().clear().commit()
+        prefs.edit()
+            .put(SettingsManager.AI_ANSWERS_ENABLED, false)
+            .put(SettingsManager.AI_PROVIDER, com.pixel.intelligentsearch.core.ai.AiProvider.ANTHROPIC.id)
+            .commit()
+
+        start()
+        viewModel.onQueryChanged("how tall is everest?")
+        assertNull(awaitLocalResults().aiOffer)
+
+        // Returning from Settings after turning AI Answers on and adding a Claude key surfaces the Ask row.
+        prefs.edit().put(SettingsManager.AI_ANSWERS_ENABLED, true).commit()
+        vaultPrefs.edit()
+            .putString("ai_key_${com.pixel.intelligentsearch.core.ai.AiProvider.ANTHROPIC.id}_cipher", "stored_cipher")
+            .commit()
+        viewModel.reloadOnResume()
+        assertEquals(com.pixel.intelligentsearch.core.ai.AiProvider.ANTHROPIC, viewModel.uiState.value.aiOffer)
+
+        // Switching provider in Settings updates aiOffer to the new provider on resume.
+        vaultPrefs.edit()
+            .putString("ai_key_${com.pixel.intelligentsearch.core.ai.AiProvider.OPENAI.id}_cipher", "stored_openai")
+            .commit()
+        prefs.edit().put(SettingsManager.AI_PROVIDER, com.pixel.intelligentsearch.core.ai.AiProvider.OPENAI.id).commit()
+        viewModel.reloadOnResume()
+        assertEquals(com.pixel.intelligentsearch.core.ai.AiProvider.OPENAI, viewModel.uiState.value.aiOffer)
+
+        // Removing the key in Settings clears aiOffer immediately on resume.
+        vaultPrefs.edit().remove("ai_key_${com.pixel.intelligentsearch.core.ai.AiProvider.OPENAI.id}_cipher").commit()
+        viewModel.reloadOnResume()
+        assertNull(viewModel.uiState.value.aiOffer)
+
+        // Re-adding key restores offer, and toggling AI Answers off clears it on resume.
+        vaultPrefs.edit()
+            .putString("ai_key_${com.pixel.intelligentsearch.core.ai.AiProvider.OPENAI.id}_cipher", "stored_openai")
+            .commit()
+        viewModel.reloadOnResume()
+        assertEquals(com.pixel.intelligentsearch.core.ai.AiProvider.OPENAI, viewModel.uiState.value.aiOffer)
+
+        prefs.edit().put(SettingsManager.AI_ANSWERS_ENABLED, false).commit()
+        viewModel.reloadOnResume()
+        assertNull(viewModel.uiState.value.aiOffer)
+
+        vaultPrefs.edit().clear().commit()
+    }
+
+    @Test
+    fun streamingAiTokensEmitOnAiAnswerStateWithoutCopyingUiStatePerChunk() {
+        prefs.edit().put(SettingsManager.SEARCH_WEB_SUGGESTIONS, false).commit()
+        start()
+        val query = "why is the sky blue?"
+        viewModel.onQueryChanged(query)
+        awaitLocalResults()
+        finishBackgroundWork()
+
+        val uiEmissions = java.util.Collections.synchronizedList(mutableListOf<SearchUiState>())
+        val aiEmissions = java.util.Collections.synchronizedList(mutableListOf<com.pixel.intelligentsearch.core.ai.AiAnswerState?>())
+        val uiCollector = viewModel.viewModelScope.launch { viewModel.uiState.collect { uiEmissions += it } }
+        val aiCollector = viewModel.viewModelScope.launch { viewModel.aiAnswerState.collect { aiEmissions += it } }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val stream = kotlinx.coroutines.flow.MutableSharedFlow<com.pixel.intelligentsearch.core.ai.AiAnswerState>(extraBufferCapacity = 16)
+        viewModel.startAiAnswerStream(
+            query = query,
+            provider = { com.pixel.intelligentsearch.core.ai.AiProvider.ANTHROPIC },
+            stream = { stream }
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val asking = com.pixel.intelligentsearch.core.ai.AiAnswerState.Asking(com.pixel.intelligentsearch.core.ai.AiProvider.ANTHROPIC, query)
+        assertTrue(stream.tryEmit(asking))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(asking, viewModel.aiAnswerState.value)
+        assertEquals(asking, viewModel.uiState.value.aiAnswer)
+        val uiCountAfterAsking = uiEmissions.size
+
+        // Mid-stream 30fps token deltas must emit ONLY on aiAnswerState and never copy SearchUiState.
+        val chunks = listOf("Ray", "Rayleigh ", "Rayleigh scat", "Rayleigh scatter", "Rayleigh scattering")
+        for (chunk in chunks) {
+            val delta = com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer(
+                provider = com.pixel.intelligentsearch.core.ai.AiProvider.ANTHROPIC,
+                question = query,
+                text = chunk,
+                done = false
+            )
+            assertTrue(stream.tryEmit(delta))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(delta, viewModel.aiAnswerState.value)
+            assertEquals("Mid-stream chunk '$chunk' must not emit SearchUiState", uiCountAfterAsking, uiEmissions.size)
+        }
+
+        // Terminal Done state syncs cleanly to both aiAnswerState and uiState.aiAnswer.
+        val done = com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer(
+            provider = com.pixel.intelligentsearch.core.ai.AiProvider.ANTHROPIC,
+            question = query,
+            text = "Rayleigh scattering.",
+            done = true
+        )
+        assertTrue(stream.tryEmit(done))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(done, viewModel.aiAnswerState.value)
+        assertEquals(done, viewModel.uiState.value.aiAnswer)
+        assertEquals(uiCountAfterAsking + 1, uiEmissions.size)
+        assertTrue(
+            "aiAnswerState must have emitted Asking, all 5 deltas, and Done",
+            aiEmissions.filterNotNull().size >= 1 + chunks.size + 1
+        )
+
+        // Clearing the query resets both flows cleanly back to idle (null).
+        viewModel.onQueryChanged("")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(viewModel.aiAnswerState.value)
+        assertNull(viewModel.uiState.value.aiAnswer)
+
+        uiCollector.cancel()
+        aiCollector.cancel()
+    }
+
+    @Test
+    fun failedAiAnswerSyncsTerminalFailureAndClearsOnResumeWhenFixableInSettings() {
+        prefs.edit().put(SettingsManager.SEARCH_WEB_SUGGESTIONS, false).commit()
+        start()
+        val query = "how tall is everest?"
+        viewModel.onQueryChanged(query)
+        awaitLocalResults()
+        finishBackgroundWork()
+
+        val stream = kotlinx.coroutines.flow.MutableSharedFlow<com.pixel.intelligentsearch.core.ai.AiAnswerState>(extraBufferCapacity = 8)
+        viewModel.startAiAnswerStream(
+            query = query,
+            provider = { com.pixel.intelligentsearch.core.ai.AiProvider.OPENAI },
+            stream = { stream }
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val asking = com.pixel.intelligentsearch.core.ai.AiAnswerState.Asking(com.pixel.intelligentsearch.core.ai.AiProvider.OPENAI, query)
+        val chunk = com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer(
+            provider = com.pixel.intelligentsearch.core.ai.AiProvider.OPENAI,
+            question = query,
+            text = "About ",
+            done = false
+        )
+        val failed = com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed(
+            provider = com.pixel.intelligentsearch.core.ai.AiProvider.OPENAI,
+            question = query,
+            problem = com.pixel.intelligentsearch.core.ai.AiProblem.BAD_KEY
+        )
+        assertTrue(stream.tryEmit(asking))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(stream.tryEmit(chunk))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(chunk, viewModel.aiAnswerState.value)
+        assertEquals(asking, viewModel.uiState.value.aiAnswer)
+
+        assertTrue(stream.tryEmit(failed))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(failed, viewModel.aiAnswerState.value)
+        assertEquals(failed, viewModel.uiState.value.aiAnswer)
+
+        viewModel.reloadOnResume()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(viewModel.aiAnswerState.value)
+        assertNull(viewModel.uiState.value.aiAnswer)
     }
 }

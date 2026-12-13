@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.search
 
 import android.content.Context
+import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
@@ -13,6 +14,7 @@ import com.pixel.intelligentsearch.core.data.FileItem
 import com.pixel.intelligentsearch.core.data.FileTypeGroup
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.put
+import com.pixel.intelligentsearch.core.search.CorpusIndexManager
 import com.pixel.intelligentsearch.core.search.UnifiedSearchCoordinator
 import dagger.Module
 import dagger.Provides
@@ -22,6 +24,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.android.testing.UninstallModules
 import dagger.hilt.components.SingletonComponent
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -29,21 +32,36 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /** A device whose only files are a few documents, for searches that name a file type. */
 class FileTypeSources : DeviceSearchSources by FakeDeviceSearchSources() {
+    /** Per-invocation latch pair so tests can observe arrival and release deterministically. */
+    class HeldLookup {
+        val arrived = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+    }
+
     override suspend fun recentFiles(limit: Int, includeHidden: Boolean) = FILES
 
-    /** When set, the Nth local search to look up cached suggestions waits on the Nth latch (on its own thread). */
-    @Volatile var heldLookups: List<java.util.concurrent.CountDownLatch> = emptyList()
-    /** How many local searches have looked up cached suggestions while [heldLookups] was set. */
+    /** When set, the Nth lookup matching [heldQuery] signals arrival and waits for release on the Nth [HeldLookup]. */
+    @Volatile var heldQuery: String? = null
+    @Volatile var heldLookups: List<HeldLookup> = emptyList()
+    /** How many matching local searches have looked up cached suggestions while [heldLookups] was set. */
     val lookups = java.util.concurrent.atomic.AtomicInteger()
     override fun cachedWebSuggestions(query: String, engine: String): List<com.pixel.intelligentsearch.core.data.WebSuggestion>? {
+        val target = heldQuery
         val held = heldLookups
-        if (held.isNotEmpty()) held.getOrNull(lookups.getAndIncrement())?.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        if (target != null && query == target && held.isNotEmpty()) {
+            val gate = held.getOrNull(lookups.getAndIncrement())
+            if (gate != null) {
+                gate.arrived.countDown()
+                gate.release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
         return null
     }
 
@@ -76,8 +94,10 @@ class FileTypeFilterTest {
     @get:Rule val hilt = HiltAndroidRule(this)
 
     @Inject lateinit var coordinator: UnifiedSearchCoordinator
+    @Inject lateinit var corpusIndexManager: CorpusIndexManager
     @Inject lateinit var sources: DeviceSearchSources
 
+    private var scenario: ActivityScenario<HiltTestActivity>? = null
     private lateinit var viewModel: SearchViewModel
     private val prefs get() = ApplicationProvider.getApplicationContext<Context>()
         .getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
@@ -86,9 +106,18 @@ class FileTypeFilterTest {
     fun setUp() {
         hilt.inject()
         prefs.edit().clear().put(SettingsManager.SEARCH_FILES, true).commit()
+        val launched = ActivityScenario.launch(HiltTestActivity::class.java)
+        scenario = launched
+        launched.onActivity { viewModel = ViewModelProvider(it)[SearchViewModel::class.java] }
+        waitFor("initial corpus index to finish") { corpusIndexManager.isIndexReady.value }
+        finishBackgroundWork()
         coordinator.replaceFiles(FileTypeSources.FILES)
-        val scenario = ActivityScenario.launch(HiltTestActivity::class.java)
-        scenario.onActivity { viewModel = ViewModelProvider(it)[SearchViewModel::class.java] }
+    }
+
+    @After
+    fun tearDown() {
+        scenario?.close()
+        scenario = null
     }
 
     /** Searches [query] and waits for its local results. */
@@ -150,40 +179,44 @@ class FileTypeFilterTest {
         assertEquals(FileTypeGroup.PDF, search("pdf invoice").fileTypeFilter)
 
         val fake = sources as FileTypeSources
-        val first = java.util.concurrent.CountDownLatch(1)
-        val rerun = java.util.concurrent.CountDownLatch(1)
+        val first = FileTypeSources.HeldLookup()
+        val rerun = FileTypeSources.HeldLookup()
         fake.lookups.set(0)
+        fake.heldQuery = "pdf invoice x"
         fake.heldLookups = listOf(first, rerun)
         try {
             viewModel.onQueryChanged("pdf invoice x")
-            waitFor("the first search to reach the cache") { fake.lookups.get() == 1 }
+            waitFor("the first search to reach the cache") { first.arrived.count == 0L }
             var returnedWith: SearchUiState? = null
             viewModel.viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 viewModel.awaitSearch()
                 returnedWith = viewModel.uiState.value
             }
             viewModel.clearFileTypeFilter()
-            waitFor("the re-run to reach the cache") { fake.lookups.get() == 2 }
+            waitFor("the re-run to reach the cache") { rerun.arrived.count == 0L }
 
             // The cancelled search ends while the re-run is still going: awaitSearch keeps waiting.
-            first.countDown()
+            first.release.countDown()
             finishBackgroundWork(held = 1)
             assertNull("awaitSearch came back on the cancelled search", returnedWith)
 
-            rerun.countDown()
+            rerun.release.countDown()
             await("awaitSearch to come back") { returnedWith != null }
             assertNull(returnedWith!!.fileTypeFilter)
             assertEquals("pdf invoice x", returnedWith.query)
         } finally {
+            fake.heldQuery = null
             fake.heldLookups = emptyList()
-            first.countDown()
-            rerun.countDown()
+            first.release.countDown()
+            rerun.release.countDown()
         }
     }
 
     private fun waitFor(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
-        while (!condition()) {
+        while (true) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) return
             if (System.currentTimeMillis() > deadline) throw AssertionError("timed out waiting for $what")
             Thread.sleep(10)
         }

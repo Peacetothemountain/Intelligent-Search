@@ -8,6 +8,7 @@ import com.pixel.intelligentsearch.core.data.ContactItem
 import com.pixel.intelligentsearch.core.data.FileItem
 import com.pixel.intelligentsearch.core.data.ResultShortcutStore
 import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.SystemDataProvider
 import com.pixel.intelligentsearch.core.profile.MultiProfileManager
 import com.pixel.intelligentsearch.core.system.SystemToggleManager
 import org.junit.Assert.assertEquals
@@ -66,8 +67,56 @@ class LearnedRankingTest {
     @Test
     fun aPickForOtherTextChangesNothing() {
         val coordinator = coordinator()
+        val baseline = SystemDataProvider.AppUsage(daysUsed = 1, lastUsedMs = now)
+        coordinator.updateAppUsage(
+            mapOf(
+                camera.packageName to baseline,
+                calculator.packageName to baseline
+            )
+        )
         memory.record(ResultKeys.app(calculator), "math")
         assertEquals("Camera", coordinator.executeSearchSync("ca").apps.first().name)
+    }
+
+    @Test
+    fun openedAppsRankFirstWithoutUsageAccess() {
+        val coordinator = coordinator()
+        assertEquals("Camera", coordinator.executeSearchSync("ca").apps.first().name)
+
+        // Usage Access is never granted (updateAppUsage is never called); query-less opens still boost ranking.
+        memory.record(ResultKeys.app(calculator), null)
+        assertEquals("Calculator", coordinator.executeSearchSync("ca").apps.first().name)
+        assertEquals("Calculator", coordinator.executeTier0Search("ca").apps.first().name)
+    }
+
+    @Test
+    fun frequentAppOpensBeatShorterNamesWithoutUsageAccess() {
+        val filler = (1..35).map { app("Sa App $it", "org.example.sa$it") }
+        val spotify = app("Spotify", "com.spotify.music")
+        val coordinator = UnifiedSearchCoordinator(
+            context,
+            SystemActionRouter(context, SystemToggleManager(context)),
+            MultiProfileManager(context),
+            settings,
+            memory
+        ).apply { bulkIndexApps(filler + spotify) }
+
+        repeat(4) { memory.record(ResultKeys.app(spotify), null) }
+        assertEquals("Spotify", coordinator.executeSearchSync("s").apps.first().name)
+        assertEquals("Spotify", coordinator.executeTier0Search("s").apps.first().name)
+    }
+
+    @Test
+    fun staleAppOpensDecayBelowRecentOpensWithoutUsageAccess() {
+        val coordinator = coordinator()
+        val currentMs = System.currentTimeMillis()
+        now = currentMs - 180L * 24 * 60 * 60 * 1000
+        repeat(10) { memory.record(ResultKeys.app(calendar), null) }
+
+        now = currentMs - 60_000L
+        repeat(2) { memory.record(ResultKeys.app(calculator), null) }
+
+        assertEquals("Calculator", coordinator.executeSearchSync("ca").apps.first().name)
     }
 
     @Test

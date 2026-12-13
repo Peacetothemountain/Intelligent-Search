@@ -6,15 +6,18 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.height
 import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.core.ai.AiProvider
+import com.pixel.intelligentsearch.core.ai.SoftwareAiKeys
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.security.AiKeyVault
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
@@ -29,6 +32,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.security.UnrecoverableKeyException
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 /**
  * Verifies [AiAnswersScreen] keeps its `Provider and Key` container at an invariant size and Y position
@@ -107,15 +113,13 @@ class AiAnswersScreenTest {
 
     @Test
     fun savedKeyAndUnsavedKeyStatesKeepIdenticalContainerHeight() {
-        // Seed a stored key marker for Anthropic so vault.has(ANTHROPIC) is true while OPENAI has no key.
-        context.getSharedPreferences(AiKeyVault.PREFS_FILE, Context.MODE_PRIVATE)
-            .edit()
-            .putString("ai_key_${AiProvider.ANTHROPIC.id}_cipher", "encrypted_placeholder")
-            .commit()
+        // Save a real valid key for Anthropic (KeyState.VALID) while OPENAI has no key (KeyState.ABSENT).
+        val softwareVault = AiKeyVault(context, SoftwareAiKeys())
+        softwareVault.save(AiProvider.ANTHROPIC, "sk-ant-api03-test-0123456789abcdef")
 
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
-                AiAnswersScreen(onBack = {})
+                AiAnswersScreen(onBack = {}, vaultOverride = softwareVault)
             }
         }
         compose.waitForIdle()
@@ -141,5 +145,73 @@ class AiAnswersScreenTest {
             unsavedKeyBounds.height.value,
             0.5f
         )
+    }
+
+    @Test
+    fun unreadableKeyShowsWarningAndRecoversViaClearKey() {
+        // Seed an unreadable ciphertext (missing IV and no decryptable Keystore key) -> KeyState.UNREADABLE.
+        context.getSharedPreferences(AiKeyVault.PREFS_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putString("ai_key_${AiProvider.ANTHROPIC.id}_cipher", "corrupt_placeholder")
+            .commit()
+        val softwareVault = AiKeyVault(context, SoftwareAiKeys())
+
+        compose.setContent {
+            IntelligentSearchTheme(darkTheme = false) {
+                AiAnswersScreen(onBack = {}, vaultOverride = softwareVault)
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(UNREADABLE_KEY_WARNING_TEXT).assertExists()
+        compose.onNodeWithText("Encrypted on This Phone and Never Backed Up.").assertDoesNotExist()
+        compose.onNodeWithText("Clear Key").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(UNREADABLE_KEY_WARNING_TEXT).assertDoesNotExist()
+        compose.onNodeWithText("Save").assertExists()
+        assertEquals(AiKeyVault.KeyState.ABSENT, softwareVault.keyState(AiProvider.ANTHROPIC))
+    }
+
+    @Test
+    fun unreadableKeyCanBeReplacedDirectlyEvenWhenSharedKeystoreKeyIsBroken() {
+        val recoverableKeys = object : AiKeyVault.Keys {
+            var key: SecretKey? = null
+            var brokenUntilDeleted = true
+            override fun getOrCreate(): SecretKey {
+                if (brokenUntilDeleted) throw UnrecoverableKeyException("Invalidated alias")
+                return key ?: KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { key = it }
+            }
+            override fun existing(): SecretKey? {
+                if (brokenUntilDeleted) throw UnrecoverableKeyException("Invalidated alias")
+                return key
+            }
+            override fun delete() {
+                key = null
+                brokenUntilDeleted = false
+            }
+        }
+        context.getSharedPreferences(AiKeyVault.PREFS_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putString("ai_key_${AiProvider.ANTHROPIC.id}_cipher", "stale_claude")
+            .putString("ai_key_${AiProvider.OPENAI.id}_cipher", "stale_openai")
+            .commit()
+        val vault = AiKeyVault(context, recoverableKeys)
+
+        compose.setContent {
+            IntelligentSearchTheme(darkTheme = false) {
+                AiAnswersScreen(onBack = {}, vaultOverride = vault)
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(UNREADABLE_KEY_WARNING_TEXT).assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("sk-ant-api03-recovered-9876543210")
+        compose.onNodeWithText("Save").performClick()
+        compose.waitForIdle()
+
+        assertEquals(AiKeyVault.KeyState.VALID, vault.keyState(AiProvider.ANTHROPIC))
+        compose.onNodeWithText(UNREADABLE_KEY_WARNING_TEXT).assertDoesNotExist()
+        compose.onNodeWithText("Remove").assertExists()
     }
 }

@@ -19,6 +19,7 @@ import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -47,9 +48,16 @@ class ClipboardLensTest {
     private val image = Uri.parse("content://com.example.screenshots/image/42")
     private val googleLens = ComponentName("com.google.android.googlequicksearchbox", "com.google.android.apps.search.lens.LensShareEntryPointActivity")
 
+    private var scenario: ActivityScenario<HiltTestActivity>? = null
+
     @Before fun setUp() {
         hilt.inject()
         prefs.edit().clear().commit()
+    }
+
+    @After fun tearDown() {
+        scenario?.close()
+        scenario = null
     }
 
     private fun description(vararg types: String, sensitive: Boolean = false) = ClipDescription("copied", types).apply {
@@ -116,8 +124,11 @@ class ClipboardLensTest {
     }
 
     private fun viewModel(): SearchViewModel {
+        scenario?.close()
         lateinit var viewModel: SearchViewModel
-        ActivityScenario.launch(HiltTestActivity::class.java).onActivity { viewModel = ViewModelProvider(it)[SearchViewModel::class.java] }
+        val launched = ActivityScenario.launch(HiltTestActivity::class.java)
+        scenario = launched
+        launched.onActivity { viewModel = ViewModelProvider(it)[SearchViewModel::class.java] }
         return viewModel
     }
 

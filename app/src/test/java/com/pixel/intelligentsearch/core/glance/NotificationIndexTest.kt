@@ -8,6 +8,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -495,5 +496,139 @@ class NotificationIndexTest {
 
         val stopwatch = Notification.Builder(context, "c").setUsesChronometer(true).setCategory(Notification.CATEGORY_STOPWATCH).build()
         assertEquals(false, NotificationExtractor.chronometerOf(stopwatch, "com.example.stopwatch", clock)?.countDown)
+    }
+
+    @Test
+    fun chronometerFallsBackToPostTimeWhenNotificationWhenIsZero() {
+        val clock = setOf("com.google.android.deskclock")
+        val postedAt = 1_700_000_123_456L
+        val stopwatch = Notification.Builder(context, "c")
+            .setContentTitle("Stopwatch")
+            .setUsesChronometer(true)
+            .setChronometerCountDown(false)
+            .setWhen(0L)
+            .build()
+        assertEquals(0L, stopwatch.`when`)
+
+        val chronometer = NotificationExtractor.chronometerOf(stopwatch, "com.google.android.deskclock", clock, postedAt = postedAt)
+        assertEquals(IndexedNotification.Chronometer(countDown = false, baseTime = postedAt), chronometer)
+
+        val fromNotif = NotificationExtractor.fromNotification(
+            key = "sw",
+            packageName = "com.google.android.deskclock",
+            appLabel = "Clock",
+            postedAt = postedAt,
+            notification = stopwatch,
+            clockPackages = clock
+        )
+        assertEquals(postedAt, fromNotif?.chronometer?.baseTime)
+
+        @Suppress("DEPRECATION")
+        val sbn = StatusBarNotification(
+            "com.google.android.deskclock", "com.google.android.deskclock", 7, "sw", 0, 0, 0,
+            stopwatch, android.os.Process.myUserHandle(), postedAt
+        )
+        val extracted = NotificationExtractor(context).extract(sbn)
+        assertEquals(postedAt, extracted?.chronometer?.baseTime)
+
+        // When notification.when is set (> 0), it still takes precedence over postTime.
+        val withExplicitWhen = Notification.Builder(context, "c")
+            .setContentTitle("Timer")
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setWhen(90_000L)
+            .build()
+        assertEquals(
+            90_000L,
+            NotificationExtractor.chronometerOf(withExplicitWhen, "com.google.android.deskclock", clock, postedAt = postedAt)?.baseTime
+        )
+    }
+
+    @Test
+    fun removingPackagesAndPurgingExcludedClearsHiddenAndLockedApps() {
+        val index = NotificationIndex()
+        index.post(IndexedNotification("1", "com.example.secret", "Secret", "Msg 1", "body", 1L))
+        index.post(IndexedNotification("2", "com.example.secret", "Secret", "Msg 2", "body", 2L))
+        index.post(IndexedNotification("3", "com.example.public", "Public", "Msg 3", "body", 3L))
+
+        index.removePackage("com.example.secret")
+        assertEquals(listOf("3"), index.entries.value.map { it.key })
+
+        index.post(IndexedNotification("4", "com.example.a", "A", "A", "a", 4L))
+        index.post(IndexedNotification("5", "com.example.b", "B", "B", "b", 5L))
+        index.removePackages(setOf("com.example.a", "com.example.b"))
+        assertEquals(listOf("3"), index.entries.value.map { it.key })
+    }
+
+    @Test
+    fun indexerPurgesCachedEntriesWhenAppBecomesHiddenOrLocked() {
+        fun sbnFor(pkg: String, key: String, title: String): StatusBarNotification {
+            val notification = Notification.Builder(context, "c").setContentTitle(title).setContentText("body").build()
+            @Suppress("DEPRECATION")
+            return StatusBarNotification(pkg, pkg, key.hashCode(), key, 0, 0, 0, notification, android.os.Process.myUserHandle(), 100L)
+        }
+
+        val index = NotificationIndex()
+        val excluded = mutableSetOf<String>()
+        val indexer = NotificationIndexer(
+            index = index,
+            isOptedIn = { true },
+            extract = {
+                IndexedNotification(
+                    it.key, it.packageName, "App",
+                    it.notification.extras.getString(Notification.EXTRA_TITLE).orEmpty(), "body", it.postTime
+                )
+            },
+            unbind = {},
+            isExcludedPackage = { it in excluded }
+        )
+
+        indexer.onConnected(listOf(sbnFor("com.example.bank", "b1", "Bank"), sbnFor("com.example.chat", "c1", "Chat")))
+        assertEquals(setOf("com.example.bank", "com.example.chat"), index.entries.value.map { it.packageName }.toSet())
+
+        // Newly hidden or App-Locked package is purged cleanly from cache.
+        excluded += "com.example.bank"
+        indexer.purgeExcluded()
+        assertEquals(listOf("com.example.chat"), index.entries.value.map { it.packageName })
+
+        // Even if a subsequent post arrives for a newly locked package, existing entries for it are removed too.
+        indexer.onPosted(sbnFor("com.example.mail", "m1", "Mail"))
+        assertEquals(setOf("com.example.chat", "com.example.mail"), index.entries.value.map { it.packageName }.toSet())
+        excluded += "com.example.mail"
+        indexer.onPosted(sbnFor("com.example.mail", "m2", "Mail 2"))
+        assertEquals(listOf("com.example.chat"), index.entries.value.map { it.packageName })
+    }
+
+    @Test
+    fun syncIndexPurgesHiddenAndAppLockedPackagesWhileAccessIsGranted() {
+        val notifications = shadowOf(context.getSystemService(NotificationManager::class.java))
+        notifications.setNotificationListenerAccessGranted(NotificationAccessListener.component(context), true)
+
+        val index = NotificationIndex()
+        index.post(IndexedNotification("h", "com.example.hidden", "Hidden", "Private", "text", 1L))
+        index.post(IndexedNotification("l", "com.example.locked", "Locked", "Vault", "text", 2L))
+        index.post(IndexedNotification("ok", "com.example.allowed", "Allowed", "Hello", "text", 3L))
+
+        SettingsManager.storedPrefs(context).edit().put(SettingsManager.HIDDEN_APPS, setOf("com.example.hidden")).commit()
+
+        NotificationAccess.syncIndex(context, index, isAppLocked = { it == "com.example.locked" })
+        assertEquals(listOf("com.example.allowed"), index.entries.value.map { it.packageName })
+    }
+
+    @Test
+    fun extractorRejectsHiddenAndAppLockedPackages() {
+        fun sbnFor(pkg: String): StatusBarNotification {
+            val notification = Notification.Builder(context, "c").setContentTitle("Title").setContentText("Text").build()
+            @Suppress("DEPRECATION")
+            return StatusBarNotification(pkg, pkg, pkg.hashCode(), pkg, 0, 0, 0, notification, android.os.Process.myUserHandle(), 100L)
+        }
+        val extractor = NotificationExtractor(
+            context = context,
+            isHiddenPackage = { it == "com.example.hidden" },
+            isLockedPackage = { it == "com.example.locked" }
+        )
+        assertNull(extractor.extract(sbnFor("com.example.hidden")))
+        assertNull(extractor.extract(sbnFor("com.example.locked")))
+        assertNotNull(extractor.extract(sbnFor("com.example.allowed")))
     }
 }

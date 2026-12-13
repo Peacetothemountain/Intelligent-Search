@@ -148,7 +148,9 @@ class SettingsSectionHeaderTest {
     @Test
     fun developerSettingsHeaderIsTitleCaseInTheSharedStyle() {
         show { DebugScreen(prefs, {}, {}) }
-        assertSectionHeader("Secret Debug Menu")
+        assertSectionHeader("Tutorial & Cache")
+        assertSectionHeader("Seasonal Themes & Doodle Previews")
+        assertSectionHeader("Search Fault Injection & HUD")
         compose.onAllNodesWithText("SECRET DEBUG MENU").fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }
 
@@ -165,16 +167,18 @@ class SettingsSectionHeaderTest {
             .commit()
         show { WidgetSettingsScreen(prefs) {} }
         assertSectionHeader("G Icon Style")
-        assertSectionHeader("Custom Icon Colors")
+        assertSectionHeader("Bar Shape")
         tap("Material Design")
         assertSectionHeader("Widget Action Icon")
+        tap("Colors")
+        assertSectionHeader("Custom Icon Colors")
     }
 
     @Test
     fun widgetEditorColorStudioAndShortcutsHeadersUseTheSharedStyle() {
         prefs.edit().putBoolean("widget_system_design_saved", true).putString("widget_system_subtheme", "Custom").commit()
         show { WidgetSettingsScreen(prefs) {} }
-        tap("Color Studio")
+        tap("Colors")
         assertSectionHeader("Search Bar Color Palette")
         tap("Shortcuts")
         assertSectionHeader("Widget Shortcuts")

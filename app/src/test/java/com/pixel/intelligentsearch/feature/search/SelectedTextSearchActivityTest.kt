@@ -14,9 +14,13 @@ import android.text.style.StyleSpan
 import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.put
+import com.pixel.intelligentsearch.core.security.SafeWebLaunch
+import com.pixel.intelligentsearch.core.system.GoogleApps
 import com.pixel.intelligentsearch.feature.widget.WidgetActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,6 +56,12 @@ class SelectedTextSearchActivityTest {
         this.type = type
         if (text != null) putExtra(Intent.EXTRA_TEXT, text)
     }
+
+    private fun lookUp(text: CharSequence?, type: String? = "text/plain") =
+        Intent(SelectedTextSearchActivity.ACTION_LOOK_UP_TEXT).apply {
+            this.type = type
+            if (text != null) putExtra(Intent.EXTRA_TEXT, text)
+        }
 
     @Test
     fun manifestOffersPlainTextSelectionAndSharingOnly() {
@@ -211,10 +221,145 @@ class SelectedTextSearchActivityTest {
 
     /** Installs a Google app that takes GLOBAL_SEARCH, which only types the query in. */
     private fun installGoogleSearch() {
-        val google = ComponentName("com.google.android.googlequicksearchbox", "com.google.android.googlequicksearchbox.SearchActivity")
+        val google = ComponentName(GoogleApps.GOOGLE_APP, "${GoogleApps.GOOGLE_APP}.SearchActivity")
         val pm = shadowOf(context.packageManager)
         pm.addActivityIfNotPresent(google)
         pm.addIntentFilterForActivity(google, IntentFilter("android.search.action.GLOBAL_SEARCH").apply { addCategory(Intent.CATEGORY_DEFAULT) })
+    }
+
+    private fun installTorBrowser() {
+        val tor = ComponentName(SafeWebLaunch.TOR_BROWSER_PACKAGES.first(), "org.torproject.torbrowser.App")
+        shadowOf(context.packageManager).apply {
+            addActivityIfNotPresent(tor)
+            addIntentFilterForActivity(tor, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+            addIntentFilterForActivity(
+                tor,
+                IntentFilter(Intent.ACTION_VIEW).apply {
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    addDataScheme("https")
+                }
+            )
+        }
+    }
+
+    @Test
+    fun withTheOverlayOffUnderTorSelectedTextRoutesOnlyToTorBrowserNeverGoogleApp() {
+        prefs.edit()
+            .put(SettingsManager.SEARCH_OVERLAY_ENABLED, false)
+            .put(SettingsManager.SEARCH_WEB, true)
+            .put(SettingsManager.SEARCH_ENGINE, "Tor Project")
+            .commit()
+        installGoogleSearch()
+        installTorBrowser()
+
+        val direct = SelectedTextSearchActivity.searchIntent(context, "Eiffel Tower")
+        assertNotNull(direct)
+        assertEquals(Intent.ACTION_VIEW, direct!!.action)
+        assertEquals(SafeWebLaunch.TOR_BROWSER_PACKAGES.first(), direct.`package`)
+        assertNotEquals(GoogleApps.GOOGLE_APP, direct.`package`)
+        assertTrue(direct.dataString.orEmpty().contains(".onion/?q=Eiffel%20Tower"))
+
+        for (incoming in listOf(processText("Eiffel\nTower"), lookUp("Eiffel\nTower"), share("Eiffel\nTower"))) {
+            val activity = start(incoming)
+            val started = shadowOf(activity).nextStartedActivity
+            assertNotNull(started)
+            assertEquals(Intent.ACTION_VIEW, started.action)
+            assertEquals(SafeWebLaunch.TOR_BROWSER_PACKAGES.first(), started.`package`)
+            assertNotEquals(GoogleApps.GOOGLE_APP, started.`package`)
+            assertNotEquals("android.search.action.GLOBAL_SEARCH", started.action)
+            assertTrue(started.dataString.orEmpty().contains(".onion/?q=Eiffel%20Tower"))
+            assertNull(shadowOf(activity).nextStartedActivity)
+            assertTrue(activity.isFinishing)
+        }
+    }
+
+    @Test
+    fun withTheOverlayOffUnderTorWithoutTorBrowserFallsBackToPlayStoreNeverGoogleApp() {
+        prefs.edit()
+            .put(SettingsManager.SEARCH_OVERLAY_ENABLED, false)
+            .put(SettingsManager.SEARCH_WEB, true)
+            .put(SettingsManager.SEARCH_ENGINE, "Tor Browser")
+            .commit()
+        installGoogleSearch()
+
+        val direct = SelectedTextSearchActivity.searchIntent(context, "private note")
+        assertNotNull(direct)
+        assertEquals(Intent.ACTION_VIEW, direct!!.action)
+        assertEquals("market://details?id=${SafeWebLaunch.TOR_BROWSER_PACKAGES.first()}", direct.dataString)
+        assertNotEquals(GoogleApps.GOOGLE_APP, direct.`package`)
+        assertNotEquals("android.search.action.GLOBAL_SEARCH", direct.action)
+
+        for (incoming in listOf(processText("private note"), lookUp("private note"), share("private note"))) {
+            val activity = start(incoming)
+            val started = shadowOf(activity).nextStartedActivity
+            assertNotNull(started)
+            assertEquals(Intent.ACTION_VIEW, started.action)
+            assertEquals("market://details?id=${SafeWebLaunch.TOR_BROWSER_PACKAGES.first()}", started.dataString)
+            assertNotEquals(GoogleApps.GOOGLE_APP, started.`package`)
+            assertTrue(activity.isFinishing)
+        }
+    }
+
+    @Test
+    fun withTheOverlayOffUnderTorBlankTextOpensTorBrowserDirectly() {
+        prefs.edit()
+            .put(SettingsManager.SEARCH_OVERLAY_ENABLED, false)
+            .put(SettingsManager.SEARCH_WEB, true)
+            .put(SettingsManager.SEARCH_ENGINE, "Tor Project")
+            .commit()
+        installGoogleSearch()
+        installTorBrowser()
+
+        val direct = SelectedTextSearchActivity.searchIntent(context, "")
+        assertNotNull(direct)
+        assertEquals(SafeWebLaunch.TOR_BROWSER_PACKAGES.first(), direct!!.component?.packageName ?: direct.`package`)
+        assertNotEquals(GoogleApps.GOOGLE_APP, direct.`package`)
+        assertNotEquals("android.search.action.GLOBAL_SEARCH", direct.action)
+    }
+
+    @Test
+    fun withTheOverlayOffAndWebOffSelectedTextStaysInLocalOverlayNeverGoogleApp() {
+        prefs.edit()
+            .put(SettingsManager.SEARCH_OVERLAY_ENABLED, false)
+            .put(SettingsManager.SEARCH_WEB, false)
+            .put(SettingsManager.SEARCH_ENGINE, "Google")
+            .commit()
+        installGoogleSearch()
+
+        val direct = SelectedTextSearchActivity.searchIntent(context, "private note")
+        assertNotNull(direct)
+        assertEquals(ComponentName(context, WidgetActivity::class.java), direct!!.component)
+        assertEquals("private note", direct.getStringExtra(SearchManager.QUERY))
+        assertNotEquals(GoogleApps.GOOGLE_APP, direct.`package`)
+        assertNotEquals("android.search.action.GLOBAL_SEARCH", direct.action)
+
+        for (incoming in listOf(processText("private note"), lookUp("private note"), share("private note"))) {
+            val activity = start(incoming)
+            val started = shadowOf(activity).nextStartedActivity
+            assertEquals(ComponentName(context, WidgetActivity::class.java), started.component)
+            assertEquals("private note", started.getStringExtra(SearchManager.QUERY))
+            assertNotEquals(GoogleApps.GOOGLE_APP, started.`package`)
+            assertTrue(activity.isFinishing)
+        }
+    }
+
+    @Test
+    fun withTheOverlayOffAndWebOffUnderTorSelectedTextStaysInLocalOverlay() {
+        prefs.edit()
+            .put(SettingsManager.SEARCH_OVERLAY_ENABLED, false)
+            .put(SettingsManager.SEARCH_WEB, false)
+            .put(SettingsManager.SEARCH_ENGINE, "Tor Project")
+            .commit()
+        installGoogleSearch()
+        installTorBrowser()
+
+        val direct = SelectedTextSearchActivity.searchIntent(context, "private note")
+        assertNotNull(direct)
+        assertEquals(ComponentName(context, WidgetActivity::class.java), direct!!.component)
+        assertEquals("private note", direct.getStringExtra(SearchManager.QUERY))
+        assertNotEquals(GoogleApps.GOOGLE_APP, direct.`package`)
+        assertNotEquals(SafeWebLaunch.TOR_BROWSER_PACKAGES.first(), direct.`package`)
     }
 
     @Test

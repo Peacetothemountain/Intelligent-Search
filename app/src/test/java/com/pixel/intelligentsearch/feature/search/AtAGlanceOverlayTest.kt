@@ -34,7 +34,6 @@ import com.pixel.intelligentsearch.screenshots.settle
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -66,13 +65,14 @@ class AtAGlanceOverlayTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val prefs get() = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** Noon today, where the clock is held: the event an hour later is "Today" at whatever hour the tests run. */
-    private val noon = LocalDate.now().atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    /** Noon on a fixed date, where the clock is held: the event an hour later is "Today" regardless of wall-clock time. */
+    private val fixedDay: LocalDate = LocalDate.of(2026, 3, 10)
+    private val noon = fixedDay.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     private val snapshot = GlanceSnapshot(
         alarm = GlanceAlarm(noon + 2 * 60 * 60 * 1000L),
         events = listOf(CalendarEvent("Dentist", "9:30", eventId = 7, beginMillis = noon + 60 * 60 * 1000L)),
-        birthdays = listOf(GlanceBirthday(7, "lk", "Ana Lima", 0, LocalDate.now(), turning = null))
+        birthdays = listOf(GlanceBirthday(7, "lk", "Ana Lima", 0, fixedDay, turning = null))
     )
 
     private val dentist get() = compose.onNodeWithText("Dentist")
@@ -139,7 +139,7 @@ class AtAGlanceOverlayTest {
         assertEquals("the empty search reads At a Glance", 1, collecting.get())
     }
 
-    /** At a Glance is one squarish card in the top start corner holding every item, not a full-width card for each. */
+    /** At a Glance is one full-width card at the top of the zero-query list holding every item. */
     @Test
     fun atAGlanceIsOneCardInTheTopStartCorner() {
         prefs.edit().put(SettingsManager.SEARCH_CONTACTS, true).commit()
@@ -149,7 +149,7 @@ class AtAGlanceOverlayTest {
         val alarm = alarmRow.getUnclippedBoundsInRoot()
         val clock = compose.onNodeWithTag(GLANCE_CLOCK_TAG).getUnclippedBoundsInRoot()
         assertTrue("the card starts at the list's start margin", heading.left < 40.dp)
-        assertTrue("the card is about 62% of the 412 dp width, not all of it", clock.right < 300.dp)
+        assertTrue("the card spans the full column width on 412 dp screens", clock.right > 340.dp && clock.right <= 412.dp)
         assertTrue("the clock is in the card's top end corner", clock.left >= heading.right && clock.top < alarm.top)
         assertEquals("the clock is 64 dp", 64f, (clock.right - clock.left).value, 0.5f)
         // The heading is in the top start corner: as high as the clock, and 8 dp in from the rows' own start, which
@@ -214,7 +214,7 @@ class AtAGlanceOverlayTest {
         val birthday = compose.onNodeWithText("Ana Lima's birthday").getUnclippedBoundsInRoot()
         val recent = compose.onNodeWithText("Recent").getUnclippedBoundsInRoot()
         assertTrue("heading, alarm, event, birthday, then Recent", heading.top < alarm.top && alarm.top < event.top && event.top < birthday.top && birthday.top < recent.top)
-        assertTrue("in the card, not a full-width row of its own", event.right < 300.dp)
+        assertTrue("expanded to full container width", event.right > 300.dp)
         compose.onNodeWithText("Today · ", substring = true).assertExists()
 
         dentist.performClick()
@@ -259,15 +259,14 @@ class AtAGlanceOverlayTest {
         dentist.assertDoesNotExist()
     }
 
-    /** The card is about 62% of the list, 232 to 340 dp, wider with larger text, and the whole width where that won't fit. */
+    /** The card spans full container width and adapts to a 2-column interior on wide screens (600dp+). */
     @Test
-    fun theCardsWidthFollowsTheListAndTheText() {
-        assertEquals(380f * 0.62f, glanceCardWidth(380.dp, 1f).value, 0.01f)
-        assertEquals(232f, glanceCardWidth(300.dp, 1f).value, 0.01f)
-        assertEquals(340f, glanceCardWidth(800.dp, 1f).value, 0.01f)
-        assertEquals("larger text widens the narrowest card", 232f * 1.3f, glanceCardWidth(380.dp, 1.3f).value, 0.01f)
-        assertEquals("a narrow window gets the whole width", 208f, glanceCardWidth(208.dp, 1f).value, 0.01f)
-        assertEquals("double text gets the whole width", 380f, glanceCardWidth(380.dp, 2f).value, 0.01f)
+    fun theCardUsesTwoColumnsOnWideScreensOnly() {
+        assertEquals(false, glanceUsesTwoColumns(360f))
+        assertEquals(false, glanceUsesTwoColumns(412f))
+        assertEquals(false, glanceUsesTwoColumns(599f))
+        assertEquals(true, glanceUsesTwoColumns(600f))
+        assertEquals(true, glanceUsesTwoColumns(840f))
     }
 
     @Test
@@ -308,7 +307,7 @@ class AtAGlanceOverlayTest {
         index.post(
             IndexedNotification(
                 key = "0|com.example.chat|1|null|10001", packageName = "com.example.chat", appLabel = "Chat",
-                title = "Ana Lima", text = "Dinner at the café at 8?", postedAt = System.currentTimeMillis(),
+                title = "Ana Lima", text = "Dinner at the café at 8?", postedAt = noon,
                 contentIntent = PendingIntent.getActivity(context, 0, opens, PendingIntent.FLAG_IMMUTABLE)
             )
         )

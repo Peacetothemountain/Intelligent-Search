@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.pixel.intelligentsearch.core.backup.BackupCryptoEngine
 import com.pixel.intelligentsearch.core.backup.BackupManager
 import com.pixel.intelligentsearch.core.data.HistoryEntity
 import com.pixel.intelligentsearch.core.data.IntelligentSearchDatabase
@@ -41,7 +42,7 @@ class BackupRoundTripTest {
             dao,
             StrongBoxSecurityManager(context),
             WidgetUpdater { }
-        )
+        ).apply { pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS }
 
         // State to back up, including two values the app can't read back safely.
         settingsManager.updateSetting(SettingsManager.BACKGROUND_BLUR, 33)
@@ -95,7 +96,9 @@ class BackupRoundTripTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
         val settingsManager = SettingsManager(context)
-        val backupManager = BackupManager(context, settingsManager, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        val backupManager = BackupManager(context, settingsManager, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         val file = File(context.cacheDir, "optins.json")
         val uri = Uri.fromFile(file)
 

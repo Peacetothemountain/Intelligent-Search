@@ -89,4 +89,12 @@ class TorShortcutsTest {
         assertEquals("https://news.google.com", getShortcutIntent(context, "News").dataString)
         assertTrue(quickAppSearchIntent(context, "com.android.chrome", "cats")!!.dataString!!.startsWith("https://google.com/search"))
     }
+
+    @Test
+    fun discoverPageShortcutStillOpensOwnDiscoverActivityUnderTor() {
+        installTorBrowser()
+        val intent = getShortcutIntent(context, "Discover Page")
+        assertEquals(com.pixel.intelligentsearch.feature.search.DiscoverActivity::class.java.name, intent.component?.className)
+        assertEquals(com.pixel.intelligentsearch.feature.search.DiscoverActivity.ACTION_OPEN_DISCOVER, intent.action)
+    }
 }

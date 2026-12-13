@@ -304,10 +304,22 @@ class TypedFiltersOverlayTest {
     @Test
     fun aLineThatOnlySaysSomethingIsNoKeyboardStop() {
         showOverlay()
-        type("@zzqx")
-        // Only the chip can be reached: a second Down stays on it, and Enter removes it.
+        type("@")
+        // A bare marker only prompts "Type a name": a second Down stays on the chip, and Enter removes it.
         press(listOf(Key.DirectionDown, Key.DirectionDown, Key.Enter))
-        assertFieldSays("zzqx")
+        assertFieldSays("")
         assertEquals(emptyList<String>(), openedSettings)
+    }
+
+    @Test
+    fun aScopedNoMatchNoticeOffersWebSearchToKeyboard() {
+        showOverlay()
+        type("@zzqx")
+        // The chip, then the "Search the web for “@zzqx”" notice row.
+        press(listOf(Key.DirectionDown, Key.DirectionDown, Key.Enter))
+        val started = startedActivity()
+        assertNotNull("scoped no-match notice opens web search", started)
+        val target = started?.dataString ?: started?.getStringExtra(android.app.SearchManager.QUERY).orEmpty()
+        assertEquals(true, target.contains("zzqx"))
     }
 }

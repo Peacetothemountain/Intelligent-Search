@@ -74,7 +74,9 @@ class AiKeyStorageTest {
         vault.save(AiProvider.OPENAI, apiKey)
 
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
-        val backups = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        val backups = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         val uri = Uri.fromFile(File(context.cacheDir, "ai.json"))
         val passphrase = "correct horse battery"
         backups.exportToFile(uri, passphrase).getOrThrow()
@@ -84,8 +86,16 @@ class AiKeyStorageTest {
         val key = BackupCryptoEngine.deriveKeyFromPassphrase(
             passphrase.toCharArray(), BackupCryptoEngine.decodeBase64(envelope.kdf!!.saltBase64), envelope.kdf.iterations
         )
+        val aad = if (envelope.schemaVersion >= BackupCryptoEngine.SCHEMA_VERSION_V3) {
+            BackupCryptoEngine.v3PayloadAad(BackupCryptoEngine.computeHeaderHash(envelope))
+        } else {
+            null
+        }
         val json = BackupCryptoEngine.decryptPayload(
-            BackupCryptoEngine.decodeBase64(envelope.encryptedPayloadBase64), key, BackupCryptoEngine.decodeBase64(envelope.cipher.ivBase64)
+            BackupCryptoEngine.decodeBase64(envelope.encryptedPayloadBase64),
+            key,
+            BackupCryptoEngine.decodeBase64(envelope.cipher.ivBase64),
+            aad
         )
         assertTrue(json, json.contains("ai.answers.provider"))
         assertTrue(json.contains("gpt-6-luna"))

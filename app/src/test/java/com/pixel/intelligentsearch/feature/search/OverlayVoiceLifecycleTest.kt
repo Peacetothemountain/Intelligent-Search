@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.search
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.IntentFilter
 import android.speech.RecognitionService
@@ -68,5 +69,16 @@ class OverlayVoiceLifecycleTest {
 
         assertTrue(voice.active)
         assertFalse(latestRecognizer().isDestroyed)
+    }
+
+    @Test
+    fun startRefusesToListenWhileKeyguardIsLocked() {
+        compose.runOnIdle { voice.stop() }
+        assertFalse(voice.active)
+
+        shadowOf(compose.activity.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        compose.runOnIdle { voice.start() }
+
+        assertFalse("OverlayVoice must not start listening behind keyguard", voice.active)
     }
 }

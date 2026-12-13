@@ -60,7 +60,9 @@ class RetiredIconAndInlineRowSettingsTest {
     fun anOlderBackupStillRestoresWithoutThem() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
         val settings = SettingsManager(context)
-        val backup = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        val backup = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         val uri = Uri.fromFile(File(context.cacheDir, "retired_icon_settings.json"))
 
         // A file made by an older build still carries the settings, beside one that is restored.

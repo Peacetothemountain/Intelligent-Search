@@ -29,7 +29,9 @@ class WrongPassphraseMessageTest {
     fun aWrongPassphraseIsReportedPlainly() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
-        val backup = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        val backup = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         val uri = Uri.fromFile(File(context.cacheDir, "wrong_passphrase.json"))
         backup.exportToFile(uri, "correct horse battery").getOrThrow()
 

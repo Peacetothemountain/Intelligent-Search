@@ -122,7 +122,7 @@ class OverlayListDetailTest {
     @Test
     fun withNothingTypedThePaneSaysWhatWillShowThere() {
         showOverlay("")
-        inPane("Type to See the Top Result Here. Use the Arrow Keys to Move Through the Results.").assertExists()
+        inPane("Start searching to preview top results, answers, and files here.").assertExists()
     }
 
     @Config(qualifiers = "w412dp-h915dp-xhdpi")

@@ -32,7 +32,7 @@ class AppFunctionsAppMetadataTest {
     @Test
     fun assistantsAreToldWhatEveryFunctionIsFor() {
         val instructions = metadata().first.orEmpty()
-        for (function in listOf("searchApps", "searchContacts", "calculate")) {
+        for (function in listOf("searchApps", "openApp", "searchContacts", "searchFiles", "searchAndroidSettings", "calculate")) {
             assertTrue("$function isn't described", function in instructions)
         }
     }

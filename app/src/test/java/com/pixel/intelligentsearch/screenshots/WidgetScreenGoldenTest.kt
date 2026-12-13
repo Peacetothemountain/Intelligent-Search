@@ -71,7 +71,7 @@ class WidgetScreenGoldenTest(private val case: String, private val taps: List<St
         fun parameters(): List<Array<Any>> = listOf(
             "system_shortcuts" to listOf("Shortcuts"),
             "system_custom_appearance" to listOf("Custom"),
-            "system_color_studio" to listOf("Custom", "Color Studio"),
+            "system_color_studio" to listOf("Custom", "Colors"),
             "material_appearance" to listOf("Material Design"),
             "material_shortcuts" to listOf("Material Design", "Shortcuts"),
         ).flatMap { (case, taps) -> listOf(arrayOf<Any>(case, taps, false), arrayOf<Any>(case, taps, true)) }

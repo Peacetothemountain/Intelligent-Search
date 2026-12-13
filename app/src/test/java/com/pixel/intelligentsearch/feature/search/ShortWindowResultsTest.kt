@@ -5,7 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -38,9 +37,8 @@ import org.robolectric.annotation.Config
 import javax.inject.Singleton
 
 /**
- * With results over the bottom bar, the Lens, Voice and Assistant rows head the list on a phone held upright. On a
- * phone on its side those three rows alone filled the list, so the overlay opened with the best match below the fold;
- * there they follow the results instead.
+ * With results over the bottom bar, active queries go straight to Best Match and search results in both landscape and
+ * portrait without query-ignoring inline shortcut rows (Lens, Voice, Assistant) pushing results down.
  */
 @HiltAndroidTest
 @UninstallModules(DeviceSearchSourcesModule::class)
@@ -96,24 +94,21 @@ class ShortWindowResultsTest {
         compose.settle()
     }
 
-    private fun top(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot().top
-
     @Test
     @Config(qualifiers = "w915dp-h411dp-land-xhdpi")
     fun onAPhoneOnItsSideTheBestMatchOpensInView() {
         search("camera")
         compose.onNodeWithText("BEST MATCH", useUnmergedTree = true).assertIsDisplayed()
-        // The Lens row comes after the results: below the best match, or not even laid out yet below the fold.
         val lens = compose.onAllNodesWithText("Search with Google Lens", useUnmergedTree = true).fetchSemanticsNodes()
-        val bestMatchTop = compose.onNodeWithText("BEST MATCH", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
-        assertTrue("the results come before the Lens row", lens.all { it.boundsInRoot.top > bestMatchTop })
+        assertTrue("query-ignoring Lens row is not inserted in active-query results", lens.isEmpty())
     }
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-xhdpi")
-    fun uprightTheLensVoiceAndAssistantRowsStillLeadTheList() {
+    fun uprightActiveQueryOpensStraightToBestMatchWithoutInlineShortcuts() {
         search("camera")
         compose.onNodeWithText("BEST MATCH", useUnmergedTree = true).assertIsDisplayed()
-        assertTrue("the Lens row heads the list", top("Search with Google Lens") < top("BEST MATCH"))
+        val lens = compose.onAllNodesWithText("Search with Google Lens", useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue("query-ignoring Lens row is not inserted in active-query results", lens.isEmpty())
     }
 }

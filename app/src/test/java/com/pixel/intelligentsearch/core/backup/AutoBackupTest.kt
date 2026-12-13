@@ -3,6 +3,8 @@ package com.pixel.intelligentsearch.core.backup
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -49,12 +51,18 @@ class AutoBackupTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
         val settingsManager = SettingsManager(context)
-        val backupManager = BackupManager(context, settingsManager, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        val backupManager = BackupManager(context, settingsManager, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
 
         settingsManager.updateSetting(SettingsManager.BACKGROUND_BLUR, 41)
         // What the weekly job does: encrypt with the key derived once from the passphrase and its salt.
         val salt = BackupCryptoEngine.generateRandomSalt()
-        val key = BackupCryptoEngine.deriveKeyFromPassphrase("correct horse battery".toCharArray(), salt)
+        val key = BackupCryptoEngine.deriveKeyFromPassphrase(
+            "correct horse battery".toCharArray(),
+            salt,
+            BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        )
         val file = File(context.cacheDir, "auto.json")
         backupManager.exportWithDerivedKey(Uri.fromFile(file), key, salt).getOrThrow()
         assertTrue(file.length() > 0)
@@ -81,6 +89,135 @@ class AutoBackupTest {
         assertFalse(AutoBackup.isAutomaticBackupName("intelligent_search_backup_1760000000000.json"))
         val deleted = AutoBackup.oldestBeyond(ours, keep = 4).map { it.second }
         assertEquals(listOf("IntelligentSearch-auto-2026-09-01-0900.json"), deleted)
+    }
+
+    @Test
+    fun secondPrecisionAndLegacyAutomaticFilenamesAreRecognizedAndPrunedChronologically() {
+        val names = listOf(
+            "IntelligentSearch-auto-2026-09-01-0900.json",
+            "IntelligentSearch-auto-2026-10-13-0900.json",
+            "IntelligentSearch-auto-2026-10-13-090005.json",
+            "IntelligentSearch-auto-2026-10-13-090042.json",
+            "IntelligentSearch-auto-2026-10-13-090101.json",
+            "IntelligentSearch-auto-2026-10-13-090059.json",
+            "IntelligentSearch-auto-notadate.json",
+            "IntelligentSearch-auto-2026-10-13-09001.json",
+            "intelligent_search_backup_1760000000000.json"
+        )
+        assertTrue(AutoBackup.isAutomaticBackupName("IntelligentSearch-auto-2026-09-01-0900.json"))
+        assertTrue(AutoBackup.isAutomaticBackupName("IntelligentSearch-auto-2026-10-13-090042.json"))
+        assertFalse(AutoBackup.isAutomaticBackupName("IntelligentSearch-auto-notadate.json"))
+        assertFalse(AutoBackup.isAutomaticBackupName("IntelligentSearch-auto-2026-10-13-09001.json"))
+
+        val ours = names.filter(AutoBackup::isAutomaticBackupName).map { it to it }
+        assertEquals(6, ours.size)
+        val deleted = AutoBackup.oldestBeyond(ours, keep = 4).map { it.second }
+        assertEquals(
+            listOf(
+                "IntelligentSearch-auto-2026-10-13-0900.json",
+                "IntelligentSearch-auto-2026-09-01-0900.json"
+            ),
+            deleted
+        )
+    }
+
+    @Test
+    fun runOnceWritesSecondPrecisionFilenames() = runBlocking {
+        val setup = AutoBackupSetup()
+        setup.autoBackup.runOnce(setup.backupManager).getOrThrow()
+
+        val written = setup.folder.automaticBackupNames()
+        assertEquals(1, written.size)
+        assertTrue(
+            "expected yyyy-MM-dd-HHmmss filename, got ${written.single()}",
+            Regex("""^IntelligentSearch-auto-\d{4}-\d{2}-\d{2}-\d{6}\.json$""").matches(written.single())
+        )
+        setup.close()
+    }
+
+    @Test
+    fun rapidDisableThenEnableDuringActiveRunDoesNotWipeNewConfig() = runBlocking {
+        val setup = AutoBackupSetup()
+        val writing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        setup.folder.onOpen = {
+            writing.countDown()
+            release.await(10, TimeUnit.SECONDS)
+        }
+
+        val runJob = CoroutineScope(Dispatchers.IO).launch {
+            setup.autoBackup.runOnce(setup.backupManager)
+        }
+        assertTrue("runOnce started and holds operationLock", writing.await(10, TimeUnit.SECONDS))
+
+        // On Main thread: disable() contends with operationLock and queues async cleanup on disableScope.
+        assertTrue(Looper.myLooper() == Looper.getMainLooper())
+        setup.autoBackup.disable()
+
+        // Immediately re-enable with a new folder and passphrase before runOnce() finishes.
+        val newTree = DocumentsContract.buildTreeDocumentUri(FakeBackupFolderProvider.AUTHORITY, "root-2")
+        assertTrue(setup.autoBackup.enable(newTree, "brand new passphrase 2".toCharArray()))
+
+        // Let the in-flight runOnce() finish and the queued disableScope task run against operationLock.
+        val queuedDisable = AutoBackup.lastDisableJob
+        assertNotNull("contended Main-thread disable should queue async cleanup", queuedDisable)
+        release.countDown()
+        runJob.join()
+        queuedDisable?.join()
+
+        assertTrue("queued disable must not wipe newer enable()", setup.autoBackup.isEnabled)
+        assertEquals(newTree, setup.autoBackup.folderUri)
+        assertTrue(setup.autoBackup.usesPassphrase)
+
+        // A subsequent backup uses the newly enabled passphrase cleanly.
+        setup.folder.onOpen = {}
+        val pickedFolder = File(setup.context.cacheDir, "picked-folder")
+        val existingFiles = pickedFolder.listFiles().orEmpty().map { it.name }.toSet()
+        setup.autoBackup.runOnce(setup.backupManager).getOrThrow()
+        val written = pickedFolder.listFiles().orEmpty().single { it.name !in existingFiles && it.length() > 0 }
+        assertTrue(setup.backupManager.importFromFile(Uri.fromFile(written), "brand new passphrase 2").isSuccess)
+        assertTrue(setup.backupManager.importFromFile(Uri.fromFile(written), "correct horse battery").isFailure)
+        setup.close()
+    }
+
+    @Test
+    fun enableAndEnableWithPasskeyFailClosedWhenCommitFails() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        baseContext.getSharedPreferences("auto_backup_state", Context.MODE_PRIVATE).edit().clear().commit()
+        val failingContext = object : ContextWrapper(baseContext) {
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val real = super.getSharedPreferences(name, mode)
+                return if (name == "auto_backup_state") FailingCommitPrefs(real) else real
+            }
+        }
+        val wrapKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        var wrapKeyPresent = false
+        val forgetCount = AtomicInteger(0)
+        val tree = DocumentsContract.buildTreeDocumentUri(FakeBackupFolderProvider.AUTHORITY, FakeBackupFolderProvider.ROOT_ID)
+        val autoBackup = AutoBackup(
+            failingContext,
+            hasPasskey = { true },
+            forgetWrapKey = {
+                wrapKeyPresent = false
+                forgetCount.incrementAndGet()
+            },
+            wrapKey = {
+                wrapKeyPresent = true
+                wrapKey
+            }
+        ).apply { pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS }
+
+        assertFalse(autoBackup.enable(tree, "correct horse battery".toCharArray()))
+        assertFalse(autoBackup.isEnabled)
+        assertFalse("rollback should delete newly created wrap key after failed commit", wrapKeyPresent)
+        assertTrue("rollback should clean up newly created wrap key", forgetCount.get() >= 1)
+
+        forgetCount.set(0)
+        wrapKeyPresent = true
+        assertFalse(autoBackup.enableWithPasskey(tree))
+        assertFalse(autoBackup.isEnabled)
+        assertTrue("failed passkey commit must leave existing wrap key intact", wrapKeyPresent)
+        assertEquals("failed passkey commit must not delete existing wrap key", 0, forgetCount.get())
     }
 
     @Test
@@ -217,7 +354,9 @@ class AutoBackupTest {
         Robolectric.setupContentProvider(FakeBackupFolderProvider::class.java, FakeBackupFolderProvider.AUTHORITY)
         context.getSharedPreferences("backup_passkey_state", Context.MODE_PRIVATE).edit().clear().commit()
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
-        val backupManager = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        val backupManager = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         val wrapKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val prf = object : PasskeyPrf {
             override suspend fun create(activity: android.app.Activity, userId: ByteArray, prfSalt: ByteArray) = PasskeyPrfResult("cred", ByteArray(32) { 5 })
@@ -226,7 +365,9 @@ class AutoBackupTest {
         val passkey = BackupPasskey(context, { wrapKey }, prf)
         backupManager.backupPasskey = passkey
         val tree = DocumentsContract.buildTreeDocumentUri(FakeBackupFolderProvider.AUTHORITY, FakeBackupFolderProvider.ROOT_ID)
-        val autoBackup = AutoBackup(context, hasPasskey = { passkey.isSetUp }) { wrapKey }
+        val autoBackup = AutoBackup(context, hasPasskey = { passkey.isSetUp }) { wrapKey }.apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
 
         assertFalse("no passkey yet", autoBackup.enableWithPasskey(tree))
         assertFalse(autoBackup.isEnabled)
@@ -257,7 +398,9 @@ class AutoBackupTest {
         Robolectric.setupContentProvider(FakeBackupFolderProvider::class.java, FakeBackupFolderProvider.AUTHORITY)
         context.getSharedPreferences("backup_passkey_state", Context.MODE_PRIVATE).edit().clear().commit()
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
-        val backupManager = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        val backupManager = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         val keys = KeyGenerator.getInstance("AES").apply { init(256) }
         var autoWrapKey = keys.generateKey()
         val readablePasskeyKey = keys.generateKey()
@@ -269,7 +412,9 @@ class AutoBackupTest {
         val passkey = BackupPasskey(context, { passkeyWrapKey }, prf)
         backupManager.backupPasskey = passkey
         val tree = DocumentsContract.buildTreeDocumentUri(FakeBackupFolderProvider.AUTHORITY, FakeBackupFolderProvider.ROOT_ID)
-        val autoBackup = AutoBackup(context, hasPasskey = { passkey.isSetUp }) { autoWrapKey }
+        val autoBackup = AutoBackup(context, hasPasskey = { passkey.isSetUp }) { autoWrapKey }.apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         passkey.create(Robolectric.buildActivity(android.app.Activity::class.java).get())
         assertTrue(autoBackup.enable(tree, "correct horse battery".toCharArray()))
         val folder = File(context.cacheDir, "picked-folder")
@@ -305,14 +450,35 @@ class AutoBackupTest {
         db.close()
     }
 
+    private class FailingCommitPrefs(private val delegate: SharedPreferences) : SharedPreferences by delegate {
+        override fun edit(): SharedPreferences.Editor = FailingCommitEditor()
+    }
+
+    private class FailingCommitEditor : SharedPreferences.Editor {
+        override fun putString(key: String?, value: String?): SharedPreferences.Editor = this
+        override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = this
+        override fun putInt(key: String?, value: Int): SharedPreferences.Editor = this
+        override fun putLong(key: String?, value: Long): SharedPreferences.Editor = this
+        override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = this
+        override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = this
+        override fun remove(key: String?): SharedPreferences.Editor = this
+        override fun clear(): SharedPreferences.Editor = this
+        override fun commit(): Boolean = false
+        override fun apply() {}
+    }
+
     /** Automatic backup switched on for a folder in [FakeBackupFolderProvider], with a software wrap key. */
     private class AutoBackupSetup {
         val context: Context = ApplicationProvider.getApplicationContext()
         val folder: FakeBackupFolderProvider = Robolectric.setupContentProvider(FakeBackupFolderProvider::class.java, FakeBackupFolderProvider.AUTHORITY)
         private val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
-        val backupManager = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        val backupManager = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         private val wrapKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val autoBackup = AutoBackup(context) { wrapKey }
+        val autoBackup = AutoBackup(context) { wrapKey }.apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
 
         init {
                 val tree = DocumentsContract.buildTreeDocumentUri(FakeBackupFolderProvider.AUTHORITY, FakeBackupFolderProvider.ROOT_ID)

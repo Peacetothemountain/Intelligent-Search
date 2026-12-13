@@ -240,8 +240,36 @@ class WorldClockTest {
 
     @Test
     fun conversionsAreNotTakenByTheCalculator() {
-        for (query in listOf("3pm PST in IST", "15:00 utc to est", "time in pst", "tokyo time")) {
+        for (query in listOf("3pm PST in IST", "15:00 utc to est", "time in pst", "tokyo time", "3pm est in tokyo", "10am pst to local", "14:30 utc in nyc", "9am gmt")) {
             assertNull(query, MathematicalExpressionEngine.evaluate(query))
         }
+    }
+
+    @Test
+    fun timeConversionsToLocalAndBetweenZones() {
+        val nyc = ZoneId.of("America/New_York")
+        val la = ZoneId.of("America/Los_Angeles")
+        val tokyo = ZoneId.of("Asia/Tokyo")
+
+        assertEquals(WorldClock.TimeAnswer("4:00 AM", "In Tokyo, next day · 3:00 PM EDT"), answer("3pm est in tokyo"))
+        assertEquals(WorldClock.TimeAnswer("10:30 AM", "In NYC · 2:30 PM UTC"), answer("14:30 utc in nyc"))
+        assertEquals(WorldClock.TimeAnswer("10:30", "In NYC · 14:30 UTC"), answer("14:30 utc in nyc", is24Hour = true))
+
+        // Explicit local target
+        assertEquals(WorldClock.TimeAnswer("1:00 PM", "Local time · 10:00 AM PDT"), answer("10am pst to local", here = nyc))
+        assertEquals(WorldClock.TimeAnswer("1:00 PM", "Local time · 10:00 AM PDT"), answer("10am pst in local time", here = nyc))
+        assertEquals(WorldClock.TimeAnswer("2:00 AM", "Local time, next day · 10:00 AM PDT"), answer("10am pst to local", here = tokyo))
+
+        // Implicit local target ("9am gmt" -> phone's local timezone)
+        assertEquals(WorldClock.TimeAnswer("2:00 AM", "Local time · 9:00 AM GMT"), answer("9am gmt", here = la))
+        assertEquals(WorldClock.TimeAnswer("2:00 AM", "Local time · 9:00 AM GMT"), answer("what time is 9am gmt", here = la))
+
+        // Local source to named target
+        assertEquals(WorldClock.TimeAnswer("4:00 AM", "In Tokyo, next day · 3:00 PM local"), answer("3pm local in tokyo", here = nyc))
+
+        // Non-zone words or redundant local-to-local remain null
+        assertNull(answer("9am local", here = la))
+        assertNull(answer("9am wake", here = la))
+        assertNull(answer("7am alarm", here = la))
     }
 }

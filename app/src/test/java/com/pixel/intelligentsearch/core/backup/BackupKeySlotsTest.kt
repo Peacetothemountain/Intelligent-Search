@@ -46,6 +46,26 @@ class BackupKeySlotsTest {
     }
 
     @Test
+    fun aSchemaThreeSlotBindsTheCanonicalHeaderHashIntoAad() {
+        val contentKey = BackupKeySlots.newContentKey()
+        val kek = BackupKeySlots.passkeyKek(ByteArray(32) { 11 })
+        val headerHash = BackupCryptoEngine.calculateSha256("header-v3".toByteArray(Charsets.UTF_8))
+        val (iv, wrapped) = BackupKeySlots.wrap(contentKey, kek, KeySlot.TYPE_PASSKEY, headerHash = headerHash)
+        val slot = KeySlot(KeySlot.TYPE_PASSKEY, BackupCryptoEngine.encodeBase64(iv), BackupCryptoEngine.encodeBase64(wrapped))
+
+        assertArrayEquals(contentKey, BackupKeySlots.unwrap(slot, kek, headerHash = headerHash))
+        // Different header hash fails GCM authentication.
+        val tamperedHash = BackupCryptoEngine.calculateSha256("header-v3-tampered".toByteArray(Charsets.UTF_8))
+        assertThrows(AEADBadTagException::class.java) {
+            BackupKeySlots.unwrap(slot, kek, headerHash = tamperedHash)
+        }
+        // Downgrading to legacy v2 (null header hash) fails GCM authentication.
+        assertThrows(AEADBadTagException::class.java) {
+            BackupKeySlots.unwrap(slot, kek, headerHash = null)
+        }
+    }
+
+    @Test
     fun thePasskeyKeyIsDerivedNotThePrfOutputItself() {
         val prf = ByteArray(32) { it.toByte() }
         val kek = BackupKeySlots.passkeyKek(prf)

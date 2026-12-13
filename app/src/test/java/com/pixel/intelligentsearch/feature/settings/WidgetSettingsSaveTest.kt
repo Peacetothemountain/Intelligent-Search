@@ -1,6 +1,11 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import android.content.Context
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,7 +27,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 /** Saving widget settings writes the edited design only, an untouched design keeps its legacy fallbacks, and Save puts the picked profile on the widget. */
 @HiltAndroidTest
@@ -124,14 +131,33 @@ class WidgetSettingsSaveTest {
         return prefs
     }
 
+    private fun advanceWindows(steps: Int = 5) = repeat(steps) {
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(100)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        val windows = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+        val views = windows.javaClass.getDeclaredField("mViews").apply { isAccessible = true }.get(windows) as List<*>
+        fun visit(view: View) {
+            if (view is RootForTest) view.measureAndLayoutForTest()
+            if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
+        }
+        views.filterIsInstance<View>().forEach(::visit)
+    }
+
+    private fun switchToProfile(label: String) {
+        compose.onNodeWithText("Profile 1", useUnmergedTree = true).performClick()
+        advanceWindows()
+        compose.onNodeWithText(label, useUnmergedTree = true).performClick()
+        advanceWindows()
+    }
+
     @Test
     fun savingAnotherProfilePutsItsDesignOnTheWidget() {
         val prefs = withDarkProfile2()
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { WidgetSettingsScreen(prefs) {} } }
         compose.settle()
 
-        compose.onNodeWithText("Profile 2", useUnmergedTree = true).performClick()
-        compose.settle(steps = 5)
+        switchToProfile("Profile 2")
         compose.onNodeWithText("Save", useUnmergedTree = true).performClick()
         compose.settle(steps = 5)
 
@@ -150,13 +176,12 @@ class WidgetSettingsSaveTest {
         compose.setContent { IntelligentSearchTheme(darkTheme = false) { WidgetSettingsScreen(prefs) { left = true } } }
         compose.settle()
 
-        compose.onNodeWithText("Profile 2", useUnmergedTree = true).performClick()
-        compose.settle(steps = 5)
+        switchToProfile("Profile 2")
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.settle(steps = 5)
+        advanceWindows()
         compose.onNodeWithText("Discard Unsaved Changes?").assertExists()
         compose.onNodeWithText("Discard").performClick()
-        compose.settle(steps = 5)
+        advanceWindows()
 
         assertTrue(left)
         // Nothing reached the widget or the profiles: profile 1 is still on it, with its own design.

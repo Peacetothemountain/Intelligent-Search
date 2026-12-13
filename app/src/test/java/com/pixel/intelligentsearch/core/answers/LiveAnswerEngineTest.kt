@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.core.answers
 
 import com.pixel.intelligentsearch.core.net.HttpsGet
+import com.pixel.intelligentsearch.core.net.HttpsGetResult
 import com.pixel.intelligentsearch.core.net.HttpsCall
 import android.content.Context
 import android.content.SharedPreferences
@@ -8,12 +9,20 @@ import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.forgetHeldListeners
 import com.pixel.intelligentsearch.core.data.settings.put
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -41,16 +50,22 @@ class LiveAnswerEngineTest {
     /** Answers by address prefix and records every request, so a test can tell whether anything was sent. */
     private inner class FakeHttp : HttpsGet {
         val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
-        override fun get(url: String, maxBytes: Int, call: HttpsCall): ByteArray? {
+        override fun get(url: String, maxBytes: Int, call: HttpsCall): ByteArray? =
+            (getWithStatus(url, maxBytes, call) as? HttpsGetResult.Ok)?.body
+
+        override fun getWithStatus(url: String, maxBytes: Int, call: HttpsCall): HttpsGetResult {
             requests += url
             return when {
-                url.endsWith("/en/serendipity") -> fixture("dictionary_serendipity.json")
-                url.startsWith("https://api.dictionaryapi.dev/") -> null
-                url.startsWith("https://geocoding-api.open-meteo.com/") && "johnson" in url.lowercase() -> fixture("openmeteo_geocoding_johnson_city.json")
-                url.startsWith("https://geocoding-api.open-meteo.com/") -> fixture("openmeteo_geocoding_none.json")
-                url.startsWith("https://api.open-meteo.com/") -> fixture("openmeteo_forecast_johnson_city.json")
-                else -> null
-            }?.toByteArray()
+                url.endsWith("/en/serendipity") -> HttpsGetResult.Ok(fixture("dictionary_serendipity.json").toByteArray())
+                url.startsWith("https://api.dictionaryapi.dev/") -> HttpsGetResult.NotFound
+                url.startsWith("https://geocoding-api.open-meteo.com/") && "johnson" in url.lowercase() ->
+                    HttpsGetResult.Ok(fixture("openmeteo_geocoding_johnson_city.json").toByteArray())
+                url.startsWith("https://geocoding-api.open-meteo.com/") ->
+                    HttpsGetResult.Ok(fixture("openmeteo_geocoding_none.json").toByteArray())
+                url.startsWith("https://api.open-meteo.com/") ->
+                    HttpsGetResult.Ok(fixture("openmeteo_forecast_johnson_city.json").toByteArray())
+                else -> HttpsGetResult.Error
+            }
         }
     }
 
@@ -63,14 +78,15 @@ class LiveAnswerEngineTest {
     private val location = FakeLocation()
     private var screenTime: ScreenTimeReport? = null
 
-    private fun engine(debounceMs: Long = 0L) = LiveAnswerEngine(
+    private fun engine(debounceMs: Long = 0L, ioDispatcher: CoroutineDispatcher = Dispatchers.IO) = LiveAnswerEngine(
         prefs = { prefs },
         dictionary = DictionaryRepository(http, AnswerCache(60_000, 16), AnswerCache(60_000, 16)),
         weather = WeatherRepository(http, AnswerCache(60_000, 16), AnswerCache(60_000, 16)),
         screenTime = { screenTime },
         location = location,
         locale = { Locale.US },
-        debounceMs = debounceMs
+        debounceMs = debounceMs,
+        ioDispatcher = ioDispatcher
     )
 
     @Before
@@ -172,19 +188,44 @@ class LiveAnswerEngineTest {
         assertEquals(1, http.requests.size)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun eachKeystrokeCancelsTheLastOnesRequest() = runBlocking {
+    fun eachKeystrokeCancelsTheLastOnesRequest() = runTest {
         allowWebAnswers()
-        val engine = engine(debounceMs = 400L)
-        val shown = mutableListOf<LiveAnswer>()
-        flow {
-            for (query in listOf("define s", "define se", "define ser", "define serendipity")) {
-                emit(query)
-                delay(40)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine = engine(debounceMs = 400L, ioDispatcher = dispatcher)
+        val shown = Collections.synchronizedList(mutableListOf<LiveAnswer>())
+        val delivered = CompletableDeferred<Unit>()
+        val queries = MutableSharedFlow<String>(extraBufferCapacity = 8)
+        val collector = launch(dispatcher) {
+            queries.collectLatest { query ->
+                engine.answer(requireNotNull(LiveAnswerParser.parse(query)), query).collect {
+                    shown += it
+                    delivered.complete(Unit)
+                }
             }
-        }.collectLatest { query ->
-            engine.answer(requireNotNull(LiveAnswerParser.parse(query)), query).collect { shown += it }
         }
+        runCurrent()
+
+        for (query in listOf("define s", "define se", "define ser")) {
+            assertTrue(queries.tryEmit(query))
+            runCurrent()
+            advanceTimeBy(40L)
+            runCurrent()
+        }
+        assertEquals(emptyList<String>(), http.requests)
+
+        assertTrue(queries.tryEmit("define serendipity"))
+        runCurrent()
+        advanceTimeBy(399L)
+        runCurrent()
+        assertEquals(emptyList<String>(), http.requests)
+
+        advanceTimeBy(1L)
+        runCurrent()
+        delivered.await()
+        collector.cancelAndJoin()
+
         assertEquals(listOf("https://api.dictionaryapi.dev/api/v2/entries/en/serendipity"), http.requests)
         assertEquals(listOf("define serendipity"), shown.map { it.query })
     }
@@ -435,5 +476,141 @@ class LiveAnswerEngineTest {
             job.join()
         }
         assertFalse("a cancelled lookup isn't a miss", dictionary.recentlyMissed("serendipity"))
+    }
+
+    @Test
+    fun dictionaryCaches404MissesOnlyAndNeverCachesTransientErrors() {
+        allowWebAnswers()
+        val seen = Collections.synchronizedList(mutableListOf<String>())
+        var serendipityAttempts = 0
+        val flakyHttp = object : HttpsGet {
+            override fun get(url: String, maxBytes: Int, call: HttpsCall): ByteArray? =
+                (getWithStatus(url, maxBytes, call) as? HttpsGetResult.Ok)?.body
+
+            override fun getWithStatus(url: String, maxBytes: Int, call: HttpsCall): HttpsGetResult {
+                seen += url
+                return when {
+                    url.endsWith("/en/serendipity") -> {
+                        serendipityAttempts++
+                        if (serendipityAttempts == 1) HttpsGetResult.Error
+                        else HttpsGetResult.Ok(fixture("dictionary_serendipity.json").toByteArray())
+                    }
+                    url.endsWith("/en/qwzxv") -> HttpsGetResult.NotFound
+                    else -> HttpsGetResult.Error
+                }
+            }
+        }
+        val dictionary = DictionaryRepository(flakyHttp, AnswerCache(60_000, 16), AnswerCache(60_000, 16))
+        val engine = LiveAnswerEngine(
+            prefs = { prefs },
+            dictionary = dictionary,
+            weather = WeatherRepository(flakyHttp, AnswerCache(60_000, 16), AnswerCache(60_000, 16)),
+            screenTime = { null },
+            location = location,
+            locale = { Locale.US },
+            debounceMs = 0
+        )
+
+        // First attempt hits transient 503/network Error: must NOT poison miss cache.
+        assertEquals(emptyList<LiveAnswer>(), answers(engine, "define serendipity"))
+        assertFalse(dictionary.recentlyMissed("serendipity"))
+        // Retry immediately succeeds.
+        val recovered = answers(engine, "define serendipity").single() as LiveAnswer.Definition
+        assertEquals("serendipity", recovered.entry.word)
+        assertEquals(2, serendipityAttempts)
+
+        // Genuine 404 IS cached as a negative miss so typing doesn't hammer the endpoint.
+        assertEquals(emptyList<LiveAnswer>(), answers(engine, "define qwzxv"))
+        assertTrue(dictionary.recentlyMissed("qwzxv"))
+        assertEquals(emptyList<LiveAnswer>(), answers(engine, "define qwzxv"))
+        assertEquals(1, seen.count { it.endsWith("/en/qwzxv") })
+    }
+
+    @Test
+    fun weatherGeocodingSelectsExactCityCommaQualifierAndStripsUnitSuffix() {
+        allowWebAnswers()
+        val seen = Collections.synchronizedList(mutableListOf<String>())
+        val geoHttp = HttpsGet { url, _, _ ->
+            seen += url
+            when {
+                url.startsWith("https://geocoding-api.open-meteo.com/v1/search?name=york&") -> """
+                    {"results":[
+                      {"name":"New York","admin1":"New York","country":"United States","country_code":"US","latitude":40.71,"longitude":-74.01,"population":8804190},
+                      {"name":"York","admin1":"England","country":"United Kingdom","country_code":"GB","latitude":53.96,"longitude":-1.08,"population":153717}
+                    ]}
+                """.trimIndent().toByteArray()
+                url.startsWith("https://geocoding-api.open-meteo.com/v1/search?name=portland&") -> """
+                    {"results":[
+                      {"name":"Portland","admin1":"Oregon","country":"United States","country_code":"US","latitude":45.52,"longitude":-122.68,"population":652503},
+                      {"name":"Portland","admin1":"Maine","country":"United States","country_code":"US","latitude":43.66,"longitude":-70.26,"population":68408}
+                    ]}
+                """.trimIndent().toByteArray()
+                url.startsWith("https://geocoding-api.open-meteo.com/v1/search?name=tokyo&") -> """
+                    {"results":[
+                      {"name":"Tokyo","admin1":"Tokyo","country":"Japan","country_code":"JP","latitude":35.68,"longitude":139.69,"population":13960000}
+                    ]}
+                """.trimIndent().toByteArray()
+                url.startsWith("https://api.open-meteo.com/") -> fixture("openmeteo_forecast_johnson_city.json").toByteArray()
+                else -> null
+            }
+        }
+        val engine = LiveAnswerEngine(
+            prefs = { prefs },
+            dictionary = DictionaryRepository(geoHttp, AnswerCache(60_000, 16), AnswerCache(60_000, 16)),
+            weather = WeatherRepository(geoHttp, AnswerCache(60_000, 16), AnswerCache(60_000, 16)),
+            screenTime = { null },
+            location = location,
+            locale = { Locale.US },
+            debounceMs = 0
+        )
+
+        val york = answers(engine, "weather in york").single() as LiveAnswer.Weather
+        assertEquals("York, England", york.report.placeName)
+
+        val portland = answers(engine, "weather in portland, maine").single() as LiveAnswer.Weather
+        assertEquals("Portland, Maine", portland.report.placeName)
+
+        val tokyo = answers(engine, "weather tokyo in c").single() as LiveAnswer.Weather
+        assertEquals("Tokyo", tokyo.report.placeName)
+        assertEquals(TemperatureUnit.CELSIUS, tokyo.report.unit)
+        assertTrue(seen.any { it.startsWith("https://geocoding-api.open-meteo.com/v1/search?name=tokyo&") })
+        assertTrue(seen.none { "in%20c" in it.lowercase(Locale.ROOT) })
+    }
+
+    @Test(timeout = 15_000)
+    fun turningWebSuggestionsOffCancelsInFlightRequestImmediately() {
+        allowWebAnswers()
+        val reached = java.util.concurrent.CountDownLatch(1)
+        val released = java.util.concurrent.CountDownLatch(1)
+        val blocking = object : HttpsGet {
+            override fun get(url: String, maxBytes: Int, call: HttpsCall): ByteArray? = null
+            override fun getWithStatus(url: String, maxBytes: Int, call: HttpsCall): HttpsGetResult {
+                call.onCancel { released.countDown() }
+                reached.countDown()
+                while (!call.isCancelled) java.util.concurrent.locks.LockSupport.parkNanos(1_000_000)
+                return HttpsGetResult.Error
+            }
+        }
+        val engine = LiveAnswerEngine(
+            prefs = { prefs },
+            dictionary = DictionaryRepository(blocking, AnswerCache(60_000, 16), AnswerCache(60_000, 16)),
+            weather = WeatherRepository(blocking, AnswerCache(60_000, 16), AnswerCache(60_000, 16)),
+            screenTime = { null },
+            location = location,
+            locale = { Locale.US },
+            debounceMs = 0,
+            cacheCleaner = { it.run() }
+        )
+        runBlocking {
+            val job = launch(kotlinx.coroutines.Dispatchers.Default) {
+                runCatching {
+                    engine.answer(requireNotNull(LiveAnswerParser.parse("define serendipity")), "define serendipity").toList()
+                }
+            }
+            assertTrue("the request never went out", reached.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            prefs.edit().put(SettingsManager.SEARCH_WEB_SUGGESTIONS, false).commit()
+            assertTrue("clear() didn't abort the in-flight request", released.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            job.join()
+        }
     }
 }

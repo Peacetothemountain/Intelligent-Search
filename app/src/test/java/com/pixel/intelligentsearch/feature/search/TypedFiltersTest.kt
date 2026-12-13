@@ -26,6 +26,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.android.testing.UninstallModules
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.launch
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -91,6 +92,7 @@ class TypedFiltersTest {
     @Inject lateinit var sources: DeviceSearchSources
     private val device get() = (sources as TypedFilterSources).device
 
+    private var scenario: ActivityScenario<HiltTestActivity>? = null
     private lateinit var viewModel: SearchViewModel
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
     private val prefs get() = app.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
@@ -107,12 +109,20 @@ class TypedFiltersTest {
             .commit()
     }
 
+    @After
+    fun tearDown() {
+        scenario?.close()
+        scenario = null
+    }
+
     /** Creates the ViewModel the way the overlay does, after the test has set its settings, and indexes the device. */
     private fun start() {
         coordinator.replaceContacts(TypedFilterSources.CONTACTS)
         coordinator.replaceFiles(TypedFilterSources.FILES)
-        val scenario = ActivityScenario.launch(HiltTestActivity::class.java)
-        scenario.onActivity { viewModel = ViewModelProvider(it)[SearchViewModel::class.java] }
+        scenario?.close()
+        val launched = ActivityScenario.launch(HiltTestActivity::class.java)
+        scenario = launched
+        launched.onActivity { viewModel = ViewModelProvider(it)[SearchViewModel::class.java] }
         // The apps are indexed as the overlay opens; an ordinary search finds Camera once they are.
         viewModel.loadInitialData()
         await("the apps to be listed") { it.allApps.isNotEmpty() }

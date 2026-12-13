@@ -1,6 +1,11 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import android.content.Context
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -28,8 +33,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 /** The widget editor's sliders are where they apply and show the design being edited. */
 @HiltAndroidTest
@@ -54,9 +61,22 @@ class WidgetEditorSlidersTest {
         compose.settle()
     }
 
+    private fun advance(steps: Int = 5) = repeat(steps) {
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(100)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        val windows = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+        val views = windows.javaClass.getDeclaredField("mViews").apply { isAccessible = true }.get(windows) as List<*>
+        fun visit(view: View) {
+            if (view is RootForTest) view.measureAndLayoutForTest()
+            if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
+        }
+        views.filterIsInstance<View>().forEach(::visit)
+    }
+
     private fun tap(label: String) {
         compose.onAllNodesWithText(label, useUnmergedTree = true)[0].performClick()
-        compose.settle(steps = 5)
+        advance()
     }
 
     private val isAdjustable = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
@@ -66,7 +86,7 @@ class WidgetEditorSlidersTest {
     private fun assertReads(name: String, value: String) =
         slider(name).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value))
 
-    /** Transparency sits with the other colour sliders in Color Studio, under Color Opacity. */
+    /** Transparency sits with the other colour sliders in Colors, under Color Opacity. */
     @Test
     fun transparencyIsWithTheColorSlidersInColorStudio() {
         prefs.edit()
@@ -76,7 +96,7 @@ class WidgetEditorSlidersTest {
         openEditor()
         tap("Custom")
         slider("Transparency").assertDoesNotExist()
-        tap("Color Studio")
+        tap("Colors")
         slider("Transparency").assertExists()
         assertReads("Transparency", "40%")
         val opacity = slider("Color Opacity").fetchSemanticsNode().boundsInRoot
@@ -104,8 +124,10 @@ class WidgetEditorSlidersTest {
         val system = store.load(WidgetDesign.SYSTEM, defaults).copy(elementColors = WidgetElementColors(red, red, red, red, red, red))
         WidgetProfiles(prefs, defaults).saveState(2, WidgetProfileDesign(WidgetDesign.SYSTEM, system, store.load(WidgetDesign.MATERIAL, defaults)))
         openEditor()
+        tap("Colors")
         assertReads("Hue", "180°")
 
+        tap("Profile 1")
         tap("Profile 2")
 
         assertReads("Hue", "0°")

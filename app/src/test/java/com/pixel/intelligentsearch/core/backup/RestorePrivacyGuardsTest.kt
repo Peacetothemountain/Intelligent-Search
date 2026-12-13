@@ -35,12 +35,19 @@ class RestorePrivacyGuardsTest {
     private val file get() = File(context.cacheDir, "restore_privacy.json")
     private val uri get() = Uri.fromFile(file)
 
-    private val optIns = listOf(SettingsManager.SEARCH_WEB, SettingsManager.SMART_CLIPBOARD_SUGGESTIONS)
+    private val optIns = listOf(
+        SettingsManager.SEARCH_WEB,
+        SettingsManager.SMART_CLIPBOARD_SUGGESTIONS,
+        SettingsManager.TODAY_LEAVE_BY,
+        SettingsManager.CONTACT_DIRECT_CALL
+    )
 
     @Before fun setUp() {
         prefs.edit().clear().commit()
         settings = SettingsManager(context)
-        backup = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        backup = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
     }
 
     @After fun tearDown() = db.close()
@@ -58,6 +65,34 @@ class RestorePrivacyGuardsTest {
         for (key in optIns) settings.updateSetting(key, true)
         backup.importFromFile(uri, PASSPHRASE).getOrThrow()
         for (key in optIns) assertEquals(key.name, false, settings[key])
+    }
+
+    @Test
+    fun leaveByAndDirectCallCanBeSwitchedOffButNeverOnEvenFromLegacySnapshots() = runBlocking {
+        settings.updateSetting(SettingsManager.TODAY_LEAVE_BY, true)
+        settings.updateSetting(SettingsManager.CONTACT_DIRECT_CALL, true)
+        backup.exportToFile(uri, PASSPHRASE).getOrThrow()
+
+        settings.updateSetting(SettingsManager.TODAY_LEAVE_BY, false)
+        settings.updateSetting(SettingsManager.CONTACT_DIRECT_CALL, false)
+        backup.importFromFile(uri, PASSPHRASE).getOrThrow()
+        assertEquals("TODAY_LEAVE_BY must not be silently re-enabled", false, settings[SettingsManager.TODAY_LEAVE_BY])
+        assertEquals("CONTACT_DIRECT_CALL must not be silently re-enabled", false, settings[SettingsManager.CONTACT_DIRECT_CALL])
+
+        // Legacy schema-1 snapshot holding contactDirectCall=true must also never re-enable direct calling.
+        writeSchemaOneBackup(mapOf("contactDirectCall" to "true"))
+        backup.importFromFile(uri, PASSPHRASE).getOrThrow()
+        assertEquals("legacy contactDirectCall must not be silently re-enabled", false, settings[SettingsManager.CONTACT_DIRECT_CALL])
+
+        // Turning them off via backup still works.
+        settings.updateSetting(SettingsManager.TODAY_LEAVE_BY, false)
+        settings.updateSetting(SettingsManager.CONTACT_DIRECT_CALL, false)
+        backup.exportToFile(uri, PASSPHRASE).getOrThrow()
+        settings.updateSetting(SettingsManager.TODAY_LEAVE_BY, true)
+        settings.updateSetting(SettingsManager.CONTACT_DIRECT_CALL, true)
+        backup.importFromFile(uri, PASSPHRASE).getOrThrow()
+        assertEquals(false, settings[SettingsManager.TODAY_LEAVE_BY])
+        assertEquals(false, settings[SettingsManager.CONTACT_DIRECT_CALL])
     }
 
     @Test
@@ -108,7 +143,7 @@ class RestorePrivacyGuardsTest {
             .put("customBangsJson", "[]")
         val salt = BackupCryptoEngine.generateRandomSalt()
         val iv = BackupCryptoEngine.generateRandomIv()
-        val key = BackupCryptoEngine.deriveKeyFromPassphrase(PASSPHRASE.toCharArray(), salt)
+        val key = BackupCryptoEngine.deriveKeyFromPassphrase(PASSPHRASE.toCharArray(), salt, BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS)
         val cipherBytes = BackupCryptoEngine.encryptPayload(payload.toString(), key, iv)
         val envelope = JSONObject()
             .put("format", "INTELLIGENT_SEARCH_ENCRYPTED_BACKUP")
@@ -116,7 +151,7 @@ class RestorePrivacyGuardsTest {
             .put("isHardwareBacked", false)
             .put(
                 "kdf",
-                JSONObject().put("iterations", BackupCryptoEngine.PBKDF2_ITERATIONS)
+                JSONObject().put("iterations", BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS)
                     .put("saltBase64", BackupCryptoEngine.encodeBase64(salt))
             )
             .put("cipher", JSONObject().put("ivBase64", BackupCryptoEngine.encodeBase64(iv)))

@@ -12,6 +12,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.HiltTestActivity
+import com.pixel.intelligentsearch.core.backup.BackupCryptoEngine
 import com.pixel.intelligentsearch.core.backup.BackupManager
 import com.pixel.intelligentsearch.core.backup.BackupPreferenceSchema
 import com.pixel.intelligentsearch.core.data.IntelligentSearchDatabase
@@ -100,7 +101,9 @@ class OverlayMicSettingTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
         val settings = SettingsManager(context)
-        val backups = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        val backups = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         val uri = Uri.fromFile(File(context.cacheDir, "overlay_mic.json"))
 
         settings.updateSetting(SettingsManager.OVERLAY_SHOW_MIC, false)

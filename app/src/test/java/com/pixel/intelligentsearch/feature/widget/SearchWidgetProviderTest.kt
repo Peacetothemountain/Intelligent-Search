@@ -202,6 +202,14 @@ class SearchWidgetProviderTest {
             com.pixel.intelligentsearch.R.drawable.ic_music,
             getShortcutIconRes("Song Search")
         )
+        assertEquals(
+            com.pixel.intelligentsearch.R.drawable.ic_discover,
+            getShortcutIconRes("Discover")
+        )
+        assertEquals(
+            com.pixel.intelligentsearch.R.drawable.ic_discover_page,
+            getShortcutIconRes("Discover Page")
+        )
     }
 }
 

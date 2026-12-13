@@ -27,11 +27,16 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.core.ai.AiAnswerState
 import com.pixel.intelligentsearch.core.ai.AiProvider
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.put
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
+import com.pixel.intelligentsearch.core.security.SafeWebLaunch
 import com.pixel.intelligentsearch.core.system.GoogleApps
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
 import com.pixel.intelligentsearch.feature.widget.LaunchAnimationSink
@@ -61,6 +66,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 
 /**
  * Verifies the Material You Gemini floating pill overlay (`1927.png`), official Gemini Voice bar (`1931.png`),
@@ -80,12 +86,14 @@ class GeminiOverlayTest {
         hilt.inject()
         disableHandRolledAnimations()
         GeminiOverlayHandoff.launchAssistOverride = null
+        GeminiOverlayHandoff.launchAssistAvailableOverride = null
         Settings.Secure.putString(context.contentResolver, "assistant", null)
     }
 
     @After
     fun tearDown() {
         GeminiOverlayHandoff.launchAssistOverride = null
+        GeminiOverlayHandoff.launchAssistAvailableOverride = null
         Settings.Secure.putString(context.contentResolver, "assistant", null)
     }
 
@@ -918,6 +926,143 @@ class GeminiOverlayTest {
             compose.waitForIdle()
             compose.onNodeWithTag(GEMINI_OVERLAY_PILL_TAG).assertIsDisplayed()
             compose.onNodeWithTag(GEMINI_OVERLAY_ASK_BAR_TAG).assertDoesNotExist()
+        }
+    }
+
+    private fun installTorBrowser() {
+        val tor = ComponentName(SafeWebLaunch.TOR_BROWSER_PACKAGES.first(), "org.torproject.torbrowser.App")
+        shadowOf(context.packageManager).apply {
+            addActivityIfNotPresent(tor)
+            addIntentFilterForActivity(tor, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+            addIntentFilterForActivity(
+                tor,
+                IntentFilter(Intent.ACTION_VIEW).apply {
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    addDataScheme("https")
+                }
+            )
+        }
+    }
+
+    @Test
+    fun torModePlainTextPromptHandsOffOnlyToTorBrowserNeverGeminiApp() {
+        installExportedFullScreenGeminiActivities()
+        val geminiShare = ComponentName(GoogleApps.GEMINI_APP, "${GoogleApps.GEMINI_APP}.ShareTextActivity")
+        shadowOf(context.packageManager).apply {
+            addActivityIfNotPresent(geminiShare)
+            addIntentFilterForActivity(
+                geminiShare,
+                IntentFilter(Intent.ACTION_SEND).apply {
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                    addDataType("text/plain")
+                }
+            )
+            getInternalMutablePackageInfo(GoogleApps.GEMINI_APP)?.activities?.forEach { it.exported = true }
+        }
+        installTorBrowser()
+        val prefs = SettingsManager.storedPrefs(context)
+        prefs.edit().put(SettingsManager.SEARCH_ENGINE, "Tor Project").commit()
+        val app = shadowOf(context as Application)
+        while (app.nextStartedActivity != null) {}
+
+        try {
+            org.robolectric.Robolectric.buildActivity(GeminiOverlayActivity::class.java).use { controller ->
+                controller.setup()
+                compose.waitForIdle()
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+                compose.onNodeWithTag(GEMINI_OVERLAY_ORB_TAG).performClick()
+                compose.waitForIdle()
+                compose.onNode(hasSetTextAction()).performTextInput("explain onion routing")
+                compose.waitForIdle()
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+                compose.onNodeWithContentDescription("Send to Gemini").performClick()
+                idleUntilHandedOff()
+
+                val started = shadowOf(controller.get()).nextStartedActivity ?: app.nextStartedActivity
+                assertNotNull("Plain-text prompt under Tor must hand off to Tor Browser", started)
+                assertEquals(Intent.ACTION_VIEW, started.action)
+                assertEquals(SafeWebLaunch.TOR_BROWSER_PACKAGES.first(), started.`package`)
+                assertNotEquals(GoogleApps.GEMINI_APP, started.`package`)
+                assertNotEquals(GoogleApps.GOOGLE_APP, started.`package`)
+                assertTrue(started.dataString.orEmpty().startsWith("https://gemini.google.com/app"))
+                assertTrue(started.dataString.orEmpty().contains("onion"))
+            }
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
+    @Test
+    fun torModeWithoutTorBrowserBlocksPromptHandoffWithoutFallingBackToGeminiApp() {
+        installExportedFullScreenGeminiActivities()
+        val prefs = SettingsManager.storedPrefs(context)
+        prefs.edit().put(SettingsManager.SEARCH_ENGINE, "Tor Project").commit()
+        ShadowToast.reset()
+        val app = shadowOf(context as Application)
+        while (app.nextStartedActivity != null) {}
+
+        try {
+            org.robolectric.Robolectric.buildActivity(GeminiOverlayActivity::class.java).use { controller ->
+                controller.setup()
+                compose.waitForIdle()
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+                compose.onNodeWithTag(GEMINI_OVERLAY_ORB_TAG).performClick()
+                compose.waitForIdle()
+                compose.onNode(hasSetTextAction()).performTextInput("explain onion routing")
+                compose.waitForIdle()
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+                compose.onNodeWithContentDescription("Send to Gemini").performClick()
+                idleUntilHandedOff()
+
+                assertNull(shadowOf(controller.get()).nextStartedActivity)
+                assertNull(app.nextStartedActivity)
+                assertEquals("Couldn't open Gemini in Tor Browser.", ShadowToast.getTextOfLatestToast())
+            }
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
+    @Test
+    fun torModeStillBlocksGeminiLiveAndAttachmentPickers() {
+        installExportedFullScreenGeminiActivities()
+        installTorBrowser()
+        val prefs = SettingsManager.storedPrefs(context)
+        prefs.edit().put(SettingsManager.SEARCH_ENGINE, "Tor Project").commit()
+        val app = shadowOf(context as Application)
+        while (app.nextStartedActivity != null) {}
+        val capturedBundles = mutableListOf<Bundle>()
+        GeminiOverlayHandoff.launchAssistOverride = { args ->
+            capturedBundles += args
+            true
+        }
+
+        try {
+            org.robolectric.Robolectric.buildActivity(GeminiOverlayActivity::class.java).use { controller ->
+                controller.setup()
+                compose.waitForIdle()
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+                compose.onNodeWithTag(GEMINI_OVERLAY_SHARE_SCREEN_TAG).performClick()
+                idleUntilHandedOff()
+
+                assertTrue("Gemini Live must stay blocked under Tor", capturedBundles.isEmpty())
+                assertNull(shadowOf(controller.get()).nextStartedActivity)
+                assertNull(app.nextStartedActivity)
+                compose.onNodeWithText(NetworkPolicy.blockSubtitle(NetworkPolicy.Block.TOR)).assertIsDisplayed()
+
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+                compose.onNodeWithTag(GEMINI_OVERLAY_ADD_TAG).performClick()
+                compose.waitForIdle()
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+                compose.onNodeWithText("Photos").performClick()
+                compose.waitForIdle()
+                assertNull(shadowOf(controller.get()).nextStartedActivity)
+                assertNull(app.nextStartedActivity)
+                compose.onNodeWithText(NetworkPolicy.blockSubtitle(NetworkPolicy.Block.TOR)).assertIsDisplayed()
+            }
+        } finally {
+            prefs.edit().clear().commit()
         }
     }
 }

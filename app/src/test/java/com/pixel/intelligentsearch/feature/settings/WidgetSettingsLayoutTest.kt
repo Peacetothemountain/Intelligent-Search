@@ -78,22 +78,26 @@ class WidgetSettingsLayoutTest {
     @Config(qualifiers = "w915dp-h411dp-land-xhdpi")
     fun onAPhoneOnItsSideEveryControlCanBeReached() {
         showPage()
-        // The page scrolls as one: the preview, profiles and tabs go up with it, out of the way of the controls,
-        // instead of staying pinned over the whole window with the tabs and controls below its edge.
-        for (text in listOf("Profile 1", "System Design", "Shortcuts", "Display G Icon", "Corner Radius")) {
+        // Only the compact live preview card (with its integrated Profile pill and System/Material toggle) stays
+        // pinned; the subtheme strip, tabs, and every control below it scroll smoothly into view.
+        for (text in listOf("Profile 1", "System Design")) {
+            node(text).assert(insideScroll.not())
+        }
+        for (text in listOf("Shortcuts", "Display G Icon", "Corner Radius")) {
             node(text).assert(insideScroll)
         }
         val scrolls = compose.onAllNodes(isScrollable, useUnmergedTree = true).fetchSemanticsNodes()
-        assertTrue("the page has more than the window to scroll", scrolls.any { it.config[SemanticsProperties.VerticalScrollAxisRange].maxValue() > 0f })
+        assertTrue("the controls pane scrolls below the pinned preview", scrolls.any { it.config[SemanticsProperties.VerticalScrollAxisRange].maxValue() > 0f })
     }
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-xhdpi")
     fun heldUprightThePreviewAndProfilesStayPinned() {
         showPage()
-        // As before: the preview, profiles and tabs stay put, and only the open tab's controls scroll under them.
-        for (text in listOf("Profile 1", "System Design", "Shortcuts")) node(text).assert(insideScroll.not())
-        node("Display G Icon").assert(insideScroll)
+        // Only the live preview card (including its Profile pill and System/Material selector) stays pinned;
+        // tabs and controls scroll smoothly underneath.
+        for (text in listOf("Profile 1", "System Design")) node(text).assert(insideScroll.not())
+        for (text in listOf("Shortcuts", "Display G Icon")) node(text).assert(insideScroll)
         // At the default size the title sits in the bar, as on every page.
         compose.onNodeWithText("Widget Customization").assert(isHeading())
         assertEquals(1, layoutOf("Widget Customization").lineCount)
@@ -103,15 +107,15 @@ class WidgetSettingsLayoutTest {
     @Config(qualifiers = "w412dp-h915dp-xhdpi", fontScale = 2f)
     fun atTheLargestTextNothingIsCutOff() {
         showPage()
-        // The title has no room beside the bar's buttons: it gets a line of its own, whole, and is still the heading.
+        // The title stays whole (no visual overflow, no split word) and remains the page heading.
         val title = layoutOf("Widget Customization")
         assertFalse("the title is cut short", title.hasVisualOverflow)
         assertFalse("the title splits a word", splitsAWord("Widget Customization", title))
         compose.onNodeWithText("Widget Customization")
             .assert(isHeading())
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Widget Customization"))
-        // Profile chips and the design selector wrap between words rather than spill over their outlines.
-        for (label in listOf("Profile 1", "Profile 5", "System Design", "Material Design")) {
+        // The integrated Profile pill and design selector keep whole words without spilling out.
+        for (label in listOf("Profile 1", "System Design", "Material Design")) {
             val layout = layoutOf(label)
             assertFalse("$label spills out", layout.hasVisualOverflow)
             assertFalse("$label splits a word", splitsAWord(label, layout))

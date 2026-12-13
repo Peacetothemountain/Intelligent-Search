@@ -127,6 +127,8 @@ class OverlayKeyboardInputTest {
 
     @Test
     fun downMovesOnStopsAtTheLastAndUpComesBack() {
+        // Test clamping across Settings rows alone without the trailing fallback web search row.
+        prefs.edit().putBoolean(SettingsManager.SEARCH_WEB.name, false).commit()
         showOverlay("battery")
         val pages = shownPages()
 

@@ -115,13 +115,4 @@ class WebSuggestionRowTest {
         assertEquals("Barack Obama", entity.text)
         assertEquals(0, entity.spanStyles.size)
     }
-
-    @Test
-    fun suggestionRequestsAreSpacedLikeChromesOmnibox() {
-        assertEquals(100L, SUGGEST_REQUEST_SPACING_MS)
-        assertEquals(SUGGEST_REQUEST_SPACING_MS, suggestRequestDelay(0))
-        assertEquals(60L, suggestRequestDelay(40))
-        assertEquals(0L, suggestRequestDelay(SUGGEST_REQUEST_SPACING_MS))
-        assertEquals(0L, suggestRequestDelay(10_000))
-    }
 }

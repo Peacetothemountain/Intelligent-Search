@@ -53,4 +53,31 @@ class QueryNormalizerTest {
         // Latin accents are still folded away.
         assertEquals("cafe muller", QueryNormalizer.normalize("Café Müller!"))
     }
+
+    @Test
+    fun turkishDotlessAndDottedIFoldSafelyUnderTurkishLocale() {
+        val previous = java.util.Locale.getDefault()
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+        try {
+            assertEquals("istanbul", QueryNormalizer.normalize("İstanbul"))
+            assertEquals("istanbul", QueryNormalizer.normalize("İSTANBUL"))
+            assertEquals("isik", QueryNormalizer.normalize("Işık"))
+            assertEquals("diyarbakir", QueryNormalizer.normalize("Diyarbakır"))
+            assertEquals("instagram", QueryNormalizer.normalize("INSTAGRAM"))
+            assertEquals("is", QueryNormalizer.extractInitials("İstanbul Studio"))
+            assertEquals("im", QueryNormalizer.extractInitials("İstanbulMap"))
+            assertEquals("is", QueryNormalizer.extractCamelCaseInitials("İstanbul Studio"))
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun diacriticsFoldBeforeBuildingAcronymsAndInitials() {
+        assertEquals("es", QueryNormalizer.extractInitials("Éclair Studio"))
+        assertEquals("es", QueryNormalizer.extractInitials("ÉclairStudio"))
+        assertEquals("es", QueryNormalizer.extractCamelCaseInitials("Éclair Studio"))
+        assertEquals("es", QueryNormalizer.extractCamelCaseInitials("E\u0301clair Studio"))
+        assertEquals("ue", QueryNormalizer.extractCamelCaseInitials("Über Eats"))
+    }
 }

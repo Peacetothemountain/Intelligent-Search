@@ -134,7 +134,7 @@ class WidgetEditorDialogsTest {
     fun colorStudioHexMustBeSixHexDigits() {
         openEditor()
         tap("Custom")
-        tap("Color Studio")
+        tap("Colors")
         compose.onNodeWithContentDescription("Edit Hex").performClick()
         advance()
 
@@ -153,6 +153,7 @@ class WidgetEditorDialogsTest {
             .putString("widget_system_material_g_icon", "Custom G Icon")
             .commit()
         openEditor()
+        tap("Colors")
         compose.onNodeWithContentDescription("Edit Hex").performClick()
         advance()
 
@@ -166,7 +167,7 @@ class WidgetEditorDialogsTest {
     fun hexEnteredInColorStudioIsTheColourThatIsSaved() {
         openEditor()
         tap("Custom")
-        tap("Color Studio")
+        tap("Colors")
         compose.onNodeWithContentDescription("Edit Hex").performClick()
         advance()
         typeInDialog("#4285F4")
@@ -178,7 +179,7 @@ class WidgetEditorDialogsTest {
         advance()
         generation++
         advance()
-        tap("Color Studio")
+        tap("Colors")
 
         assertEquals(shownBeforeClosing, shownHex())
     }
@@ -202,5 +203,19 @@ class WidgetEditorDialogsTest {
 
         typeInDialog("com.example.installed")
         dialogButton("Confirm").assertIsEnabled()
+    }
+
+    @Test
+    fun discoverPageCanBeSelectedAndSavedAsAWidgetShortcut() {
+        openEditor()
+        tap("Shortcuts")
+        tap("Slot 1 · Google Lens")
+        tap("Discover")
+
+        compose.onNodeWithText("Slot 1 · Discover").assertExists()
+        compose.onNodeWithText("Save").performClick()
+        advance()
+
+        assertEquals("Discover Page", prefs.getString("widget_system_shortcut_1", null))
     }
 }

@@ -1,10 +1,26 @@
 package com.pixel.intelligentsearch.core.search
 
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import java.util.Calendar
+import java.util.TimeZone
 
 class NaturalLanguageIntentParserTest {
+
+    private lateinit var savedTimeZone: TimeZone
+
+    @Before
+    fun pinUtcTimeZone() {
+        savedTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @After
+    fun restoreTimeZone() {
+        TimeZone.setDefault(savedTimeZone)
+    }
 
     @org.junit.Test
     fun timerRejectsDurationsBeyondAlarmClockLimitInsteadOfOverflowing() {
@@ -58,13 +74,13 @@ class NaturalLanguageIntentParserTest {
 
     @Test
     fun testAlarmParsing() {
-        val res = NaturalLanguageIntentParser.parse("set alarm for 7:30 am")
+        val res = NaturalLanguageIntentParser.parse("set alarm for 7:30 am", currentTimeMs = at(12))
         assertTrue(res is NaturalLanguageIntentParser.ParsedIntent.Alarm)
         val alarm = res as NaturalLanguageIntentParser.ParsedIntent.Alarm
         assertEquals(7, alarm.hour)
         assertEquals(30, alarm.minute)
 
-        val resPm = NaturalLanguageIntentParser.parse("alarm 8pm")
+        val resPm = NaturalLanguageIntentParser.parse("alarm 8pm", currentTimeMs = at(12))
         assertTrue(resPm is NaturalLanguageIntentParser.ParsedIntent.Alarm)
         assertEquals(20, (resPm as NaturalLanguageIntentParser.ParsedIntent.Alarm).hour)
     }
@@ -73,6 +89,7 @@ class NaturalLanguageIntentParserTest {
     fun testReminderAndCalendarParsing() {
         val now = Calendar.getInstance().apply {
             set(2026, Calendar.SEPTEMBER, 9, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
         }.timeInMillis
 
         val reminderRes = NaturalLanguageIntentParser.parse("remind me to buy groceries tomorrow at 5pm", now)
@@ -123,9 +140,9 @@ class NaturalLanguageIntentParserTest {
         assertEquals("Sarah", message.recipientName)
         assertEquals("I'm running 5 minutes late", message.body)
 
-        assertTrue(NaturalLanguageIntentParser.parse("Wake me up at 7:30") is NaturalLanguageIntentParser.ParsedIntent.Alarm)
-        assertTrue(NaturalLanguageIntentParser.parse("Remind me to call the pharmacy at 6") is NaturalLanguageIntentParser.ParsedIntent.Reminder)
-        assertTrue(NaturalLanguageIntentParser.parse("Meeting tomorrow at 3 PM") is NaturalLanguageIntentParser.ParsedIntent.CalendarEvent)
+        assertTrue(NaturalLanguageIntentParser.parse("Wake me up at 7:30", currentTimeMs = at(12)) is NaturalLanguageIntentParser.ParsedIntent.Alarm)
+        assertTrue(NaturalLanguageIntentParser.parse("Remind me to call the pharmacy at 6", currentTimeMs = at(12)) is NaturalLanguageIntentParser.ParsedIntent.Reminder)
+        assertTrue(NaturalLanguageIntentParser.parse("Meeting tomorrow at 3 PM", currentTimeMs = at(12)) is NaturalLanguageIntentParser.ParsedIntent.CalendarEvent)
     }
 
     private fun at(hour: Int, minute: Int = 0): Long = Calendar.getInstance().apply {
@@ -1530,5 +1547,119 @@ class NaturalLanguageIntentParserTest {
         assertEquals("2026-10-30 10:00", shown(usReminder("remind me to call mom this time tomorrow").triggerMillis))
         assertEquals("2026-11-05 10:00", shown(usReminder("remind me to call mom same time next week").triggerMillis))
         assertNull(readAt("remind me to call mom this time"))
+    }
+
+    @Test
+    fun alarmLabelsAreExtractedAndPreservedAcrossNaturalPhrasings() {
+        val now = thursday(10)
+
+        val meds = NaturalLanguageIntentParser.parse("set alarm for 7am take medicine", now)
+            as NaturalLanguageIntentParser.ParsedIntent.Alarm
+        assertEquals(7, meds.hour)
+        assertEquals(0, meds.minute)
+        assertEquals("take medicine", meds.message)
+
+        val flight = NaturalLanguageIntentParser.parse("wake me up at 6:30 for flight", now)
+            as NaturalLanguageIntentParser.ParsedIntent.Alarm
+        assertEquals(6, flight.hour)
+        assertEquals(30, flight.minute)
+        assertEquals("flight", flight.message)
+
+        val gym = NaturalLanguageIntentParser.parse("alarm 8pm gym", now)
+            as NaturalLanguageIntentParser.ParsedIntent.Alarm
+        assertEquals(20, gym.hour)
+        assertEquals(0, gym.minute)
+        assertEquals("gym", gym.message)
+
+        val named = NaturalLanguageIntentParser.parse("set alarm for 7:30am called Morning Meds", now)
+            as NaturalLanguageIntentParser.ParsedIntent.Alarm
+        assertEquals(7, named.hour)
+        assertEquals(30, named.minute)
+        assertEquals("Morning Meds", named.message)
+
+        val labelBeforeTime = NaturalLanguageIntentParser.parse("alarm for gym at 8pm", now)
+            as NaturalLanguageIntentParser.ParsedIntent.Alarm
+        assertEquals(20, labelBeforeTime.hour)
+        assertEquals(0, labelBeforeTime.minute)
+        assertEquals("gym", labelBeforeTime.message)
+
+        val relative = NaturalLanguageIntentParser.parse("alarm in 20 minutes take medicine", now)
+            as NaturalLanguageIntentParser.ParsedIntent.Alarm
+        assertEquals(10, relative.hour)
+        assertEquals(20, relative.minute)
+        assertEquals("take medicine", relative.message)
+
+        val unlabeled = NaturalLanguageIntentParser.parse("set alarm for 7am", now)
+            as NaturalLanguageIntentParser.ParsedIntent.Alarm
+        assertEquals("Alarm for 07:00", unlabeled.message)
+    }
+
+    @Test
+    fun multiMessengerRoutingSupportsTelegramSignalAndWhatsAppBusiness() {
+        val alex = com.pixel.intelligentsearch.core.data.ContactItem("Alex", "+1 415 555 0199", "")
+        val lookup: (String) -> com.pixel.intelligentsearch.core.data.ContactItem? = { name ->
+            listOf(mom, alex).firstOrNull { NaturalLanguageIntentParser.namesContact(name, it.name) }
+        }
+        val allInstalled: (String) -> Boolean = { true }
+
+        val telegram = NaturalLanguageIntentParser.parse(
+            "telegram mom hello", contactLookup = lookup, isPackageInstalled = allInstalled
+        ) as NaturalLanguageIntentParser.ParsedIntent.DirectMessage
+        assertEquals("Mom", telegram.recipientName)
+        assertEquals("hello", telegram.body)
+        assertEquals(NaturalLanguageIntentParser.Messenger.TELEGRAM, telegram.messenger)
+        assertFalse(telegram.isWhatsApp)
+        assertNotNull(telegram.fallbackIntent)
+
+        val signal = NaturalLanguageIntentParser.parse(
+            "signal alex on my way", contactLookup = lookup, isPackageInstalled = allInstalled
+        ) as NaturalLanguageIntentParser.ParsedIntent.DirectMessage
+        assertEquals("Alex", signal.recipientName)
+        assertEquals("on my way", signal.body)
+        assertEquals(NaturalLanguageIntentParser.Messenger.SIGNAL, signal.messenger)
+        assertFalse(signal.isWhatsApp)
+        assertNotNull(signal.fallbackIntent)
+
+        val waBiz = NaturalLanguageIntentParser.parse(
+            "whatsapp business mom hi there", contactLookup = lookup, isPackageInstalled = allInstalled
+        ) as NaturalLanguageIntentParser.ParsedIntent.DirectMessage
+        assertEquals("Mom", waBiz.recipientName)
+        assertEquals("hi there", waBiz.body)
+        assertEquals(NaturalLanguageIntentParser.Messenger.WHATSAPP_BUSINESS, waBiz.messenger)
+        assertTrue(waBiz.isWhatsApp)
+        assertNotNull(waBiz.fallbackIntent)
+
+        // Prepositional "on/via <messenger>" clauses also route cleanly.
+        val viaTelegram = NaturalLanguageIntentParser.parse(
+            "message Alex on telegram saying see you at 5", contactLookup = lookup, isPackageInstalled = allInstalled
+        ) as NaturalLanguageIntentParser.ParsedIntent.DirectMessage
+        assertEquals(NaturalLanguageIntentParser.Messenger.TELEGRAM, viaTelegram.messenger)
+        assertEquals("see you at 5", viaTelegram.body)
+
+        val viaSignal = NaturalLanguageIntentParser.parse(
+            "text Alex via signal: on my way", contactLookup = lookup, isPackageInstalled = allInstalled
+        ) as NaturalLanguageIntentParser.ParsedIntent.DirectMessage
+        assertEquals(NaturalLanguageIntentParser.Messenger.SIGNAL, viaSignal.messenger)
+        assertEquals("on my way", viaSignal.body)
+
+        // When only WhatsApp Business is installed, plain "whatsapp" falls back to WhatsApp Business gracefully.
+        val waFallbackToBiz = NaturalLanguageIntentParser.parse(
+            "whatsapp mom hello", contactLookup = lookup, isPackageInstalled = { it == "com.whatsapp.w4b" }
+        ) as NaturalLanguageIntentParser.ParsedIntent.DirectMessage
+        assertEquals(NaturalLanguageIntentParser.Messenger.WHATSAPP_BUSINESS, waFallbackToBiz.messenger)
+        assertTrue(waFallbackToBiz.isWhatsApp)
+
+        // When the requested messenger is not installed, routing degrades cleanly to SMS.
+        val uninstalledSignal = NaturalLanguageIntentParser.parse(
+            "signal alex on my way", contactLookup = lookup, isPackageInstalled = { false }
+        ) as NaturalLanguageIntentParser.ParsedIntent.DirectMessage
+        assertEquals(NaturalLanguageIntentParser.Messenger.SMS, uninstalledSignal.messenger)
+        assertFalse(uninstalledSignal.isWhatsApp)
+        assertNull(uninstalledSignal.fallbackIntent)
+
+        // Ordinary searches starting with messenger app names stay searches.
+        for (searchQuery in listOf("signal strength test", "telegram bot api", "whatsapp business app")) {
+            assertNull(searchQuery, NaturalLanguageIntentParser.parse(searchQuery, contactLookup = lookup, isPackageInstalled = allInstalled))
+        }
     }
 }

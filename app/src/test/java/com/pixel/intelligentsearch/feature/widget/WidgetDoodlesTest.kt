@@ -241,4 +241,54 @@ class WidgetDoodlesTest {
         assertEquals(WidgetActivity::class.java.name, intent.component?.className)
         assertEquals("First Day of Spring", intent.getStringExtra(SearchManager.QUERY))
     }
+
+    @Test
+    fun rotationSaltIsGeneratedOnceAndPersistedInSharedPreferences() {
+        WidgetDoodles.rotationSalt = null
+        prefs.edit().remove(WidgetDoodles.ROTATION_SALT_KEY).commit()
+
+        val first = WidgetDoodles.resolveRotationSalt(prefs)
+        assertEquals(true, prefs.contains(WidgetDoodles.ROTATION_SALT_KEY))
+        assertEquals(first, prefs.getLong(WidgetDoodles.ROTATION_SALT_KEY, 0L))
+
+        val second = WidgetDoodles.resolveRotationSalt(prefs)
+        assertEquals(first, second)
+
+        // Multi-occasion day rotation uses the persisted salt deterministically across calls.
+        val zone = ZoneId.of("America/New_York")
+        OccasionCalendar.region = { "US" }
+        OccasionCalendar.now = { ZonedDateTime.of(2027, 2, 9, 8, 15, 0, 0, zone) }
+        val doodleBefore = WidgetDoodles.current(prefs)
+        val doodleAfter = WidgetDoodles.current(prefs)
+        assertNotNull(doodleBefore)
+        assertEquals(doodleBefore, doodleAfter)
+        assertEquals(first, prefs.getLong(WidgetDoodles.ROTATION_SALT_KEY, 0L))
+    }
+
+    @Test
+    fun onSettingsChangedReschedulesAndCancelsJobWhenTogglingDoodlesAndWidgetTheme() {
+        placeWidget(id = 7, provider = SearchBoxWidgetProvider::class.java)
+        val stored = SettingsManager.storedPrefs(context)
+        stored.edit()
+            .putString(SettingsManager.WIDGET_THEME_STYLE.name, "System Default")
+            .putBoolean("widget_system_design_saved", true)
+            .putBoolean("widget_system_show_doodles", true)
+            .putBoolean("widget_material_design_saved", true)
+            .putBoolean("widget_material_show_doodles", false)
+            .commit()
+        OccasionCalendar.now = { ZonedDateTime.of(2026, 10, 30, 23, 0, 0, 0, ZoneId.of("America/New_York")) }
+
+        WidgetDoodles.onSettingsChanged(context)
+        assertNotNull(context.getSystemService(JobScheduler::class.java).getPendingJob(AppJob.DOODLE_CHANGE.id))
+
+        // Switching the search box to Material (whose doodles are off) cancels the wakeup job.
+        stored.edit().putString(SettingsManager.WIDGET_THEME_STYLE.name, "Material You (Minimal)").commit()
+        WidgetDoodles.onSettingsChanged(context)
+        assertNull(context.getSystemService(JobScheduler::class.java).getPendingJob(AppJob.DOODLE_CHANGE.id))
+
+        // Re-enabling doodles on Material reschedules the wakeup job immediately.
+        stored.edit().putBoolean("widget_material_show_doodles", true).commit()
+        WidgetDoodles.onSettingsChanged(context)
+        assertNotNull(context.getSystemService(JobScheduler::class.java).getPendingJob(AppJob.DOODLE_CHANGE.id))
+    }
 }

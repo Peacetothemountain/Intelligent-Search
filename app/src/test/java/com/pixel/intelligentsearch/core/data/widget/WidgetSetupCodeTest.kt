@@ -102,6 +102,14 @@ class WidgetSetupCodeTest {
     }
 
     @Test
+    fun discoverPageShortcutRoundTripsInASetupCode() {
+        val withDiscover = custom(WidgetDesign.SYSTEM).copy(shortcut1 = "Discover Page")
+        val code = WidgetSetupCode.encode(WidgetProfileDesign(WidgetDesign.SYSTEM, withDiscover, stock(WidgetDesign.MATERIAL)))
+        val got = WidgetSetupCode.decode(code, mine(), defaults)!!
+        assertEquals("Discover Page", got.system.shortcut1)
+    }
+
+    @Test
     fun aDamagedCodeIsRefused() {
         val code = WidgetSetupCode.encode(WidgetProfileDesign(WidgetDesign.SYSTEM, custom(WidgetDesign.SYSTEM), stock(WidgetDesign.MATERIAL)))
         val middle = code.length / 2

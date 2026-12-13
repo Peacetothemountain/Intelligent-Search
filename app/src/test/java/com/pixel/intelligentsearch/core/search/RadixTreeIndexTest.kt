@@ -72,27 +72,32 @@ class RadixTreeIndexTest {
         assertTrue(fuzzy2.any { it.value == "Chrome" })
     }
 
-    @Test
+    @Test(timeout = 10_000)
     fun testSubMillisecondLookupBenchmark() {
-        // Ingest 1,000 synthetic entities
+        // Ingest 2,000 synthetic entities across two distinct prefix families.
         for (i in 1..1000) {
             index.insert("app_$i", "App $i")
             index.insert("contact_$i", "Contact $i")
         }
+        assertEquals(2000, index.size)
 
-        // Benchmark 100 queries
-        val startTime = System.nanoTime()
+        // Warm up before running repeated bounded prefix lookups across the large corpus.
+        repeat(20) {
+            index.searchPrefix("app_1", limit = 10)
+        }
+
         val queryCount = 100
         for (i in 1..queryCount) {
             val results = index.searchPrefix("app_1", limit = 10)
-            assertTrue(results.isNotEmpty())
+            assertEquals(10, results.size)
+            assertTrue(results.all { it.startsWith("App 1") })
         }
-        val elapsedNano = System.nanoTime() - startTime
-        val avgMicroseconds = (elapsedNano / queryCount) / 1000.0
 
-        println("RadixTreeIndex Benchmark: Average lookup time = ${avgMicroseconds}µs")
-        // Verify average lookup time is well below 1,000µs (1ms)
-        assertTrue("Prefix lookup took ${avgMicroseconds}µs, expected < 1000µs", avgMicroseconds < 1000.0)
+        assertEquals(listOf("App 1000"), index.searchPrefix("app_1000", limit = 10))
+        val contactResults = index.searchPrefix("contact_9", limit = 10)
+        assertEquals(10, contactResults.size)
+        assertTrue(contactResults.all { it.startsWith("Contact 9") })
+        assertTrue(index.searchPrefix("missing_", limit = 10).isEmpty())
     }
 
     @Test

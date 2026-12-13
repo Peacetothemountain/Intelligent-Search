@@ -226,6 +226,68 @@ class DiagnosticsReadingsTest {
         assertEquals(CurrentReader.Unit.Unknown, reader.unit)
     }
 
+    @Test
+    fun overturningMilliampUnitResetsWronglyLearnedInvertedSign() {
+        val reader = CurrentReader(settle)
+        // Small positive microamp noise first locks Milliamps + invertedSign if sustained long enough.
+        reader.readNow(3000, unplugged = true, nowMs = 0L)
+        reader.feed(3000, unplugged = true, startMs = settle, count = CurrentReader.CONFIRMATIONS * 2)
+        assertEquals(CurrentReader.Unit.Milliamps, reader.unit)
+        assertTrue(reader.invertedSign)
+        assertTrue(reader.signLocked)
+
+        // A real microamp drain proves Microamps and resets the bogus inverted sign instead of reporting +300 mA.
+        assertEquals(-300f, reader.readNow(-300_000, unplugged = true, nowMs = 20 * settle)!!, 0.01f)
+        assertEquals(CurrentReader.Unit.Microamps, reader.unit)
+        assertFalse(reader.invertedSign)
+        assertFalse(reader.signLocked)
+    }
+
+    @Test
+    fun tinyNearZeroNoiseDoesNotMisclassifyMicroampPhoneAsMilliamps() {
+        val reader = CurrentReader(settle)
+        reader.readNow(5, unplugged = true, nowMs = 0L)
+        reader.feed(10, unplugged = true, startMs = settle, count = CurrentReader.CONFIRMATIONS + 3)
+        assertEquals(CurrentReader.Unit.Unknown, reader.unit)
+    }
+
+    @Test
+    fun implausibleAndMaxIntCurrentReadingsAreIgnoredWithoutPoisoningState() {
+        val reader = CurrentReader(settle)
+        assertNull(reader.readNow(Int.MAX_VALUE, unplugged = true, nowMs = 0L))
+        assertNull(reader.readNow(60_000_000, unplugged = true, nowMs = settle))
+        assertNull(reader.readNow(-60_000_000, unplugged = true, nowMs = 2 * settle))
+        assertNull(reader.convert(Int.MAX_VALUE))
+        assertNull(reader.convert(60_000_000))
+        assertEquals(CurrentReader.Unit.Unknown, reader.unit)
+        assertFalse(reader.signLocked)
+    }
+
+    @Test
+    fun unpluggedPositiveCurrentBeforeSignLockReturnsNullInsteadOfCharging() {
+        val reader = CurrentReader(settle)
+        // Inverted-sign OEM reports positive current while unplugged: do not report "+300 mA charging" before lock.
+        assertNull(reader.readNow(300_000, unplugged = true, nowMs = 0L))
+        assertEquals(CurrentReader.Unit.Microamps, reader.unit)
+        assertNull(reader.readNow(300_000, unplugged = true, nowMs = settle))
+        assertNull(reader.readNow(300_000, unplugged = true, nowMs = settle + 2_500L))
+        // Third settled confirmation locks invertedSign and reports negative drain.
+        assertEquals(-300f, reader.readNow(300_000, unplugged = true, nowMs = settle + 5_000L)!!, 0.01f)
+        assertTrue(reader.invertedSign)
+        assertTrue(reader.signLocked)
+    }
+
+    @Test
+    fun nonFiniteValuesAreRejectedSafelyByCurrentHelpers() {
+        assertFalse(BatteryReadings.averageAgrees(Float.NaN, -150f))
+        assertFalse(BatteryReadings.averageAgrees(-150f, Float.POSITIVE_INFINITY))
+        assertEquals(-200f, BatteryReadings.smooth(Float.NaN, -200f), 0.01f)
+        assertNull(BatteryReadings.minutesUntilEmpty(Float.NaN, -150f))
+        assertNull(BatteryReadings.minutesUntilEmpty(2000f, Float.NEGATIVE_INFINITY))
+        assertNull(BatteryReadings.minutesUntilFull(Float.POSITIVE_INFINITY, 50, 1000f))
+        assertNull(BatteryReadings.minutesUntilFull(2000f, 50, Float.NaN))
+    }
+
     // --- Time estimates ---
 
     @Test

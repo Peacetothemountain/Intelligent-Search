@@ -40,7 +40,9 @@ class WidgetColorBackupTest {
 
     @Before fun setUp() {
         prefs.edit().clear().commit()
-        backup = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        backup = BackupManager(context, SettingsManager(context), db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
     }
 
     @After fun tearDown() = db.close()

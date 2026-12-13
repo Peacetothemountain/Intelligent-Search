@@ -116,10 +116,9 @@ class SettingsHapticsTest {
 
     @Test
     fun aWidgetEditorTabGivesOneHaptic() {
-        // The Custom subtheme adds the Color Studio tab.
         prefs.edit().putBoolean("widget_system_design_saved", true).putString("widget_system_subtheme", "Custom").commit()
         showWidgetEditor()
-        assertEquals(1, clickHapticsOf("Color Studio"))
+        assertEquals(1, clickHapticsOf("Colors"))
     }
 
     @Test
@@ -140,13 +139,14 @@ class SettingsHapticsTest {
 
     @Test
     fun theWidgetElementPickerGivesOneHaptic() {
-        // Custom icon colours, set one element at a time.
+        // Custom icon colours, set one element at a time, live in the unified Colors tab.
         prefs.edit()
             .putBoolean("widget_system_design_saved", true)
             .putString("widget_system_material_g_icon", "Custom G Icon")
             .putBoolean("widget_system_custom_sync_colors", false)
             .commit()
         showWidgetEditor()
+        clickHapticsOf("Colors")
         assertEquals(1, clickHapticsOf("G Icon"))
     }
 

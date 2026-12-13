@@ -1,22 +1,43 @@
 package com.pixel.intelligentsearch.core.search
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.util.Calendar
+import java.util.TimeZone
 
 class AuditRegressionTest {
 
+    private lateinit var savedTimeZone: TimeZone
+
+    @Before
+    fun pinUtcTimeZone() {
+        savedTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @After
+    fun restoreTimeZone() {
+        TimeZone.setDefault(savedTimeZone)
+    }
+
+    private fun wednesdayMorning(): Calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        set(2026, Calendar.OCTOBER, 7, 9, 0, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+
     private fun startOf(intent: NaturalLanguageIntentParser.ParsedIntent?): Calendar {
         val event = intent as NaturalLanguageIntentParser.ParsedIntent.CalendarEvent
-        return Calendar.getInstance().apply { timeInMillis = event.startMillis }
+        return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = event.startMillis }
     }
 
     @Test
     fun weekdayMovesEventToTheNextMatchingDay() {
-        // Wednesday 2026-10-07 09:00 local time.
-        val base = Calendar.getInstance().apply { set(2026, Calendar.OCTOBER, 7, 9, 0, 0) }
+        // Wednesday 2026-10-07 09:00 UTC.
+        val base = wednesdayMorning()
         val parsed = NaturalLanguageIntentParser.parse("meeting lunch with Sam on Friday at 1pm", base.timeInMillis)
 
         val start = startOf(parsed)
@@ -28,7 +49,7 @@ class AuditRegressionTest {
 
     @Test
     fun namingTodaysWeekdayMeansNextWeek() {
-        val base = Calendar.getInstance().apply { set(2026, Calendar.OCTOBER, 7, 9, 0, 0) } // Wednesday
+        val base = wednesdayMorning() // Wednesday
         val start = startOf(NaturalLanguageIntentParser.parse("meeting standup wednesday at 10am", base.timeInMillis))
         assertEquals(14, start.get(Calendar.DAY_OF_MONTH))
     }
@@ -36,7 +57,7 @@ class AuditRegressionTest {
     @Test
     fun outOfRangeClockTimeIsRejectedInsteadOfRollingIntoAnotherDay() {
         // Clamping it to 23:59 still set the event at a time nobody asked for; it is no event at all.
-        val base = Calendar.getInstance().apply { set(2026, Calendar.OCTOBER, 7, 9, 0, 0) }
+        val base = wednesdayMorning()
         assertNull(NaturalLanguageIntentParser.parse("meeting review at 27:90", base.timeInMillis))
     }
 
@@ -102,7 +123,7 @@ class AuditRegressionTest {
 
     @Test
     fun nlpTimeBoundaryAndPhoneCallValidation() {
-        val base = Calendar.getInstance().apply { set(2026, Calendar.OCTOBER, 7, 9, 0, 0) }
+        val base = wednesdayMorning()
         // "10" is no time; under the whole-phrase rule a number left in the task makes no reminder at all.
         assertNull(NaturalLanguageIntentParser.parse("remind me to meet 10 americans at 3pm", base.timeInMillis))
 

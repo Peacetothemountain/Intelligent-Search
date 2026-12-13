@@ -1,4 +1,4 @@
-name: Build & Publish Release APK
+name: Build & Publish Release APK & AAB
 
 on:
   push:
@@ -11,8 +11,9 @@ permissions:
 
 jobs:
   release:
-    name: Build & Upload Release APK
+    name: Build & Upload Release APK & AAB
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       # Actions are pinned to full commit SHAs (tag in the comment) so a moved tag can't change the build.
       # The job's token can write to the repository and the build runs third-party Gradle code, so the token is not
@@ -40,20 +41,8 @@ jobs:
             exit 1
           fi
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
-
-      - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Set up Gradle
+        uses: ./.github/actions/gradle
 
       # build.gradle.kts signs with release.keystore at the repo root plus the RELEASE_* variables, and
       # produces an unsigned APK (a different file name) when any of them is missing, so stop here instead.
@@ -72,31 +61,36 @@ jobs:
           done
           echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > release.keystore
 
-      - name: Build Release APK
+      - name: Build Release APK & AAB
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease bundleRelease --no-daemon
 
-      # Name the APK like the earlier releases: tag v9.3.1-125 gives IntelligentSearch-9.3.1-125.apk.
-      - name: Verify and name the signed APK
+      # Name artifacts like earlier releases: tag v9.3.1-125 gives IntelligentSearch-9.3.1-125.{apk,aab}.
+      - name: Verify and name the signed APK, AAB, and R8 mapping
         run: |
+          version="${GITHUB_REF_NAME#v}"
           test -f app/build/outputs/apk/release/app-release.apk
-          mv app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/IntelligentSearch-${GITHUB_REF_NAME#v}.apk"
+          test -f app/build/outputs/bundle/release/app-release.aab
+          test -f app/build/outputs/mapping/release/mapping.txt
+          mv app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/IntelligentSearch-${version}.apk"
+          mv app/build/outputs/bundle/release/app-release.aab "app/build/outputs/bundle/release/IntelligentSearch-${version}.aab"
           # R8's mapping turns a minified crash trace (names like yy2.j) back into the app's own classes.
-          cp app/build/outputs/mapping/release/mapping.txt "app/build/outputs/apk/release/IntelligentSearch-${GITHUB_REF_NAME#v}-mapping.txt"
+          cp app/build/outputs/mapping/release/mapping.txt "app/build/outputs/apk/release/IntelligentSearch-${version}-mapping.txt"
 
       - name: Remove signing keystore
         if: always()
         run: rm -f release.keystore
 
       # Releases on a public repository are public.
-      - name: Create GitHub Release & Attach APK
+      - name: Create GitHub Release & Attach Artifacts
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: |
             app/build/outputs/apk/release/IntelligentSearch-*.apk
+            app/build/outputs/bundle/release/IntelligentSearch-*.aab
             app/build/outputs/apk/release/IntelligentSearch-*-mapping.txt
           name: Intelligent Search ${{ github.ref_name }}
           draft: false

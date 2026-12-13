@@ -59,14 +59,14 @@ class GoogleSansFlexEverywhereTest {
     /**
      * No source picks a font other than Google Sans Flex: not the platform's default families, not a platform
      * Typeface, and no TextStyle built from scratch without a font (which falls back to Roboto). Monospace is kept
-     * only where text is typed syntax: the adb commands and the !bang triggers.
+     * only where text is typed syntax: adb commands, !bang triggers, and Markdown code blocks in AI answers.
      */
     @Test
     fun noSourcePicksAnotherFont() {
         val sources = File("src/main/java").walkTopDown().filter { it.extension == "kt" }.toList()
         assertTrue("sources found", sources.size > 50)
         val forbidden = Regex("""FontFamily\.(Default|SansSerif|Serif|Cursive)\b|Typeface\.(DEFAULT|DEFAULT_BOLD|SANS_SERIF|SERIF|create)\b""")
-        val monospaceAllowed = setOf("SearchRoleInfoDialog.kt", "WebShortcutBadges.kt")
+        val monospaceAllowed = setOf("SearchRoleInfoDialog.kt", "WebShortcutBadges.kt", "OverlayActionRows.kt", "GeminiInputBar.kt")
         val problems = mutableListOf<String>()
         for (file in sources) {
             val text = file.readText()

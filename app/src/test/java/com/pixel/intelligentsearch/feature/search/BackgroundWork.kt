@@ -18,6 +18,9 @@ import org.robolectric.Shadows.shadowOf
 
 private val running = AtomicInteger()
 
+/** Number of tasks currently dispatched on the counting IO/Default test dispatchers. */
+internal fun activeBackgroundWorkCount(): Int = running.get()
+
 /** Runs on [dispatcher] as usual, counting each task from the moment it is handed over until it has ended. */
 private class CountingDispatcher(private val dispatcher: CoroutineDispatcher) : CoroutineDispatcher() {
     override fun dispatch(context: CoroutineContext, block: Runnable) {

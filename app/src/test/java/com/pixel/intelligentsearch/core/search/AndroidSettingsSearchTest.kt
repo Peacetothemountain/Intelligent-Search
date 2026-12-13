@@ -506,6 +506,62 @@ class AndroidSettingsSearchTest {
         assertEquals("appearance", page?.appRoute)
     }
 
+    @Test
+    fun flexibleMultiTokenOutOfOrderPunctuatedAndSynonymQueriesFindTheirPages() {
+        val search = everyPageResolves()
+
+        val strongExpected = mapOf(
+            "dark mode" to "Display",
+            "mode dark" to "Display",
+            "dark-mode" to "Display",
+            "theme dark" to "Display",
+            "wifi calling" to "Wi-Fi",
+            "wi-fi calling" to "Wi-Fi",
+            "calling wifi" to "Wi-Fi",
+            "calling wi-fi" to "Wi-Fi",
+            "wireless calling" to "Wi-Fi",
+            "battery usage" to "Battery",
+            "usage battery" to "Battery",
+            "battery: usage" to "Battery",
+            "battery use" to "Battery",
+            "display timeout" to "Display",
+            "timeout display" to "Display",
+            "screen sleep" to "Display",
+            "display sleep" to "Display",
+            "timeout screen" to "Display",
+            "screen lock" to "Security",
+            "lock screen" to "Security",
+            "lock-screen" to "Security",
+            "display lock" to "Security",
+            "vibration and sound" to "Sound & Vibration",
+            "sound and vibration" to "Sound & Vibration",
+            "saver battery" to "Battery Saver",
+            "optimization battery" to "Battery Optimization"
+        )
+        for ((query, expectedTitle) in strongExpected) {
+            val first = search.search(query).firstOrNull()
+            assertEquals("first result for \"$query\"", expectedTitle, first?.title)
+            assertTrue("\"$query\" should be a strong match", first!!.isStrongMatch)
+        }
+
+        val crossTermExpected = mapOf(
+            "bluetooth devices" to "Bluetooth",
+            "devices bluetooth" to "Bluetooth",
+            "bt devices" to "Bluetooth",
+            "bluetooth device" to "Bluetooth",
+            "pair bluetooth" to "Bluetooth",
+            "audio vibration" to "Sound & Vibration",
+            "mode power saving" to "Battery Saver"
+        )
+        for ((query, expectedTitle) in crossTermExpected) {
+            val first = search.search(query).firstOrNull()
+            assertEquals("first result for \"$query\"", expectedTitle, first?.title)
+        }
+
+        // Unlisted queries stay excluded even with flexible multi-token matching.
+        assertEquals(emptyList<String>(), titles(search, "screen time"))
+    }
+
     /** The page title each route's screen shows. */
     private fun titleOf(route: Route): String = when (route) {
         Route.ManageHiddenApps -> "Manage Hidden Apps"

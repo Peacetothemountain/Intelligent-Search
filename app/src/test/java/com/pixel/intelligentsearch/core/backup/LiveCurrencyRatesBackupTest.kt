@@ -31,7 +31,9 @@ class LiveCurrencyRatesBackupTest {
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
         val settingsManager = SettingsManager(context)
         val currencyRates = CurrencyRateRepository(context, settingsManager)
-        val backupManager = BackupManager(context, settingsManager, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }, currencyRates)
+        val backupManager = BackupManager(context, settingsManager, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }, currencyRates).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         val uri = Uri.fromFile(File(context.cacheDir, "tor_engine.json"))
         fun dailyWorkPending() = AppJob.CURRENCY_DAILY.isPending(context)
 
@@ -61,11 +63,13 @@ class LiveCurrencyRatesBackupTest {
         val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
         val settingsManager = SettingsManager(context)
         val currencyRates = CurrencyRateRepository(context, settingsManager)
-        val backupManager = BackupManager(context, settingsManager, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }, currencyRates)
+        val backupManager = BackupManager(context, settingsManager, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }, currencyRates).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
         val uri = Uri.fromFile(File(context.cacheDir, "resume.json"))
         fun dailyWorkPending() = AppJob.CURRENCY_DAILY.isPending(context)
         // Rates were fetched before, so the daily refresh is kept whenever fetching is allowed.
-        val rates = CurrencyRates("eur", mapOf("eur" to 1.0, "usd" to 1.08), java.time.LocalDate.now())
+        val rates = CurrencyRates("eur", mapOf("eur" to 1.0, "usd" to 1.08), java.time.LocalDate.of(2026, 3, 10))
         assertTrue(CurrencyRateStore(File(context.filesDir, CurrencyRateRepository.FILE_NAME)).save(rates))
         settingsManager.updateSetting(SettingsManager.LIVE_CURRENCY_RATES, true)
 

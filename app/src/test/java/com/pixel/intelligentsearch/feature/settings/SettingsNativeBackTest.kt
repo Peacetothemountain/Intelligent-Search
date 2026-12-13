@@ -219,7 +219,7 @@ class SettingsNativeBackTest {
     /**
      * Just after letting go, Main is only a picture, and the real page under it is Appearance, leaving, invisible. A tap
      * on one of Appearance's switches where it is now drawn, and one on Main's Launch Portal row as the user sees it,
-     * must change nothing and open nothing: the first used to turn System Vibration off unseen.
+     * must change nothing and open nothing: the first used to flip a switch unseen.
      */
     @Test
     fun aTapAsThePageUnderneathSettlesReachesNoPage() {
@@ -232,8 +232,8 @@ class SettingsNativeBackTest {
         swipeBack()
         // About 50 ms after letting go, while Appearance is still fading out.
         repeat(3) { compose.mainClock.advanceTimeByFrame() }
-        val vibration = compose.onNodeWithText("System Vibration").fetchSemanticsNode().boundsInRoot.center
-        compose.onRoot().performTouchInput { click(vibration) }
+        val wallpaper = compose.onNodeWithText("Show Wallpaper").fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { click(wallpaper) }
         compose.onRoot().performTouchInput { click(launchPortal) }
         compose.settle(steps = 15)
         assertEquals(before, prefs().all)

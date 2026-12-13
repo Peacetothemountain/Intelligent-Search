@@ -20,8 +20,12 @@ import com.pixel.intelligentsearch.core.data.CalendarEvent
 import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.feature.search.openGlanceItem
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,7 +42,8 @@ import org.robolectric.shadows.ShadowNotificationListenerService
 class AndroidGlanceSourceTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
-    private val source get() = AndroidGlanceSource(context, NotificationIndex())
+    private val fixedMidday: ZonedDateTime = ZonedDateTime.of(2026, 11, 6, 12, 0, 0, 0, ZoneOffset.UTC)
+    private val source get() = AndroidGlanceSource(context, NotificationIndex()) { fixedMidday }
 
     private val alarmOnly = GlanceToggles(alarm = true, timers = false, media = false, birthdays = false)
     private val timersOnly = GlanceToggles(alarm = false, timers = true, media = false, birthdays = false, notifications = true)
@@ -58,7 +63,7 @@ class AndroidGlanceSourceTest {
     fun theNextAlarmKeepsThePageItsAppGaveIt() {
         val show = PendingIntent.getActivity(context, 0, alarmPage, PendingIntent.FLAG_IMMUTABLE)
         val ring = PendingIntent.getBroadcast(context, 1, Intent("ring"), PendingIntent.FLAG_IMMUTABLE)
-        val at = System.currentTimeMillis() + 60 * 60 * 1000L
+        val at = fixedMidday.plusHours(1).toInstant().toEpochMilli()
         context.getSystemService(AlarmManager::class.java).setAlarmClock(AlarmManager.AlarmClockInfo(at, show), ring)
         val alarm = runBlocking { source.snapshots(alarmOnly, emptySet()).first() }.alarm
         assertEquals(at, alarm?.triggerAt)
@@ -138,9 +143,10 @@ class AndroidGlanceSourceTest {
         assertEquals(Uri.parse("content://com.android.calendar/time/5000"), started?.data)
     }
 
-    /** The calendar's instances: one timed event an hour from now per title. */
+    /** The calendar's instances: one timed event at a fixed midday timestamp per title. */
     class CalendarProvider : ContentProvider() {
         companion object {
+            private val FIXED_BEGIN = ZonedDateTime.of(2026, 11, 6, 13, 0, 0, 0, ZoneOffset.UTC).toInstant().toEpochMilli()
             @Volatile var titles: List<String> = emptyList()
             @Volatile var queries = 0
         }
@@ -150,10 +156,9 @@ class AndroidGlanceSourceTest {
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sortOrder: String?): Cursor {
             queries++
             val columns = projection ?: emptyArray()
-            val begin = System.currentTimeMillis() + 60 * 60 * 1000L
             return MatrixCursor(columns).apply {
                 titles.forEachIndexed { i, title ->
-                    val row = mapOf(Instances.TITLE to title, Instances.BEGIN to begin, Instances.EVENT_ID to i + 1L, Instances.ALL_DAY to 0)
+                    val row = mapOf(Instances.TITLE to title, Instances.BEGIN to FIXED_BEGIN, Instances.EVENT_ID to i + 1L, Instances.ALL_DAY to 0)
                     addRow(columns.map { row[it] })
                 }
             }
@@ -170,5 +175,31 @@ class AndroidGlanceSourceTest {
         grantNotificationAccess(false)
         runBlocking { source.snapshots(timersOnly, emptySet()).first() }
         assertEquals(0, ShadowNotificationListenerService.getRebindRequestCount())
+    }
+
+    @Test
+    fun calendarFlowRequeriesAutomaticallyAtMidnightRollover() {
+        calendarWith("Before Midnight")
+        val midnightSource = AndroidGlanceSource(context, NotificationIndex()) {
+            // 30 ms before midnight so the rollover coroutine ticks quickly and deterministically.
+            ZonedDateTime.of(2026, 11, 6, 23, 59, 59, 970_000_000, ZoneOffset.UTC)
+        }
+        val seen = mutableListOf<List<String>>()
+        runBlocking {
+            withTimeout(5_000L) {
+                midnightSource.snapshots(calendarOnly, emptySet())
+                    .onEach { snap ->
+                        val titles = snap.events.map { it.title }
+                        seen += titles
+                        if (titles == listOf("Before Midnight")) {
+                            CalendarProvider.titles = listOf("After Midnight")
+                        }
+                    }
+                    .first { snap -> snap.events.map { it.title } == listOf("After Midnight") }
+            }
+        }
+        assertEquals(listOf("Before Midnight"), seen.first())
+        assertEquals(listOf("After Midnight"), seen.last())
+        assertEquals(listOf(listOf("Before Midnight"), listOf("After Midnight")), seen.distinct())
     }
 }

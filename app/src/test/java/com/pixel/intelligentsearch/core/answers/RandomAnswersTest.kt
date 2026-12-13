@@ -94,4 +94,39 @@ class RandomAnswersTest {
             assertNull("\"$query\" should not be a chance answer", answers(1, 1, 1).second.evaluate(query))
         }
     }
+
+    @Test
+    fun rerollDrawsFreshValidOutcomesForTheSameQuery() {
+        val (_, coins) = answers(1, 0, 1)
+        assertEquals(RandomAnswers.RandomAnswer("Heads", "Coin flip"), coins.evaluate("flip a coin"))
+        assertEquals(RandomAnswers.RandomAnswer("Tails", "Coin flip"), coins.reroll("flip a coin"))
+        assertEquals(RandomAnswers.RandomAnswer("Heads", "Coin flip"), coins.reroll("flip a coin"))
+
+        val (_, dice) = answers(2, 5, 6, 4)
+        assertEquals(RandomAnswers.RandomAnswer("7", "Dice roll · 2d6: 2 + 5"), dice.evaluate("roll 2d6"))
+        assertEquals(RandomAnswers.RandomAnswer("10", "Dice roll · 2d6: 6 + 4"), dice.reroll("roll 2d6"))
+
+        val (_, numbers) = answers(12, 87)
+        assertEquals(RandomAnswers.RandomAnswer("12", "Random number from 1 to 100"), numbers.evaluate("random number 1-100"))
+        assertEquals(RandomAnswers.RandomAnswer("87", "Random number from 1 to 100"), numbers.reroll("random number 1-100"))
+
+        assertNull(answers(1).second.reroll("random facts"))
+    }
+
+    @Test
+    fun kindOfAndKindFromSubtitleIdentifyEachChanceType() {
+        val randomAnswers = RandomAnswers(Scripted(1), Locale.US)
+        assertEquals(RandomAnswers.Kind.COIN, randomAnswers.kindOf("flip a coin"))
+        assertEquals("Flip again", RandomAnswers.Kind.COIN.actionLabel)
+        assertEquals(RandomAnswers.Kind.DICE, randomAnswers.kindOf("roll 2d6"))
+        assertEquals("Roll again", RandomAnswers.Kind.DICE.actionLabel)
+        assertEquals(RandomAnswers.Kind.NUMBER, randomAnswers.kindOf("pick a number between 1 and 10"))
+        assertEquals("Re-roll", RandomAnswers.Kind.NUMBER.actionLabel)
+        assertNull(randomAnswers.kindOf("random"))
+        assertNull(randomAnswers.kindOf("roll 0d6"))
+
+        assertEquals(RandomAnswers.Kind.COIN, RandomAnswers.kindFromSubtitle("Coin flip"))
+        assertEquals(RandomAnswers.Kind.DICE, RandomAnswers.kindFromSubtitle("Dice roll · 1d6"))
+        assertEquals(RandomAnswers.Kind.NUMBER, RandomAnswers.kindFromSubtitle("Random number from 1 to 100"))
+    }
 }

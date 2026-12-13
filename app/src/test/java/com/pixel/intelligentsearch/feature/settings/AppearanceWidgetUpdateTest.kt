@@ -15,10 +15,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
+import com.pixel.intelligentsearch.feature.search.finishBackgroundWork
 import com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
@@ -61,13 +63,11 @@ class AppearanceWidgetUpdateTest {
         compose.waitForIdle()
     }
 
-    /** Widget rebuilds run on a background thread; waits a while for one to replace [before]. */
-    private fun widgetViewAfterUpdates(before: View?): View? {
-        repeat(40) {
-            Thread.sleep(50)
-            shadowOf(Looper.getMainLooper()).idle()
-            if (widgets.getViewFor(widgetId) !== before) return widgets.getViewFor(widgetId)
-        }
+    /** Drains pending main-looper, injected-dispatcher, and debounced widget-update work. */
+    private fun widgetViewAfterUpdates(): View? {
+        finishBackgroundWork()
+        runBlocking { SearchWidgetProvider.awaitPendingUpdates() }
+        shadowOf(Looper.getMainLooper()).idle()
         return widgets.getViewFor(widgetId)
     }
 
@@ -80,7 +80,7 @@ class AppearanceWidgetUpdateTest {
         compose.waitForIdle()
 
         assertEquals(80, prefs[SettingsManager.BACKGROUND_BLUR])
-        assertSame(before, widgetViewAfterUpdates(before))
+        assertSame(before, widgetViewAfterUpdates())
     }
 
     @Test
@@ -93,6 +93,6 @@ class AppearanceWidgetUpdateTest {
         compose.onNodeWithText("Material Dark").performClick()
         compose.waitForIdle()
 
-        assertNotSame(before, widgetViewAfterUpdates(before))
+        assertNotSame(before, widgetViewAfterUpdates())
     }
 }

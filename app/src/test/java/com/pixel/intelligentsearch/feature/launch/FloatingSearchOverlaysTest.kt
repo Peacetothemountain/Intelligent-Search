@@ -3,7 +3,12 @@ package com.pixel.intelligentsearch.feature.launch
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Insets
 import android.os.Looper
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.R
@@ -16,6 +21,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -144,5 +150,122 @@ class FloatingSearchOverlaysTest {
         ShadowSettings.setCanDrawOverlays(false)
         FloatingSearchOverlays.sync(context)
         assertFalse(FloatingSearchOverlays.isButtonShowing)
+    }
+
+    @Test
+    fun hidingKeepsRootViewVisibleCollapsedTo1x1TransparentAndUntouchable() {
+        ShadowSettings.setCanDrawOverlays(true)
+        prefs.edit().put(SettingsManager.FLOATING_SEARCH_BUTTON, true).commit()
+        FloatingSearchOverlays.sync(context)
+
+        val view = FloatingSearchOverlays.buttonView as FloatingSearchButtonView
+        val params = FloatingSearchOverlays.buttonLayoutParams!!
+        val fullWidth = params.width
+        val fullHeight = params.height
+        assertTrue(fullWidth > 1 && fullHeight > 1)
+        assertEquals(View.VISIBLE, view.visibility)
+        assertEquals(View.VISIBLE, view.glyphVisibility)
+
+        assertTrue(view.performLongClick())
+        assertEquals("Root overlay must stay View.VISIBLE so WindowManager preserves hasOverlayUi", View.VISIBLE, view.visibility)
+        assertNotEquals(View.GONE, view.visibility)
+        assertEquals(1, params.width)
+        assertEquals(1, params.height)
+        assertEquals(0f, params.alpha, 0f)
+        assertTrue((params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0)
+        assertTrue((params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, view.importantForAccessibility)
+        assertEquals(View.INVISIBLE, view.glyphVisibility)
+
+        context.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(View.VISIBLE, view.visibility)
+        assertEquals(fullWidth, params.width)
+        assertEquals(fullHeight, params.height)
+        assertEquals(1f, params.alpha, 0f)
+        assertEquals(0, params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, view.importantForAccessibility)
+        assertEquals(View.VISIBLE, view.glyphVisibility)
+    }
+
+    @Test
+    fun safeAreaInsetChangeRepositionsButtonAndFullscreenHidesWithoutViewGone() {
+        ShadowSettings.setCanDrawOverlays(true)
+        prefs.edit()
+            .put(SettingsManager.FLOATING_SEARCH_BUTTON, true)
+            .put(SettingsManager.FLOATING_BUTTON_EDGE, "right")
+            .put(SettingsManager.FLOATING_BUTTON_POSITION, 0)
+            .commit()
+        FloatingSearchOverlays.sync(context)
+
+        val view = FloatingSearchOverlays.buttonView!!
+        val params = FloatingSearchOverlays.buttonLayoutParams!!
+        val initialX = params.x
+        val initialWidth = params.width
+
+        val insetChange = WindowInsets.Builder()
+            .setVisible(WindowInsets.Type.statusBars(), true)
+            .setInsetsIgnoringVisibility(WindowInsets.Type.statusBars(), Insets.of(0, 100, 0, 0))
+            .setInsetsIgnoringVisibility(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 60, 80))
+            .build()
+        view.dispatchApplyWindowInsets(insetChange)
+
+        assertTrue("Safe-area right inset should move button inward: ${params.x} < $initialX", params.x < initialX)
+        assertTrue("Safe-area top inset should move button below status bar: ${params.y} >= 100", params.y >= 100)
+
+        val fullscreenInsets = WindowInsets.Builder()
+            .setVisible(WindowInsets.Type.statusBars(), false)
+            .setInsetsIgnoringVisibility(WindowInsets.Type.statusBars(), Insets.of(0, 100, 0, 0))
+            .setInsetsIgnoringVisibility(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 60, 80))
+            .build()
+        view.dispatchApplyWindowInsets(fullscreenInsets)
+
+        assertEquals(View.VISIBLE, view.visibility)
+        assertEquals(1, params.width)
+        assertEquals(1, params.height)
+        assertEquals(0f, params.alpha, 0f)
+        assertTrue((params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0)
+
+        view.dispatchApplyWindowInsets(insetChange)
+        assertEquals(View.VISIBLE, view.visibility)
+        assertEquals(initialWidth, params.width)
+        assertEquals(1f, params.alpha, 0f)
+        assertEquals(0, params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+    }
+
+    @Test
+    fun windowConfigurationChangeKeepsCollapsedSizeWhileHiddenAndRestoresOnUnlock() {
+        ShadowSettings.setCanDrawOverlays(true)
+        prefs.edit().put(SettingsManager.FLOATING_SEARCH_BUTTON, true).commit()
+        FloatingSearchOverlays.sync(context)
+
+        val view = FloatingSearchOverlays.buttonView!!
+        val params = FloatingSearchOverlays.buttonLayoutParams!!
+        val fullWidth = params.width
+        assertTrue(view.performLongClick())
+        assertEquals(1, params.width)
+        assertEquals(1, params.height)
+
+        val newConfig = Configuration(context.resources.configuration).apply {
+            orientation = if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                Configuration.ORIENTATION_PORTRAIT
+            } else {
+                Configuration.ORIENTATION_LANDSCAPE
+            }
+            screenWidthDp += 120
+            screenHeightDp = (screenHeightDp - 120).coerceAtLeast(240)
+            fontScale = 1.3f
+        }
+        FloatingSearchOverlays.onWindowConfigurationChangedForTest(newConfig)
+
+        assertEquals("Config update while hidden must keep root View.VISIBLE", View.VISIBLE, view.visibility)
+        assertEquals("Config update while hidden must keep 1x1 width", 1, params.width)
+        assertEquals("Config update while hidden must keep 1x1 height", 1, params.height)
+        assertEquals(0f, params.alpha, 0f)
+
+        context.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(fullWidth, params.width)
+        assertEquals(1f, params.alpha, 0f)
     }
 }

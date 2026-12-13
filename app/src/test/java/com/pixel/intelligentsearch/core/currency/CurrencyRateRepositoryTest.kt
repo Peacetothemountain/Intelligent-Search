@@ -8,7 +8,13 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.core.currency.CurrencyRateRepository.RefreshResult
 import com.pixel.intelligentsearch.core.data.SettingsManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -23,8 +29,10 @@ import java.io.File
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Live rates are fetched (through a fake HTTP layer, never the network), saved and used offline; the built-in rates
@@ -267,5 +275,97 @@ class CurrencyRateRepositoryTest {
         repository().syncSchedule()
         assertNotNull(pending(AppJob.CURRENCY_DAILY))
         assertNull(pending(AppJob.CURRENCY_FIRST_FETCH))
+    }
+
+    @Test(timeout = 10_000)
+    fun staleRatesTriggerAsyncBackgroundRefreshAndEmitToStateFlow() = runBlocking {
+        val stale = CurrencyRates("eur", mapOf("eur" to 1.0, "usd" to 1.05), LocalDate.of(2026, 10, 15))
+        assertTrue(CurrencyRateStore(file).save(stale))
+
+        val freshDate = LocalDate.of(2026, 10, 20)
+        val repo = CurrencyRateRepository(
+            context, settings, CurrencyRateStore(file),
+            HttpsGet { url, _, _ ->
+                requested += url
+                EcbRatesParserTest.ecbFile(time = "2026-10-20", rates = "<Cube currency='USD' rate='1.1234'/>").toByteArray()
+            },
+            clock = Clock.fixed(freshDate.atTime(12, 0).toInstant(ZoneOffset.UTC), ZoneOffset.UTC)
+        )
+
+        assertNull(repo.rates.value)
+        val initial = repo.current()
+        assertEquals(LocalDate.of(2026, 10, 15), initial.date)
+        assertEquals(initial, repo.rates.value)
+        assertTrue(repo.isStale(initial))
+        assertTrue(requested.isEmpty())
+
+        repo.onCurrencyConverted(initial)
+        val updated = requireNotNull(withTimeout(5_000) {
+            repo.rates.first { it?.date == freshDate }
+        })
+        assertEquals(1.1234, updated.perBase.getValue("usd"), 0.0)
+        assertEquals(1, requested.size)
+        // Repeated conversions during cooldown do not trigger duplicate fetches.
+        repo.onCurrencyConverted(initial)
+        assertEquals(1, requested.size)
+    }
+
+    @Test(timeout = 10_000)
+    fun concurrentRefreshesCoalesceIntoASingleHttpRequest() = runBlocking {
+        val calls = AtomicInteger(0)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val repo = CurrencyRateRepository(
+            context, settings, CurrencyRateStore(file),
+            HttpsGet { url, _, _ ->
+                calls.incrementAndGet()
+                requested += url
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                EcbRatesParserTest.ecbFile(time = "2026-10-20").toByteArray()
+            },
+            clock = Clock.fixed(LocalDate.of(2026, 10, 20).atTime(12, 0).toInstant(ZoneOffset.UTC), ZoneOffset.UTC)
+        )
+
+        val first = async(Dispatchers.Default) { repo.refresh() }
+        assertTrue("first refresh never entered HTTP", entered.await(5, TimeUnit.SECONDS))
+        val second = async(Dispatchers.Default) { repo.refresh() }
+        delay(50)
+        release.countDown()
+
+        assertEquals(listOf(RefreshResult.UPDATED, RefreshResult.UPDATED), awaitAll(first, second))
+        assertEquals(1, calls.get())
+        assertEquals(LocalDate.of(2026, 10, 20), repo.rates.value?.date)
+    }
+
+    @Test
+    fun staleRefreshRespectsWebOffTorAndLiveRatesDisabled() {
+        val stale = CurrencyRates("eur", mapOf("eur" to 1.0, "usd" to 1.05), LocalDate.of(2026, 10, 15))
+        assertTrue(CurrencyRateStore(file).save(stale))
+        val today = LocalDate.of(2026, 10, 20)
+        fun repoAtToday() = CurrencyRateRepository(
+            context, settings, CurrencyRateStore(file),
+            HttpsGet { url, _, _ -> requested += url; EcbRatesParserTest.ecbFile(time = "2026-10-20").toByteArray() },
+            clock = Clock.fixed(today.atTime(12, 0).toInstant(ZoneOffset.UTC), ZoneOffset.UTC)
+        )
+
+        settings.set(SettingsManager.SEARCH_WEB, false)
+        val webOff = repoAtToday()
+        webOff.onCurrencyConverted(webOff.current())
+        assertFalse(webOff.refreshStaleAsync())
+
+        settings.set(SettingsManager.SEARCH_WEB, true)
+        settings.set(SettingsManager.SEARCH_ENGINE, "Tor Browser")
+        val tor = repoAtToday()
+        tor.onCurrencyConverted(tor.current())
+        assertFalse(tor.refreshStaleAsync())
+
+        settings.set(SettingsManager.SEARCH_ENGINE, "Google")
+        settings.set(SettingsManager.LIVE_CURRENCY_RATES, false)
+        val liveOff = repoAtToday()
+        liveOff.onCurrencyConverted(liveOff.current())
+        assertFalse(liveOff.refreshStaleAsync())
+
+        assertTrue(requested.isEmpty())
     }
 }

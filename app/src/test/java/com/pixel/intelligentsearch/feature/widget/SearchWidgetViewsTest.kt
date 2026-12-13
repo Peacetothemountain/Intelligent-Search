@@ -10,6 +10,9 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
 import com.pixel.intelligentsearch.R
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.theme.ThemeMode
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -81,6 +84,45 @@ class SearchWidgetViewsTest {
             }
             val neverShown = shownSomewhere.filterValues { !it }.keys.map { context.resources.getResourceEntryName(it) }
             assertTrue("Tappable but never shown (material=$material): $neverShown", neverShown.isEmpty())
+        }
+    }
+
+    @Test
+    fun leavingFestiveModeClearsGarlandBitmapAndHidesOverlay() {
+        for (material in listOf(false, true)) {
+            prefs.edit()
+                .clear()
+                .putBoolean(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES.name, true)
+                .putString(SettingsManager.THEME.name, ThemeMode.FESTIVE.storedValue)
+                .commit()
+
+            val host = FrameLayout(activity)
+            val festiveViews = SearchWidgetProvider.buildResponsiveViews(
+                context,
+                appWidgetId = 1,
+                isMaterialYou = material,
+                prefs = prefs
+            ).getValue(SearchWidgetProvider.STANDARD_WIDTH)
+            val widget = festiveViews.apply(activity, host)
+            val garland = widget.findViewById<ImageView>(R.id.widget_festive_overlay)
+
+            assertEquals("material=$material shows garland in Festive mode", View.VISIBLE, garland.visibility)
+            assertNotNull("material=$material attaches garland drawable in Festive mode", garland.drawable)
+
+            prefs.edit()
+                .putString(SettingsManager.THEME.name, ThemeMode.LIGHT.storedValue)
+                .commit()
+
+            val nonFestiveViews = SearchWidgetProvider.buildResponsiveViews(
+                context,
+                appWidgetId = 1,
+                isMaterialYou = material,
+                prefs = prefs
+            ).getValue(SearchWidgetProvider.STANDARD_WIDTH)
+            nonFestiveViews.reapply(activity, widget)
+
+            assertEquals("material=$material hides garland after leaving Festive mode", View.GONE, garland.visibility)
+            assertNull("material=$material clears stale garland drawable after leaving Festive mode", garland.drawable)
         }
     }
 

@@ -213,8 +213,15 @@ class OverlayKeyboardNavTest {
         assertEquals(AnswerAction.OpenAddress("example.com"), instantAnswerAction(InstantAnswer("example.com", "", "url"), "example.com"))
         assertEquals(AnswerAction.ShowAlarms, instantAnswerAction(InstantAnswer("10:00", "", "time"), "time"))
         assertEquals(AnswerAction.WebSearch("weather"), instantAnswerAction(InstantAnswer("Sunny", "", "weather"), "weather"))
-        // A conversion's card is for reading and copying; it has nothing to open.
-        assertNull(instantAnswerAction(InstantAnswer("1 km = 0.62 mi", "", "conversion"), "1 km in mi"))
+        // Conversion and currency cards copy their formatted result on Enter.
+        assertEquals(
+            AnswerAction.Copy("1 km = 0.62 mi", "Conversion"),
+            instantAnswerAction(InstantAnswer("1 km = 0.62 mi", "", "conversion"), "1 km in mi")
+        )
+        assertEquals(
+            AnswerAction.Copy("100 USD = 92 EUR", "Currency Conversion"),
+            instantAnswerAction(InstantAnswer("100 USD = 92 EUR", "", "currency"), "100 usd to eur")
+        )
     }
 
     @Test

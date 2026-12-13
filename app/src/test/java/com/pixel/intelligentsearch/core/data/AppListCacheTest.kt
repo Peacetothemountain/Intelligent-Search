@@ -7,11 +7,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,27 +34,38 @@ class AppListCacheTest {
     }
 
     @After fun restore() {
+        SystemDataProvider.onAppsLockContended = null
         SystemDataProvider.appScanner = deviceScanner
         SystemDataProvider.invalidateAppsCache()
     }
 
-    @Test
+    @Test(timeout = 10_000)
     fun callersThatArriveTogetherShareOneScan() = runBlocking {
+        val firstEnteredScan = CompletableDeferred<Unit>()
+        val secondContended = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
+        SystemDataProvider.onAppsLockContended = { secondContended.complete(Unit) }
         SystemDataProvider.appScanner = { _, _ ->
             scans.incrementAndGet()
+            firstEnteredScan.complete(Unit)
             release.await()
             listOf(camera)
         }
         // The overlay, the index and the widget all ask at start-up, before any scan has finished.
         val first = async(Dispatchers.Default) { SystemDataProvider.getAllApps(context) }
+        firstEnteredScan.await()
+
         val second = async(Dispatchers.Default) { SystemDataProvider.getAllApps(context) }
-        // Long enough for the second caller to start a scan of its own if nothing stops it.
-        withTimeoutOrNull(1_000) { while (scans.get() < 2) delay(10) }
+        secondContended.await()
+        assertEquals(1, scans.get())
+
         release.complete(Unit)
 
-        assertEquals(listOf(camera), first.await())
-        assertEquals(listOf(camera), second.await())
+        val firstApps = first.await()
+        val secondApps = second.await()
+        assertEquals(listOf(camera), firstApps)
+        assertEquals(listOf(camera), secondApps)
+        assertSame(firstApps, secondApps)
         assertEquals(1, scans.get())
     }
 

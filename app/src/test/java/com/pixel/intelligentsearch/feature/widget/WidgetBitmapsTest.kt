@@ -54,6 +54,16 @@ class WidgetBitmapsTest {
         assertFalse(shortcutNote.sameAs(circleNote))
     }
 
+    @Test
+    fun festiveGarlandBitmapWidthIsCappedForBinderBudget() {
+        val wide = FestiveWidgetGarlandBitmap.render(widthDp = 380f, cornerRadiusDp = 32f, isDark = true)
+        assertTrue(
+            "garland width ${wide.width} must stay within ${FestiveWidgetGarlandBitmap.MAX_BITMAP_WIDTH_PX}px",
+            wide.width <= FestiveWidgetGarlandBitmap.MAX_BITMAP_WIDTH_PX
+        )
+        assertTrue("garland bitmap remains non-empty", wide.height > 0)
+    }
+
     private companion object {
         const val BLUE = 0xFF1973E8.toInt()
         const val GREY = 0xFF5F6368.toInt()

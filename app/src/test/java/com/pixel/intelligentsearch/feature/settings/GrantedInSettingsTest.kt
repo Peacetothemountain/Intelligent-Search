@@ -195,9 +195,11 @@ class GrantedInSettingsTest {
         show { SetupChecklistScreen(prefs, {}, {}) }
         shadowOf(context).clearNextStartedActivities()
         tap("Contacts")
-        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, shadowOf(context).nextStartedActivity?.action)
+        tap("Allow")
+        assertFalse(prefs[SettingsManager.SEARCH_CONTACTS])
 
-        onAppInfo(Manifest.permission.READ_CONTACTS, allow = true)
+        val opened = openSettingsAndComeBack(Manifest.permission.READ_CONTACTS, allow = true)
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, opened?.action)
         assertTrue("contact search is on", prefs[SettingsManager.SEARCH_CONTACTS])
     }
 
@@ -207,7 +209,8 @@ class GrantedInSettingsTest {
         declinedBefore(Manifest.permission.READ_CONTACTS)
         show { SetupChecklistScreen(prefs, {}, {}) }
         tap("Contacts")
-        onAppInfo(Manifest.permission.READ_CONTACTS, allow = false)
+        tap("Allow")
+        openSettingsAndComeBack(Manifest.permission.READ_CONTACTS, allow = false)
         assertFalse(prefs[SettingsManager.SEARCH_CONTACTS])
 
         // Allowed some other time, without the user asking here: contact search is theirs to turn on.

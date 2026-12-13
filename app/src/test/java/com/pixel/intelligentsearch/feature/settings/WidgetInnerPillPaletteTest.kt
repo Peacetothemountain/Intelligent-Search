@@ -119,13 +119,13 @@ class WidgetInnerPillPaletteTest {
             .putString("widget_material_subtheme", "Custom")
             .commit()
         openEditor()
-        tap("Color Studio")
+        tap("Colors")
         compose.onNodeWithText("Search Bar Color Palette").assertExists()
         compose.onNodeWithText("Inner Pill & Circle Color Palette").assertDoesNotExist()
         compose.onNodeWithText("Inner Pill & Circle State").assertDoesNotExist()
 
         tap("Material Design")
-        tap("Color Studio")
+        tap("Colors")
         compose.onNodeWithText("Search Bar Color Palette").assertExists()
         compose.onNodeWithText("Inner Pill & Circle Color Palette").assertExists()
         compose.onNodeWithText("Inner Pill & Circle State").assertExists()
@@ -136,7 +136,7 @@ class WidgetInnerPillPaletteTest {
     fun theHexRowIsAButton() {
         materialCustom().commit()
         openEditor()
-        tap("Color Studio")
+        tap("Colors")
         val hexRow = compose.onNodeWithContentDescription("Edit Inner Pill & Circle Hex").fetchSemanticsNode()
         var node: androidx.compose.ui.semantics.SemanticsNode? = hexRow
         var role: androidx.compose.ui.semantics.Role? = null
@@ -154,7 +154,7 @@ class WidgetInnerPillPaletteTest {
     fun theDefaultIsChosenAtFirst() {
         materialCustom().commit()
         openEditor()
-        tap("Color Studio")
+        tap("Colors")
 
         compose.onNodeWithText("Default").assertIsSelected()
         // The hex row shows the color, and the default is #121212.
@@ -165,7 +165,7 @@ class WidgetInnerPillPaletteTest {
     fun aTypedHexIsTheColorSavedAndDefaultPutsItBack() {
         materialCustom().commit()
         openEditor()
-        tap("Color Studio")
+        tap("Colors")
 
         typeHex("#F5E6C8")
         compose.onNodeWithText("Default").assertIsNotSelected()
@@ -186,7 +186,7 @@ class WidgetInnerPillPaletteTest {
     fun theColorsShowOnlyWhileTheSwitchIsOn() {
         materialCustom().commit()
         openEditor()
-        tap("Color Studio")
+        tap("Colors")
         compose.onNodeWithText("Default").assertExists()
 
         tap("Inner Pill & Circle State")

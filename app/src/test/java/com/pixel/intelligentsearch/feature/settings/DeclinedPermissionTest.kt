@@ -216,6 +216,8 @@ class DeclinedPermissionTest {
         androidShowsItsReason(Manifest.permission.READ_CONTACTS, false)
         show { SetupChecklistScreen(prefs, {}, {}) }
         tap("Contacts")
+        tap("Allow")
+        assertEquals(false, shown("Contacts Access Is Off"))
         assertNull("a closed prompt opened App info", shadowOf(context).nextStartedActivity)
         assertNull("a closed prompt said access was declined", ShadowToast.getTextOfLatestToast())
     }
@@ -228,7 +230,9 @@ class DeclinedPermissionTest {
         answer = false to { androidShowsItsReason(Manifest.permission.READ_CONTACTS, false) }
         show { SetupChecklistScreen(prefs, {}, {}) }
         tap("Contacts")
-        assertEquals("Contacts access was declined. You can allow it in Android settings.", ShadowToast.getTextOfLatestToast())
+        tap("Allow")
+        assertEquals(true, shown("Contacts Access Is Off"))
+        tap("Open Settings")
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, shadowOf(context).nextStartedActivity?.action)
     }
 

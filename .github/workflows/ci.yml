@@ -9,20 +9,40 @@ on:
     branches: [ main, dev ]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
-  # The tests and the minified build run side by side: sharing one runner's four cores with R8 (510s) slowed the tests
-  # from 398s to 649s.
-  tests:
-    name: Lint & Tests
+  # Lint, unit tests, screenshot tests, and the minified release build run in parallel on separate runners so each
+  # stays fast and isolated from R8/Robolectric CPU contention.
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
-    # A normal run takes well under this; a hung test stops here instead of holding a runner for six hours.
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       # Actions are pinned to full commit SHAs (tag in the comment) so a moved tag can't change the build.
       # Nothing here pushes, so the token isn't left in .git/config for the build's own code to read.
+      - name: Checkout Code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Gradle
+        uses: ./.github/actions/gradle
+
+      # Lint enforces warningsAsErrors = true with zero baseline.
+      - name: Run Android Lint
+        run: ./gradlew lintDebug --no-daemon
+
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
       - name: Checkout Code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -48,16 +68,53 @@ jobs:
           key: robolectric-${{ steps.robolectric.outputs.version }}-sdk${{ steps.robolectric.outputs.sdk }}-${{ steps.robolectric.outputs.sdks }}
           restore-keys: robolectric-${{ steps.robolectric.outputs.version }}-
 
-      # Lint fails on warnings not in app/lint-baseline.xml.
-      - name: Run lint and tests
-        run: ./gradlew lintDebug testDebugUnitTest --no-daemon
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest -PskipScreenshots --no-daemon
 
-      # On a failed screenshot comparison Roborazzi writes *_compare.png diffs here; keep them to look at.
-      - name: Upload test reports and screenshot diffs
+      - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: test-failures
+          path: app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: ignore
+
+  screenshots:
+    name: Screenshot Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Gradle
+        uses: ./.github/actions/gradle
+
+      - name: Read Robolectric version and test SDK
+        id: robolectric
+        run: |
+          echo "version=$(sed -n 's/^robolectric = "\([^"]*\)".*/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
+          echo "sdk=$(sed -n 's/^sdk=\([0-9]*\).*/\1/p' app/src/test/resources/robolectric.properties)" >> "$GITHUB_OUTPUT"
+          echo "sdks=$(grep -rhoE 'sdk = \[[0-9, ]+\]' app/src/test --include=*.kt | grep -oE '[0-9]+' | sort -un | paste -sd- -)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Robolectric's Android runtime
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ steps.robolectric.outputs.version }}-sdk${{ steps.robolectric.outputs.sdk }}-${{ steps.robolectric.outputs.sdks }}
+          restore-keys: robolectric-${{ steps.robolectric.outputs.version }}-
+
+      - name: Run screenshot tests
+        run: ./gradlew testDebugUnitTest --tests "*.screenshots.*" --no-daemon
+
+      # On a failed screenshot comparison Roborazzi writes *_compare.png diffs here; keep them to look at.
+      - name: Upload screenshot reports and diffs
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: screenshot-failures
           path: |
             app/build/reports/tests/testDebugUnitTest
             app/build/outputs/roborazzi
@@ -84,13 +141,15 @@ jobs:
   # itself: without always() a failure above would skip it and let the commit through.
   check:
     name: Build & Check
-    needs: [ tests, minified ]
+    needs: [ lint, unit-tests, screenshots, minified ]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Lint, tests and the minified build all passed
+      - name: Lint, unit tests, screenshot tests and the minified build all passed
         run: |
-          echo "tests: ${{ needs.tests.result }}, minified: ${{ needs.minified.result }}"
-          test "${{ needs.tests.result }}" = success
+          echo "lint: ${{ needs.lint.result }}, unit-tests: ${{ needs.unit-tests.result }}, screenshots: ${{ needs.screenshots.result }}, minified: ${{ needs.minified.result }}"
+          test "${{ needs.lint.result }}" = success
+          test "${{ needs.unit-tests.result }}" = success
+          test "${{ needs.screenshots.result }}" = success
           test "${{ needs.minified.result }}" = success

@@ -5,6 +5,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import com.pixel.intelligentsearch.core.ui.LOADING_INDICATOR_TAG
+import com.pixel.intelligentsearch.feature.search.activeBackgroundWorkCount
 import org.robolectric.Shadows.shadowOf
 
 /**
@@ -42,7 +43,7 @@ fun ComposeTestRule.settle(steps: Int = 30, stepMs: Long = 100, realWaitMs: Long
         Snapshot.sendApplyNotifications()
         mainClock.advanceTimeBy(advanceMs)
     }
-    drain(stepMs)
+    drain(stepMs) { awaitBackgroundWork(realWaitMs) }
     var waits = 0
     while (waits < maxLoadingWaits && onAllNodes(hasTestTag(LOADING_INDICATOR_TAG), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) {
         drain(frameMs)
@@ -52,7 +53,7 @@ fun ComposeTestRule.settle(steps: Int = 30, stepMs: Long = 100, realWaitMs: Long
 }
 
 /** Waits, for at most [maxMs], until the app's background threads have stayed idle for a few checks in a row. */
-private fun awaitBackgroundWork(maxMs: Long) {
+internal fun awaitBackgroundWork(maxMs: Long) {
     val deadline = System.nanoTime() + maxMs * 1_000_000
     var idleChecks = 0
     while (idleChecks < 3 && System.nanoTime() < deadline) {
@@ -61,14 +62,18 @@ private fun awaitBackgroundWork(maxMs: Long) {
     }
 }
 
-/** True while a coroutine IO worker or Room thread is doing anything but waiting for its next task. */
+/** True while injected background tasks are active or a coroutine IO / Room worker thread is runnable. */
 private fun backgroundWorkRunning(): Boolean {
+    if (activeBackgroundWorkCount() > 0) return true
     var group = Thread.currentThread().threadGroup ?: return false
     while (true) group = group.parent ?: break
     val threads = arrayOfNulls<Thread>(group.activeCount() + 16)
     val count = group.enumerate(threads)
-    return (0 until count).mapNotNull { threads[it] }.any { thread ->
-        val worker = thread.name.startsWith("DefaultDispatcher-worker") || thread.name.startsWith("arch_disk_io")
-        worker && thread.stackTrace.none { it.methodName == "getTask" || it.methodName == "tryPark" }
+    for (i in 0 until count) {
+        val thread = threads[i] ?: continue
+        val name = thread.name
+        val worker = name.startsWith("DefaultDispatcher-worker") || name.startsWith("arch_disk_io")
+        if (worker && thread.state == Thread.State.RUNNABLE) return true
     }
+    return false
 }

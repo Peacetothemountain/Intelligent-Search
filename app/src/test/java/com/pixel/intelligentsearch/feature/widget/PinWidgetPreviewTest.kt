@@ -6,6 +6,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Bundle
+import android.os.Parcel
+import android.os.TransactionTooLargeException
 import android.util.SizeF
 import android.view.View
 import android.widget.FrameLayout
@@ -23,6 +25,7 @@ import com.pixel.intelligentsearch.core.data.widget.WidgetSettingsStore
 import com.pixel.intelligentsearch.core.occasion.OccasionCalendar
 import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
 import com.pixel.intelligentsearch.core.theme.SearchIconColors
+import com.pixel.intelligentsearch.core.theme.ThemeMode
 import com.pixel.intelligentsearch.feature.settings.PreviewTheme
 import com.pixel.intelligentsearch.feature.settings.widgetPreviewColors
 import kotlinx.coroutines.runBlocking
@@ -31,6 +34,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -139,16 +143,20 @@ class PinWidgetPreviewTest {
         width.width
     )
 
-    /** The launcher is handed a preview that, at every width, looks exactly like the widget placed at that width. */
+    /** The launcher is handed a single-width preview that looks exactly like the widget placed at expanded width. */
     private fun assertThePreviewIsThePlacedWidget(material: Boolean) {
         val (provider, extras) = pin(material)
         val expectedProvider = if (material) SearchWidgetMaterialProvider::class.java else SearchWidgetProvider::class.java
         assertEquals(expectedProvider.name, provider.className)
-        val preview = extras.preview()
-        assertNotNull("the pin request carries a preview", preview)
+        val preview = checkNotNull(extras.preview()) { "the pin request carries a preview" }
         for (width in widths) {
-            assertTrue("the preview at $width looks exactly like the placed widget", render(preview!!.at(width), width.width).sameAs(placedWidget(material, width)))
+            assertSame("the pin preview stays single-width at $width", preview, preview.at(width))
         }
+        assertTrue(
+            "the preview looks exactly like the placed widget",
+            render(preview, SearchWidgetProvider.EXPANDED_WIDTH.width)
+                .sameAs(placedWidget(material, SearchWidgetProvider.EXPANDED_WIDTH))
+        )
     }
 
     @Test
@@ -341,5 +349,96 @@ class PinWidgetPreviewTest {
     @Test
     fun withoutAPreviewTheRequestCarriesNoExtras() {
         assertNull(PinWidgetReceiver.pinRequestExtras(null))
+    }
+
+    @Test
+    fun pinPreviewIsSingleWidthAndBoundedInFestiveMode() {
+        prefs.edit()
+            .putBoolean(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES.name, true)
+            .putString(SettingsManager.THEME.name, ThemeMode.TIS_THE_SEASON.storedValue)
+            .putBoolean("widget_material_design_saved", true)
+            .putString("widget_material_action_icon", "Search")
+            .putString("widget_material_shortcut_1", "Google Lens")
+            .putString("widget_material_shortcut_2", "Assistant")
+            .putString("widget_material_shortcut_3", "Now Playing")
+            .putBoolean("widget_material_show_voice", true)
+            .commit()
+
+        val preview = checkNotNull(pin(material = true).second.preview())
+        for (width in widths) {
+            assertSame("single-width preview should not wrap a multi-size map ($width)", preview, preview.at(width))
+        }
+        val parcel = Parcel.obtain()
+        try {
+            preview.writeToParcel(parcel, 0)
+            assertTrue(
+                "single-width Festive pin preview parcel (${parcel.dataSize()} B) must stay well below 1 MB Binder cap",
+                parcel.dataSize() < 512 * 1024
+            )
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    @Test
+    fun requestPinWidgetFallsBackToNullExtrasOnTransactionTooLargeException() {
+        saveCustomDesign(material = true)
+        val receivedExtras = mutableListOf<Bundle?>()
+        val dispatched = runBlocking {
+            PinWidgetReceiver.requestPinWidget(context, isMaterial = true) { _, _, extras, _ ->
+                receivedExtras.add(extras)
+                if (extras != null) throw TransactionTooLargeException("preview too large")
+                true
+            }
+        }
+        assertTrue("pinning succeeds via fallback", dispatched)
+        assertEquals(2, receivedExtras.size)
+        assertNotNull("first attempt carries preview extras", receivedExtras[0])
+        assertNull("retry after TransactionTooLargeException passes null extras", receivedExtras[1])
+    }
+
+    @Test
+    fun requestPinWidgetFallsBackToNullExtrasOnWrappedBinderRuntimeException() {
+        saveCustomDesign(material = false)
+        val receivedExtras = mutableListOf<Bundle?>()
+        val dispatched = runBlocking {
+            PinWidgetReceiver.requestPinWidget(context, isMaterial = false) { _, _, extras, _ ->
+                receivedExtras.add(extras)
+                if (extras != null) throw RuntimeException(TransactionTooLargeException("wrapped IPC failure"))
+                true
+            }
+        }
+        assertTrue("pinning succeeds via fallback on wrapped RuntimeException", dispatched)
+        assertEquals(2, receivedExtras.size)
+        assertNotNull("first attempt carries preview extras", receivedExtras[0])
+        assertNull("retry passes null extras", receivedExtras[1])
+    }
+
+    @Test
+    fun responsiveFestiveDayNightWidgetParcelStaysWellBelowBinderLimit() {
+        prefs.edit()
+            .putBoolean(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES.name, true)
+            .putString(SettingsManager.THEME.name, ThemeMode.TIS_THE_SEASON.storedValue)
+            .putBoolean("widget_material_design_saved", true)
+            .putString("widget_material_action_icon", "Search")
+            .putString("widget_material_shortcut_1", "Google Lens")
+            .putString("widget_material_shortcut_2", "Assistant")
+            .putString("widget_material_shortcut_3", "Now Playing")
+            .putBoolean("widget_material_show_voice", true)
+            .commit()
+
+        val responsive = SearchWidgetProvider.toResponsiveRemoteViews(
+            SearchWidgetProvider.buildResponsiveViews(context, appWidgetId = 1, isMaterialYou = true, prefs = prefs)
+        )
+        val parcel = Parcel.obtain()
+        try {
+            responsive.writeToParcel(parcel, 0)
+            assertTrue(
+                "responsive Festive Day/Night widget parcel (${parcel.dataSize()} B) must stay safely below 1 MB Binder cap",
+                parcel.dataSize() < 800 * 1024
+            )
+        } finally {
+            parcel.recycle()
+        }
     }
 }

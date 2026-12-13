@@ -120,7 +120,7 @@ class WidgetEditorAccessibilityTest {
     fun colorStudioSlidersAreNamedFullHeightAdjustables() {
         openEditor()
         tap("Custom")
-        tap("Color Studio")
+        tap("Colors")
 
         for (name in listOf("Hue", "Saturation", "Lightness", "Color Opacity", "Transparency")) {
             compose.onNode(hasContentDescription(name) and isAdjustable).assertExists()
@@ -140,7 +140,7 @@ class WidgetEditorAccessibilityTest {
             .putInt("widget_system_custom_hue", 180)
             .commit()
         openEditor()
-        tap("Color Studio")
+        tap("Colors")
 
         // Without its own value, TalkBack read the share of 0..360: "50 percent".
         compose.onNode(hasContentDescription("Hue") and isAdjustable)
@@ -156,6 +156,7 @@ class WidgetEditorAccessibilityTest {
             .putInt("widget_system_custom_g_icon_color", 0xFF00FFFF.toInt())
             .commit()
         openEditor()
+        tap("Colors")
 
         // Cyan is hue 180.
         compose.onNode(hasContentDescription("Hue") and isAdjustable)
@@ -169,6 +170,7 @@ class WidgetEditorAccessibilityTest {
             .putString("widget_system_material_g_icon", "Custom G Icon")
             .commit()
         openEditor()
+        tap("Colors")
 
         compose.onNode(hasText("Sync All Colors") and isToggleable()).assertExists()
         compose.onNode(hasText("Default Google Color Palette") and isToggleable()).assertExists()
@@ -181,7 +183,6 @@ class WidgetEditorAccessibilityTest {
 
     @Test
     fun switchingDesignKeepsTheOpenTab() {
-        // The System design has the Custom subtheme, which adds a Color Studio tab the Material design lacks.
         prefs.edit()
             .putBoolean("widget_system_design_saved", true)
             .putString("widget_system_subtheme", "Custom")
@@ -196,19 +197,22 @@ class WidgetEditorAccessibilityTest {
     }
 
     @Test
-    fun aTabThatComesBackDoesNotReopenOnItsOwn() {
-        // The Material design always has Color Studio (its inner pill palette); the System design only with its
-        // Custom subtheme, which it doesn't have yet.
+    fun colorsTabRemainsAvailableAcrossDesignsAndSubthemes() {
         openEditor()
         tap("Material Design")
-        tap("Color Studio")
-        // The System design has no Color Studio tab, so the editor shows Appearance.
-        tap("System Design")
-        // Picking System's Custom subtheme brings Color Studio back, but the user is still on Appearance.
-        tap("Custom")
+        tap("Colors")
+        compose.onNodeWithText("Colors").assertIsSelected()
+        compose.onNodeWithText("Bar Transparency").assertExists()
 
-        compose.onNodeWithText("Appearance").assertIsSelected()
-        compose.onNodeWithText("Search Bar Color Palette").assertDoesNotExist()
+        // Switching back to System keeps the Colors tab open with always-available Transparency.
+        tap("System Design")
+        compose.onNodeWithText("Colors").assertIsSelected()
+        compose.onNode(hasContentDescription("Transparency") and isAdjustable).assertExists()
+
+        // Picking Custom subtheme reveals the full Search Bar Color Palette right inside Colors.
+        tap("Custom")
+        compose.onNodeWithText("Colors").assertIsSelected()
+        compose.onNodeWithText("Search Bar Color Palette").assertExists()
     }
 
     @Test

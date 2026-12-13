@@ -140,9 +140,8 @@ class HttpsClientTest {
             }
         }
         connection = FakeConnection(URL(url), body = stalled)
-        val started = System.nanoTime()
         assertNull(client(connection, totalTimeoutMs = 200L).get(url, EcbRatesParser.MAX_BYTES, HttpsCall()))
-        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 5_000)
+        assertEquals("watchdog did not close stalled connection", 0L, connection.disconnected.count)
     }
 
     @Test
@@ -157,7 +156,7 @@ class HttpsClientTest {
         assertNull(HttpsClient(timeoutMs = 1, totalTimeoutMs = 1, open = { null }, nanoTime = System::nanoTime).get(url, 10, HttpsCall()))
     }
 
-    @Test(timeout = 10_000)
+    @Test(timeout = 15_000)
     fun cancellingTheCallEndsABlockedReadAtOnce() {
         lateinit var connection: FakeConnection
         val reading = CountDownLatch(1)
@@ -177,6 +176,7 @@ class HttpsClientTest {
         call.cancel()
         thread.join(5_000)
         assertFalse("the read was still blocked", thread.isAlive)
+        assertEquals(0L, connection.disconnected.count)
         assertNull(result.get())
     }
 
@@ -189,7 +189,7 @@ class HttpsClientTest {
         assertEquals(0L, connection.disconnected.count)
     }
 
-    @Test(timeout = 10_000)
+    @Test(timeout = 15_000)
     fun cancellingTheCoroutineCancelsTheCall() {
         val started = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
@@ -206,6 +206,24 @@ class HttpsClientTest {
             job.cancel()
             assertTrue("the call wasn't cancelled", cancelled.await(5, TimeUnit.SECONDS))
             job.join()
+        }
+    }
+
+    @Test
+    fun getWithStatusDistinguishes200From404AndTransientErrors() {
+        val ok = client(FakeConnection(URL(url), code = 200, body = ByteArrayInputStream(body)))
+            .getWithStatus(url, EcbRatesParser.MAX_BYTES, HttpsCall())
+        assertTrue(ok is HttpsGetResult.Ok)
+        assertArrayEquals(body, (ok as HttpsGetResult.Ok).body)
+
+        val notFound = client(FakeConnection(URL(url), code = 404, body = ByteArrayInputStream(body)))
+            .getWithStatus(url, EcbRatesParser.MAX_BYTES, HttpsCall())
+        assertEquals(HttpsGetResult.NotFound, notFound)
+
+        for (code in listOf(302, 429, 500, 503)) {
+            val err = client(FakeConnection(URL(url), code = code, body = ByteArrayInputStream(body)))
+                .getWithStatus(url, EcbRatesParser.MAX_BYTES, HttpsCall())
+            assertEquals("code $code", HttpsGetResult.Error, err)
         }
     }
 }

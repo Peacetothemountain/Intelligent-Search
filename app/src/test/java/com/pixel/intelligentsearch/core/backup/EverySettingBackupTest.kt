@@ -45,11 +45,14 @@ class EverySettingBackupTest {
     /** A file may switch these off, never on: they share data, reach the network or need a permission. */
     private val onlyTheUserSwitchesOn = setOf<SettingKey<*>>(
         SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS,
+        SettingsManager.APP_FUNCTIONS_SHARE_FILES,
         SettingsManager.SEARCH_WEB,
         SettingsManager.SMART_CLIPBOARD_SUGGESTIONS,
         SettingsManager.SEARCH_WEB_SUGGESTIONS,
         SettingsManager.LIVE_CURRENCY_RATES,
         SettingsManager.AI_ANSWERS_ENABLED,
+        SettingsManager.TODAY_LEAVE_BY,
+        SettingsManager.CONTACT_DIRECT_CALL,
         SettingsManager.NOTIFICATION_SHORTCUT,
         SettingsManager.FLOATING_SEARCH_BUTTON
     )
@@ -81,7 +84,9 @@ class EverySettingBackupTest {
 
     @Before fun setUp() = runBlocking {
         settings = SettingsManager(context)
-        backup = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+        backup = BackupManager(context, settings, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+            pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+        }
     }
 
     @After fun tearDown() = db.close()

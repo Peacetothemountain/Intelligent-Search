@@ -18,6 +18,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /** When each At a Glance item shows, and in what order. */
 @RunWith(RobolectricTestRunner::class)
@@ -233,5 +236,109 @@ class AtAGlanceTest {
         assertEquals("In 45 min", Durations.until(45 * 60_000L))
         assertEquals("In 2 hr", Durations.until(2 * hour))
         assertEquals("In 6 hr 20 min", Durations.until(6 * hour + 20 * 60_000L))
+    }
+
+    private fun utcMidnight(year: Int, month: Int, day: Int): Long =
+        LocalDate.of(year, month, day).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+    private fun localMillis(year: Int, month: Int, day: Int, hour: Int, minute: Int, zone: ZoneId): Long =
+        LocalDateTime.of(year, month, day, hour, minute).atZone(zone).toInstant().toEpochMilli()
+
+    @Test
+    fun allDayEventsRespectUtcDatesAndRollOverAtLocalMidnightWestOfUtc() {
+        val la = ZoneId.of("America/Los_Angeles")
+        val calendarOnly = GlanceToggles(alarm = false, timers = false, media = false, birthdays = false, calendarAccess = true)
+        val holiday = com.pixel.intelligentsearch.core.data.CalendarEvent(
+            title = "Holiday",
+            startTime = "All day",
+            eventId = 10L,
+            beginMillis = utcMidnight(2026, 11, 6),
+            endMillis = utcMidnight(2026, 11, 7),
+            allDay = true
+        )
+        val twoDaysAhead = com.pixel.intelligentsearch.core.data.CalendarEvent(
+            title = "Sunday Fair",
+            startTime = "All day",
+            eventId = 11L,
+            beginMillis = utcMidnight(2026, 11, 8),
+            endMillis = utcMidnight(2026, 11, 9),
+            allDay = true
+        )
+        val snapshot = GlanceSnapshot(events = listOf(holiday, twoDaysAhead))
+
+        // Late evening Nov 6 in LA is already Nov 7 UTC (past holiday.endMillis in UTC), yet still Nov 6 locally.
+        val lateEvening = localMillis(2026, 11, 6, 23, 59, la)
+        val shownBeforeMidnight = glanceItems(snapshot, calendarOnly, lateEvening, la)
+            .filterIsInstance<GlanceItem.Event>()
+            .map { it.event.title }
+        assertEquals(listOf("Holiday"), shownBeforeMidnight)
+
+        // At local midnight Nov 7, yesterday's all-day event drops off instead of staying pinned as "Today · All day",
+        // while Nov 8 becomes tomorrow's all-day event.
+        val afterMidnight = localMillis(2026, 11, 7, 0, 0, la)
+        val shownAfterMidnight = glanceItems(snapshot, calendarOnly, afterMidnight, la)
+            .filterIsInstance<GlanceItem.Event>()
+            .map { it.event.title }
+        assertEquals(listOf("Sunday Fair"), shownAfterMidnight)
+    }
+
+    @Test
+    fun allDayEventsRollOverAtLocalMidnightEastOfUtc() {
+        val tokyo = ZoneId.of("Asia/Tokyo")
+        val calendarOnly = GlanceToggles(alarm = false, timers = false, media = false, birthdays = false, calendarAccess = true)
+        val conference = com.pixel.intelligentsearch.core.data.CalendarEvent(
+            title = "Conference",
+            startTime = "All day",
+            eventId = 20L,
+            beginMillis = utcMidnight(2026, 11, 6),
+            endMillis = utcMidnight(2026, 11, 7),
+            allDay = true
+        )
+        val snapshot = GlanceSnapshot(events = listOf(conference))
+
+        // 00:01 JST on Nov 6 is Nov 5 15:01 UTC (before beginMillis in UTC), yet is today locally.
+        val earlyToday = localMillis(2026, 11, 6, 0, 1, tokyo)
+        assertEquals(1, glanceItems(snapshot, calendarOnly, earlyToday, tokyo).size)
+
+        // 00:00 JST on Nov 7 is Nov 6 15:00 UTC (9 hours before endMillis in UTC), yet yesterday ended locally.
+        val localMidnightNextDay = localMillis(2026, 11, 7, 0, 0, tokyo)
+        assertTrue(glanceItems(snapshot, calendarOnly, localMidnightNextDay, tokyo).isEmpty())
+    }
+
+    @Test
+    fun multiDayAndSingleDayWithoutExplicitEndFollowUtcDates() {
+        val ny = ZoneId.of("America/New_York")
+        val calendarOnly = GlanceToggles(alarm = false, timers = false, media = false, birthdays = false, calendarAccess = true)
+        val multiDay = com.pixel.intelligentsearch.core.data.CalendarEvent(
+            title = "Summit",
+            startTime = "All day",
+            eventId = 30L,
+            beginMillis = utcMidnight(2026, 11, 5),
+            endMillis = utcMidnight(2026, 11, 8),
+            allDay = true
+        )
+        val singleDefaultEnd = com.pixel.intelligentsearch.core.data.CalendarEvent(
+            title = "Workshop",
+            startTime = "All day",
+            eventId = 31L,
+            beginMillis = utcMidnight(2026, 11, 6),
+            allDay = true
+        )
+        val snapshot = GlanceSnapshot(events = listOf(multiDay, singleDefaultEnd))
+
+        // Nov 6: both are active.
+        assertEquals(
+            listOf("Summit", "Workshop"),
+            glanceItems(snapshot, calendarOnly, localMillis(2026, 11, 6, 14, 0, ny), ny)
+                .filterIsInstance<GlanceItem.Event>().map { it.event.title }
+        )
+        // Nov 7: Workshop ended at midnight, Summit still runs through Nov 7.
+        assertEquals(
+            listOf("Summit"),
+            glanceItems(snapshot, calendarOnly, localMillis(2026, 11, 7, 9, 0, ny), ny)
+                .filterIsInstance<GlanceItem.Event>().map { it.event.title }
+        )
+        // Nov 8: Summit's exclusive end reached; nothing remains.
+        assertTrue(glanceItems(snapshot, calendarOnly, localMillis(2026, 11, 8, 0, 0, ny), ny).isEmpty())
     }
 }

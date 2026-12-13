@@ -5,10 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.Alarm
-import com.pixel.intelligentsearch.core.ui.icons.filled.Event
-import com.pixel.intelligentsearch.core.ui.icons.filled.Timer
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -84,9 +81,9 @@ class ActionsAndAnswersGoldenTest(private val dark: Boolean) {
         compose.setContent {
             IntelligentSearchTheme(darkTheme = dark) {
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(vertical = 12.dp)) {
-                    DirectActionRow("Start 15 min Timer", "Clock Timer", Icons.Default.Timer) {}
-                    DirectActionRow("Set Alarm for 7:30 AM", "Tomorrow, 7:30 AM · Clock Alarm", Icons.Default.Alarm) {}
-                    DirectActionRow("Remind: Laundry", "Today, 4:12 PM · Calendar Reminder", Icons.Default.Event) {}
+                    DirectActionRow("Start 15 min Timer", "Clock Timer", Symbols.Filled.Timer) {}
+                    DirectActionRow("Set Alarm for 7:30 AM", "Tomorrow, 7:30 AM · Clock Alarm", Symbols.Filled.Alarm) {}
+                    DirectActionRow("Remind: Laundry", "Today, 4:12 PM · Calendar Reminder", Symbols.Filled.Event) {}
                     AskAiRow(AiProvider.ANTHROPIC, "how tall is everest?") {}
                 }
             }

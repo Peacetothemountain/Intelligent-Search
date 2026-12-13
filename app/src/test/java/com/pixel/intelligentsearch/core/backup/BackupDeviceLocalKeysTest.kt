@@ -31,7 +31,9 @@ class BackupDeviceLocalKeysTest {
     private val prefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
     private val db = Room.inMemoryDatabaseBuilder(context, IntelligentSearchDatabase::class.java).allowMainThreadQueries().build()
     private val settingsManager = SettingsManager(context)
-    private val backupManager = BackupManager(context, settingsManager, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { })
+    private val backupManager = BackupManager(context, settingsManager, db.historyDao(), StrongBoxSecurityManager(context), WidgetUpdater { }).apply {
+        pbkdf2Iterations = BackupCryptoEngine.MIN_ACCEPTED_ITERATIONS
+    }
     private val file = File(context.cacheDir, "backup.json")
 
     @After

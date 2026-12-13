@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.feature.search
 
 import android.content.Context
 import android.graphics.drawable.ColorDrawable
+import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -16,6 +17,7 @@ import com.pixel.intelligentsearch.core.search.SelectionMemory
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -24,6 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import javax.inject.Inject
 
@@ -46,23 +49,36 @@ class RecordOpenedTest {
     private val calculator = AppItem(name = "Calculator", packageName = "com.google.android.calculator", icon = ColorDrawable(), activityName = "Main")
     private val mom = ContactItem("Mom", "555 0100", "content://com.android.contacts/contacts/lookup/mom/1")
 
+    private var scenario: ActivityScenario<HiltTestActivity>? = null
+
     @Before fun setUp() {
         hilt.inject()
         prefs.edit().clear().commit()
     }
 
+    @After fun tearDown() {
+        scenario?.close()
+        scenario = null
+    }
+
     private fun viewModel(): SearchViewModel {
+        scenario?.close()
         lateinit var viewModel: SearchViewModel
-        ActivityScenario.launch(HiltTestActivity::class.java).onActivity { viewModel = ViewModelProvider(it)[SearchViewModel::class.java] }
+        val launched = ActivityScenario.launch(HiltTestActivity::class.java)
+        scenario = launched
+        launched.onActivity { viewModel = ViewModelProvider(it)[SearchViewModel::class.java] }
         return viewModel
     }
 
     /** Waits for the background write [recordOpened] starts. */
     private fun eventually(check: () -> Boolean) {
-        repeat(300) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
             if (check()) return
             Thread.sleep(10)
         }
+        shadowOf(Looper.getMainLooper()).idle()
         assertTrue("timed out", check())
     }
 

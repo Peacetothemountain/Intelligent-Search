@@ -13,8 +13,11 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Insets
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
@@ -22,6 +25,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import androidx.annotation.MainThread
 import androidx.core.animation.doOnEnd
 import androidx.core.content.ContextCompat
@@ -30,9 +34,16 @@ import com.pixel.intelligentsearch.MainActivity
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.put
+import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
+import com.pixel.intelligentsearch.core.system.GoogleApps
 import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
+import com.pixel.intelligentsearch.feature.widget.WidgetActivity
+import com.pixel.intelligentsearch.feature.widget.getGeminiSearchIntent
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -45,9 +56,9 @@ import kotlin.math.roundToInt
  *
  * No foreground service: Android keeps a process that shows an overlay window at perceptible priority, and the
  * window is added again at every app start (including the one after a reboot, through StartupSync), so a service
- * and its notification would add nothing. While the button is hidden (held down, a full-screen app, the search
- * itself open) its window stays attached but fully transparent and untouchable, so Android still delivers the
- * unlock that brings it back and taps pass through to the app below.
+ * and its notification would add nothing. While the button is hidden (held down, dragged to the dismiss target, a
+ * full-screen app, the search itself open) its window stays attached but fully transparent and untouchable, so
+ * Android still delivers the unlock that brings it back and taps pass through to the app below.
  *
  * Every method runs on the main thread.
  */
@@ -60,14 +71,143 @@ object FloatingSearchOverlays {
     internal const val BUTTON_SIZE_DP = 56
     private const val BUTTON_MARGIN_DP = 8
     private const val SNAP_DURATION_MS = 420L
+
+    /** Idle auto-dim and half-tucked edge state parameters. */
+    internal const val IDLE_TUCK_DELAY_MS = 3_500L
+    internal const val IDLE_ALPHA = 0.55f
+    internal const val IDLE_TUCK_FRACTION = 0.38f
+    private const val IDLE_TRANSITION_MS = 320L
+
+    /** Bottom-center drag-to-hide pill target geometry. */
+    internal const val DISMISS_TARGET_HEIGHT_DP = 52
+    internal const val DISMISS_TARGET_BOTTOM_MARGIN_DP = 24
+    internal const val DISMISS_TARGET_HIT_RADIUS_DP = 72
+
+    /** Temporary vertical dodge clearance above the soft keyboard (IME). */
+    internal const val IME_CLEARANCE_DP = 12
+    private const val IME_DODGE_DURATION_MS = 220L
+
+    /** Quick-action menu inward flick thresholds and auto-dismiss timeout. */
+    internal const val QUICK_MENU_FLICK_DISTANCE_DP = 36
+    internal const val QUICK_MENU_FLICK_MAX_MS = 320L
+    private const val QUICK_MENU_FLICK_MIN_VELOCITY_DP = 350
+    private const val QUICK_MENU_AUTO_DISMISS_MS = 5_000L
+    private const val QUICK_MENU_GAP_DP = 10
+
     private val SNAP_INTERPOLATOR = UnderdampedSpringInterpolator(
         dampingRatio = ExpressiveMotionTokens.SPATIAL_DEFAULT_DAMPING,
         stiffness = ExpressiveMotionTokens.SPATIAL_DEFAULT_STIFFNESS,
         durationMs = SNAP_DURATION_MS,
     )
 
+    internal enum class QuickAction(val label: String) {
+        SEARCH("Search"),
+        VOICE("Voice"),
+        LENS("Lens"),
+        GEMINI("Gemini"),
+    }
+
     private fun safeAreaInsetTypes(): Int =
         WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+
+    /** Checks both API 33+ ValueAnimator duration scale and Settings.Global animator scale for reduced motion. */
+    private fun animationsEnabled(context: Context): Boolean {
+        if (!ValueAnimator.areAnimatorsEnabled()) return false
+        return runCatching {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        }.getOrDefault(true)
+    }
+
+    /** Horizontal x coordinate when the button is half-tucked (~38%) into its docked [edge]. */
+    internal fun tuckedX(edge: ScreenEdge, sizePx: Int, area: SafeArea): Int {
+        val tuckOffset = (sizePx * IDLE_TUCK_FRACTION).roundToInt()
+        return when (edge) {
+            ScreenEdge.LEFT -> area.left - tuckOffset
+            ScreenEdge.RIGHT -> area.right - sizePx + tuckOffset
+        }
+    }
+
+    /** Screen-pixel center (x, y) of the bottom-center drag-to-hide pill target inside [area]. */
+    internal fun dismissTargetCenter(area: SafeArea, density: Float): Pair<Int, Int> {
+        val centerX = area.left + area.width / 2
+        val targetHeightPx = (DISMISS_TARGET_HEIGHT_DP * density).roundToInt()
+        val bottomMarginPx = (DISMISS_TARGET_BOTTOM_MARGIN_DP * density).roundToInt()
+        val centerY = max(area.top + targetHeightPx / 2, area.bottom - bottomMarginPx - targetHeightPx / 2)
+        return centerX to centerY
+    }
+
+    /** Whether a dragged button at ([buttonX], [buttonY]) overlaps the bottom-center drag-to-hide hit zone. */
+    internal fun isInDismissTargetZone(
+        buttonX: Int,
+        buttonY: Int,
+        buttonSizePx: Int,
+        area: SafeArea,
+        density: Float,
+    ): Boolean {
+        val (targetX, targetY) = dismissTargetCenter(area, density)
+        val btnCenterX = buttonX + buttonSizePx / 2f
+        val btnCenterY = buttonY + buttonSizePx / 2f
+        val dx = btnCenterX - targetX
+        val dy = btnCenterY - targetY
+        val hitRadiusPx = DISMISS_TARGET_HIT_RADIUS_DP * density
+        return dx * dx + dy * dy <= hitRadiusPx * hitRadiusPx
+    }
+
+    /**
+     * Effective top y for a button docked at [dockedY]: shifts temporarily above the soft keyboard when [imeBottom]
+     * overlaps the button, returning cleanly to [dockedY] when [imeBottom] returns to 0.
+     */
+    internal fun effectiveYFor(
+        dockedY: Int,
+        buttonSize: Int,
+        area: SafeArea,
+        displayBottom: Int,
+        imeBottom: Int,
+        clearancePx: Int,
+    ): Int {
+        if (imeBottom <= 0) return dockedY
+        val imeTop = displayBottom - imeBottom
+        val maxAllowedBottom = min(area.bottom, imeTop - clearancePx)
+        val maxAllowedY = max(area.top, maxAllowedBottom - buttonSize)
+        return min(dockedY, maxAllowedY)
+    }
+
+    /** Available quick-action entries, respecting Tor mode and Google Lens installation. */
+    internal fun resolveQuickActions(context: Context): List<QuickAction> {
+        val app = context.applicationContext ?: context
+        val torSelected = NetworkPolicy.torSelected(LaunchSurfaces.prefs(app))
+        val actions = mutableListOf(QuickAction.SEARCH, QuickAction.VOICE)
+        if (!torSelected && GoogleApps.isLensAvailable(app)) {
+            actions += QuickAction.LENS
+        }
+        if (!torSelected) {
+            actions += QuickAction.GEMINI
+        }
+        return actions
+    }
+
+    /** Search overlay launch intent from the floating button (disables wallpaper-hold pop over foreground apps). */
+    internal fun searchLaunchIntent(context: Context): Intent {
+        val app = context.applicationContext ?: context
+        return NotificationShortcut.searchIntent(app).apply {
+            putExtra(WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD, true)
+        }
+    }
+
+    /** Launch intent for a quick-action menu entry. */
+    internal fun quickActionIntent(context: Context, action: QuickAction): Intent {
+        val app = context.applicationContext ?: context
+        return when (action) {
+            QuickAction.SEARCH -> searchLaunchIntent(app)
+            QuickAction.VOICE -> NotificationShortcut.voiceIntent(app).apply {
+                putExtra(WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD, true)
+            }
+            QuickAction.LENS -> NotificationShortcut.lensIntent(app).apply {
+                putExtra(WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD, true)
+            }
+            QuickAction.GEMINI -> getGeminiSearchIntent(app)
+        }
+    }
 
     // The window lives as long as the process and holds only the application context (and the window context made
     // from it), so nothing shorter-lived can leak through these.
@@ -89,6 +229,38 @@ object FloatingSearchOverlays {
 
     /** The button's view while it shows, for tests that act on it as TalkBack would. */
     internal val buttonView: View? get() = button?.view
+
+    /** The button's window layout parameters while attached, for tests verifying visibility/size/position. */
+    internal val buttonLayoutParams: WindowManager.LayoutParams? get() = button?.params
+
+    /** Whether the button is currently idle-dimmed and half-tucked against its docked edge. */
+    internal val isButtonIdleTucked: Boolean get() = button?.isIdleTucked == true
+
+    /** Whether the button is currently hidden until the next screen unlock. */
+    internal val isButtonHiddenUntilUnlock: Boolean get() = hiddenUntilUnlock
+
+    /** Whether the bottom drag-to-hide target pill is currently visible. */
+    internal val isDismissTargetShowing: Boolean get() = button?.isDismissTargetShowing == true
+
+    /** Whether the dragged button is currently inside the bottom drag-to-hide hit zone. */
+    internal val isDismissTargetEngaged: Boolean get() = button?.isDismissTargetEngaged == true
+
+    /** Whether the button is currently temporarily shifted above an open soft keyboard. */
+    internal val isButtonImeDodged: Boolean get() = button?.isImeDodged == true
+
+    /** Whether the quick-action fan menu is currently visible beside the floating button. */
+    internal val isQuickMenuShowing: Boolean get() = button?.isQuickMenuShowing == true
+
+    /** The quick-action menu view while showing, for tests. */
+    internal val quickMenuView: View? get() = button?.quickMenuView
+
+    /** The actions currently shown in the quick-action menu, for tests. */
+    internal val quickMenuActionsForTest: List<QuickAction> get() = button?.quickMenuActions.orEmpty()
+
+    /** Delivers a window-context configuration update directly to the active button window, for tests. */
+    internal fun onWindowConfigurationChangedForTest(newConfig: Configuration) {
+        button?.onHostConfigurationChanged(newConfig)
+    }
 
     /** Refreshes the showing button's colors after an app theme setting change. */
     @MainThread
@@ -153,11 +325,15 @@ object FloatingSearchOverlays {
 
     /** Opens the search overlay with the keyboard up, as the Quick Settings tile does. */
     private fun openSearch(context: Context) {
+        openQuickAction(context, QuickAction.SEARCH)
+    }
+
+    private fun openQuickAction(context: Context, action: QuickAction) {
         try {
             // Allowed from the background: the app holds "Display over other apps" and its window was just touched.
-            context.startActivity(NotificationShortcut.searchIntent(context.applicationContext))
+            context.startActivity(quickActionIntent(context, action))
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Could not open search", e)
+            Log.w(TAG, "Could not open floating action $action", e)
         }
     }
 
@@ -184,12 +360,6 @@ object FloatingSearchOverlays {
         private var unlockReceiver: BroadcastReceiver? = null
         private var activityCallbacksRegistered = false
         private var componentCallbacksRegistered = false
-        private var lastOrientation = app.resources.configuration.orientation
-        private var lastScreenWidthDp = app.resources.configuration.screenWidthDp
-        private var lastScreenHeightDp = app.resources.configuration.screenHeightDp
-        private var lastDensityDpi = app.resources.configuration.densityDpi
-        private var lastNightMode = app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        private var lastPaletteFingerprint = DynamicThemeDetector.paletteFingerprint(app)
 
         fun install() {
             if (!activityCallbacksRegistered) {
@@ -254,32 +424,7 @@ object FloatingSearchOverlays {
         }
 
         override fun onConfigurationChanged(newConfig: Configuration) {
-            val orientationChanged = newConfig.orientation != lastOrientation
-            val screenSizeChanged = newConfig.screenWidthDp != lastScreenWidthDp ||
-                newConfig.screenHeightDp != lastScreenHeightDp
-            val densityChanged = newConfig.densityDpi != lastDensityDpi
-            val nightMode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
-            val nightChanged = nightMode != lastNightMode
-            val paletteFingerprint = DynamicThemeDetector.paletteFingerprint(app)
-            val paletteChanged = paletteFingerprint != lastPaletteFingerprint
-
-            lastOrientation = newConfig.orientation
-            lastScreenWidthDp = newConfig.screenWidthDp
-            lastScreenHeightDp = newConfig.screenHeightDp
-            lastDensityDpi = newConfig.densityDpi
-            lastNightMode = nightMode
-            lastPaletteFingerprint = paletteFingerprint
-
-            if (orientationChanged || screenSizeChanged || densityChanged) {
-                // Rotation, new screen size, or density: put the button back where its settings say.
-                button?.place()
-            }
-            if (paletteChanged) {
-                DynamicThemeDetector.invalidateCache()
-            }
-            if (nightChanged || paletteChanged || densityChanged) {
-                button?.applyTheme(LaunchSurfaces.prefs(app), newConfig)
-            }
+            button?.onHostConfigurationChanged(newConfig)
         }
 
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -291,15 +436,15 @@ object FloatingSearchOverlays {
         override fun onLowMemory() = Unit
     }
 
-    // ---- The window ----
+    // ---- The windows ----
 
-    private fun overlayParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(
+    private fun overlayParams(extraFlags: Int = 0): WindowManager.LayoutParams = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         // Never takes focus or the keyboard; touches outside go to the app below.
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or extraFlags,
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.LEFT
@@ -309,25 +454,141 @@ object FloatingSearchOverlays {
     }
 
     /** The screen minus the status bar, navigation bar and cutouts. */
-    private fun computeSafeArea(wm: WindowManager): Pair<SafeArea, Insets> {
+    private fun computeSafeArea(wm: WindowManager, insetsOverride: Insets? = null): Triple<SafeArea, Insets, Rect> {
         val metrics = wm.currentWindowMetrics
-        val bounds = metrics.bounds
-        val insets = metrics.windowInsets.getInsetsIgnoringVisibility(safeAreaInsetTypes())
-        return SafeArea(bounds.left + insets.left, bounds.top + insets.top, bounds.right - insets.right, bounds.bottom - insets.bottom) to insets
+        val bounds = Rect(metrics.bounds)
+        val insets = insetsOverride ?: metrics.windowInsets.getInsetsIgnoringVisibility(safeAreaInsetTypes())
+        val area = SafeArea(
+            bounds.left + insets.left,
+            bounds.top + insets.top,
+            bounds.right - insets.right,
+            bounds.bottom - insets.bottom
+        )
+        return Triple(area, insets, bounds)
     }
 
-    /** An overlay window: attached, gone and untouchable while hidden, laid out from the settings. */
+    /** Bottom-center translucent dismiss target attached only while a drag is in progress. */
+    private class DismissTargetWindow(
+        context: Context,
+        private val wm: WindowManager,
+        colors: FloatingOverlayColors,
+    ) {
+        val view = FloatingDismissTargetView(context).apply { applyColors(colors) }
+        val params = overlayParams(extraFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE).apply {
+            title = "Floating search hide target"
+        }
+        var attached = false
+            private set
+
+        fun show(area: SafeArea, density: Float, animate: Boolean) {
+            if (attached) return
+            val widthSpec = View.MeasureSpec.makeMeasureSpec(max(1, area.width), View.MeasureSpec.AT_MOST)
+            val heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            view.measure(widthSpec, heightSpec)
+            val measuredW = max(view.measuredWidth, (160 * density).roundToInt())
+            val measuredH = max(view.measuredHeight, (DISMISS_TARGET_HEIGHT_DP * density).roundToInt())
+            val (centerX, centerY) = dismissTargetCenter(area, density)
+            params.x = centerX - measuredW / 2
+            params.y = centerY - measuredH / 2
+            if (runCatching { wm.addView(view, params) }.isSuccess) {
+                attached = true
+                view.playEnterAnimation(animate)
+            }
+        }
+
+        fun setEngaged(engaged: Boolean, animate: Boolean) {
+            view.setEngaged(engaged, animate)
+        }
+
+        fun applyColors(colors: FloatingOverlayColors) {
+            view.applyColors(colors)
+        }
+
+        fun remove() {
+            view.cancelAnimations()
+            if (attached) runCatching { wm.removeViewImmediate(view) }
+            attached = false
+        }
+    }
+
+    /** Compact Material 3 quick-action pill attached beside the button after an inward flick. */
+    private class QuickMenuWindow(
+        context: Context,
+        private val wm: WindowManager,
+        val actions: List<QuickAction>,
+        colors: FloatingOverlayColors,
+        onSelect: (QuickAction) -> Unit,
+        onOutsideTouch: () -> Unit,
+    ) {
+        val view = FloatingQuickActionMenuView(context, actions, onSelect, onOutsideTouch).apply {
+            applyColors(colors)
+        }
+        val params = overlayParams(extraFlags = WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH).apply {
+            title = "Floating search quick actions"
+        }
+        var attached = false
+            private set
+
+        fun show(
+            buttonX: Int,
+            buttonY: Int,
+            buttonSize: Int,
+            edge: ScreenEdge,
+            area: SafeArea,
+            gapPx: Int,
+            animate: Boolean,
+        ) {
+            if (attached) return
+            val widthSpec = View.MeasureSpec.makeMeasureSpec(max(1, area.width), View.MeasureSpec.AT_MOST)
+            val heightSpec = View.MeasureSpec.makeMeasureSpec(max(1, area.height), View.MeasureSpec.AT_MOST)
+            view.measure(widthSpec, heightSpec)
+            val measuredW = view.measuredWidth
+            val measuredH = view.measuredHeight
+            val rawX = when (edge) {
+                ScreenEdge.RIGHT -> buttonX - gapPx - measuredW
+                ScreenEdge.LEFT -> buttonX + buttonSize + gapPx
+            }
+            val rawY = buttonY + (buttonSize - measuredH) / 2
+            params.x = rawX.coerceIn(area.left, max(area.left, area.right - measuredW))
+            params.y = rawY.coerceIn(area.top, max(area.top, area.bottom - measuredH))
+            if (runCatching { wm.addView(view, params) }.isSuccess) {
+                attached = true
+                view.playEnterAnimation(fromRightEdge = edge == ScreenEdge.RIGHT, animate = animate)
+            }
+        }
+
+        fun applyColors(colors: FloatingOverlayColors) {
+            view.applyColors(colors)
+        }
+
+        fun remove() {
+            view.cancelAnimations()
+            if (attached) runCatching { wm.removeViewImmediate(view) }
+            attached = false
+        }
+    }
+
+    /**
+     * An overlay window: attached, kept [View.VISIBLE] collapsed to 1x1, transparent and untouchable while hidden so
+     * WindowManager preserves hasOverlayUi and Android's Cached App Freezer does not freeze the process.
+     */
     private abstract class OverlayWindow(val context: Context) {
         val wm: WindowManager = context.getSystemService(WindowManager::class.java)
         val params = overlayParams()
         val density: Float get() = context.resources.displayMetrics.density
         abstract val view: View
+        protected abstract val visibleWidth: Int
+        protected abstract val visibleHeight: Int
+        protected open val visibleAlpha: Float get() = 1f
+        protected open val isDragging: Boolean get() = false
         var attached = false
         /** A full-screen app (status bar hidden) is showing. */
         var fullScreen = false
 
         private var cachedSafeArea: SafeArea? = null
-        private var lastSafeAreaInsets: Insets? = null
+        private var lastListenerInsets: Insets? = null
+        protected var lastMetricsBounds: Rect? = null
+        protected var imeBottomPx: Int = 0
 
         // Last LayoutParams state sent to WindowManager so drag/spring tail/visibility no-ops skip Binder IPC.
         private var lastX = Int.MIN_VALUE
@@ -341,16 +602,24 @@ object FloatingSearchOverlays {
 
         fun dp(value: Int): Int = (value * density).roundToInt()
 
-        protected fun refreshSafeArea(): SafeArea {
-            val (area, insets) = computeSafeArea(wm)
+        protected fun refreshSafeArea(insetsOverride: Insets? = null): SafeArea {
+            val (area, _, bounds) = computeSafeArea(wm, insetsOverride)
             cachedSafeArea = area
-            lastSafeAreaInsets = insets
+            lastMetricsBounds = bounds
             return area
+        }
+
+        protected fun clearListenerInsets() {
+            lastListenerInsets = null
         }
 
         protected fun currentSafeArea(): SafeArea = cachedSafeArea ?: refreshSafeArea()
 
         protected open fun onVisibilityChanged(visible: Boolean) = Unit
+
+        protected open fun onSafeAreaChanged(area: SafeArea) = place(area)
+
+        protected open fun onImeInsetsChanged(area: SafeArea) = Unit
 
         private fun snapshotAppliedParams() {
             lastX = params.x
@@ -369,8 +638,33 @@ object FloatingSearchOverlays {
                     applyVisibility()
                 }
                 val barInsets = insets.getInsetsIgnoringVisibility(safeAreaInsetTypes())
-                if (barInsets != lastSafeAreaInsets) {
-                    refreshSafeArea()
+                val imeInsetsBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+                val newImeBottom = if (imeInsetsBottom > 0) {
+                    imeInsetsBottom
+                } else if (insets.isVisible(WindowInsets.Type.ime())) {
+                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.ime()).bottom
+                } else {
+                    0
+                }
+                val barChanged = barInsets != lastListenerInsets
+                val imeChanged = newImeBottom != imeBottomPx
+                if (barChanged || imeChanged) {
+                    val previousArea = cachedSafeArea
+                    if (barChanged) {
+                        lastListenerInsets = barInsets
+                        refreshSafeArea(insetsOverride = barInsets)
+                    }
+                    if (imeChanged) {
+                        imeBottomPx = newImeBottom
+                    }
+                    val updatedArea = currentSafeArea()
+                    if (!isDragging) {
+                        if (barChanged && updatedArea != previousArea) {
+                            onSafeAreaChanged(updatedArea)
+                        } else if (imeChanged) {
+                            onImeInsetsChanged(updatedArea)
+                        }
+                    }
                 }
                 v.onApplyWindowInsets(insets)
             }
@@ -386,10 +680,12 @@ object FloatingSearchOverlays {
             attached = false
             lastAlpha = Float.NaN
             cachedSafeArea = null
-            lastSafeAreaInsets = null
+            lastListenerInsets = null
+            lastMetricsBounds = null
+            imeBottomPx = 0
         }
 
-        abstract fun place()
+        abstract fun place(areaOverride: SafeArea? = null)
 
         fun update() {
             if (!attached) return
@@ -407,34 +703,94 @@ object FloatingSearchOverlays {
 
         fun applyVisibility(update: Boolean = true) {
             val show = !hidden
-            // Fully transparent, GONE and untouchable while hidden, so HWUI releases rendering work and Android lets
-            // taps pass through to the app below.
-            params.alpha = if (show) 1f else 0f
+            // Keep the root View.VISIBLE (never View.GONE/INVISIBLE) collapsed to 1x1, fully transparent and
+            // untouchable while hidden so WindowManager keeps hasOverlayUi active (preventing Android 15-18's
+            // Cached App Freezer from freezing/killing the process) while touches pass straight through.
+            params.alpha = if (show) visibleAlpha else 0f
             params.flags = if (show) {
-                params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()) or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             } else {
-                params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             }
-            val targetVisibility = if (show) View.VISIBLE else View.GONE
-            if (view.visibility != targetVisibility) {
-                view.visibility = targetVisibility
+            params.width = if (show) visibleWidth else 1
+            params.height = if (show) visibleHeight else 1
+            if (view.visibility != View.VISIBLE) {
+                view.visibility = View.VISIBLE
             }
-            if (attached) {
-                onVisibilityChanged(show)
+            view.importantForAccessibility = if (show) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             }
+            onVisibilityChanged(show)
             if (update) update()
         }
     }
 
     private class ButtonWindow(context: Context) : OverlayWindow(context), FloatingSearchButtonView.Host {
         override val view = FloatingSearchButtonView(context, this)
+        private val mainHandler = Handler(Looper.getMainLooper())
         private var snap: ValueAnimator? = null
+        private var pendingSnapTargetX: Int? = null
+        private var pendingSnapTargetY: Int? = null
+        private var idleAnimator: ValueAnimator? = null
+        private var imeDodgeAnimator: ValueAnimator? = null
         private val size: Int get() = dp(BUTTON_SIZE_DP)
         private val margin: Int get() = dp(BUTTON_MARGIN_DP)
         private var edge = ScreenEdge.RIGHT
         private var position = 0
+        private var draggingNow = false
+        private var idleProgress = 0f
+        private var accessibilityFocused = false
 
+        private var dismissTarget: DismissTargetWindow? = null
+        private var dismissTargetEngaged = false
+        private var quickMenu: QuickMenuWindow? = null
+        private var overlayColors: FloatingOverlayColors =
+            resolveFloatingOverlayColors(context, LaunchSurfaces.prefs(context))
+
+        private val idleTuckRunnable = Runnable { enterIdleTuck() }
+        private val quickMenuDismissRunnable = Runnable { hideQuickMenu() }
+
+        private var windowCallbacksRegistered = false
+        private var lastOrientation = context.resources.configuration.orientation
+        private var lastScreenWidthDp = context.resources.configuration.screenWidthDp
+        private var lastScreenHeightDp = context.resources.configuration.screenHeightDp
+        private var lastDensityDpi = context.resources.configuration.densityDpi
+        private var lastFontScale = context.resources.configuration.fontScale
+        private var lastNightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        private var lastPaletteFingerprint = DynamicThemeDetector.paletteFingerprint(context.applicationContext ?: context)
+
+        private val windowConfigCallbacks = object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                onHostConfigurationChanged(newConfig)
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() = Unit
+        }
+
+        override val visibleWidth: Int get() = size
+        override val visibleHeight: Int get() = size
+        override val visibleAlpha: Float get() = 1f - (1f - IDLE_ALPHA) * idleProgress
+        override val isDragging: Boolean get() = draggingNow
         override val hidden: Boolean get() = super.hidden || hiddenUntilUnlock
+
+        val isIdleTucked: Boolean get() = idleProgress > 0.5f
+        val isDismissTargetShowing: Boolean get() = dismissTarget?.attached == true
+        val isDismissTargetEngaged: Boolean get() = dismissTargetEngaged
+        val isImeDodged: Boolean
+            get() {
+                if (imeBottomPx <= 0) return false
+                val area = currentSafeArea()
+                val dockedY = FloatingButtonGeometry.yFor(position, size, area)
+                return effectiveDockedY(area) < dockedY
+            }
+        val isQuickMenuShowing: Boolean get() = quickMenu?.attached == true
+        val quickMenuView: View? get() = quickMenu?.view
+        val quickMenuActions: List<QuickAction> get() = quickMenu?.actions.orEmpty()
 
         init {
             params.title = "Floating search button"
@@ -443,64 +799,272 @@ object FloatingSearchOverlays {
         }
 
         override fun add() {
-            view.applyTheme(LaunchSurfaces.prefs(context))
+            overlayColors = view.applyTheme(LaunchSurfaces.prefs(context))
             super.add()
+            if (!windowCallbacksRegistered) {
+                runCatching {
+                    context.registerComponentCallbacks(windowConfigCallbacks)
+                    windowCallbacksRegistered = true
+                }
+            }
+            scheduleIdleTuck()
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
-            if (!visible) view.resetPressState()
+            if (!visible) {
+                draggingNow = false
+                dismissTargetEngaged = false
+                hideDismissTarget()
+                hideQuickMenu()
+                cancelIdleTimerAndAnimator()
+                snap?.cancel()
+                snap = null
+                pendingSnapTargetX = null
+                pendingSnapTargetY = null
+                imeDodgeAnimator?.cancel()
+                imeDodgeAnimator = null
+                idleProgress = 0f
+                view.setContentHidden(true)
+            } else {
+                cancelIdleTimerAndAnimator()
+                idleProgress = 0f
+                params.alpha = visibleAlpha
+                val area = currentSafeArea()
+                params.x = restingXFor(area)
+                params.y = effectiveDockedY(area)
+                view.setContentHidden(false)
+                scheduleIdleTuck()
+            }
+        }
+
+        override fun onSafeAreaChanged(area: SafeArea) {
+            hideQuickMenu()
+            wakeFromIdle(updateWindow = false)
+            place(area)
+        }
+
+        override fun onImeInsetsChanged(area: SafeArea) {
+            hideQuickMenu()
+            val targetY = effectiveDockedY(area)
+            imeDodgeAnimator?.cancel()
+            imeDodgeAnimator = null
+            if (params.y == targetY) return
+            if (hidden || !animationsEnabled(context)) {
+                params.y = targetY
+                update()
+                return
+            }
+            val fromY = params.y
+            val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = IME_DODGE_DURATION_MS
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { anim ->
+                    if (draggingNow || hidden) {
+                        anim.cancel()
+                        return@addUpdateListener
+                    }
+                    val fraction = anim.animatedValue as Float
+                    params.y = fromY + ((targetY - fromY) * fraction).roundToInt()
+                    update()
+                }
+                doOnEnd { if (imeDodgeAnimator === it) imeDodgeAnimator = null }
+            }
+            imeDodgeAnimator = animator
+            animator.start()
         }
 
         override fun remove() {
+            if (windowCallbacksRegistered) {
+                runCatching { context.unregisterComponentCallbacks(windowConfigCallbacks) }
+                windowCallbacksRegistered = false
+            }
+            cancelIdleTimerAndAnimator()
+            hideDismissTarget()
+            hideQuickMenu()
             snap?.cancel()
             snap = null
+            pendingSnapTargetX = null
+            pendingSnapTargetY = null
+            imeDodgeAnimator?.cancel()
+            imeDodgeAnimator = null
+            draggingNow = false
+            dismissTargetEngaged = false
+            accessibilityFocused = false
+            idleProgress = 0f
             super.remove()
         }
 
         fun applyTheme(prefs: SharedPreferences, config: Configuration = context.resources.configuration) {
-            view.applyTheme(prefs, config)
+            overlayColors = view.applyTheme(prefs, config)
+            dismissTarget?.applyColors(overlayColors)
+            quickMenu?.applyColors(overlayColors)
+        }
+
+        fun onHostConfigurationChanged(newConfig: Configuration) {
+            val app = context.applicationContext ?: context
+            val orientationChanged = newConfig.orientation != lastOrientation
+            val screenSizeChanged = newConfig.screenWidthDp != lastScreenWidthDp ||
+                newConfig.screenHeightDp != lastScreenHeightDp
+            val densityChanged = newConfig.densityDpi != lastDensityDpi
+            val fontScaleChanged = newConfig.fontScale != lastFontScale
+            val nightMode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            val nightChanged = nightMode != lastNightMode
+            val paletteFingerprint = DynamicThemeDetector.paletteFingerprint(app)
+            val paletteChanged = paletteFingerprint != lastPaletteFingerprint
+            val currentBounds = runCatching { Rect(wm.currentWindowMetrics.bounds) }.getOrNull()
+            val boundsChanged = currentBounds != null && currentBounds != lastMetricsBounds
+
+            lastOrientation = newConfig.orientation
+            lastScreenWidthDp = newConfig.screenWidthDp
+            lastScreenHeightDp = newConfig.screenHeightDp
+            lastDensityDpi = newConfig.densityDpi
+            lastFontScale = newConfig.fontScale
+            lastNightMode = nightMode
+            lastPaletteFingerprint = paletteFingerprint
+
+            if (orientationChanged || screenSizeChanged || densityChanged || fontScaleChanged || boundsChanged) {
+                // Rotation, new screen size, density, font scale, or display bounds: recompute safe area & place.
+                hideDismissTarget()
+                hideQuickMenu()
+                clearListenerInsets()
+                wakeFromIdle(updateWindow = false)
+                view.refreshMetrics()
+                place()
+            }
+            if (paletteChanged) {
+                DynamicThemeDetector.invalidateCache()
+            }
+            if (nightChanged || paletteChanged || densityChanged || fontScaleChanged) {
+                applyTheme(LaunchSurfaces.prefs(app), newConfig)
+            }
         }
 
         /** Follows the stored edge and height (a restore, another device's settings), unless it put them there itself. */
         fun follow(prefs: SharedPreferences) {
-            view.applyTheme(prefs)
+            overlayColors = view.applyTheme(prefs)
+            dismissTarget?.applyColors(overlayColors)
+            quickMenu?.applyColors(overlayColors)
             val storedEdge = ScreenEdge.from(prefs[SettingsManager.FLOATING_BUTTON_EDGE])
             val storedPosition = prefs[SettingsManager.FLOATING_BUTTON_POSITION]
             if (storedEdge == edge && storedPosition == position && attached) return
             edge = storedEdge
             position = storedPosition
-            if (attached) place()
+            if (attached) {
+                wakeFromIdle(updateWindow = false)
+                place()
+            }
         }
 
-        override fun place() {
-            val area = refreshSafeArea()
+        override fun place(areaOverride: SafeArea?) {
+            val area = areaOverride ?: refreshSafeArea()
             snap?.cancel()
             snap = null
+            pendingSnapTargetX = null
+            pendingSnapTargetY = null
+            imeDodgeAnimator?.cancel()
+            imeDodgeAnimator = null
             val buttonSize = size
-            params.width = buttonSize
-            params.height = buttonSize
-            params.x = FloatingButtonGeometry.restingX(edge, buttonSize, area, margin)
-            params.y = FloatingButtonGeometry.yFor(position, buttonSize, area)
+            params.width = if (hidden) 1 else buttonSize
+            params.height = if (hidden) 1 else buttonSize
+            params.alpha = if (hidden) 0f else visibleAlpha
+            params.x = currentDockedX(area)
+            params.y = effectiveDockedY(area)
             update()
+            if (!hidden && idleProgress == 0f) {
+                scheduleIdleTuck()
+            }
         }
 
         override fun posX(): Int = params.x
 
         override fun posY(): Int = params.y
 
+        override fun onTouchDown() {
+            hideQuickMenu()
+            wakeFromIdle(updateWindow = true)
+        }
+
+        override fun onTouchFinished() {
+            scheduleIdleTuck()
+        }
+
         override fun dragTo(x: Int, y: Int) {
-            snap?.cancel()
-            snap = null
+            if (!draggingNow) {
+                draggingNow = true
+                hideQuickMenu()
+                wakeFromIdle(updateWindow = false)
+                snap?.cancel()
+                snap = null
+                pendingSnapTargetX = null
+                pendingSnapTargetY = null
+                imeDodgeAnimator?.cancel()
+                imeDodgeAnimator = null
+                showDismissTarget()
+            }
             val area = currentSafeArea()
             val buttonSize = size
+            params.alpha = visibleAlpha
             params.x = FloatingButtonGeometry.clampX(x, buttonSize, area)
             params.y = FloatingButtonGeometry.clampY(y, buttonSize, area)
             update()
+
+            val targetArea = effectiveSafeArea(area)
+            val inTarget = isInDismissTargetZone(params.x, params.y, buttonSize, targetArea, density)
+            if (inTarget != dismissTargetEngaged) {
+                dismissTargetEngaged = inTarget
+                dismissTarget?.setEngaged(inTarget, animate = animationsEnabled(context))
+                runCatching {
+                    val haptics = PixelHapticEngine.get(context)
+                    if (inTarget) haptics.performPredictiveBackHaptic(view)
+                    else haptics.performPredictiveBackCancelHaptic(view)
+                }
+            }
+        }
+
+        override fun isInwardQuickMenuFlick(dx: Float, dy: Float, velocityX: Float, durationMs: Long): Boolean {
+            if (dismissTargetEngaged || durationMs > QUICK_MENU_FLICK_MAX_MS) return false
+            val inwardDx = if (edge == ScreenEdge.RIGHT) -dx else dx
+            val inwardVelocity = if (edge == ScreenEdge.RIGHT) -velocityX else velocityX
+            val minDistancePx = dp(QUICK_MENU_FLICK_DISTANCE_DP).toFloat()
+            val area = currentSafeArea()
+            val maxDistancePx = area.width * 0.42f
+            if (inwardDx < minDistancePx || inwardDx > maxDistancePx) return false
+            if (abs(dy) > inwardDx * 0.75f) return false
+            if (FloatingButtonGeometry.nearestEdge(params.x, size, area) != edge) return false
+            val minVelocityPx = dp(QUICK_MENU_FLICK_MIN_VELOCITY_DP).toFloat()
+            return inwardVelocity >= minVelocityPx || inwardVelocity == 0f
+        }
+
+        override fun onInwardFlick() {
+            draggingNow = false
+            dismissTargetEngaged = false
+            hideDismissTarget()
+            val area = currentSafeArea()
+            val targetX = restingXFor(area)
+            val targetY = effectiveDockedY(area)
+            animateOrSetPosition(targetX, targetY, scheduleIdleAfter = false)
+            PixelHapticEngine.playButtonTap(context, view)
+            showQuickMenu(targetX, targetY)
         }
 
         override fun release() {
+            draggingNow = false
             val area = currentSafeArea()
             val buttonSize = size
+            val targetArea = effectiveSafeArea(area)
+            val shouldHide = dismissTargetEngaged ||
+                isInDismissTargetZone(params.x, params.y, buttonSize, targetArea, density)
+            dismissTargetEngaged = false
+            hideDismissTarget()
+            if (shouldHide) {
+                PixelHapticEngine.playButtonTap(context, view)
+                // Restore docked coordinates without overwriting persisted edge/position so unlock returns it there.
+                params.x = restingXFor(area)
+                params.y = effectiveDockedY(area)
+                hideButtonUntilUnlock()
+                return
+            }
+
             val (newEdge, target) = FloatingButtonGeometry.snapped(params.x, params.y, buttonSize, area, margin)
             edge = newEdge
             position = FloatingButtonGeometry.positionOf(target.y, buttonSize, area)
@@ -509,34 +1073,242 @@ object FloatingSearchOverlays {
                 put(SettingsManager.FLOATING_BUTTON_EDGE, newEdge.stored)
                 put(SettingsManager.FLOATING_BUTTON_POSITION, position)
             }
+            animateOrSetPosition(target.x, effectiveDockedY(area), scheduleIdleAfter = true)
+        }
+
+        override fun cancelDrag() {
+            draggingNow = false
+            dismissTargetEngaged = false
+            hideDismissTarget()
+            val area = currentSafeArea()
+            animateOrSetPosition(restingXFor(area), effectiveDockedY(area), scheduleIdleAfter = true)
+        }
+
+        override fun accessibilityMoveTo(x: Int, y: Int) {
+            hideQuickMenu()
+            wakeFromIdle(updateWindow = false)
+            val area = currentSafeArea()
+            val buttonSize = size
+            val effectiveX = when {
+                x == Int.MIN_VALUE -> area.left
+                x == Int.MAX_VALUE -> area.right - buttonSize
+                x == params.x && pendingSnapTargetX != null -> pendingSnapTargetX!!
+                else -> x
+            }
+            val effectiveY = if (pendingSnapTargetY != null) pendingSnapTargetY!! + (y - params.y) else y
+            val clampedX = FloatingButtonGeometry.clampX(effectiveX, buttonSize, area)
+            val clampedY = FloatingButtonGeometry.clampY(effectiveY, buttonSize, area)
+            val (newEdge, target) = FloatingButtonGeometry.snapped(clampedX, clampedY, buttonSize, area, margin)
+            edge = newEdge
+            position = FloatingButtonGeometry.positionOf(target.y, buttonSize, area)
+            LaunchSurfaces.prefs(context).edit {
+                put(SettingsManager.FLOATING_BUTTON_EDGE, newEdge.stored)
+                put(SettingsManager.FLOATING_BUTTON_POSITION, position)
+            }
+            animateOrSetPosition(target.x, effectiveDockedY(area), scheduleIdleAfter = true)
+        }
+
+        override fun onAccessibilityFocus() {
+            accessibilityFocused = true
+            wakeFromIdle(updateWindow = true)
+        }
+
+        override fun onAccessibilityFocusCleared() {
+            accessibilityFocused = false
+            scheduleIdleTuck()
+        }
+
+        override fun open() {
+            hideQuickMenu()
+            openSearch(context)
+        }
+
+        override fun hideUntilUnlock() {
+            hideQuickMenu()
+            hideButtonUntilUnlock()
+        }
+
+        private fun restingXFor(area: SafeArea = currentSafeArea()): Int =
+            FloatingButtonGeometry.restingX(edge, size, area, margin)
+
+        private fun tuckedXFor(area: SafeArea = currentSafeArea()): Int =
+            tuckedX(edge, size, area)
+
+        private fun currentDockedX(area: SafeArea = currentSafeArea()): Int {
+            val rest = restingXFor(area)
+            if (idleProgress <= 0f) return rest
+            val tuck = tuckedXFor(area)
+            return rest + ((tuck - rest) * idleProgress).roundToInt()
+        }
+
+        private fun effectiveDockedY(area: SafeArea = currentSafeArea()): Int {
+            val buttonSize = size
+            val dockedY = FloatingButtonGeometry.yFor(position, buttonSize, area)
+            val displayBottom = lastMetricsBounds?.bottom ?: area.bottom
+            return effectiveYFor(dockedY, buttonSize, area, displayBottom, imeBottomPx, dp(IME_CLEARANCE_DP))
+        }
+
+        private fun effectiveSafeArea(area: SafeArea = currentSafeArea()): SafeArea {
+            if (imeBottomPx <= 0) return area
+            val displayBottom = lastMetricsBounds?.bottom ?: area.bottom
+            val imeTop = displayBottom - imeBottomPx
+            val adjustedBottom = max(area.top + size, min(area.bottom, imeTop - dp(IME_CLEARANCE_DP)))
+            return SafeArea(area.left, area.top, area.right, adjustedBottom)
+        }
+
+        private fun animateOrSetPosition(targetX: Int, targetY: Int, scheduleIdleAfter: Boolean) {
             val fromX = params.x
             val fromY = params.y
             snap?.cancel()
             snap = null
-            if (!ValueAnimator.areAnimatorsEnabled() || (fromX == target.x && fromY == target.y)) {
-                params.x = target.x
-                params.y = target.y
+            pendingSnapTargetX = null
+            pendingSnapTargetY = null
+            if (!animationsEnabled(context) || (fromX == targetX && fromY == targetY)) {
+                params.x = targetX
+                params.y = targetY
                 update()
+                if (scheduleIdleAfter) scheduleIdleTuck()
                 return
             }
+            pendingSnapTargetX = targetX
+            pendingSnapTargetY = targetY
             // Settles against the edge on the spatial spring, as the app's other moving surfaces do.
             val animator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = SNAP_DURATION_MS
                 interpolator = SNAP_INTERPOLATOR
                 addUpdateListener { anim ->
                     val value = anim.animatedValue as Float
-                    params.x = fromX + ((target.x - fromX) * value).roundToInt()
-                    params.y = fromY + ((target.y - fromY) * value).roundToInt()
+                    params.x = fromX + ((targetX - fromX) * value).roundToInt()
+                    params.y = fromY + ((targetY - fromY) * value).roundToInt()
                     update()
                 }
-                doOnEnd { if (snap === it) snap = null }
+                doOnEnd {
+                    if (snap === it) {
+                        snap = null
+                        pendingSnapTargetX = null
+                        pendingSnapTargetY = null
+                        if (scheduleIdleAfter) scheduleIdleTuck()
+                    }
+                }
             }
             snap = animator
             animator.start()
         }
 
-        override fun open() = openSearch(context)
+        private fun scheduleIdleTuck() {
+            mainHandler.removeCallbacks(idleTuckRunnable)
+            if (!attached || hidden || draggingNow || accessibilityFocused || isQuickMenuShowing) return
+            mainHandler.postDelayed(idleTuckRunnable, IDLE_TUCK_DELAY_MS)
+        }
 
-        override fun hideUntilUnlock() = hideButtonUntilUnlock()
+        private fun cancelIdleTimerAndAnimator() {
+            mainHandler.removeCallbacks(idleTuckRunnable)
+            idleAnimator?.cancel()
+            idleAnimator = null
+        }
+
+        private fun wakeFromIdle(updateWindow: Boolean) {
+            cancelIdleTimerAndAnimator()
+            val wasTucked = idleProgress != 0f
+            idleProgress = 0f
+            if (!hidden) {
+                params.alpha = visibleAlpha
+                if (wasTucked && !draggingNow) {
+                    params.x = restingXFor()
+                }
+            }
+            if (updateWindow) update()
+        }
+
+        private fun enterIdleTuck() {
+            if (!attached || hidden || draggingNow || accessibilityFocused || isQuickMenuShowing) return
+            idleAnimator?.cancel()
+            idleAnimator = null
+            val area = currentSafeArea()
+            val restX = restingXFor(area)
+            val tuckX = tuckedXFor(area)
+            if (!animationsEnabled(context)) {
+                idleProgress = 1f
+                params.alpha = visibleAlpha
+                params.x = tuckX
+                update()
+                return
+            }
+            val from = idleProgress
+            val animator = ValueAnimator.ofFloat(from, 1f).apply {
+                duration = IDLE_TRANSITION_MS
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { anim ->
+                    if (hidden || draggingNow || accessibilityFocused || isQuickMenuShowing) {
+                        anim.cancel()
+                        return@addUpdateListener
+                    }
+                    idleProgress = anim.animatedValue as Float
+                    params.alpha = visibleAlpha
+                    params.x = restX + ((tuckX - restX) * idleProgress).roundToInt()
+                    update()
+                }
+                doOnEnd { if (idleAnimator === it) idleAnimator = null }
+            }
+            idleAnimator = animator
+            animator.start()
+        }
+
+        private fun showDismissTarget() {
+            if (hidden || dismissTarget?.attached == true) return
+            val target = DismissTargetWindow(context, wm, overlayColors)
+            target.show(effectiveSafeArea(), density, animate = animationsEnabled(context))
+            dismissTarget = target
+            dismissTargetEngaged = false
+        }
+
+        private fun hideDismissTarget() {
+            dismissTarget?.remove()
+            dismissTarget = null
+            dismissTargetEngaged = false
+        }
+
+        private fun showQuickMenu(anchorX: Int, anchorY: Int) {
+            hideQuickMenu()
+            if (hidden) return
+            val actions = resolveQuickActions(context)
+            if (actions.isEmpty()) return
+            cancelIdleTimerAndAnimator()
+            val menu = QuickMenuWindow(
+                context = context,
+                wm = wm,
+                actions = actions,
+                colors = overlayColors,
+                onSelect = { selected ->
+                    hideQuickMenu()
+                    openQuickAction(context, selected)
+                },
+                onOutsideTouch = { hideQuickMenu() },
+            )
+            menu.show(
+                buttonX = anchorX,
+                buttonY = anchorY,
+                buttonSize = size,
+                edge = edge,
+                area = effectiveSafeArea(),
+                gapPx = dp(QUICK_MENU_GAP_DP),
+                animate = animationsEnabled(context),
+            )
+            if (menu.attached) {
+                quickMenu = menu
+                mainHandler.removeCallbacks(quickMenuDismissRunnable)
+                mainHandler.postDelayed(quickMenuDismissRunnable, QUICK_MENU_AUTO_DISMISS_MS)
+            }
+        }
+
+        private fun hideQuickMenu() {
+            mainHandler.removeCallbacks(quickMenuDismissRunnable)
+            val wasOpen = quickMenu != null
+            quickMenu?.remove()
+            quickMenu = null
+            if (wasOpen && !hidden && !draggingNow) {
+                scheduleIdleTuck()
+            }
+        }
     }
 }

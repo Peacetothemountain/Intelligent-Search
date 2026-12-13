@@ -41,7 +41,7 @@ import com.pixel.intelligentsearch.core.search.ResultKeys
 import com.pixel.intelligentsearch.core.search.SearchScope
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens
 import com.pixel.intelligentsearch.core.util.findActivity
-import com.pixel.intelligentsearch.feature.settings.focusRing
+import com.pixel.intelligentsearch.feature.settings.derivedFocusRing
 
 /*
  * Arrow-key navigation of the overlay's results with a physical keyboard (tablets, foldables, Chromebooks, Bluetooth
@@ -112,6 +112,10 @@ internal sealed interface AnswerAction {
     data class OpenAiSettings(val route: String) : AnswerAction
     /** A failed AI answer's "Try Again" button: sends the question again. */
     data object RetryAi : AnswerAction
+    /** The screen time answer's details button: opens Intelligent Search's Wellbeing tab. */
+    data object OpenWellbeing : AnswerAction
+    /** The screen time permission prompt: opens Android's Usage Access settings page. */
+    data object OpenUsageAccess : AnswerAction
 }
 
 /**
@@ -247,6 +251,16 @@ internal object ResultListKeys {
     const val SCOPE_NOTICE = "search_scope_notice"
     /** At a Glance's one card; each of its items is a stop of its own inside it. */
     const val GLANCE = "at_a_glance"
+    /** Dedicated fallback "Search [Provider] for «query»" row when web search is enabled. */
+    const val FALLBACK_WEB_SEARCH = "fallback_web_search"
+    /** Privacy-respecting confirmation banner for externally seeded queries. */
+    const val UNCONFIRMED_QUERY_BANNER = "unconfirmed_query_banner"
+    /** Zero-state 1-tap scope & quick mode pill bar. */
+    const val SCOPE_QUICK_BAR = "scope_quick_bar"
+    /** Zero-state predicted apps row when Quick App Panel is off or recents are empty. */
+    const val PREDICTED_APPS_ROW = "predicted_apps_row"
+    /** Clean zero-results empty state card. */
+    const val EMPTY_STATE = "empty_search_state"
 
     fun directAction(action: DirectAction) = "direct_action_${action.title}_${action.subtitle}"
     fun recent(query: String) = "recent_$query"
@@ -279,6 +293,8 @@ internal data class NavSources(
     val scope: SearchScope? = null,
     /** Whether the line under that chip says its kind of search is off, and so opens Search Sources. */
     val scopeIsOff: Boolean = false,
+    /** When a scoped search found nothing and web search is on, the query its notice line searches the web for. */
+    val scopeWebQuery: String? = null,
     val spellingSuggestion: String? = null,
     val directActions: List<DirectAction> = emptyList(),
     /** AI Answers' offer for the query's question, shown as the "Ask" row while there is no [aiAnswer]. */
@@ -294,6 +310,8 @@ internal data class NavSources(
     val sectionOrder: List<String> = emptyList(),
     val apps: List<AppItem> = emptyList(),
     val androidSettings: List<AndroidSettingResult> = emptyList(),
+    /** Dedicated fallback web search query when web search is enabled and no identical suggestion leads [suggestions]. */
+    val fallbackWebQuery: String? = null,
     val suggestions: List<WebSuggestion> = emptyList(),
     /** The user's past searches, so a suggestion that is one is marked as such. */
     val history: List<String> = emptyList(),
@@ -308,7 +326,11 @@ internal data class NavSources(
     fun rows(): List<List<NavStop>> = buildList {
         fun single(key: String, target: NavTarget) = add(listOf(NavStop(key, key, target)))
         scope?.let { single(ResultListKeys.SCOPE_CHIP, NavTarget.RemoveScope(it)) }
-        if (scope != null && scopeIsOff) single(ResultListKeys.SCOPE_NOTICE, NavTarget.OpenSearchSources)
+        if (scope != null && scopeIsOff) {
+            single(ResultListKeys.SCOPE_NOTICE, NavTarget.OpenSearchSources)
+        } else if (scope != null && scopeWebQuery != null) {
+            single(ResultListKeys.SCOPE_NOTICE, NavTarget.WebQuery(scopeWebQuery))
+        }
         spellingSuggestion?.let { single(ResultListKeys.DID_YOU_MEAN, NavTarget.Correction(it)) }
         directActions.distinctBy(ResultListKeys::directAction).forEach { single(ResultListKeys.directAction(it), NavTarget.Action(it)) }
         val answer = aiAnswer
@@ -340,13 +362,16 @@ internal data class NavSources(
                 NavStop(ResultListKeys.inRow(ResultListKeys.APPS_ROW, ResultListKeys.app(app)), ResultListKeys.APPS_ROW, NavTarget.Result(app, LaunchIconKeys.app(app)))
             })
             "android_settings" -> androidSettings.distinctBy(ResultListKeys::setting).forEach { single(ResultListKeys.setting(it), NavTarget.Result(it)) }
-            "web" -> if (suggestions.isNotEmpty()) {
-                val historyLower = if (history.isEmpty()) emptySet() else HashSet<String>(history.size * 2).apply {
-                    for (h in history) add(h.lowercase(java.util.Locale.ROOT))
-                }
-                suggestions.distinctBy { it.query }.forEach { suggestion ->
-                    val isRecent = historyLower.isNotEmpty() && suggestion.query.lowercase(java.util.Locale.ROOT) in historyLower
-                    single(ResultListKeys.suggestion(suggestion.query), NavTarget.WebQuery(suggestion.query, suggestion, isRecent))
+            "web" -> {
+                fallbackWebQuery?.let { single(ResultListKeys.FALLBACK_WEB_SEARCH, NavTarget.WebQuery(it)) }
+                if (suggestions.isNotEmpty()) {
+                    val historyLower = if (history.isEmpty()) emptySet() else HashSet<String>(history.size * 2).apply {
+                        for (h in history) add(h.lowercase(java.util.Locale.ROOT))
+                    }
+                    suggestions.distinctBy { it.query }.forEach { suggestion ->
+                        val isRecent = historyLower.isNotEmpty() && suggestion.query.lowercase(java.util.Locale.ROOT) in historyLower
+                        single(ResultListKeys.suggestion(suggestion.query), NavTarget.WebQuery(suggestion.query, suggestion, isRecent))
+                    }
                 }
             }
             "contacts" -> contacts.distinctBy(ResultListKeys::contact).forEach { single(ResultListKeys.contact(it), NavTarget.Result(it)) }
@@ -377,17 +402,37 @@ internal fun displayedSuggestions(
     return (matchingRecent.map { WebSuggestion(it) } + nonRecentWeb).distinctBy { it.query }.take(maxCount.coerceAtLeast(1))
 }
 
-/** The main action of [answer]'s card, or null for a card without one (a prompt, a conversion to copy). */
-internal fun liveAnswerAction(answer: LiveAnswer): AnswerAction? = when (answer) {
+/**
+ * The query for the dedicated `"Search [Provider] for «query»"` row when web search is enabled on an
+ * unscoped query and no identical suggestion already leads [suggestions]; null otherwise.
+ */
+internal fun fallbackWebQuery(
+    query: String,
+    searchWeb: Boolean,
+    isScoped: Boolean,
+    suggestions: List<WebSuggestion>
+): String? {
+    if (!searchWeb || isScoped) return null
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return null
+    val leadingMatches = suggestions.firstOrNull()?.query?.trim()?.equals(trimmed, ignoreCase = true) == true
+    return if (leadingMatches) null else trimmed
+}
+
+/** The main action of [answer]'s card so every live answer card is reachable by keyboard and auto-scroll. */
+internal fun liveAnswerAction(answer: LiveAnswer): AnswerAction = when (answer) {
     is LiveAnswer.Definition -> AnswerAction.WebSearch("define ${answer.entry.word}")
     is LiveAnswer.Weather -> AnswerAction.OpenWeather(answer.query)
+    is LiveAnswer.WeatherNeedsLocation -> AnswerAction.OpenWeather(answer.query)
     is LiveAnswer.Translation -> AnswerAction.Translate(answer.text, answer.source, answer.target)
-    is LiveAnswer.WeatherNeedsLocation, is LiveAnswer.ScreenTime -> null
+    is LiveAnswer.Wikipedia -> AnswerAction.OpenAddress(answer.summary.url)
+    is LiveAnswer.ScreenTime -> if (answer.report != null) AnswerAction.OpenWellbeing else AnswerAction.OpenUsageAccess
 }
 
 /** The main action of the tap-through answer card [answer] for [query], or null when it has none. */
 internal fun instantAnswerAction(answer: InstantAnswer, query: String): AnswerAction? = when (answer.iconType) {
-    "conversion", "currency" -> null
+    "conversion" -> AnswerAction.Copy(answer.title, "Conversion")
+    "currency" -> AnswerAction.Copy(answer.title, "Currency Conversion")
     "dictionary" -> AnswerAction.WebSearch("define ${answer.title}")
     "url" -> AnswerAction.OpenAddress(answer.title)
     "time" -> AnswerAction.ShowAlarms
@@ -414,13 +459,21 @@ internal fun navSources(s: OverlayScope): NavSources {
         }
         val live = uiState.liveAnswer?.takeIf { it.query == query }
         val instant = uiState.instantAnswer
-        if (live != null) liveAnswerAction(live)?.let { add(ResultListKeys.LIVE_ANSWER to it) }
+        if (live != null) add(ResultListKeys.LIVE_ANSWER to liveAnswerAction(live))
         else if (instant != null) instantAnswerAction(instant, query)?.let { add(ResultListKeys.INSTANT_ANSWER to it) }
     }
     val scopeNotice = scopeNotice(uiState)
+    val webSuggestions = if (settings.searchWeb && query.isNotEmpty() &&
+        (uiState.scoped == null || uiState.scopedFoundNothing())
+    ) {
+        displayedSuggestions(query, uiState.recentSearches, settings.searchPreviousSearches, uiState.webSuggestions, settings.webResultsCount)
+    } else emptyList()
     return NavSources(
         scope = uiState.scoped?.scope,
         scopeIsOff = scopeNotice?.opensSearchSources == true,
+        scopeWebQuery = query.takeIf {
+            scopeNotice?.opensSearchSources != true && uiState.scopedFoundNothing() && settings.searchWeb
+        },
         spellingSuggestion = uiState.spellingSuggestion,
         directActions = uiState.directActions,
         aiAsk = uiState.askAi?.let { provider -> AiAnswers.questionIn(query)?.let { provider to it } },
@@ -433,12 +486,8 @@ internal fun navSources(s: OverlayScope): NavSources {
         sectionOrder = resultSectionOrder(s.appWeight, s.webWeight, s.contactWeight, s.fileWeight, uiState.androidSettings.any { it.isStrongMatch }),
         apps = if (settings.searchApps) s.filteredApps else emptyList(),
         androidSettings = if (query.isNotEmpty()) uiState.androidSettings else emptyList(),
-        // A search limited to one kind of result lists no past searches either, unless it found nothing.
-        suggestions = if (settings.searchWeb && query.isNotEmpty() &&
-            (uiState.scoped == null || uiState.scopedFoundNothing())
-        ) {
-            displayedSuggestions(query, uiState.recentSearches, settings.searchPreviousSearches, uiState.webSuggestions, settings.webResultsCount)
-        } else emptyList(),
+        fallbackWebQuery = fallbackWebQuery(query, settings.searchWeb, uiState.scoped != null, webSuggestions),
+        suggestions = webSuggestions,
         history = uiState.recentSearches,
         contacts = if (settings.searchContacts) s.filteredContacts else emptyList(),
         fileTypeFilter = uiState.fileTypeFilter.takeIf { settings.searchFiles },
@@ -474,7 +523,7 @@ internal fun firstResultListKey(
     if (uiState.mathResult != null) return ResultListKeys.MATH
     val live = uiState.liveAnswer?.takeIf { it.query == query }
     if (live != null) {
-        if (liveAnswerAction(live) != null) return ResultListKeys.LIVE_ANSWER
+        return ResultListKeys.LIVE_ANSWER
     } else {
         val instant = uiState.instantAnswer
         if (instant != null && instantAnswerAction(instant, query) != null) return ResultListKeys.INSTANT_ANSWER
@@ -492,6 +541,9 @@ internal fun firstResultListKey(
                 val suggestions = displaySuggestions ?: displayedSuggestions(
                     query, uiState.recentSearches, settings.searchPreviousSearches, uiState.webSuggestions, settings.webResultsCount
                 )
+                if (fallbackWebQuery(query, settings.searchWeb, false, suggestions) != null) {
+                    return ResultListKeys.FALLBACK_WEB_SEARCH
+                }
                 suggestions.firstOrNull()?.let { return ResultListKeys.suggestion(it.query) }
             }
             "contacts" -> if (settings.searchContacts) {
@@ -577,7 +629,11 @@ internal fun openNavTarget(context: Context, s: OverlayScope, target: NavTarget)
                 AnswerAction.OpenStorage -> launchSafeIntent(context, Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
                 is AnswerAction.Copy -> com.pixel.intelligentsearch.core.ui.copyAnswerText(context, action.text, action.label)
                 is AnswerAction.OpenWeather -> {
-                    val app = com.pixel.intelligentsearch.core.system.GoogleApps.weatherIntent(context)
+                    val app = if (com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(s.settingsState.searchEngine)) {
+                        null
+                    } else {
+                        com.pixel.intelligentsearch.core.system.GoogleApps.weatherIntent(context)
+                    }
                     if (app == null || !launchSafeIntent(context, app)) s.launchWebSearch(action.query)
                 }
                 is AnswerAction.Translate -> openInGoogleTranslate(context, s, action.text, action.source, action.target)
@@ -585,6 +641,12 @@ internal fun openNavTarget(context: Context, s: OverlayScope, target: NavTarget)
                     launchSafeIntent(context, AiAssistants.launchIntent(context, action.provider.assistant, action.question))
                 is AnswerAction.OpenAiSettings -> s.onOpenSettings(action.route)
                 AnswerAction.RetryAi -> s.viewModel.askAi()
+                AnswerAction.OpenWellbeing -> s.onOpenSettings(WELLBEING_PAGE)
+                AnswerAction.OpenUsageAccess -> com.pixel.intelligentsearch.core.system.openSettingsPageToGrant(
+                    context,
+                    Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)),
+                    Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                )
             }
         }
         // Nothing is sent until the row is chosen; then its answer card takes the row's place.
@@ -640,10 +702,13 @@ internal val ResultHighlightRowShape: Shape get() = ExpressiveCornerTokens.Shape
 /** The highlight's outline on an app (or pinned) tile. */
 internal val ResultHighlightTileShape: Shape get() = ExpressiveCornerTokens.ShapeLarge
 
-/** Draws the keyboard focus ring along [shape] while the stop under [key] is highlighted; read only while drawing. */
+/**
+ * Draws the keyboard focus ring along [shape] while the stop under [key] is highlighted; backed by a per-key
+ * [androidx.compose.runtime.derivedStateOf] node so moving the highlight invalidates only the 2 rows whose state flips.
+ */
 internal fun Modifier.keyboardHighlight(s: OverlayScope, key: String, shape: Shape): Modifier {
     val ui = s.ui
-    return focusRing(shape) { ui.highlightedKey == key }
+    return derivedFocusRing(ui, key, shape) { ui.highlightedKey == key }
 }
 
 /**
@@ -675,7 +740,7 @@ internal fun OverlayScope.onResultsKey(event: KeyEvent, context: Context, rtl: B
         at = OverlayKeyboardNav.positionOf(ui.highlightedKey, rows),
         key = navKey,
         rowSizes = rows.map { it.size },
-        queryEmpty = ui.textFieldValue.text.isEmpty()
+        queryEmpty = ui.fieldState.text.isEmpty()
     )
     val used = when (outcome) {
         is NavOutcome.Move -> {

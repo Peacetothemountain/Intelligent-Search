@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,8 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pixel.intelligentsearch.core.ui.icons.filled.History
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Tune
 import com.pixel.intelligentsearch.feature.search.today.CARD_ALPHA
 import com.pixel.intelligentsearch.feature.search.today.CardShape
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardData
@@ -135,7 +133,7 @@ private fun Head(data: AppCardData, icon: ImageBitmap?, accent: Color, note: Str
             Text(data.appLabel.uppercase(locale), style = labelStyle(), color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (note != null) {
-            Icon(Icons.Filled.History, contentDescription = null, tint = colors.amber, modifier = Modifier.padding(start = 6.dp).size(13.dp))
+            Icon(Symbols.Filled.History, contentDescription = null, tint = colors.amber, modifier = Modifier.padding(start = 6.dp).size(13.dp))
             Text(note, style = smallStyle(), color = colors.warn, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 3.dp))
         }
     }
@@ -219,7 +217,7 @@ private fun AppWaiting(data: AppCardData, icon: ImageBitmap?, accent: Color) {
     Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         val tint = if (state == AppCardState.REMOVED) colors.mut else accent
         when (state) {
-            AppCardState.SETUP -> Icon(Icons.Outlined.Tune, contentDescription = null, tint = tint, modifier = Modifier.size(28.dp))
+            AppCardState.SETUP -> Icon(Symbols.Outlined.Tune, contentDescription = null, tint = tint, modifier = Modifier.size(28.dp))
             AppCardState.REMOVED -> Icon(CardIcons.HideSource, contentDescription = null, tint = tint, modifier = Modifier.size(28.dp))
             AppCardState.PAUSED -> Icon(CardIcons.Work, contentDescription = null, tint = tint, modifier = Modifier.size(28.dp))
             else -> AppIcon(icon, accent, 28.dp)

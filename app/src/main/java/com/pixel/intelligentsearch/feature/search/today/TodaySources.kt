@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.BatteryManager
 import android.os.Handler
@@ -23,10 +24,12 @@ import com.pixel.intelligentsearch.core.occasion.OccasionCalendar
 import com.pixel.intelligentsearch.core.system.DoNotDisturb
 import com.pixel.intelligentsearch.core.system.battery.BatteryReadings
 import com.pixel.intelligentsearch.di.appEntryPoint
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -141,6 +144,31 @@ internal fun nextCountdown(today: LocalDate, zone: ZoneId, region: String, name:
     return null
 }
 
+/**
+ * Selects the camera whose flash unit serves as the flashlight: prefers a back-facing camera
+ * ([CameraCharacteristics.LENS_FACING_BACK]) with [CameraCharacteristics.FLASH_INFO_AVAILABLE], falling back to the
+ * first flash-capable camera only when no back-facing camera has a flash unit.
+ */
+internal fun selectFlashCameraId(manager: CameraManager): String? {
+    val ids = runCatching { manager.cameraIdList }.getOrNull() ?: return null
+    var fallback: String? = null
+    for (id in ids) {
+        val characteristics = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: continue
+        if (characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) != true) continue
+        if (characteristics.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) {
+            return id
+        }
+        if (fallback == null) fallback = id
+    }
+    return fallback
+}
+
+private fun isBackFlashCamera(manager: CameraManager, cameraId: String): Boolean = runCatching {
+    val characteristics = manager.getCameraCharacteristics(cameraId)
+    characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+        characteristics.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+}.getOrDefault(false)
+
 /** Today's sources on the phone. */
 class AndroidTodaySources(private val context: Context) : TodaySources {
     private val app = context.applicationContext
@@ -227,9 +255,18 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
         object : TodayControls {
             private val notifications = app.getSystemService(NotificationManager::class.java)
             private val cameras = app.getSystemService(CameraManager::class.java)
-            // The camera whose flash is the flashlight: the first the torch callback names. Android names only cameras
-            // with a flash unit there, so the page never asks the camera service about each camera while it opens.
+            @Volatile
             private var flashCamera: String? = null
+            @Volatile
+            private var flashCameraResolved = false
+
+            private fun resolveFlashCamera(manager: CameraManager): String? {
+                if (!flashCameraResolved) {
+                    flashCamera = selectFlashCameraId(manager)
+                    flashCameraResolved = true
+                }
+                return flashCamera
+            }
 
             override fun doNotDisturb(): Flow<Boolean> = broadcastState(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED) {
                 DoNotDisturb.isOn(notifications)
@@ -241,26 +278,45 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
                 val manager = cameras ?: return null
                 if (!app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) return null
                 return callbackFlow {
+                    val resolved = withContext(Dispatchers.IO) { resolveFlashCamera(manager) }
+                    var selectedId = resolved
+                    var selectedIsBack = resolved != null && isBackFlashCamera(manager, resolved)
                     // Android calls this at once for each camera with a flash unit, then again whenever one switches.
                     val callback = object : CameraManager.TorchCallback() {
                         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-                            if (flashCamera == null) flashCamera = cameraId
-                            if (cameraId == flashCamera) trySend(enabled)
+                            if (resolved == null) {
+                                val back = isBackFlashCamera(manager, cameraId)
+                                if (selectedId == null || (!selectedIsBack && back)) {
+                                    selectedId = cameraId
+                                    selectedIsBack = back
+                                    flashCamera = cameraId
+                                }
+                            }
+                            if (cameraId == selectedId) trySend(enabled)
                         }
 
                         // A flash camera that another app holds is named here instead.
                         override fun onTorchModeUnavailable(cameraId: String) {
-                            if (flashCamera == null) flashCamera = cameraId
+                            if (resolved == null) {
+                                val back = isBackFlashCamera(manager, cameraId)
+                                if (selectedId == null || (!selectedIsBack && back)) {
+                                    selectedId = cameraId
+                                    selectedIsBack = back
+                                    flashCamera = cameraId
+                                }
+                            }
+                            if (cameraId == selectedId) trySend(false)
                         }
                     }
                     manager.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
-                    awaitClose { manager.unregisterTorchCallback(callback) }
-                }
+                    awaitClose { runCatching { manager.unregisterTorchCallback(callback) } }
+                }.distinctUntilChanged()
             }
 
             override fun setFlashlight(on: Boolean) {
-                val id = flashCamera ?: return
-                runCatching { cameras?.setTorchMode(id, on) }
+                val manager = cameras ?: return
+                val id = resolveFlashCamera(manager) ?: return
+                runCatching { manager.setTorchMode(id, on) }
             }
 
             override fun batterySaver(): Flow<Boolean> = broadcastState(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
@@ -279,7 +335,7 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
         val filter = IntentFilter().apply { actions.forEach(::addAction) }
         ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         trySend(read())
-        awaitClose { app.unregisterReceiver(receiver) }
+        awaitClose { runCatching { app.unregisterReceiver(receiver) } }
     }.distinctUntilChanged()
 
     private companion object {

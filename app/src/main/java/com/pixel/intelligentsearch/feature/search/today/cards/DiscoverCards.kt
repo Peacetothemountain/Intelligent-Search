@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.search.today.cards
 
+import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
@@ -99,6 +100,13 @@ internal data class CardSpec(
         }
 }
 
+/** One-tap layout presets offered in Edit Mode. */
+internal enum class DiscoverLayoutPreset(val key: String, val label: String, val description: String) {
+    BENTO("bento", "Bento", "Expressive shapes & 2-column grid"),
+    CLASSIC("classic", "Classic", "Full-width stacked cards"),
+    COMPACT("compact", "Compact", "Shaped tiles for fast scanning")
+}
+
 /**
  * The page's cards, top to bottom, and the built-in kinds the user hid (added back from Add card). Each card falls up
  * against the ones before it that it sits under.
@@ -106,8 +114,87 @@ internal data class CardSpec(
 @Immutable
 internal data class DiscoverLayout(val cards: List<CardSpec>, val hidden: Set<CardKind> = emptySet()) {
     companion object {
-        /** Today's page: every built-in part, full width, in the page's order. */
-        val DEFAULT = DiscoverLayout(CardKind.PAGE_ORDER.map { CardSpec(id = it.key, kind = it) })
+        /** Curated Bento + Expressive Shape layout showcasing Material 3 Expressive shapes and a 2-column grid. */
+        val BENTO = DiscoverLayout(
+            listOf(
+                CardSpec(id = CardKind.UP_NEXT.key, kind = CardKind.UP_NEXT, frame = CardFrame(x = 0f, width = 1f), form = CardForm.CARD, shape = "cookie9"),
+                CardSpec(id = CardKind.WEATHER.key, kind = CardKind.WEATHER, frame = CardFrame(x = 0f, width = 0.5f), form = CardForm.SHAPE, shape = "sunny"),
+                CardSpec(id = CardKind.TOMORROW.key, kind = CardKind.TOMORROW, frame = CardFrame(x = 0.5f, width = 0.5f), form = CardForm.SHAPE, shape = "cookie12"),
+                CardSpec(id = CardKind.PHONE.key, kind = CardKind.PHONE, frame = CardFrame(x = 0f, width = 0.5f), form = CardForm.SHAPE, shape = "circle"),
+                CardSpec(id = CardKind.YEAR.key, kind = CardKind.YEAR, frame = CardFrame(x = 0.5f, width = 0.5f), form = CardForm.SHAPE, shape = "softburst"),
+                CardSpec(id = CardKind.TILES.key, kind = CardKind.TILES, frame = CardFrame(x = 0f, width = 0.5f), form = CardForm.SHAPE, shape = "cookie6"),
+                CardSpec(id = CardKind.NOW_PLAYING.key, kind = CardKind.NOW_PLAYING, frame = CardFrame(x = 0.5f, width = 0.5f), form = CardForm.SHAPE, shape = "clover8"),
+                CardSpec(id = CardKind.CONTROLS.key, kind = CardKind.CONTROLS, frame = CardFrame(x = 0f, width = 1f), form = CardForm.CARD, shape = "square"),
+                CardSpec(id = CardKind.CATCH_UP.key, kind = CardKind.CATCH_UP, frame = CardFrame(x = 0f, width = 1f), form = CardForm.CARD, shape = "flower"),
+                CardSpec(id = CardKind.REST_OF_DAY.key, kind = CardKind.REST_OF_DAY, frame = CardFrame(x = 0f, width = 1f), form = CardForm.CARD, shape = "arch"),
+                CardSpec(id = CardKind.WORD.key, kind = CardKind.WORD, frame = CardFrame(x = 0f, width = 1f), form = CardForm.CARD, shape = "clover4"),
+                CardSpec(id = CardKind.LEFT_OFF.key, kind = CardKind.LEFT_OFF, frame = CardFrame(x = 0f, width = 1f), form = CardForm.CARD, shape = "gem")
+            )
+        )
+
+        /** Classic full-width vertical stack in the original page order. */
+        val CLASSIC = DiscoverLayout(CardKind.PAGE_ORDER.map { CardSpec(id = it.key, kind = it) })
+
+        /** Compact 2-column shaped tile layout for rapid scanning. */
+        val COMPACT = DiscoverLayout(
+            listOf(
+                CardSpec(id = CardKind.UP_NEXT.key, kind = CardKind.UP_NEXT, frame = CardFrame(x = 0f, width = 0.5f), form = CardForm.SHAPE, shape = "cookie9"),
+                CardSpec(id = CardKind.WEATHER.key, kind = CardKind.WEATHER, frame = CardFrame(x = 0.5f, width = 0.5f), form = CardForm.SHAPE, shape = "sunny"),
+                CardSpec(id = CardKind.TILES.key, kind = CardKind.TILES, frame = CardFrame(x = 0f, width = 0.5f), form = CardForm.SHAPE, shape = "cookie6"),
+                CardSpec(id = CardKind.NOW_PLAYING.key, kind = CardKind.NOW_PLAYING, frame = CardFrame(x = 0.5f, width = 0.5f), form = CardForm.SHAPE, shape = "clover8"),
+                CardSpec(id = CardKind.CATCH_UP.key, kind = CardKind.CATCH_UP, frame = CardFrame(x = 0f, width = 0.5f), form = CardForm.SHAPE, shape = "flower"),
+                CardSpec(id = CardKind.PHONE.key, kind = CardKind.PHONE, frame = CardFrame(x = 0.5f, width = 0.5f), form = CardForm.SHAPE, shape = "circle"),
+                CardSpec(id = CardKind.CONTROLS.key, kind = CardKind.CONTROLS, frame = CardFrame(x = 0f, width = 1f), form = CardForm.CARD, shape = "square"),
+                CardSpec(id = CardKind.REST_OF_DAY.key, kind = CardKind.REST_OF_DAY, frame = CardFrame(x = 0f, width = 0.5f), form = CardForm.SHAPE, shape = "arch"),
+                CardSpec(id = CardKind.LEFT_OFF.key, kind = CardKind.LEFT_OFF, frame = CardFrame(x = 0.5f, width = 0.5f), form = CardForm.SHAPE, shape = "gem"),
+                CardSpec(id = CardKind.WORD.key, kind = CardKind.WORD, frame = CardFrame(x = 0f, width = 0.5f), form = CardForm.SHAPE, shape = "clover4"),
+                CardSpec(id = CardKind.YEAR.key, kind = CardKind.YEAR, frame = CardFrame(x = 0.5f, width = 0.5f), form = CardForm.SHAPE, shape = "softburst"),
+                CardSpec(id = CardKind.TOMORROW.key, kind = CardKind.TOMORROW, frame = CardFrame(x = 0f, width = 0.5f), form = CardForm.SHAPE, shape = "cookie12")
+            )
+        )
+
+        /** Discover's default layout: the curated Bento + Expressive Shape arrangement. */
+        val DEFAULT: DiscoverLayout = BENTO
+
+        /** Returns the built-in layout for [preset]. */
+        fun preset(preset: DiscoverLayoutPreset): DiscoverLayout = when (preset) {
+            DiscoverLayoutPreset.BENTO -> BENTO
+            DiscoverLayoutPreset.CLASSIC -> CLASSIC
+            DiscoverLayoutPreset.COMPACT -> COMPACT
+        }
+
+        /**
+         * Applies [preset] to [current]: restores built-in cards to the preset's arrangement (unhiding hidden built-ins
+         * and preserving privacy toggles on built-in cards) while keeping all user-added app and website cards intact.
+         */
+        fun applyPreset(current: DiscoverLayout, preset: DiscoverLayoutPreset): DiscoverLayout {
+            val privateByKind = current.cards.filter { it.kind.builtIn && it.private }.map { it.kind }.toSet()
+            val builtIns = preset(preset).cards.map { spec ->
+                if (spec.kind in privateByKind) spec.copy(private = true) else spec
+            }
+            val custom = current.cards.filterNot { it.kind.builtIn }
+            return DiscoverLayout(cards = builtIns + custom, hidden = emptySet())
+        }
+
+        /** Identifies which [DiscoverLayoutPreset] [layout]'s built-in arrangement matches, or null if customized. */
+        fun matchingPreset(layout: DiscoverLayout): DiscoverLayoutPreset? {
+            if (layout.hidden.isNotEmpty()) return null
+            val builtIns = layout.cards.filter { it.kind.builtIn }
+            return DiscoverLayoutPreset.entries.firstOrNull { candidate ->
+                val target = preset(candidate).cards
+                builtIns.size == target.size && builtIns.indices.all { i ->
+                    val a = builtIns[i]
+                    val b = target[i]
+                    a.kind == b.kind &&
+                        a.form == b.form &&
+                        (a.form != CardForm.SHAPE || a.shape == b.shape) &&
+                        kotlin.math.abs(a.frame.x - b.frame.x) < 0.02f &&
+                        kotlin.math.abs(a.frame.width - b.frame.width) < 0.02f &&
+                        a.frame.height == b.frame.height &&
+                        a.frame.gap == b.frame.gap
+                }
+            }
+        }
     }
 }
 
@@ -191,7 +278,8 @@ internal data class WidgetChoice(
     val appLabel: String,
     val widgetLabel: String,
     val accent: Int,
-    val icon: ImageBitmap?
+    val icon: ImageBitmap?,
+    val providerInfo: AppWidgetProviderInfo? = null
 )
 
 /**
@@ -251,6 +339,9 @@ internal interface SiteCards {
 
     /** Reads [urls] again when their last read is a day old; returns at once. */
     fun refresh(urls: Collection<String>)
+
+    /** Forces a fresh read of [urls] on explicit user refresh (still respecting offline/privacy gates). */
+    fun forceRefresh(urls: Collection<String>) = refresh(urls)
 
     /**
      * Reads what the user typed ("weekend.recipes", "https://example.com/page") as a site card: the normalized https

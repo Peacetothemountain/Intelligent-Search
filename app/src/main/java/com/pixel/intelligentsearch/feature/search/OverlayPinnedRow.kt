@@ -13,19 +13,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.InsertDriveFile
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Person
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,20 +83,37 @@ private fun menuTargetFor(result: Any): ResultMenuTarget? = when (result) {
  * name). Each opens with a tap and keeps its long-press menu, where Unpin takes it off.
  */
 @Composable
-internal fun OverlayPinnedRow(s: OverlayScope) {
+internal fun OverlayPinnedRow(
+    s: OverlayScope,
+    modifier: Modifier = Modifier,
+    showHeader: Boolean = true
+) {
     val context = LocalContext.current
-    val pinned = s.uiState.pinned
-    Column(modifier = Modifier.fillMaxWidth().testTag(PINNED_ROW_TAG)) {
-        OverlaySectionLabel("Pinned")
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val pinned = s.resultsUiState.pinned
+    val dismissImeAndOpen: (Any, LaunchSource) -> Unit = { item, source ->
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        openResult(context, s, item, source)
+    }
+    Column(modifier = modifier.fillMaxWidth().testTag(PINNED_ROW_TAG)) {
+        if (showHeader) OverlaySectionLabel("Pinned")
         val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
         val rowKey: (Any) -> String = { menuTargetFor(it)?.key ?: it.hashCode().toString() }
-        // A pin the arrow keys highlight is scrolled into view along the row.
-        val highlightedKey = s.ui.highlightedKey
-        val animationsOn by com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
-        LaunchedEffect(highlightedKey) {
-            val result = pinned.firstOrNull { ResultListKeys.pinned(it) == highlightedKey } ?: return@LaunchedEffect
-            val key = rowKey(result)
-            rowState.scrollIntoView(key, isTowardEnd(rowState, pinned.map(rowKey), key), animationsOn)
+        // A pin the arrow keys highlight is scrolled into view along the row without reading highlightedKey in composition.
+        val latestPinned by rememberUpdatedState(pinned)
+        val animationsOnState = com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
+        LaunchedEffect(s.ui, rowState) {
+            snapshotFlow { s.ui.highlightedKey }
+                .distinctUntilChanged()
+                .collectLatest { highlightedKey ->
+                    if (highlightedKey == null) return@collectLatest
+                    val currentPinned = latestPinned
+                    val result = currentPinned.firstOrNull { ResultListKeys.pinned(it) == highlightedKey } ?: return@collectLatest
+                    val key = rowKey(result)
+                    rowState.scrollIntoView(key, isTowardEnd(rowState, currentPinned.map(rowKey), key), animationsOnState.value)
+                }
         }
         LazyRow(state = rowState, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.Start) {
             uniqueItems(pinned, key = rowKey, contentType = { it::class.simpleName }) { result ->
@@ -105,13 +126,13 @@ internal fun OverlayPinnedRow(s: OverlayScope) {
                                 openResult(context, s, result, LaunchSource.tap(iconKey))
                             }
                         }
-                        is ContactItem -> PinnedTile(result.name.ifBlank { result.phoneNumber }, openMenu, { openResult(context, s, result, LaunchSource.keyboard()) }, modifier = highlight) {
-                            ContactAvatar(result, 48.dp) { TileSymbol(Icons.Outlined.Person) }
+                        is ContactItem -> PinnedTile(result.name.ifBlank { result.phoneNumber }, openMenu, { dismissImeAndOpen(result, LaunchSource.keyboard()) }, modifier = highlight) {
+                            ContactAvatar(result, 48.dp) { TileSymbol(Symbols.Outlined.Person) }
                         }
-                        is FileItem -> PinnedTile(result.name, openMenu, { openResult(context, s, result, LaunchSource.keyboard()) }, modifier = highlight) {
-                            FileResultPicture(s, result, size = 48.dp) { TileSymbol(Icons.AutoMirrored.Outlined.InsertDriveFile) }
+                        is FileItem -> PinnedTile(result.name, openMenu, { dismissImeAndOpen(result, LaunchSource.keyboard()) }, modifier = highlight) {
+                            FileResultPicture(s, result, size = 48.dp) { TileSymbol(Symbols.AutoMirrored.Outlined.InsertDriveFile) }
                         }
-                        is AndroidSettingResult -> PinnedTile(result.title, openMenu, { openResult(context, s, result, LaunchSource.keyboard()) }, spokenLabel = result.spokenLabel, modifier = highlight) {
+                        is AndroidSettingResult -> PinnedTile(result.title, openMenu, { dismissImeAndOpen(result, LaunchSource.keyboard()) }, spokenLabel = result.spokenLabel, modifier = highlight) {
                             TileSymbol(androidSettingIcon(result.iconType))
                         }
                     }

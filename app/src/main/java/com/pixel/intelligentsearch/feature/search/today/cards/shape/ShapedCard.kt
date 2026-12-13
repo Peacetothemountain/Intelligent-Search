@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -16,15 +17,15 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -33,6 +34,8 @@ import com.pixel.intelligentsearch.core.util.Durations
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardState
 import com.pixel.intelligentsearch.feature.search.today.cards.ShapedContent
 import com.pixel.intelligentsearch.feature.search.today.cards.SnapLayout
+import com.pixel.intelligentsearch.feature.search.today.LocalTodayNow
+import com.pixel.intelligentsearch.feature.search.today.isInViewport
 import com.pixel.intelligentsearch.feature.search.today.rememberIs24HourFormat
 import kotlinx.coroutines.delay
 import java.time.DayOfWeek
@@ -50,7 +53,10 @@ import kotlin.math.min
  */
 
 /** How long a shaped design's drawing in lasts at most; past this everything is in place. */
-private const val TIMELINE_MS = 3_000f
+internal const val TIMELINE_MS = 3_000f
+
+/** Step cadence for draw-in timeline redraws (60 Hz so 120 Hz panels do not double-draw canvas vector frames). */
+private const val TIMELINE_FRAME_MS = 1000f / 60f
 
 /** How long a count-up runs. */
 private const val COUNT_MS = 900
@@ -78,14 +84,31 @@ internal fun ShapedCard(
     val covered = private && !revealed
     var onScreen by remember { mutableStateOf(false) }
 
-    // Drawing in: a clock from 0 to TIMELINE_MS each part of the design reads its own delay and length from. It runs
-    // only while the card is on screen and uncovered, and starts again when the card shows something else.
-    val timeline = remember(designOf(content)) { Animatable(if (animate) 0f else TIMELINE_MS) }
-    LaunchedEffect(timeline, animate, onScreen, covered) {
+    // Drawing in: run only for this design's actual draw-in duration (0 ms for static designs) while the card is on
+    // screen and uncovered, then snap to TIMELINE_MS so settled cards perform zero redundant animation frames.
+    val timelineDuration = remember(content, shape) { timelineDurationMs(content, shape) }
+    val timeline = remember(designOf(content)) {
+        Animatable(if (animate && timelineDuration > 0f) 0f else TIMELINE_MS)
+    }
+    LaunchedEffect(timeline, animate, onScreen, covered, timelineDuration) {
         when {
-            !animate -> timeline.snapTo(TIMELINE_MS)
-            onScreen && !covered && timeline.value < TIMELINE_MS ->
-                timeline.animateTo(TIMELINE_MS, tween((TIMELINE_MS - timeline.value).toInt().coerceAtLeast(1), easing = LinearEasing))
+            !animate || timelineDuration <= 0f -> timeline.snapTo(TIMELINE_MS)
+            onScreen && !covered && timeline.value < timelineDuration -> {
+                val remaining = (timelineDuration - timeline.value).toInt().coerceAtLeast(1)
+                timeline.animateTo(timelineDuration, tween(remaining, easing = LinearEasing))
+                timeline.snapTo(TIMELINE_MS)
+            }
+            timeline.value >= timelineDuration && timeline.value < TIMELINE_MS -> timeline.snapTo(TIMELINE_MS)
+        }
+    }
+    val timelineStep = remember(timeline, timelineDuration) {
+        derivedStateOf {
+            val v = timeline.value
+            when {
+                timelineDuration <= 0f || v >= timelineDuration -> TIMELINE_MS
+                v <= 0f -> 0f
+                else -> (v / TIMELINE_FRAME_MS).toInt() * TIMELINE_FRAME_MS
+            }
         }
     }
     val counter = rememberCountUp(content, animate, onScreen && !covered)
@@ -103,22 +126,26 @@ internal fun ShapedCard(
     val ambient = rememberAmbientTime(wants = !covered && wantsAmbient(content), onScreen = onScreen)
     val extras = rememberCardExtras(content)
     val alarmDegrees = remember(content) {
-        val now = LocalTime.now()
-        (((now.hour + now.minute / 60f) - 12f) / 24f * 360f + 360f) % 360f
+        if (content is ShapedContent.Alarm) {
+            val now = LocalTime.now()
+            (((now.hour + now.minute / 60f) - 12f) / 24f * 360f + 360f) % 360f
+        } else {
+            0f
+        }
     }
     val stage = remember(type) { Stage(type) }
     val held = remember { HeldTime() }
     val minText = with(density) { 8.5.dp.toPx() }
     val minIcon = with(density) { 9.dp.toPx() }
     val textScale = shapedTextScale(density.fontScale)
+    val windowInfo = LocalWindowInfo.current
 
     val trackVisibility = wantsAmbient(content) || !onScreen
     Box(
         modifier.then(
             if (trackVisibility) {
                 Modifier.onGloballyPositioned {
-                    val bounds = it.boundsInWindow()
-                    val shown = bounds.width > 0f && bounds.height > 0f
+                    val shown = it.isInViewport(windowInfo.containerSize)
                     if (shown != onScreen) onScreen = shown
                 }
             } else Modifier
@@ -128,31 +155,35 @@ internal fun ShapedCard(
             Modifier
                 .fillMaxSize()
                 .clearAndSetSemantics { }
-                .drawBehind {
+                .drawWithCache {
                     val side = min(size.width, size.height)
-                    if (side <= 0f) return@drawBehind
+                    if (side <= 0f) return@drawWithCache onDrawBehind {}
                     val k = side / DESIGN
-                    stage.scope = this
-                    stage.colors = colors
-                    stage.outline = outline.current
-                    stage.k = k
-                    stage.t = timeline.value
-                    stage.ambient = ambient != null
-                    stage.now = held.at(ambient?.invoke())
-                    stage.count = counter.value
-                    stage.countDone = counter.done
-                    stage.animate = animate
-                    stage.rtl = rtl
-                    stage.textScale = textScale
-                    stage.minText = minText
-                    stage.minIcon = minIcon
-                    stage.alpha = 1f
-                    stage.shapeName = shape
-                    val coverAlpha = cover.value
-                    translate((size.width - side) / 2f, (size.height - side) / 2f) {
-                        scale(k, Offset.Zero) {
-                            if (coverAlpha < 1f) stage.design(content, extras, alarmDegrees)
-                            if (coverAlpha > 0f) stage.privateCover(coverAlpha)
+                    val offsetX = (size.width - side) / 2f
+                    val offsetY = (size.height - side) / 2f
+                    onDrawBehind {
+                        stage.scope = this
+                        stage.colors = colors
+                        stage.outline = outline.current
+                        stage.k = k
+                        stage.t = timelineStep.value
+                        stage.ambient = ambient != null
+                        stage.now = held.at(ambient?.invoke())
+                        stage.count = counter.value
+                        stage.countDone = counter.done
+                        stage.animate = animate
+                        stage.rtl = rtl
+                        stage.textScale = textScale
+                        stage.minText = minText
+                        stage.minIcon = minIcon
+                        stage.alpha = 1f
+                        stage.shapeName = shape
+                        val coverAlpha = cover.value
+                        translate(offsetX, offsetY) {
+                            scale(k, Offset.Zero) {
+                                if (coverAlpha < 1f) stage.design(content, extras, alarmDegrees)
+                                if (coverAlpha > 0f) stage.privateCover(coverAlpha)
+                            }
                         }
                     }
                 }
@@ -203,6 +234,45 @@ private fun Stage.design(content: ShapedContent, extras: CardExtras, alarmDegree
         is ShapedContent.Tomorrow -> tomorrow(content)
         is ShapedContent.App -> app(content, extras)
         is ShapedContent.Site -> site(content, extras)
+    }
+}
+
+/** Exact draw-in timeline duration in ms for [content] in [shape], or 0 when the design has no timeline steps. */
+internal fun timelineDurationMs(content: ShapedContent, shape: String): Float = when (content) {
+    is ShapedContent.Battery,
+    is ShapedContent.Word,
+    is ShapedContent.Search,
+    is ShapedContent.Delivery,
+    is ShapedContent.Tomorrow -> 0f
+    is ShapedContent.Weather -> {
+        val n = min(8, min(content.hours.size, content.rain.size.takeIf { it > 0 } ?: content.hours.size))
+        if (n > 0) 150f + (n - 1) * 90f + 500f else 0f
+    }
+    is ShapedContent.Timer -> 1_050f
+    is ShapedContent.Alarm -> 1_350f
+    is ShapedContent.Media -> if (content.progress != null) 1_000f else 0f
+    is ShapedContent.Countdown -> {
+        val n = content.days.coerceIn(1, 30)
+        200f + (n - 1) * 28f + 260f
+    }
+    is ShapedContent.Event -> 1_050f
+    is ShapedContent.Agenda ->
+        if (content.hours.isEmpty()) 0f
+        else (200f + (content.hours.size - 1) * 120f + 360f).coerceAtMost(TIMELINE_MS)
+    is ShapedContent.CatchUp -> 850f
+    is ShapedContent.Site -> 580f
+    is ShapedContent.App -> {
+        val d = content.data
+        val model = d.model
+        val ready = d.state == AppCardState.READY || d.state == AppCardState.STALE
+        if (!ready || model == null) {
+            val state = if (ready) AppCardState.UPDATING else d.state
+            if (state == AppCardState.UPDATING) 2_800f else 580f
+        } else if (model.layout == SnapLayout.LIST && model.rows.isNotEmpty() && CardShapes.shapeClass(shape) == ShapeClass.LOBED) {
+            850f
+        } else {
+            580f
+        }
     }
 }
 
@@ -297,10 +367,24 @@ internal fun rememberClockText(enabled: Boolean): String {
     return clock
 }
 
-/** How long ago [readAt] (wall clock) was, as "2 hr ago"; empty before a first read. */
+/** Formats how long ago [readAt] was relative to [nowMs]; empty before a first read. */
+internal fun formatAgo(readAt: Long, nowMs: Long): String =
+    if (readAt > 0L) Durations.ago((nowMs - readAt).coerceAtLeast(0L)) else ""
+
+/**
+ * How long ago [readAt] (wall clock) was, as "2 min ago"; empty before a first read. Reads [now] inside
+ * [derivedStateOf] so stale app/site timestamps update live as Discover's clock ticks without freezing.
+ */
 @Composable
-internal fun rememberAgo(readAt: Long): String =
-    remember(readAt) { if (readAt > 0L) Durations.ago(System.currentTimeMillis() - readAt) else "" }
+internal fun rememberAgo(
+    readAt: Long,
+    now: () -> Long = LocalTodayNow.current ?: System::currentTimeMillis
+): String {
+    val ago by remember(readAt, now) {
+        derivedStateOf { formatAgo(readAt, now()) }
+    }
+    return ago
+}
 
 /** The extras an app or site card needs as it composes: its icon, the clock, how long ago it was read, the week. */
 @Composable

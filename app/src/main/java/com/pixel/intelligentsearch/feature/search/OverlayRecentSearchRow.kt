@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.data.WebSuggestion
@@ -28,6 +30,8 @@ internal fun LazyItemScope.OverlayRecentSearchRow(s: OverlayScope, recentQuery: 
             .swipeOffset(swipe)
             .swipeToDismiss(swipe, recentQuery)
     ) {
+        val itemKey = ResultListKeys.recent(recentQuery)
+        val isHighlighted = remember(s.ui, itemKey) { derivedStateOf { s.ui.highlightedKey == itemKey } }
         ResultMenuBox(s, ResultMenuTarget.History(recentQuery)) { openMenu ->
             // Drawn with the same pill as past searches in web suggestions so items never change style as you type.
             OverlayWebSuggestionRow(
@@ -36,7 +40,7 @@ internal fun LazyItemScope.OverlayRecentSearchRow(s: OverlayScope, recentQuery: 
                 isRecent = true,
                 showThumbnail = false,
                 onLongClick = openMenu,
-                highlighted = { s.ui.highlightedKey == ResultListKeys.recent(recentQuery) },
+                highlighted = { isHighlighted.value },
                 onSearch = { launchWebSearch(recentQuery) },
                 onRemove = { s.ui.takeRowAway { viewModel.removeSearchHistory(recentQuery) } },
                 onFill = {

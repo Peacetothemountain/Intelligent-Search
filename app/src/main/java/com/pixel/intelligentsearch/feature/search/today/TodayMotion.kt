@@ -1,5 +1,10 @@
 package com.pixel.intelligentsearch.feature.search.today
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
@@ -22,6 +27,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -50,6 +56,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -61,9 +68,11 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import java.util.WeakHashMap
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -111,6 +120,92 @@ private const val LOOP_FRAME_DELAY_MS = 15L
  * and boxed several values on every frame while it sat open. Each [Loop] keeps its own start, from the first frame
  * after it joins, as an infinite transition does, so the motion is the same.
  */
+/**
+ * Shared ref-counted observer for Battery Saver ([PowerManager.isPowerSaveMode]) per application [Context], so
+ * Discover's loops, idle glow, and ambient cards share a single broadcast receiver and stop ticking immediately when
+ * Battery Saver is active.
+ */
+private object SharedPowerSaveObserver {
+    private class Entry(initialPowerSave: Boolean) {
+        val state = mutableStateOf(initialPowerSave)
+        var refCount = 0
+        var receiver: BroadcastReceiver? = null
+
+        fun attach(context: Context) {
+            if (refCount++ > 0) return
+            val current = readPowerSaveNow(context)
+            if (state.value != current) state.value = current
+            val br = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, intent: Intent) {
+                    state.value = readPowerSaveNow(context)
+                }
+            }
+            receiver = br
+            runCatching {
+                ContextCompat.registerReceiver(
+                    context,
+                    br,
+                    IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+            }
+            val after = readPowerSaveNow(context)
+            if (state.value != after) state.value = after
+        }
+
+        fun detach(context: Context) {
+            if (--refCount > 0) return
+            refCount = 0
+            val br = receiver
+            receiver = null
+            if (br != null) {
+                runCatching { context.unregisterReceiver(br) }
+            }
+        }
+    }
+
+    private val entries = WeakHashMap<Context, Entry>()
+
+    private fun readPowerSaveNow(context: Context): Boolean =
+        runCatching { context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true }.getOrDefault(false)
+
+    fun stateFor(context: Context): State<Boolean> = synchronized(entries) {
+        val entry = entries.getOrPut(context) { Entry(readPowerSaveNow(context)) }
+        if (entry.refCount == 0) {
+            val current = readPowerSaveNow(context)
+            if (entry.state.value != current) entry.state.value = current
+        }
+        entry.state
+    }
+
+    fun acquire(context: Context) {
+        synchronized(entries) {
+            val entry = entries.getOrPut(context) { Entry(readPowerSaveNow(context)) }
+            entry.attach(context)
+        }
+    }
+
+    fun release(context: Context) {
+        synchronized(entries) {
+            val entry = entries[context] ?: return
+            entry.detach(context)
+        }
+    }
+}
+
+/** True while Android Battery Saver ([PowerManager.isPowerSaveMode]) is enabled, updating cleanly via broadcast. */
+@Composable
+internal fun rememberPowerSaveMode(): State<Boolean> {
+    val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val state = remember(appContext) { SharedPowerSaveObserver.stateFor(appContext) }
+    DisposableEffect(appContext) {
+        SharedPowerSaveObserver.acquire(appContext)
+        onDispose { SharedPowerSaveObserver.release(appContext) }
+    }
+    return state
+}
+
 internal class LoopClock {
     private val loops = ArrayList<Loop>()
     private var waiting: CancellableContinuation<Unit>? = null
@@ -118,6 +213,17 @@ internal class LoopClock {
 
     /** The latest frame's time. Reading it is what redraws a loop's reader on every frame. */
     private var frameNanos by mutableLongStateOf(0L)
+
+    /** Number of loops currently attached to this clock. */
+    internal val activeLoopCount: Int get() = loops.size
+
+    /** Whether [run] is currently active on this clock. */
+    internal var isRunning: Boolean = false
+        private set
+
+    /** Number of frame ticks published while running; advances only when at least one loop is attached and ticking. */
+    internal var tickCount: Long = 0L
+        private set
 
     fun add(loop: Loop) {
         loop.start = UNSET
@@ -135,38 +241,50 @@ internal class LoopClock {
     /** Ticks while any loop is in it, and waits without asking for frames while none is. */
     suspend fun run() {
         var hadFrame = false
-        while (true) {
-            if (loops.isEmpty()) {
-                hadFrame = false
-                suspendCancellableCoroutine { cont ->
-                    waiting = cont
-                    cont.invokeOnCancellation { waiting = null }
-                }
-            }
-            if (hadFrame) {
-                delay(LOOP_FRAME_DELAY_MS)
-                if (loops.isEmpty()) continue
-            }
-            // Animator duration scale, as an infinite transition reads it: a change starts every loop again.
-            val s = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-            withInfiniteAnimationFrameNanos { now ->
-                hadFrame = true
-                var changed = false
-                if (s != scale) {
-                    scale = s
-                    for (loop in loops) loop.start = UNSET
-                    changed = true
-                }
-                for (loop in loops) {
-                    if (loop.start == UNSET) {
-                        loop.start = now
-                        changed = true
+        isRunning = true
+        try {
+            while (true) {
+                while (loops.isEmpty()) {
+                    hadFrame = false
+                    suspendCancellableCoroutine { cont ->
+                        waiting = cont
+                        cont.invokeOnCancellation { waiting = null }
                     }
                 }
-                if (changed || frameNanos == 0L || now < frameNanos || now - frameNanos >= LOOP_MIN_STEP_NANOS) {
-                    frameNanos = now
+                if (hadFrame) {
+                    delay(LOOP_FRAME_DELAY_MS)
+                    if (loops.isEmpty()) continue
+                }
+                // Animator duration scale, as an infinite transition reads it: stop ticking cleanly when animations are 0x.
+                val s = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+                if (s == 0f) {
+                    scale = 0f
+                    return
+                }
+                withInfiniteAnimationFrameNanos { now ->
+                    if (loops.isEmpty()) return@withInfiniteAnimationFrameNanos
+                    hadFrame = true
+                    var changed = false
+                    if (s != scale) {
+                        scale = s
+                        for (loop in loops) loop.start = UNSET
+                        changed = true
+                    }
+                    for (loop in loops) {
+                        if (loop.start == UNSET) {
+                            loop.start = now
+                            changed = true
+                        }
+                    }
+                    if (changed || frameNanos == 0L || now < frameNanos || now - frameNanos >= LOOP_MIN_STEP_NANOS) {
+                        frameNanos = now
+                        tickCount++
+                    }
                 }
             }
+        } finally {
+            isRunning = false
+            waiting = null
         }
     }
 
@@ -188,12 +306,17 @@ internal class LoopClock {
 /** The page's one [LoopClock]; without one, each loop has its own. */
 internal val LocalLoopClock = staticCompositionLocalOf<LoopClock?> { null }
 
-/** Gives [content] one [LoopClock] for all of its endless motion, paused while inactive or thermally throttled. */
+/**
+ * Gives [content] one [LoopClock] for all of its endless motion, paused cleanly while inactive, animations are
+ * disabled, Battery Saver is enabled, or the device is thermally throttled.
+ */
 @Composable
 internal fun SharedLoops(active: Boolean = true, content: @Composable () -> Unit) {
+    val animate by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
     val throttle by com.pixel.intelligentsearch.core.performance.ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val hot = throttle >= com.pixel.intelligentsearch.core.performance.ADPFThermalManager.ThermalThrottleLevel.SEVERE
-    val running = active && !hot
+    val running = active && animate && !hot && !powerSave
     val clock = remember { LoopClock() }
     LaunchedEffect(clock, running) {
         if (running) clock.run()
@@ -204,21 +327,28 @@ internal fun SharedLoops(active: Boolean = true, content: @Composable () -> Unit
 /**
  * An endless loop from 0 to 1 over [durationMs], eased by [easing], back and forth when [reverse], as
  * `infiniteRepeatable(tween(durationMs, easing = easing))` would run it. Returns a reader: read it in drawing or layout,
- * so the loop redraws and never recomposes.
+ * so the loop redraws and never recomposes. Detaches cleanly when animations are disabled or Battery Saver is active.
  */
 @Composable
 internal fun rememberLoop(durationMs: Int, easing: Easing = FastOutSlowInEasing, reverse: Boolean = false): LoopReader {
+    val animate by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
+    val enabled = animate && !powerSave
     val clock = LocalLoopClock.current ?: run {
         val own = remember { LoopClock() }
-        LaunchedEffect(own) { own.run() }
+        LaunchedEffect(own, enabled) {
+            if (enabled) own.run()
+        }
         own
     }
     val loop = remember(durationMs, easing, reverse) { Loop(durationMs * 1_000_000L, easing, reverse) }
-    DisposableEffect(clock, loop) {
-        clock.add(loop)
+    DisposableEffect(clock, loop, enabled) {
+        if (enabled) clock.add(loop)
         onDispose { clock.remove(loop) }
     }
-    return remember(clock, loop) { LoopReader { clock.fraction(loop) } }
+    return remember(clock, loop, enabled) {
+        if (enabled) LoopReader { clock.fraction(loop) } else LoopReader { loop.easing.transform(0f) }
+    }
 }
 
 /**
@@ -230,6 +360,7 @@ internal fun rememberLoop(durationMs: Int, easing: Easing = FastOutSlowInEasing,
 internal fun LivingLight(warm: Color, modifier: Modifier = Modifier, moving: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
     val animate by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
     val throttle by com.pixel.intelligentsearch.core.performance.ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val hot = throttle >= com.pixel.intelligentsearch.core.performance.ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val dark = scheme.surface.luminance() < 0.5f
@@ -237,10 +368,10 @@ internal fun LivingLight(warm: Color, modifier: Modifier = Modifier, moving: Boo
     val b = androidx.compose.ui.graphics.lerp(scheme.tertiaryContainer, scheme.tertiary, 0.3f).copy(alpha = if (dark) 0.4f else 0.5f)
     val c = warm.copy(alpha = if (dark) 0.18f else 0.3f)
     // Quantize the 40–60s sweeps at 24 Hz (< 0.4 px step on 500–1000 px soft gradients) so full-screen redraws run
-    // 5x less often on 120 Hz displays, and hold still when off-page or thermally throttled.
+    // 5x less often on 120 Hz displays, and hold still when off-page, in Battery Saver, or thermally throttled.
     val last = remember { floatArrayOf(0.3f, 0.3f, 0.3f) }
     val t = when {
-        !animate -> remember { LoopReader { 0.3f }.let { Triple(it, it, it) } }
+        !animate || powerSave -> remember { LoopReader { 0.3f }.let { Triple(it, it, it) } }
         !moving || hot -> remember(last) {
             Triple(LoopReader { last[0] }, LoopReader { last[1] }, LoopReader { last[2] })
         }

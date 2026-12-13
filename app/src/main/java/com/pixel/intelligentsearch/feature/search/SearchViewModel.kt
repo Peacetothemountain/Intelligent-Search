@@ -7,6 +7,7 @@ import com.pixel.intelligentsearch.core.data.AppItem
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.HistoryEntity
 import com.pixel.intelligentsearch.core.data.HistoryDao
+import com.pixel.intelligentsearch.di.appEntryPoint
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,7 +30,7 @@ private fun looksLikeWebAddress(text: String): Boolean {
     if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) return true
     if (' ' in trimmed || !android.util.Patterns.WEB_URL.matcher(trimmed).matches()) return false
     val host = trimmed.substringBefore('/').substringBefore('?').substringBefore(':')
-    return '.' in host && host.substringAfterLast('.').lowercase() !in FILE_EXTENSIONS
+    return '.' in host && host.substringAfterLast('.').lowercase(java.util.Locale.ROOT) !in FILE_EXTENSIONS
 }
 
 @androidx.compose.runtime.Immutable
@@ -208,16 +209,6 @@ private val COMPUTED_ANSWER_TYPES = setOf("currency", "conversion", "date", "tim
 /** Queries that offer the "Unlock Private Space" direct action when Private Space is locked. */
 private val PRIVATE_SPACE_UNLOCK_QUERIES = setOf("private", "private space", "hidden", "hidden apps", "locked space", "private apps")
 
-/**
- * The least time between two web suggestion requests: Chrome's omnibox default
- * (`kDefaultMinimumTimeBetweenSuggestQueriesMs`), measured from the last request rather than the last keystroke.
- */
-internal const val SUGGEST_REQUEST_SPACING_MS = 100L
-
-/** How long to hold a suggestion request whose predecessor went out [sinceLastRequestMs] ago: none once spaced out. */
-internal fun suggestRequestDelay(sinceLastRequestMs: Long): Long =
-    (SUGGEST_REQUEST_SPACING_MS - sinceLastRequestMs).coerceIn(0L, SUGGEST_REQUEST_SPACING_MS)
-
 /** Trailing debounce after the last keystroke before sending a remote web suggestion request. */
 private const val SUGGEST_DEBOUNCE_MS = 130L
 
@@ -230,10 +221,11 @@ private const val SIMULATED_LATENCY_MS = 2_000L
 /** The longest clipboard text read for its suggestion, as for every other way text reaches the search. */
 internal const val MAX_CLIP_CHARS = 512
 
-/** Whether answering [question] asks a server (definitions, forecasts); the rest are worked out on the phone. */
+/** Whether answering [question] asks a server (definitions, forecasts, Wikipedia summaries); the rest are worked out on the phone. */
 private fun asksServer(question: com.pixel.intelligentsearch.core.answers.LiveAnswerQuery): Boolean =
     question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Define ||
-        question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Weather
+        question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Weather ||
+        question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Wikipedia
 
 /** A load of quick apps and events younger than this counts as fresh when the overlay comes back into view. */
 private const val RELOAD_GRACE_MS = 1_000L
@@ -272,6 +264,17 @@ class SearchViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState = _uiState.asStateFlow()
 
+    private val _aiAnswerState = MutableStateFlow<com.pixel.intelligentsearch.core.ai.AiAnswerState?>(null)
+    /**
+     * Dedicated streaming AI answer flow: mid-stream token deltas emit ONLY here so 30fps streaming updates
+     * recompose only the AI answer card instead of copying [SearchUiState] and recomposing the entire overlay.
+     */
+    val aiAnswerState: StateFlow<com.pixel.intelligentsearch.core.ai.AiAnswerState?> = _aiAnswerState.asStateFlow()
+
+    private val _fallbackAiProvider = MutableStateFlow<com.pixel.intelligentsearch.core.ai.AiProvider?>(null)
+    /** Alternate AI provider with a stored key offered as a 1-tap fallback when the active provider fails. */
+    val fallbackAiProvider: StateFlow<com.pixel.intelligentsearch.core.ai.AiProvider?> = _fallbackAiProvider.asStateFlow()
+
     private val _voiceRequests = MutableStateFlow(0)
     /**
      * Bumps for each request to start voice search as the screen opens (the assistant gesture with Start Assistant
@@ -296,16 +299,6 @@ class SearchViewModel @Inject constructor(
         _freshOpens.value++
     }
 
-    private val _discoverRequests = MutableStateFlow(0)
-    /** Bumps when an existing overlay task is brought back specifically to open the Discover page. */
-    val discoverRequests: StateFlow<Int> = _discoverRequests.asStateFlow()
-    private var discoverRequestPending = false
-    fun requestDiscover() {
-        discoverRequestPending = true
-        _discoverRequests.value++
-    }
-    fun takeDiscoverRequest(): Boolean = discoverRequestPending.also { discoverRequestPending = false }
-
     private val _calculatorKeyboard = MutableStateFlow(false)
     /**
      * Whether the search field asks for the number pad: the widget's Calculator shortcut opened the screen. A plain
@@ -319,6 +312,20 @@ class SearchViewModel @Inject constructor(
     private val _remoteSearchQueryFlow = MutableStateFlow("")
     /** Latest raw query eligible for remote web suggestions (empty when remote suggestions are suppressed). */
     @Volatile private var latestQueryForRemote: String = ""
+    private var currencyRatesObserverJob: Job? = null
+
+    /** Collects live currency-rate refreshes lazily so an active currency conversion updates in place. */
+    private fun ensureObservingCurrencyRates() {
+        if (currencyRatesObserverJob != null) return
+        currencyRatesObserverJob = viewModelScope.launch {
+            unifiedSearchCoordinator.get().currencyRateUpdates.drop(1).collect {
+                val state = _uiState.value
+                if (state.query.isNotBlank() && state.instantAnswer?.iconType == "currency") {
+                    executeLocalSearch(state.query)
+                }
+            }
+        }
+    }
 
     private fun normalizeRemoteQuery(query: String): String = query.trim().lowercase(java.util.Locale.ROOT)
 
@@ -368,6 +375,7 @@ class SearchViewModel @Inject constructor(
         is com.pixel.intelligentsearch.core.answers.LiveAnswer.WeatherNeedsLocation -> copy(query = query)
         is com.pixel.intelligentsearch.core.answers.LiveAnswer.Translation -> copy(query = query)
         is com.pixel.intelligentsearch.core.answers.LiveAnswer.ScreenTime -> copy(query = query)
+        is com.pixel.intelligentsearch.core.answers.LiveAnswer.Wikipedia -> copy(query = query)
     }
 
     /** Completed once the latest search's local results are published (before its "did you mean" pause). */
@@ -401,6 +409,14 @@ class SearchViewModel @Inject constructor(
     private data class ClipboardSuggestion(val action: DirectAction, val dismissKey: String)
 
     @Volatile private var initialClipboardSuggestions: List<ClipboardSuggestion> = emptyList()
+    @Volatile private var lastReadClipTimestamp: Long = Long.MIN_VALUE
+    @Volatile private var lastReadClipEngine: String? = null
+    @Volatile private var lastReadClipCustomUrl: String? = null
+    @Volatile private var cachedClipboardSuggestions: List<ClipboardSuggestion> = emptyList()
+    @Volatile private var clipboardDirty: Boolean = true
+    private val clipboardChangedListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
+        clipboardDirty = true
+    }
 
     /** Cached 24-hour clock format, refreshed off-Main on [loadInitialData] so keystrokes skip Settings.System IPC. */
     @Volatile private var cachedIs24Hour: Boolean? = null
@@ -409,6 +425,10 @@ class SearchViewModel @Inject constructor(
         cachedIs24Hour ?: android.text.format.DateFormat.is24HourFormat(context).also { cachedIs24Hour = it }
 
     init {
+        runCatching {
+            (context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                ?.addPrimaryClipChangedListener(clipboardChangedListener)
+        }
         // initialize() already indexes contacts (when permitted); loadInitialData() refreshes them if stale.
         corpusIndexManager.initialize()
 
@@ -429,13 +449,59 @@ class SearchViewModel @Inject constructor(
                 }
         }
 
-        // A query handed in with the launch (another app's search, a widget, the assistant) may arrive before the
-        // index is built; search it again the moment the index is ready.
+        // A query handed in with the launch (another app's search, a widget, the assistant) may arrive before
+        // each domain's index is built; re-run search and pinned resolution as each domain becomes ready so fast
+        // domains (apps, contacts) never wait behind slow SAF file crawling.
         viewModelScope.launch {
-            corpusIndexManager.isIndexReady.first { it }
-            val query = _uiState.value.query
-            if (query.isNotBlank()) executeLocalSearch(query)
-            refreshPinned()
+            if (corpusIndexManager.isIndexReady.value) {
+                val query = _uiState.value.query
+                if (query.isNotBlank()) executeLocalSearch(query)
+                refreshPinned()
+                return@launch
+            }
+            val appsReady = corpusIndexManager.isAppsReady.value
+            val contactsReady = corpusIndexManager.isContactsReady.value
+            val filesReady = corpusIndexManager.isFilesReady.value
+            if (appsReady || contactsReady || filesReady) {
+                val query = _uiState.value.query
+                if (query.isNotBlank()) executeLocalSearch(query)
+                refreshPinned()
+            }
+            if (!appsReady) {
+                launch {
+                    corpusIndexManager.isAppsReady.first { it }
+                    val state = _uiState.value
+                    val scope = state.scoped?.scope
+                    if (state.query.isNotBlank() && (scope == null || scope == com.pixel.intelligentsearch.core.search.SearchScope.SETTINGS)) {
+                        executeLocalSearch(state.query)
+                    }
+                    refreshPinned()
+                }
+            }
+            if (!contactsReady) {
+                launch {
+                    corpusIndexManager.isContactsReady.first { it }
+                    val state = _uiState.value
+                    val scope = state.scoped?.scope
+                    if (state.query.isNotBlank() && (scope == null || scope == com.pixel.intelligentsearch.core.search.SearchScope.CONTACTS)) {
+                        executeLocalSearch(state.query)
+                    }
+                    refreshPinned()
+                }
+            }
+            if (!filesReady) {
+                launch {
+                    corpusIndexManager.isFilesReady.first { it }
+                    val state = _uiState.value
+                    val scope = state.scoped?.scope
+                    if (state.query.isNotBlank() && settingsState.value.searchFiles &&
+                        (scope == null || scope == com.pixel.intelligentsearch.core.search.SearchScope.FILES)
+                    ) {
+                        executeLocalSearch(state.query)
+                    }
+                    refreshPinned()
+                }
+            }
         }
 
         // Pins, from the menus here or a restore. A change ranks the
@@ -508,7 +574,7 @@ class SearchViewModel @Inject constructor(
                         if (stillMatches) {
                             val retagged = finalAnswer?.withQuery(current.query)
                             current.copy(
-                                liveAnswer = retagged ?: current.liveAnswer,
+                                liveAnswer = retagged,
                                 liveAnswerSettled = current.query
                             )
                         } else current
@@ -689,7 +755,7 @@ class SearchViewModel @Inject constructor(
      * created, is only moments old then, so a load younger than [RELOAD_GRACE_MS] isn't repeated.
      */
     fun reloadOnResume() {
-        askAgainAfterFix()
+        refreshAiOfferOnResume()
         searchAgainAfterSourceTurnedOn()
         if (!directBootManager.isUserUnlocked.value) return
         val last = lastInitialLoadAtMs
@@ -698,18 +764,35 @@ class SearchViewModel @Inject constructor(
     }
 
     /**
-     * A question that failed for a reason a settings page fixes (a key, a model, AI Answers off) sent the user to that
-     * page with "Open AI Answers"; back here, the failure gives way to the Ask row again, worked out from the settings
-     * as they are now, so the same question can be asked without typing it again.
+     * Re-evaluates [SearchUiState.aiOffer] from the current AI Answers settings and KeyVault whenever the overlay
+     * resumes (for example after adding, replacing, or removing an API key, switching providers, or toggling AI Answers
+     * in Settings). Also clears a settings-fixable [com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed] so the
+     * Ask row returns immediately without retyping the question.
      */
-    private fun askAgainAfterFix() {
+    private fun refreshAiOfferOnResume() {
+        val currentFailed = (_aiAnswerState.value ?: _uiState.value.aiAnswer) as? com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed
+        val clearFailure = currentFailed?.problem?.settingsPage != null
+        if (clearFailure) {
+            _aiAnswerState.value = null
+            _fallbackAiProvider.value = null
+        }
         _uiState.update { s ->
-            val failed = s.aiAnswer as? com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed ?: return@update s
-            if (failed.problem.settingsPage == null) return@update s
-            val offer = if (s.detectedBangQuery == null && customPrefs[SettingsManager.AI_ANSWERS_ENABLED]) {
+            val offer = if (
+                s.query.isNotBlank() &&
+                s.scoped == null &&
+                s.detectedBangQuery == null &&
+                customPrefs[SettingsManager.AI_ANSWERS_ENABLED]
+            ) {
                 aiAnswers.get().offerFor(s.query)
-            } else null
-            s.copy(aiAnswer = null, aiOffer = offer)
+            } else {
+                null
+            }
+            val nextAnswer = if (clearFailure) null else s.aiAnswer
+            if (offer == s.aiOffer && nextAnswer == s.aiAnswer) {
+                s
+            } else {
+                s.copy(aiAnswer = nextAnswer, aiOffer = offer)
+            }
         }
     }
 
@@ -771,7 +854,14 @@ class SearchViewModel @Inject constructor(
         val settings = settingsState.value
         val suggestions = if (settings.smartClipboardSuggestions) {
             withContext(ioDispatcher) { readClipboardActions(settings) }
-        } else emptyList()
+        } else {
+            lastReadClipTimestamp = Long.MIN_VALUE
+            lastReadClipEngine = null
+            lastReadClipCustomUrl = null
+            cachedClipboardSuggestions = emptyList()
+            clipboardDirty = true
+            emptyList()
+        }
         val dismissed = dismissedClipKey
         val active = if (dismissed != null && suggestions.any { it.dismissKey == dismissed }) {
             suggestions.filterNot { it.dismissKey == dismissed }
@@ -807,10 +897,34 @@ class SearchViewModel @Inject constructor(
         try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             val desc = clipboard?.primaryClipDescription
+            if (clipboard == null || desc == null || !clipboard.hasPrimaryClip()) {
+                lastReadClipTimestamp = Long.MIN_VALUE
+                lastReadClipEngine = settings.searchEngine
+                lastReadClipCustomUrl = settings.customSearchEngineUrl
+                cachedClipboardSuggestions = emptyList()
+                clipboardDirty = false
+                return clipboardActions
+            }
+            val clipTimestamp = desc.timestamp
+            val engine = settings.searchEngine
+            val customUrl = settings.customSearchEngineUrl
+            val engineChanged = lastReadClipEngine != engine || lastReadClipCustomUrl != customUrl
+            // Compare ClipDescription.timestamp before calling primaryClip so Android 12+ doesn't fire
+            // repeated "pasted from your clipboard" toasts on every overlay reopen or dismissed clip.
+            if (!shouldReadPrimaryClip(clipTimestamp, lastReadClipTimestamp, clipboardDirty, engineChanged)) {
+                return cachedClipboardSuggestions
+            }
             // Password managers mark copied secrets sensitive; never show or search those.
             val isSensitive = ClipboardLens.isSensitive(desc)
-            val engine = settings.searchEngine
-            if (clipboard != null && desc != null && ClipboardLens.isImage(desc)) {
+            if (isSensitive) {
+                lastReadClipTimestamp = clipTimestamp
+                lastReadClipEngine = engine
+                lastReadClipCustomUrl = customUrl
+                cachedClipboardSuggestions = emptyList()
+                clipboardDirty = false
+                return clipboardActions
+            }
+            if (ClipboardLens.isImage(desc)) {
                 // An image is offered to Lens from its description alone; the clip itself is read only when the
                 // suggestion is tapped (or as a fallback key when description.timestamp <= 0L). Lens is an app
                 // hand-off, not a request of ours, so it is offered under Tor as well, like the search bar's Lens button.
@@ -818,39 +932,47 @@ class SearchViewModel @Inject constructor(
                 ClipboardLens.suggestionFor(context, desc)?.let {
                     clipboardActions.add(ClipboardSuggestion(it, key))
                 }
+                lastReadClipTimestamp = clipTimestamp
+                lastReadClipEngine = engine
+                lastReadClipCustomUrl = customUrl
+                cachedClipboardSuggestions = clipboardActions
+                clipboardDirty = false
                 return clipboardActions
             }
-            if (!isSensitive && clipboard?.hasPrimaryClip() == true && desc != null) {
-                // Only the text the clip itself carries. Another app's content: URI would be read with this app's
-                // permissions (a contact's card) or could stream without end; a long clip is cut like any query.
-                val clip: CharSequence = clipboard.primaryClip?.getItemAt(0)?.text ?: ""
-                var end = minOf(clip.length, MAX_CLIP_CHARS)
-                if (end < clip.length && Character.isHighSurrogate(clip[end - 1])) end--
-                val text = clip.subSequence(0, end).toString()
-                if (text.isNotBlank()) {
-                    val trimmed = text.trim()
-                    val key = "text:$trimmed"
-                    val remoteDevice = ClipboardLens.remoteDeviceName(desc)
-                    val subtitle = if (remoteDevice != null) "From $remoteDevice · $trimmed" else trimmed
-                    // A link cut short would open some other page.
-                    if (end == clip.length && looksLikeWebAddress(trimmed)) {
-                        // Same rules as a typed address: http(s) only, browsable apps only, Tor Browser under Tor.
-                        val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, trimmed, engine)
-                        if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
-                            clipboardActions.add(ClipboardSuggestion(DirectAction("Open Link", subtitle, "link", launch.intent), key))
-                        }
-                    } else if (android.util.Patterns.PHONE.matcher(trimmed).matches() && trimmed.length >= 7) {
-                        clipboardActions.add(ClipboardSuggestion(DirectAction("Call Number", subtitle, "phone", ContactActions.callIntent(trimmed)), key))
-                    } else {
-                        // The chosen engine, as for a typed search: the system web search would hand the copied text
-                        // to Google, and under Tor this opens Tor Browser or nothing.
-                        val launch = webSearchLaunch(context, engine, settings.customSearchEngineUrl, trimmed)
-                        if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
-                            clipboardActions.add(ClipboardSuggestion(DirectAction("Search Copied Text", subtitle, "search", launch.intent), key))
-                        }
+            // Only the text the clip itself carries. Another app's content: URI would be read with this app's
+            // permissions (a contact's card) or could stream without end; a long clip is cut like any query.
+            val clip: CharSequence = clipboard.primaryClip?.getItemAt(0)?.text ?: ""
+            var end = minOf(clip.length, MAX_CLIP_CHARS)
+            if (end < clip.length && Character.isHighSurrogate(clip[end - 1])) end--
+            val text = clip.subSequence(0, end).toString()
+            if (text.isNotBlank()) {
+                val trimmed = text.trim()
+                val key = "text:$trimmed"
+                val remoteDevice = ClipboardLens.remoteDeviceName(desc)
+                val subtitle = if (remoteDevice != null) "From $remoteDevice · $trimmed" else trimmed
+                // A link cut short would open some other page.
+                if (end == clip.length && looksLikeWebAddress(trimmed)) {
+                    // Same rules as a typed address: http(s) only, browsable apps only, Tor Browser under Tor.
+                    val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, trimmed, engine)
+                    if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
+                        clipboardActions.add(ClipboardSuggestion(DirectAction("Open Link", subtitle, "link", launch.intent), key))
+                    }
+                } else if (android.util.Patterns.PHONE.matcher(trimmed).matches() && trimmed.length >= 7) {
+                    clipboardActions.add(ClipboardSuggestion(DirectAction("Call Number", subtitle, "phone", ContactActions.callIntent(trimmed)), key))
+                } else {
+                    // The chosen engine, as for a typed search: the system web search would hand the copied text
+                    // to Google, and under Tor this opens Tor Browser or nothing.
+                    val launch = webSearchLaunch(context, engine, customUrl, trimmed)
+                    if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
+                        clipboardActions.add(ClipboardSuggestion(DirectAction("Search Copied Text", subtitle, "search", launch.intent), key))
                     }
                 }
             }
+            lastReadClipTimestamp = clipTimestamp
+            lastReadClipEngine = engine
+            lastReadClipCustomUrl = customUrl
+            cachedClipboardSuggestions = clipboardActions
+            clipboardDirty = false
         } catch (e: Exception) { android.util.Log.w("IntelligentSearch", "Unexpected error", e) }
         return clipboardActions
     }
@@ -870,7 +992,7 @@ class SearchViewModel @Inject constructor(
         updateQuery(query)
     }
 
-    /** The user accepts the query as it stands (Enter): what waited for [queryConfirmed] goes out now. */
+    /** The user accepts the query as it stands (Enter or confirmation chip): what waited for [queryConfirmed] goes out now. */
     fun confirmQuery() {
         if (_queryConfirmed.value) return
         _queryConfirmed.value = true
@@ -878,6 +1000,12 @@ class SearchViewModel @Inject constructor(
         if (query.isBlank()) return
         // Text handed in is never a search limited to one kind of result, whatever it starts with.
         liveAnswerRequests.value = liveAnswerRequestFor(query, scoped = false)
+        if (customPrefs[SettingsManager.AI_ANSWERS_ENABLED]) {
+            val offer = aiAnswers.get().offerFor(query)
+            if (offer != null) {
+                _uiState.update { if (it.query == query && it.aiOffer == null) it.copy(aiOffer = offer) else it }
+            }
+        }
         if (settingsState.value.searchWeb && suggestsFor(query)) submitRemoteSearchQuery(query)
     }
 
@@ -951,6 +1079,9 @@ class SearchViewModel @Inject constructor(
             // An answer belongs to the question it was asked for; typing on stops it.
             aiJob?.cancel()
             aiJob = null
+            _aiAnswerState.value = null
+            _fallbackAiProvider.value = null
+            aiTriedProviders = emptySet()
         }
 
         val settings = settingsState.value
@@ -1013,6 +1144,11 @@ class SearchViewModel @Inject constructor(
         val preservedAttempt = if (sameLiveQuestion) previousLiveRequest.attempt else 0
 
         if (scoped != null) {
+            aiJob?.cancel()
+            aiJob = null
+            _aiAnswerState.value = null
+            _fallbackAiProvider.value = null
+            aiTriedProviders = emptySet()
             liveAnswerRequests.value = null
             val sourceOff = !scopeSourceOn(scoped.scope, settings)
             submitRemoteSearchQuery("")
@@ -1165,7 +1301,7 @@ class SearchViewModel @Inject constructor(
                         isActiveCheck = { this@launch.isActive }
                     ).contacts
                     // Until the contacts are indexed they are looked up where they are kept, as in an ordinary search.
-                    contacts = (if (indexed.isNotEmpty() || corpusIndexManager.isIndexReady.value) indexed else sources.contacts(words))
+                    contacts = (if (indexed.isNotEmpty() || corpusIndexManager.isContactsReady.value) indexed else sources.contacts(words))
                         .take(settings.contactResultsCount)
                 }
                 com.pixel.intelligentsearch.core.search.SearchScope.FILES ->
@@ -1282,7 +1418,10 @@ class SearchViewModel @Inject constructor(
                         directActions.add(DirectAction("Add Calendar Event", "${setFor(intent.startMillis)} · ${intent.title}", "calendar", intent.intent))
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Alarm -> {
-                        directActions.add(DirectAction("Set Alarm", setFor(intent.ringsAtMillis), "alarm", intent.intent))
+                        val alarmLabel = intent.intent.getStringExtra(android.provider.AlarmClock.EXTRA_MESSAGE)
+                            ?.takeIf { it.isNotBlank() && !it.equals("Alarm", ignoreCase = true) }
+                        val alarmSub = if (alarmLabel != null) "${setFor(intent.ringsAtMillis)} · $alarmLabel" else setFor(intent.ringsAtMillis)
+                        directActions.add(DirectAction("Set Alarm", alarmSub, "alarm", intent.intent))
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.Timer -> {
                         // Named as the short phrasing names it ("Start 10 min Timer"), so the same timer reads the same.
@@ -1293,8 +1432,12 @@ class SearchViewModel @Inject constructor(
                         directActions.add(DirectAction("Set Reminder", "${setFor(intent.triggerMillis)} · ${intent.task}", "calendar", intent.intent))
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.DirectMessage -> {
-                        // As the contact's own buttons say it: "Message Mom on WhatsApp", or plain "Message Mom".
-                        val title = if (intent.isWhatsApp) "Message ${intent.recipientName} on WhatsApp" else "Message ${intent.recipientName}"
+                        // As the contact's own buttons say it: "Message Mom on WhatsApp" / Telegram / Signal, or plain "Message Mom".
+                        val title = if (intent.messenger != com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.Messenger.SMS) {
+                            "Message ${intent.recipientName} on ${intent.messenger.displayName}"
+                        } else {
+                            "Message ${intent.recipientName}"
+                        }
                         directActions.add(DirectAction(title, intent.body, "message", intent.intent, intent.fallbackIntent))
                     }
                     is com.pixel.intelligentsearch.core.search.NaturalLanguageIntentParser.ParsedIntent.PhoneCall -> {
@@ -1303,9 +1446,9 @@ class SearchViewModel @Inject constructor(
                         var displaySubtitle = intent.resolvedPhoneNumber ?: intent.contactNameOrNumber
 
                         // The coordinator resolves names from the in-memory index; this provider lookup only
-                        // covers the window before that index has loaded, and only if contact search is on.
+                        // covers the window before the contacts index has loaded, and only if contact search is on.
                         if (intent.resolvedPhoneNumber == null && settings.searchContacts &&
-                            !corpusIndexManager.isIndexReady.value &&
+                            !corpusIndexManager.isContactsReady.value &&
                             !intent.contactNameOrNumber.all { it.isDigit() || it in "+- ()" }
                         ) {
                             try {
@@ -1355,7 +1498,7 @@ class SearchViewModel @Inject constructor(
                 if (action.runsOnEnter) enterAction = row else guessedAction = row
             }
 
-            if (_uiState.value.hasLockedPrivateSpace && newQuery.lowercase() in PRIVATE_SPACE_UNLOCK_QUERIES) {
+            if (_uiState.value.hasLockedPrivateSpace && newQuery.lowercase(java.util.Locale.ROOT) in PRIVATE_SPACE_UNLOCK_QUERIES) {
                 directActions.add(
                     DirectAction(
                         title = "Unlock Private Space",
@@ -1383,7 +1526,7 @@ class SearchViewModel @Inject constructor(
             noteComputation(mathResult.takeIf { mathStr != null })
 
             val localContacts = if (settings.searchContacts) {
-                if (unifiedResults.contacts.isNotEmpty() || corpusIndexManager.isIndexReady.value) {
+                if (unifiedResults.contacts.isNotEmpty() || corpusIndexManager.isContactsReady.value) {
                     unifiedResults.contacts.take(settings.contactResultsCount)
                 } else if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     sources.contacts(newQuery).take(settings.contactResultsCount)
@@ -1437,7 +1580,7 @@ class SearchViewModel @Inject constructor(
                 sources.cachedWebSuggestions(newQuery, engine)?.take(settings.webResultsCount.coerceAtLeast(1))
             } else null
 
-            val q = typed.lowercase()
+            val q = typed.lowercase(java.util.Locale.ROOT)
             val question = if (hasPrecomputedLiveAnswerQuery) precomputedLiveAnswerQuery else com.pixel.intelligentsearch.core.answers.LiveAnswerParser.parse(newQuery)
             val unitConv = mathResult as? com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine.MathEvaluationResult.UnitConversion
             // Date arithmetic is calculation too, so it follows the Calculator switch.
@@ -1445,8 +1588,12 @@ class SearchViewModel @Inject constructor(
             val localInstantAnswer = if (unitConv != null) {
                 // A currency answer says where its rates come from: "Rates from Oct 19, 2026" or "Built-in rates".
                 val rates = unitConv.currencyRates
-                if (rates != null) InstantAnswer(unitConv.formatted, rates.sourceLabel(), "currency")
-                else InstantAnswer(unitConv.formatted, "Unit Conversion", "conversion")
+                if (rates != null) {
+                    ensureObservingCurrencyRates()
+                    InstantAnswer(unitConv.formatted, rates.sourceLabel(), "currency")
+                } else {
+                    InstantAnswer(unitConv.formatted, "Unit Conversion", "conversion")
+                }
             } else if (dateAnswer != null) {
                 InstantAnswer(dateAnswer.title, dateAnswer.subtitle, "date", spoken = dateAnswer.text)
             } else if (unifiedResults.timeAnswer != null) {
@@ -1544,10 +1691,16 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    /** Works the current query's instant answer out again: after a permission was granted. */
+    /** Works the current query's instant answer out again: after a permission or location change. */
     fun retryLiveAnswer() {
-        _uiState.update { it.copy(liveAnswerSettled = null) }
-        liveAnswerRequests.update { it?.copy(attempt = it.attempt + 1) }
+        val currentQuery = _uiState.value.query
+        _uiState.update { it.copy(liveAnswer = null, liveAnswerSettled = null) }
+        val existing = liveAnswerRequests.value
+        if (existing != null) {
+            liveAnswerRequests.value = existing.copy(attempt = existing.attempt + 1)
+        } else if (currentQuery.isNotBlank()) {
+            liveAnswerRequests.value = liveAnswerRequestFor(currentQuery)?.copy(attempt = 1)
+        }
     }
 
     /** Opened on first use, on the main thread (the spell checker answers on the thread that opened it). */
@@ -1706,6 +1859,11 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    /** Commits the currently displayed calculation into calculator memory (`ans`) when the user presses `=`. */
+    fun commitMathResult() {
+        keepComputation()
+    }
+
     private fun mathAnsFor(query: String, math: String?): String? {
         if (math == null) return null
         val coordinator = unifiedSearchCoordinator.get()
@@ -1854,29 +2012,166 @@ class SearchViewModel @Inject constructor(
     }
 
     private var aiJob: Job? = null
+    @Volatile private var aiTriedProviders: Set<com.pixel.intelligentsearch.core.ai.AiProvider> = emptySet()
+
+    private fun hasAiKeyFor(provider: com.pixel.intelligentsearch.core.ai.AiProvider): Boolean =
+        runCatching {
+            context.appEntryPoint.aiKeyVault().has(provider)
+        }.getOrDefault(false)
+
+    /**
+     * Stops an in-flight AI stream: if text has already streamed, freezes it in place as complete (cut short) so the
+     * user can read and copy what arrived; if nothing arrived yet, clears the card so the Ask row returns.
+     */
+    fun cancelAi() {
+        aiJob?.cancel()
+        aiJob = null
+        val query = _uiState.value.query
+        val current = _aiAnswerState.value ?: _uiState.value.aiAnswer
+        if (current is com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer && current.text.isNotEmpty() && !current.done) {
+            val stopped = current.copy(done = true, truncated = true)
+            _aiAnswerState.value = stopped
+            _uiState.update { if (it.query == query) it.copy(aiAnswer = stopped) else it }
+        } else if (current is com.pixel.intelligentsearch.core.ai.AiAnswerState.Asking ||
+            (current is com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer && current.text.isEmpty())
+        ) {
+            _aiAnswerState.value = null
+            _fallbackAiProvider.value = null
+            _uiState.update { if (it.query == query) it.copy(aiAnswer = null) else it }
+        }
+    }
 
     /**
      * Ask: sends the current query's question to the chosen AI provider (with the user's key) and streams its answer
-     * into [SearchUiState.aiAnswer]. Only the Ask row's tap calls this; typing on cancels it.
+     * into [aiAnswerState] (syncing [SearchUiState.aiAnswer] only on lifecycle transitions). If the primary provider
+     * fails with a retryable/provider error and another provider has a stored key (while respecting [NetworkPolicy]),
+     * automatically falls back without permanently overwriting the user's preferred provider.
      */
     fun askAi() {
         val query = _uiState.value.query
         if (_uiState.value.askAi == null) return
-        aiJob?.cancel()
-        aiJob = viewModelScope.launch {
-            val ai = aiAnswers.get()
-            try {
-                ai.ask(query).collect { state ->
-                    _uiState.update { if (it.query == query) it.copy(aiAnswer = state) else it }
+        aiTriedProviders = emptySet()
+        _fallbackAiProvider.value = null
+        val engine = aiAnswers.get()
+        val originalProviderId = customPrefs[SettingsManager.AI_PROVIDER]
+        startAiAnswerStream(
+            query = query,
+            provider = { engine.provider },
+            stream = { engine.ask(query) },
+            hasKey = ::hasAiKeyFor,
+            networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null },
+            streamForFallback = { altProvider ->
+                flow {
+                    settingsManager.set(SettingsManager.AI_PROVIDER, altProvider.id)
+                    try {
+                        engine.ask(query).collect { emit(it) }
+                    } finally {
+                        if (customPrefs[SettingsManager.AI_PROVIDER] == altProvider.id) {
+                            settingsManager.set(SettingsManager.AI_PROVIDER, originalProviderId)
+                        }
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                val failed = com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed(
-                    provider = ai.provider,
-                    question = query,
-                    problem = com.pixel.intelligentsearch.core.ai.AiProblem.PROVIDER
-                )
+            }
+        )
+    }
+
+    /** Asks the current query's question explicitly through an alternate configured [targetProvider]. */
+    fun askAiWithProvider(targetProvider: com.pixel.intelligentsearch.core.ai.AiProvider) {
+        val query = _uiState.value.query
+        if (query.isBlank()) return
+        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) != null) return
+        _fallbackAiProvider.value = null
+        val engine = aiAnswers.get()
+        val originalProviderId = customPrefs[SettingsManager.AI_PROVIDER]
+        startAiAnswerStream(
+            query = query,
+            provider = { targetProvider },
+            stream = {
+                flow {
+                    settingsManager.set(SettingsManager.AI_PROVIDER, targetProvider.id)
+                    try {
+                        engine.ask(query).collect { emit(it) }
+                    } finally {
+                        if (customPrefs[SettingsManager.AI_PROVIDER] == targetProvider.id) {
+                            settingsManager.set(SettingsManager.AI_PROVIDER, originalProviderId)
+                        }
+                    }
+                }
+            },
+            hasKey = ::hasAiKeyFor,
+            networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null }
+        )
+    }
+
+    internal fun startAiAnswerStream(
+        query: String,
+        provider: () -> com.pixel.intelligentsearch.core.ai.AiProvider,
+        stream: () -> Flow<com.pixel.intelligentsearch.core.ai.AiAnswerState>,
+        hasKey: (com.pixel.intelligentsearch.core.ai.AiProvider) -> Boolean = { false },
+        networkAllowed: () -> Boolean = { false },
+        streamForFallback: ((com.pixel.intelligentsearch.core.ai.AiProvider) -> Flow<com.pixel.intelligentsearch.core.ai.AiAnswerState>)? = null
+    ) {
+        aiJob?.cancel()
+        _fallbackAiProvider.value = null
+        aiJob = viewModelScope.launch {
+            class TerminalFailureSignal(val failure: com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed) : Throwable()
+            suspend fun runStream(
+                activeProvider: () -> com.pixel.intelligentsearch.core.ai.AiProvider,
+                activeStream: () -> Flow<com.pixel.intelligentsearch.core.ai.AiAnswerState>
+            ): com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed? {
+                var terminalFailure: com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed? = null
+                try {
+                    activeStream().collect { state ->
+                        if (_uiState.value.query != query) return@collect
+                        if (state is com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed) {
+                            throw TerminalFailureSignal(state)
+                        }
+                        _aiAnswerState.value = state
+                        // Mid-stream Answer deltas emit only on [aiAnswerState]; lifecycle transitions (start, done, failed)
+                        // sync into [SearchUiState.aiAnswer] so outer UI, keyboard nav, and enter-key rules stay consistent.
+                        val isStreamingDelta = state is com.pixel.intelligentsearch.core.ai.AiAnswerState.Answer &&
+                            !state.done &&
+                            _uiState.value.aiAnswer != null
+                        if (!isStreamingDelta) {
+                            _uiState.update { if (it.query == query) it.copy(aiAnswer = state) else it }
+                        }
+                    }
+                } catch (signal: TerminalFailureSignal) {
+                    terminalFailure = signal.failure
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    terminalFailure = com.pixel.intelligentsearch.core.ai.AiAnswerState.Failed(
+                        provider = activeProvider(),
+                        question = query,
+                        problem = com.pixel.intelligentsearch.core.ai.AiProblem.PROVIDER
+                    )
+                }
+                return terminalFailure
+            }
+
+            var failed = runStream(provider, stream)
+            if (failed != null && _uiState.value.query == query) {
+                aiTriedProviders = aiTriedProviders + failed.provider
+                if (streamForFallback != null && failed.problem in AI_AUTO_FALLBACK_PROBLEMS && networkAllowed()) {
+                    val autoAlt = withContext(ioDispatcher) {
+                        nextFallbackAiProvider(failed.provider, failed.problem, aiTriedProviders, hasKey)
+                    }
+                    if (autoAlt != null && _uiState.value.query == query) {
+                        aiTriedProviders = aiTriedProviders + autoAlt
+                        failed = runStream({ autoAlt }, { streamForFallback(autoAlt) })
+                    }
+                }
+            }
+            if (failed != null && _uiState.value.query == query) {
+                aiTriedProviders = aiTriedProviders + failed.provider
+                val manualAlt = if (networkAllowed()) {
+                    withContext(ioDispatcher) {
+                        nextFallbackAiProvider(failed.provider, failed.problem, aiTriedProviders, hasKey)
+                    }
+                } else null
+                _fallbackAiProvider.value = manualAlt
+                _aiAnswerState.value = failed
                 _uiState.update { if (it.query == query) it.copy(aiAnswer = failed) else it }
             }
         }
@@ -1944,6 +2239,12 @@ class SearchViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        runCatching {
+            (context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                ?.removePrimaryClipChangedListener(clipboardChangedListener)
+        }
+        aiJob?.cancel()
+        aiJob = null
         spellingSuggester?.close()
         spellingSuggester = null
         searchJob?.cancel()
@@ -1951,6 +2252,49 @@ class SearchViewModel @Inject constructor(
         initialDataJob?.cancel()
         initialDataJob = null
     }
+}
+
+/**
+ * Whether [SearchViewModel] must call `ClipboardManager.getPrimaryClip()` for a clip whose
+ * `ClipDescription.timestamp` is [clipTimestamp]: skipped when unchanged so Android 12+ does not
+ * fire repeated "pasted from your clipboard" toasts on every overlay reopen or dismissed clip.
+ */
+internal fun shouldReadPrimaryClip(
+    clipTimestamp: Long,
+    lastTimestamp: Long,
+    dirty: Boolean,
+    engineChanged: Boolean
+): Boolean = dirty || engineChanged || clipTimestamp <= 0L || clipTimestamp != lastTimestamp
+
+/** AI failures that can benefit from trying another configured provider. */
+internal val AI_FALLBACK_ELIGIBLE_PROBLEMS = setOf(
+    com.pixel.intelligentsearch.core.ai.AiProblem.PROVIDER,
+    com.pixel.intelligentsearch.core.ai.AiProblem.TIMEOUT,
+    com.pixel.intelligentsearch.core.ai.AiProblem.QUOTA,
+    com.pixel.intelligentsearch.core.ai.AiProblem.MODEL,
+    com.pixel.intelligentsearch.core.ai.AiProblem.BAD_KEY
+)
+
+/** Transient/provider AI failures that automatically fall back to another configured provider. */
+internal val AI_AUTO_FALLBACK_PROBLEMS = setOf(
+    com.pixel.intelligentsearch.core.ai.AiProblem.PROVIDER,
+    com.pixel.intelligentsearch.core.ai.AiProblem.TIMEOUT,
+    com.pixel.intelligentsearch.core.ai.AiProblem.QUOTA
+)
+
+/**
+ * Picks the next configured AI provider with a stored key after [failedProvider] failed with [problem],
+ * excluding [tried] providers; null when the problem isn't provider-specific or no alternate key exists.
+ */
+internal fun nextFallbackAiProvider(
+    failedProvider: com.pixel.intelligentsearch.core.ai.AiProvider,
+    problem: com.pixel.intelligentsearch.core.ai.AiProblem,
+    tried: Set<com.pixel.intelligentsearch.core.ai.AiProvider>,
+    hasKey: (com.pixel.intelligentsearch.core.ai.AiProvider) -> Boolean
+): com.pixel.intelligentsearch.core.ai.AiProvider? {
+    if (problem !in AI_FALLBACK_ELIGIBLE_PROBLEMS) return null
+    val excluded = tried + failedProvider
+    return com.pixel.intelligentsearch.core.ai.AiProvider.entries.firstOrNull { it !in excluded && hasKey(it) }
 }
 
 /**

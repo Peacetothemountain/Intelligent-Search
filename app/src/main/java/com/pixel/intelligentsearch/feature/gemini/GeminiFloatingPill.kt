@@ -162,7 +162,9 @@ internal fun GeminiFloatingPill(
     onMicClick: () -> Unit,
     onCloseClick: () -> Unit,
     onSwipeUp: () -> Unit,
-    onSwipeDown: () -> Unit
+    onSwipeDown: () -> Unit,
+    floatingLiveAvailable: Boolean = true,
+    onOpenCamera: () -> Unit = onShareScreenClick
 ) {
     // Outer 216dp container encloses the entire upper star field (182dp above nav bar) and 92dp orb
     // (100dp above nav bar) inside parent bounds — zero clipped bounds or phantom squares above the bubble!
@@ -282,8 +284,8 @@ internal fun GeminiFloatingPill(
                         onClick = onAddClick
                     )
                     GeminiPillCircleButton(
-                        icon = ShareScreenIcon,
-                        contentDescription = "Open Gemini Live",
+                        icon = if (floatingLiveAvailable) ShareScreenIcon else Symbols.Filled.ImageSearch,
+                        contentDescription = if (floatingLiveAvailable) "Open Gemini Live" else "Search with Google Lens",
                         palette = palette,
                         enabled = enabled,
                         modifier = Modifier
@@ -298,7 +300,7 @@ internal fun GeminiFloatingPill(
                                 alpha = (p * 1.9f).coerceIn(0f, 1f) * (1f - m * 1.65f).coerceIn(0f, 1f)
                             }
                             .testTag(GEMINI_OVERLAY_SHARE_SCREEN_TAG),
-                        onClick = onShareScreenClick
+                        onClick = if (floatingLiveAvailable) onShareScreenClick else onOpenCamera
                     )
                 }
 

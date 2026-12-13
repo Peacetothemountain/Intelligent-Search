@@ -18,6 +18,7 @@ import com.pixel.intelligentsearch.feature.search.calendarEventIntent
 import com.pixel.intelligentsearch.feature.search.openGlanceItem
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardData
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardState
+import com.pixel.intelligentsearch.feature.search.today.cards.CARD_SHAPES
 import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
 import com.pixel.intelligentsearch.feature.search.today.cards.CardFrame
 import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
@@ -28,6 +29,8 @@ import com.pixel.intelligentsearch.feature.search.today.cards.SiteCards
 import com.pixel.intelligentsearch.feature.search.today.cards.SiteData
 import com.pixel.intelligentsearch.feature.search.today.cards.SnapLayout
 import com.pixel.intelligentsearch.feature.search.today.cards.WidgetCards
+import com.pixel.intelligentsearch.feature.search.today.cards.site.SiteAddressResult
+import com.pixel.intelligentsearch.feature.search.today.cards.site.normalizeSiteAddress
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.openAppCard
 import java.util.UUID
 
@@ -64,15 +67,44 @@ internal fun newAppCard(widgetId: Int, provider: String, width: Float, height: F
     provider = provider
 )
 
-/** A new website card for [url]: half the page wide, in the flower the approved design gives sites. */
-internal fun newSiteCard(url: String): CardSpec = CardSpec(
-    id = "site-" + UUID.randomUUID(),
-    kind = CardKind.SITE,
-    frame = CardFrame(width = 0.5f),
-    form = CardForm.SHAPE,
-    shape = "flower",
-    url = url
-)
+/** A new website card for [url], either a half-width Material [shape] or a full-width box card. */
+internal fun newSiteCard(url: String, form: CardForm = CardForm.SHAPE, shape: String = "flower"): CardSpec {
+    val validShape = shape.takeIf { it in CARD_SHAPES } ?: "flower"
+    val frame = if (form == CardForm.CARD) CardFrame(width = 1f, height = 160f) else CardFrame(width = 0.5f)
+    return CardSpec(
+        id = "site-" + UUID.randomUUID(),
+        kind = CardKind.SITE,
+        frame = frame,
+        form = form,
+        shape = validShape,
+        url = url
+    )
+}
+
+/**
+ * Normalizes and deduplicates [input] against [existingCards] BEFORE performing any network fetch in [addSite],
+ * avoiding wasted HTML/image downloads when the website is already on Discover.
+ */
+internal suspend fun addNormalizedSiteCard(
+    input: String,
+    existingCards: () -> List<CardSpec>,
+    addSite: suspend (String) -> Result<SiteData>,
+    onCommit: (SiteData) -> Unit
+): Result<Unit> {
+    val normalizedUrl = (normalizeSiteAddress(input) as? SiteAddressResult.Ok)?.address?.url
+    if (normalizedUrl != null && hasSiteUrl(existingCards(), normalizedUrl)) {
+        return Result.failure(IllegalStateException(SITE_ALREADY_ADDED))
+    }
+    return addSite(input).mapCatching { data ->
+        if (hasSiteUrl(existingCards(), data.url)) throw IllegalStateException(SITE_ALREADY_ADDED)
+        onCommit(data)
+    }
+}
+
+private fun hasSiteUrl(cards: List<CardSpec>, normalizedUrl: String): Boolean = cards.any { card ->
+    if (card.kind != CardKind.SITE || card.url.isNullOrBlank()) return@any false
+    card.url == normalizedUrl || (normalizeSiteAddress(card.url) as? SiteAddressResult.Ok)?.address?.url == normalizedUrl
+}
 
 /** What the Website tab says when the page is already a card. */
 internal const val SITE_ALREADY_ADDED = "That page is already on Discover."

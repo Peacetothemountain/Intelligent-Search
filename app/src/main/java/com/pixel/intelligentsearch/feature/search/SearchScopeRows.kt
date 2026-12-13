@@ -3,7 +3,7 @@ package com.pixel.intelligentsearch.feature.search
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,9 +16,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.search.SearchScope
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.InsertDriveFile
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Person
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Settings
 import com.pixel.intelligentsearch.feature.settings.expressiveRowClickable
 
 /*
@@ -31,9 +28,9 @@ internal const val SEARCH_SOURCES_PAGE = "search_sources"
 
 /** The icon on [scope]'s chip. */
 internal fun searchScopeIcon(scope: SearchScope): ImageVector = when (scope) {
-    SearchScope.CONTACTS -> Icons.Outlined.Person
-    SearchScope.FILES -> Icons.AutoMirrored.Outlined.InsertDriveFile
-    SearchScope.SETTINGS -> Icons.Outlined.Settings
+    SearchScope.CONTACTS -> Symbols.Outlined.Person
+    SearchScope.FILES -> Symbols.AutoMirrored.Outlined.InsertDriveFile
+    SearchScope.SETTINGS -> Symbols.Outlined.Settings
 }
 
 /**
@@ -136,7 +133,7 @@ internal fun ScopeNoticeRow(
                 if (notice.opensSearchSources) {
                     Modifier.clip(ScopeNoticeShape).then(highlight).expressiveRowClickable(onClick = onOpenSearchSources)
                 } else if (searchWeb != null) {
-                    Modifier.clip(ScopeNoticeShape).expressiveRowClickable(onClick = searchWeb)
+                    Modifier.clip(ScopeNoticeShape).then(highlight).expressiveRowClickable(onClick = searchWeb)
                 } else Modifier
             )
             .padding(horizontal = 8.dp, vertical = 12.dp)

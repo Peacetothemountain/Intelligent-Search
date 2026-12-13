@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Notifications
-import androidx.compose.material3.HorizontalDivider
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,7 +25,11 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.DisposableEffect
@@ -74,7 +76,7 @@ internal fun rememberNotificationHits(query: String, hiddenApps: Set<String>): L
     val enabled = rememberNotificationAccessGranted()
     val context = LocalContext.current
     val index = remember(context) { context.appEntryPoint.notificationIndex() }
-    LaunchedEffect(index, enabled) {
+    LaunchedEffect(index, enabled, hiddenApps) {
         withContext(Dispatchers.Default) { NotificationAccess.syncIndex(context.applicationContext, index) }
     }
     // Only subscribe to live notification arrivals while notification search is active and a query is typed,
@@ -96,31 +98,36 @@ internal fun rememberNotificationHits(query: String, hiddenApps: Set<String>): L
 /** Bucket size for notification row timestamps (Durations.ago has 1-minute precision, so 15 s keeps rows skippable). */
 private const val NOTIFICATION_NOW_BUCKET_MS = 15_000L
 
-/** The Notifications section of a search's results. [onOpened] runs as a result opens. */
+/** The Notifications section of a search's results in a segmented expressive card group. [onOpened] runs as a result opens. */
 internal fun LazyListScope.notificationResultItems(
     hits: List<IndexedNotification>,
     iconPack: String?,
-    highlight: @Composable (IndexedNotification) -> Modifier,
+    highlight: @Composable (IndexedNotification, Shape) -> Modifier,
+    trailingContent: (@Composable (IndexedNotification) -> Unit)? = null,
     onOpened: () -> Unit
 ) {
     if (hits.isEmpty()) return
     val nowBucket = (System.currentTimeMillis() / NOTIFICATION_NOW_BUCKET_MS) * NOTIFICATION_NOW_BUCKET_MS
-    resultRow(key = "notifications_divider", contentType = "divider") {
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-            thickness = 0.8.dp,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-    }
+    val distinctHits = hits.distinctBy { it.key }
+    val count = distinctHits.size
     resultRow(key = "notifications_header", contentType = "recent_label") { NotificationsHeader() }
-    resultRows(hits, key = { "notification_${it.key}" }, contentType = { "notification" }) { entry ->
-        NotificationResultRow(
-            entry,
-            now = nowBucket,
-            iconPack = iconPack,
-            onOpened = onOpened,
-            modifier = highlight(entry)
-        )
+    distinctHits.forEachIndexed { index, entry ->
+        resultRow(key = "notification_${entry.key}", contentType = "notification") {
+            val shape = segmentedCardShape(index, count)
+            NotificationResultRow(
+                entry,
+                now = nowBucket,
+                iconPack = iconPack,
+                onOpened = onOpened,
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .padding(top = if (index == 0) 2.dp else 1.dp, bottom = if (index == count - 1) 6.dp else 1.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f), shape)
+                    .clip(shape)
+                    .then(highlight(entry, shape)),
+                trailingContent = trailingContent?.let { render -> { render(entry) } }
+            )
+        }
     }
 }
 
@@ -131,16 +138,27 @@ internal fun NotificationsHeader() {
 
 /**
  * One matching notification as the file and contact rows are laid out: the app's icon, the title, then one smaller
- * line (at most two at large text sizes) with which app, how long ago and the text. A tap does what tapping the
- * notification does, or opens the app.
+ * line (at most two at large text sizes) with which app, how long ago and the text. A tap clears focus, hides the
+ * keyboard, and does what tapping the notification does, or opens the app.
  */
 @Composable
-internal fun NotificationResultRow(entry: IndexedNotification, now: Long, iconPack: String?, onOpened: () -> Unit, modifier: Modifier = Modifier) {
+internal fun NotificationResultRow(
+    entry: IndexedNotification,
+    now: Long,
+    iconPack: String?,
+    onOpened: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingContent: (@Composable () -> Unit)? = null
+) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .expressiveRowClickable {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
                 onOpened()
                 openPendingOrApp(context, entry.contentIntent, entry.packageName)
             }
@@ -165,6 +183,7 @@ internal fun NotificationResultRow(entry: IndexedNotification, now: Long, iconPa
                 overflow = TextOverflow.Ellipsis
             )
         }
+        trailingContent?.invoke()
     }
 }
 
@@ -182,7 +201,7 @@ private fun NotificationAppIcon(packageName: String, iconPack: String?) {
         contentAlignment = Alignment.Center
     ) {
         AppIconImage(rememberAppIcon(packageName, iconPack), Modifier.size(40.dp)) {
-            Icon(Icons.Outlined.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Symbols.Outlined.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

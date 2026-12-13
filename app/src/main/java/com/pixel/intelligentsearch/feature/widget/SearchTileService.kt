@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import androidx.annotation.VisibleForTesting
 import com.pixel.intelligentsearch.R
 
 /**
@@ -19,11 +20,17 @@ class SearchTileService : TileService() {
     companion object {
         private const val TAG = "SearchTileService"
         private const val REQUEST_CODE_TILE_LAUNCH = 1001
-        private const val LAUNCH_COOLDOWN_MS = 600L
-        private const val ACTION_QUICK_TILE_LAUNCH = "com.pixel.intelligentsearch.QUICK_TILE_LAUNCH"
+        internal const val LAUNCH_COOLDOWN_MS = 600L
+        internal const val ACTION_QUICK_TILE_LAUNCH = "com.pixel.intelligentsearch.QUICK_TILE_LAUNCH"
+        private const val NO_PREVIOUS_LAUNCH = Long.MIN_VALUE
 
         @Volatile
-        private var lastLaunchUptimeMs: Long = 0L
+        private var lastLaunchUptimeMs: Long = NO_PREVIOUS_LAUNCH
+
+        @VisibleForTesting
+        internal fun resetCooldownForTest() {
+            lastLaunchUptimeMs = NO_PREVIOUS_LAUNCH
+        }
     }
 
     override fun onTileAdded() {
@@ -38,7 +45,8 @@ class SearchTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         val tile = qsTile ?: return
-        tile.state = Tile.STATE_ACTIVE
+        // Utility launcher tile (TOGGLEABLE_TILE = false): stays in neutral resting state rather than glowing ON.
+        tile.state = Tile.STATE_INACTIVE
         tile.label = getString(R.string.app_name)
         tile.subtitle = getString(R.string.widget_search_description)
         tile.contentDescription = getString(R.string.tile_content_description)
@@ -53,13 +61,14 @@ class SearchTileService : TileService() {
         tile.updateTile()
     }
 
-    private fun launchIntent() = Intent(this, WidgetActivity::class.java).apply {
+    internal fun launchIntent() = Intent(this, WidgetActivity::class.java).apply {
         action = ACTION_QUICK_TILE_LAUNCH
+        putExtra(WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD, true)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
     }
 
     /** Carries the background-activity-launch opt-in Android 14+ requires from the creator. */
-    private fun launchPendingIntent(): PendingIntent = PendingIntent.getActivity(
+    internal fun launchPendingIntent(): PendingIntent = PendingIntent.getActivity(
         this,
         REQUEST_CODE_TILE_LAUNCH,
         launchIntent(),
@@ -71,7 +80,7 @@ class SearchTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val now = SystemClock.uptimeMillis()
-        if (now - lastLaunchUptimeMs < LAUNCH_COOLDOWN_MS) return
+        if (lastLaunchUptimeMs != NO_PREVIOUS_LAUNCH && now - lastLaunchUptimeMs < LAUNCH_COOLDOWN_MS) return
         lastLaunchUptimeMs = now
 
         val launch = Runnable {
@@ -85,7 +94,15 @@ class SearchTileService : TileService() {
             } catch (e: Exception) {
                 android.util.Log.e(TAG, "startActivityAndCollapse failed; sending the PendingIntent directly", e)
                 try {
-                    launchPendingIntent().send(this, 0, null, null, null, null, BackgroundLaunchOptions.forSender(this).toBundle())
+                    launchPendingIntent().send(
+                        this,
+                        0,
+                        null,
+                        null,
+                        null,
+                        null,
+                        BackgroundLaunchOptions.forBackgroundServiceSender(this).toBundle()
+                    )
                 } catch (fallbackError: Exception) {
                     android.util.Log.e(TAG, "Tile launch failed", fallbackError)
                 }

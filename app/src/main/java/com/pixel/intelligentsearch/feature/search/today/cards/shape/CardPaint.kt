@@ -211,6 +211,8 @@ internal class Stage(val type: CardType) {
     private val arc = android.graphics.Path()
     private val oval = RectF()
     private val glowCache = ArrayList<CachedGlow>(2)
+    private val linesCache = ArrayList<CachedLines>(2)
+    private var nextLinesEvict = 0
     private var lastStrokeWidth = Float.NaN
     private var lastStroke: Stroke? = null
     private var altStrokeWidth = Float.NaN
@@ -218,6 +220,16 @@ internal class Stage(val type: CardType) {
     private var lastEffectWidth = Float.NaN
     private var lastEffect: PathEffect? = null
     private var lastEffectStroke: Stroke? = null
+
+    private class CachedLines(
+        var text: String,
+        var size: Float,
+        var maxWidth: Float,
+        var maxLines: Int,
+        var weight: Int,
+        var textScale: Float,
+        var result: List<String>
+    )
 
     private class CachedGlow(
         var color: Color,
@@ -421,6 +433,14 @@ internal class Stage(val type: CardType) {
     /** [s] broken into at most [maxLines] lines no wider than [maxWidth] (the last cut short with an ellipsis). */
     fun lines(s: String, size: Float, maxWidth: Float, maxLines: Int, weight: Int = W_REGULAR): List<String> {
         if (s.isBlank() || maxLines <= 0) return emptyList()
+        for (i in 0 until linesCache.size) {
+            val e = linesCache[i]
+            if (e.text == s && e.size == size && e.maxWidth == maxWidth && e.maxLines == maxLines &&
+                e.weight == weight && e.textScale == textScale
+            ) {
+                return e.result
+            }
+        }
         val paint = setUp(size, weight, 0f, Color.Unspecified)
         val words = s.trim().split(WHITESPACE)
         val out = ArrayList<String>()
@@ -442,8 +462,22 @@ internal class Stage(val type: CardType) {
             if (rest.isNotEmpty()) out += TextUtils.ellipsize(rest, paint, maxWidth, TextUtils.TruncateAt.END).toString()
         }
         // A single word wider than the line is cut short too.
-        return out.map { if (paint.measureText(it) > maxWidth) TextUtils.ellipsize(it, paint, maxWidth, TextUtils.TruncateAt.END).toString() else it }
+        val result = out.map { if (paint.measureText(it) > maxWidth) TextUtils.ellipsize(it, paint, maxWidth, TextUtils.TruncateAt.END).toString() else it }
             .filter { it.isNotEmpty() }
+        if (linesCache.size < 2) {
+            linesCache += CachedLines(s, size, maxWidth, maxLines, weight, textScale, result)
+        } else {
+            val e = linesCache[nextLinesEvict]
+            nextLinesEvict = (nextLinesEvict + 1) % 2
+            e.text = s
+            e.size = size
+            e.maxWidth = maxWidth
+            e.maxLines = maxLines
+            e.weight = weight
+            e.textScale = textScale
+            e.result = result
+        }
+        return result
     }
 
     /**

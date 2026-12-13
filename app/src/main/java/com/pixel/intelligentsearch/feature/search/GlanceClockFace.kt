@@ -259,12 +259,20 @@ private object Shared24HourFormat {
     }
 }
 
+/** Formats [epochMs] in [zone] using the cached 12/24-hour [DateTimeFormatter] without ContentResolver IPC. */
+internal fun formatGlanceTime(
+    epochMs: Long,
+    is24Hour: Boolean,
+    locale: Locale,
+    zone: ZoneId = ZoneId.systemDefault()
+): String = ClockFormatCache.formatter(locale, is24Hour).format(Instant.ofEpochMilli(epochMs).atZone(zone))
+
 @Composable
-private fun rememberIs24HourFormat(minuteOfDay: Long): Boolean {
+internal fun rememberIs24HourFormat(tickBucket: Long): Boolean {
     val context = LocalContext.current
     if (Build.FINGERPRINT == "robolectric") {
-        // Robolectric's ShadowSettings does not auto-notify ContentObservers; re-read once per minute tick.
-        return remember(context, minuteOfDay) { DateFormat.is24HourFormat(context) }
+        // Robolectric's ShadowSettings does not auto-notify ContentObservers; re-read once per tick.
+        return remember(context, tickBucket) { DateFormat.is24HourFormat(context) }
     }
     val appContext = remember(context) { context.applicationContext ?: context }
     val resolver = remember(appContext) { appContext.contentResolver }
@@ -328,8 +336,7 @@ internal fun GlanceClockFace(
     val locale = LocalLocale.current.platformLocale
     val zone = ZoneId.systemDefault()
     val description = remember(minuteOfDay, is24Hour, locale, zone) {
-        val time = Instant.ofEpochMilli(minuteOfDay * 60_000L).atZone(zone)
-        clockDescription(ClockFormatCache.formatter(locale, is24Hour).format(time))
+        clockDescription(formatGlanceTime(minuteOfDay * 60_000L, is24Hour, locale, zone))
     }
 
     val scheme = MaterialTheme.colorScheme

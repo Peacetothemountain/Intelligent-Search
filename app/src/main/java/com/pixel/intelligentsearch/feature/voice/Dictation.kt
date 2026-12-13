@@ -59,6 +59,7 @@ class Dictation(private val context: Context) {
     private var feed: MicFeed? = null
     /** Only where the engine records itself (Android 12): its start and stop tones, kept quiet. */
     private val tones = QuietEarcons(context, main)
+    private val audioFocus = VoiceAudioFocus(context)
     private var recognizer: SpeechRecognizer? = null
     private val heard = mutableListOf<String>()
     private var pending = ""
@@ -121,6 +122,7 @@ class Dictation(private val context: Context) {
         stayOnDevice = false
         phase.value = Phase.Starting
         main.postDelayed(maxLength, MAX_LENGTH_MS)
+        audioFocus.request()
         listen()
     }
 
@@ -137,6 +139,7 @@ class Dictation(private val context: Context) {
         runCatching { recognizer?.stopListening() }
         // The audio ends too, so an engine reading it hears the microphone close.
         feed?.stop()
+        audioFocus.abandon()
         main.postDelayed(finishTimeout, FINISH_WAIT_MS)
     }
 
@@ -155,6 +158,7 @@ class Dictation(private val context: Context) {
         onFinished = null
         onProblem = null
         release()
+        audioFocus.abandon()
         live = false
         resetSpeechGateState()
         phase.value = Phase.Idle
@@ -609,6 +613,7 @@ class Dictation(private val context: Context) {
         onFinished = null
         onProblem = null
         release()
+        audioFocus.abandon()
         live = false
         resetSpeechGateState()
         phase.value = Phase.Idle

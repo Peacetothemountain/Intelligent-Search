@@ -10,11 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.Close
-import com.pixel.intelligentsearch.core.ui.icons.filled.History
-import com.pixel.intelligentsearch.core.ui.icons.filled.NorthWest
-import com.pixel.intelligentsearch.core.ui.icons.filled.Search
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
 import com.pixel.intelligentsearch.feature.settings.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -73,25 +70,27 @@ internal fun OverlayWebSuggestionRow(
     isRecent: Boolean,
     showThumbnail: Boolean,
     modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(24.dp),
+    verticalPadding: androidx.compose.ui.unit.Dp = 3.dp,
     onSearch: () -> Unit,
     onRemove: () -> Unit,
     onFill: () -> Unit,
     /** A past search's long-press menu (Remove from History); suggestions from the engine have none. */
     onLongClick: (() -> Unit)? = null,
     /** Whether the keyboard's highlight is on this row (read while drawing); it draws the focus ring then. */
-    highlighted: () -> Boolean = { false }
+    highlighted: () -> Boolean = { false },
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
     val label = remember(suggestion, typed) { suggestionLabel(suggestion, typed) }
     val subtitle = suggestion.subtitle?.takeIf { it.isNotBlank() && !isRecent }
     val imageUrl = suggestion.imageUrl?.takeIf { showThumbnail && !isRecent }
-    val pill = RoundedCornerShape(28.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 3.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, pill)
-            .clip(pill)
-            .focusRing(pill, highlighted)
+            .padding(horizontal = 16.dp, vertical = verticalPadding)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f), shape)
+            .clip(shape)
+            .focusRing(shape, highlighted)
             .moreOptions(onLongClick)
             .expressiveRowClickable(onLongClick = onLongClick, onClick = onSearch)
             // The leading slot sits as far in from the start as from the top and bottom of a two-line row (6dp plus
@@ -103,7 +102,7 @@ internal fun OverlayWebSuggestionRow(
         val icon = @Composable {
             Box(modifier = Modifier.size(SUGGESTION_LEADING_SIZE), contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = if (isRecent) Icons.Default.History else Icons.Default.Search,
+                    imageVector = if (isRecent) Symbols.Filled.History else Symbols.Filled.Search,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
@@ -135,7 +134,7 @@ internal fun OverlayWebSuggestionRow(
         if (isRecent) {
             IconButton(onClick = onRemove) {
                 Icon(
-                    imageVector = Icons.Default.Close,
+                    imageVector = Symbols.Filled.Close,
                     // Named for its row: TalkBack reaches the button on its own, where "Remove" alone says nothing.
                     contentDescription = "Remove ${suggestion.query} from history",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -145,11 +144,12 @@ internal fun OverlayWebSuggestionRow(
         }
         IconButton(onClick = onFill) {
             Icon(
-                imageVector = Icons.Default.NorthWest,
+                imageVector = Symbols.Filled.NorthWest,
                 contentDescription = "Edit search ${suggestion.query}",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
         }
+        trailingContent?.invoke()
     }
 }

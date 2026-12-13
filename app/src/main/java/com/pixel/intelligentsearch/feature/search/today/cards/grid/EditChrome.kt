@@ -15,7 +15,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import com.pixel.intelligentsearch.feature.settings.bouncyClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,24 +29,21 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.feature.settings.FilledIconButton
-import com.pixel.intelligentsearch.feature.settings.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import com.pixel.intelligentsearch.feature.settings.TextButton
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -85,25 +82,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.pixel.intelligentsearch.core.ui.icons.filled.Lock
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Delete
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Interests
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Tune
-import com.pixel.intelligentsearch.core.ui.icons.outlined.VisibilityOff
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.feature.search.today.cards.CARD_SHAPES
 import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
 import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayout
+import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayoutPreset
 import com.pixel.intelligentsearch.feature.search.today.cards.WidgetChoice
 import com.pixel.intelligentsearch.feature.search.today.cards.shape.ShapeSwatch
-import kotlinx.coroutines.delay
+import com.pixel.intelligentsearch.feature.settings.TextButton
+import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /*
- * What edit mode draws over Discover: the top bar (Add and Done, icons only) with a short hint that fades, the selected
- * card's toolbar (Shape, Private, Hide), the shapes a card can take, popping up over it the moment a full card is
- * pinched smaller, a short message at the bottom, and the sheets.
+ * What edit mode draws over Discover: the top bar (Add, Reset, Done + 1-tap Bento/Classic/Compact presets), the
+ * selected card's labeled toolbar (Half/Full width, Card/Shape toggle, Shapes strip, Private, Hide/Remove), the
+ * shape picker strip, short Undo toasts, and the Add/Actions sheets.
  *
  * NG Designs
  */
@@ -118,12 +114,9 @@ private const val SAID_MS = 3_000L
 private const val HINT_MS = 4_500L
 
 /**
- * Edit mode's layer over Discover, filling the page above its scrolling column: the top bar that slides down while
- * editing, the selected card's toolbar and shapes, short messages, and the Add card and actions sheets. Back puts the
- * shapes away, then lets the selected card go, then stops editing, before it closes the page. [widgetChoices] lists
- * the widgets a card can be made from and [onAddWidget] makes one; [onAddSite] reads a website the user typed into a
- * card (its failure's message is shown under the field); [onRemoveCustom] lets the page let go of a removed app or
- * website card. Edits go to [onLayoutChange].
+ * Edit mode's layer over Discover, filling the page above its scrolling column: the top bar with presets and reset
+ * that slides down while editing, the selected card's labeled toolbar and shapes, short messages, and the Add card and
+ * actions sheets.
  */
 @Composable
 internal fun DiscoverEditChrome(
@@ -132,19 +125,17 @@ internal fun DiscoverEditChrome(
     onLayoutChange: (DiscoverLayout) -> Unit,
     widgetChoices: suspend () -> List<WidgetChoice>,
     onAddWidget: (WidgetChoice) -> Unit,
-    onAddSite: suspend (String) -> Result<Unit>,
+    onAddSite: suspend (input: String, form: CardForm, shape: String) -> Result<Unit>,
     onRemoveCustom: (CardSpec) -> Unit,
     modifier: Modifier = Modifier
 ) {
     state.onLayoutChange = onLayoutChange
     state.onRemoveCustom = onRemoveCustom
-    // Messages stay as long as Android's Time to take action setting asks, for people who need longer.
     val accessibility = LocalAccessibilityManager.current
     state.timeout = { ms, action ->
         accessibility?.calculateRecommendedTimeoutMillis(ms, containsIcons = false, containsText = true, containsControls = action) ?: ms
     }
     BackHandler(enabled = state.editing && state.sheet == null) {
-        // The back gesture's own haptic, as the gesture committed.
         state.haptic(EditHaptic.TICK)
         when {
             state.strip != null -> state.strip = null
@@ -152,11 +143,10 @@ internal fun DiscoverEditChrome(
             else -> state.exit()
         }
     }
-    // A card removed just now is let go as the page closes, rather than left bound.
     DisposableEffect(state) { onDispose { state.flushRemoval() } }
     Box(modifier.fillMaxSize().onGloballyPositioned { state.chromeCoords = it }) {
         CardTools(state, layout)
-        EditTopBar(state, Modifier.align(Alignment.TopCenter))
+        EditTopBar(state, layout, Modifier.align(Alignment.TopCenter))
         EditToast(state, Modifier.align(Alignment.BottomCenter))
         Announcer(state)
     }
@@ -164,11 +154,11 @@ internal fun DiscoverEditChrome(
 }
 
 /**
- * The top bar while editing, sliding down over the page: Add card on the left and Done on the right, icons only, and
- * between them, for a few seconds, how editing works.
+ * The top bar while editing, sliding down over the page: Add, Reset Layout, and Done along the top row, plus 1-tap
+ * Bento / Classic / Compact layout presets beneath.
  */
 @Composable
-private fun EditTopBar(state: DiscoverEditState, modifier: Modifier) {
+private fun EditTopBar(state: DiscoverEditState, layout: DiscoverLayout, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val editing = state.editing
     val shown = remember { Animatable(if (editing) 1f else 0f) }
@@ -186,52 +176,125 @@ private fun EditTopBar(state: DiscoverEditState, modifier: Modifier) {
     }
     val out by remember { derivedStateOf { shown.value <= 0f } }
     if (out && !editing) return
+    val activePreset = remember(layout) { DiscoverLayout.matchingPreset(layout) }
     val page = scheme.surface
     Box(
         modifier
             .fillMaxWidth()
             .graphicsLayer { translationY = -(1f - shown.value) * size.height }
-            // Solid behind the buttons, fading out only in the margin below them, so no page text shows through.
-            .background(Brush.verticalGradient(0f to page.copy(alpha = 0.96f), 0.72f to page.copy(alpha = 0.96f), 1f to page.copy(alpha = 0f)))
+            .background(Brush.verticalGradient(0f to page.copy(alpha = 0.97f), 0.80f to page.copy(alpha = 0.97f), 1f to page.copy(alpha = 0f)))
             .onGloballyPositioned { state.topBarBottom = it.boundsInRoot().bottom }
-            // The bar takes the touches over it, as the page under it is covered.
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
             .statusBarsPadding()
-            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 26.dp)
+            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 22.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalIconButton(
-                onClick = { state.open(EditSheet.ADD) },
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(EditIcons.Add, contentDescription = "Add a card")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TopBarPill(
+                    icon = EditIcons.Add,
+                    label = "Add",
+                    description = "Add a card",
+                    container = scheme.secondaryContainer,
+                    content = scheme.onSecondaryContainer,
+                    onClick = { state.open(EditSheet.ADD) }
+                )
+                Spacer(Modifier.weight(1f))
+                TopBarPill(
+                    icon = Symbols.Filled.Refresh,
+                    label = "Reset",
+                    description = "Reset layout",
+                    container = scheme.surfaceContainerHighest,
+                    content = scheme.onSurface,
+                    onClick = { state.resetLayout() }
+                )
+                TopBarPill(
+                    icon = EditIcons.Check,
+                    label = "Done",
+                    description = "Done",
+                    container = scheme.primary,
+                    content = scheme.onPrimary,
+                    onClick = { state.exit() }
+                )
             }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                androidx.compose.animation.AnimatedVisibility(hint, enter = fadeIn(tween(250)), exit = fadeOut(tween(600))) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (preset in DiscoverLayoutPreset.entries) {
+                    val isSelected = activePreset == preset
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                            .bouncyClickable(shape = CircleShape, role = Role.RadioButton) { state.applyPreset(preset) }
+                            .semantics {
+                                this.selected = isSelected
+                                contentDescription = "${preset.label} layout preset, ${preset.description}"
+                            }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (isSelected) {
+                            Icon(EditIcons.Check, contentDescription = null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(15.dp))
+                        }
+                        Text(
+                            preset.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(hint && state.selectedId == null, enter = fadeIn(tween(250)), exit = fadeOut(tween(500))) {
                     Text(
-                        "Drag to move. Pinch to resize.",
-                        style = MaterialTheme.typography.labelLarge,
+                        "Drag any card · Pinch to resize",
+                        style = MaterialTheme.typography.labelMedium,
                         color = scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        modifier = Modifier.clearAndSetSemantics { }
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 6.dp).clearAndSetSemantics { }
                     )
                 }
-            }
-            FilledIconButton(
-                onClick = { state.exit() },
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(EditIcons.Check, contentDescription = "Done")
             }
         }
     }
 }
 
+/** Compact labeled pill button in [EditTopBar]. */
+@Composable
+private fun TopBarPill(
+    icon: ImageVector,
+    label: String,
+    description: String,
+    container: Color,
+    content: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .heightIn(min = 42.dp)
+            .clip(CircleShape)
+            .background(container)
+            .bouncyClickable(shape = CircleShape, role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = description }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = content, maxLines = 1)
+    }
+}
+
 /**
- * Over the selected card: its toolbar (Shape for kinds that have one, Private, and Hide or Remove), and above it the
- * shapes it can take when they are offered. The shapes follow a card being pinched, so they are there the moment a
- * full card is pinched smaller; the toolbar steps aside while a card moves.
+ * Over the selected card: its labeled toolbar (Half/Full, Card/Shape, Shapes, Private, Hide/Remove), and above it the
+ * shapes strip when offered.
  */
 @Composable
 private fun CardTools(state: DiscoverEditState, layout: DiscoverLayout) {
@@ -244,12 +307,12 @@ private fun CardTools(state: DiscoverEditState, layout: DiscoverLayout) {
     Layout(
         content = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.animation.AnimatedVisibility(
+                AnimatedVisibility(
                     stripOn,
                     enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.7f, stiffness = 700f), initialScale = 0.85f),
                     exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.9f)
                 ) { ShapeStrip(state, spec) }
-                androidx.compose.animation.AnimatedVisibility(
+                AnimatedVisibility(
                     toolsOn,
                     enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.7f, stiffness = 700f), initialScale = 0.85f),
                     exit = fadeOut(tween(100))
@@ -260,7 +323,6 @@ private fun CardTools(state: DiscoverEditState, layout: DiscoverLayout) {
         val margin = 12.dp.roundToPx()
         val placeable = measurables.first().measure(Constraints(maxWidth = (constraints.maxWidth - 2 * margin).coerceAtLeast(0)))
         layout(constraints.maxWidth, constraints.maxHeight) {
-            // Read as it is placed, so scrolling moves the tools with the card without rebuilding them.
             state.scroll?.value
             val card = toolsTarget(state, spec.id) ?: return@layout
             val x = (card.center.x - placeable.width / 2f).roundToInt().coerceIn(margin, (constraints.maxWidth - margin - placeable.width).coerceAtLeast(margin))
@@ -288,46 +350,84 @@ private fun toolsTarget(state: DiscoverEditState, id: String): Rect? {
 }
 
 /**
- * The selected card's toolbar: Shape (kinds that have one), Fit height (a card given a height of its own), Choose
- * controls (Quick controls), Private, and Hide (the page's parts) or Remove (the user's own).
+ * The selected card's labeled toolbar: quick `Half / Full` width pill, `Card / Shape` toggle, `Shapes` strip trigger,
+ * `Fit` height, `Controls`, `Private`, and `Hide` / `Remove`.
  */
 @Composable
 private fun Toolbar(state: DiscoverEditState, spec: CardSpec) {
     val scheme = MaterialTheme.colorScheme
+    val wide = spec.frame.width >= 0.75f
     Surface(shape = CircleShape, color = scheme.surfaceContainerHighest, shadowElevation = 8.dp, tonalElevation = 2.dp) {
-        Row(Modifier.padding(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (spec.kind.shaped) ToolButton(Icons.Outlined.Interests, "Shapes", on = state.strip == spec.id) { state.toggleStrip(spec.id) }
-            // Only for a card given a height of its own: back to as tall as its content.
-            if (state.hasOwnHeight(spec)) ToolButton(EditIcons.FitHeight, "Fit height to content") { state.fitHeight(spec.id) }
-            // The card's own Edit tile takes no touches while editing, so its list opens from here.
-            if (spec.kind == CardKind.CONTROLS) ToolButton(Icons.Outlined.Tune, "Choose controls") { state.open(EditSheet.CONTROLS) }
-            ToolButton(Icons.Filled.Lock, "Private", on = spec.private) { state.togglePrivate(spec.id) }
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ToolButton(
+                icon = if (wide) EditIcons.CloseFullscreen else EditIcons.ZoomOutMap,
+                label = if (wide) "Half" else "Full",
+                description = if (wide) "Make half width" else "Make full width"
+            ) { state.toggleHalfFull(spec.id) }
+            if (spec.kind.shaped) {
+                val isShaped = spec.form == CardForm.SHAPE
+                ToolButton(
+                    icon = if (isShaped) EditIcons.CropSquare else Symbols.Outlined.Interests,
+                    label = if (isShaped) "Card" else "Shape",
+                    description = if (isShaped) "Switch to full card" else "Switch to shape"
+                ) { state.toggleForm(spec.id) }
+                ToolButton(
+                    icon = Symbols.Outlined.Interests,
+                    label = "Shapes",
+                    description = "Choose shape",
+                    on = state.strip == spec.id
+                ) { state.toggleStrip(spec.id) }
+            }
+            if (state.hasOwnHeight(spec)) {
+                ToolButton(EditIcons.FitHeight, "Fit", "Fit height to content") { state.fitHeight(spec.id) }
+            }
+            if (spec.kind == CardKind.CONTROLS) {
+                ToolButton(Symbols.Outlined.Tune, "Controls", "Choose controls") { state.open(EditSheet.CONTROLS) }
+            }
+            ToolButton(Symbols.Filled.Lock, "Private", "Private", on = spec.private) { state.togglePrivate(spec.id) }
             if (spec.kind.builtIn) {
-                ToolButton(Icons.Outlined.VisibilityOff, "Hide") { state.removeCard(spec.id) }
+                ToolButton(Symbols.Outlined.VisibilityOff, "Hide", "Hide") { state.removeCard(spec.id) }
             } else {
-                ToolButton(Icons.Outlined.Delete, "Remove") { state.removeCard(spec.id) }
+                ToolButton(Symbols.Outlined.Delete, "Remove", "Remove") { state.removeCard(spec.id) }
             }
         }
     }
 }
 
-/** One of the toolbar's buttons, an icon only; [on] for a switch, lit while on. TalkBack hears [description]. */
+/** One compact labeled button in [Toolbar]; [on] for a switch, lit while on. */
 @Composable
-private fun ToolButton(icon: ImageVector, description: String, on: Boolean? = null, onClick: () -> Unit) {
+private fun ToolButton(
+    icon: ImageVector,
+    label: String,
+    description: String,
+    on: Boolean? = null,
+    onClick: () -> Unit
+) {
     val scheme = MaterialTheme.colorScheme
     val lit = on == true
-    val action = Modifier.bouncyClickable(shape = CircleShape, role = if (on != null) Role.Switch else Role.Button, onClick = onClick)
+    val action = Modifier
+        .bouncyClickable(shape = CircleShape, role = if (on != null) Role.Switch else Role.Button, onClick = onClick)
         .then(if (on != null) Modifier.semantics { toggleableState = ToggleableState(lit) } else Modifier)
-    Box(
+    val ink = if (lit) scheme.onPrimaryContainer else scheme.onSurface
+    Row(
         Modifier
-            .size(48.dp)
+            .heightIn(min = 42.dp)
             .clip(CircleShape)
             .background(if (lit) scheme.primaryContainer else Color.Transparent)
             .then(action)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center
+            .semantics(mergeDescendants = true) { contentDescription = description }
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = if (lit) scheme.onPrimaryContainer else scheme.onSurface, modifier = Modifier.size(21.dp))
+        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = ink, maxLines = 1)
     }
 }
 
@@ -340,7 +440,6 @@ private fun ShapeStrip(state: DiscoverEditState, spec: CardSpec) {
     val scheme = MaterialTheme.colorScheme
     val list = rememberLazyListState()
     val current = if (spec.form == CardForm.SHAPE) CARD_SHAPES.indexOf(spec.shape) + 1 else 0
-    // Opened at its start, so the full card is always in view, unless the shape it has now is past the screen.
     LaunchedEffect(spec.id) { if (current > 6) list.scrollToItem(current - 3) }
     Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHighest, shadowElevation = 10.dp, tonalElevation = 2.dp) {
         LazyRow(
@@ -379,7 +478,7 @@ private fun StripItem(selected: Boolean, description: String, onClick: () -> Uni
 
 /** The full card, drawn small as the shapes are: a wide rounded box on the same tile. */
 @Composable
-private fun CardSwatch(selected: Boolean, modifier: Modifier) {
+private fun CardSwatch(selected: Boolean, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val tile = if (selected) scheme.secondaryContainer else scheme.onSurface.copy(alpha = 0.04f)
     val fill = scheme.onSurfaceVariant
@@ -401,7 +500,7 @@ private fun CardSwatch(selected: Boolean, modifier: Modifier) {
  * when it can be undone (it then stays longer).
  */
 @Composable
-private fun EditToast(state: DiscoverEditState, modifier: Modifier) {
+private fun EditToast(state: DiscoverEditState, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val message = state.message
     var visible by remember { mutableStateOf(false) }
@@ -423,7 +522,6 @@ private fun EditToast(state: DiscoverEditState, modifier: Modifier) {
             .navigationBarsPadding()
             .padding(start = 16.dp, end = 16.dp, bottom = 100.dp)
     ) {
-        // The look of the search's own message (Search History Cleared), without a button.
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerHighest,
@@ -469,11 +567,9 @@ private fun Announcer(state: DiscoverEditState) {
     var text by remember { mutableStateOf("") }
     LaunchedEffect(note) {
         if (note == null) return@LaunchedEffect
-        // Cleared for a frame first, so the same words twice are said twice.
         text = ""
         withFrameNanos { }
         text = note.text
-        // Gone once said, so TalkBack doesn't find the last thing said waiting here as it reads down the page.
         delay(SAID_MS)
         text = ""
     }

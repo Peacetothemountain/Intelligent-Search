@@ -9,10 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.edit
-import kotlinx.coroutines.CoroutineScope
+import com.pixel.intelligentsearch.di.appEntryPoint
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlin.coroutines.EmptyCoroutineContext
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -107,7 +107,7 @@ internal class QuietEarcons(context: Context, private val main: Handler) {
             // prior crashed process.
             if (crashRecoveryCheckedApp?.get() === appContext) return
             crashRecoveryCheckedApp = WeakReference(appContext)
-            recoveryScope.launch {
+            val check = Runnable {
                 val leftMuted = runCatching { wasLeftMuted(appContext) }.getOrDefault(false)
                 if (leftMuted) {
                     Handler(Looper.getMainLooper()).post {
@@ -118,6 +118,12 @@ internal class QuietEarcons(context: Context, private val main: Handler) {
                         unmute(appContext, forceClear = true)
                     }
                 }
+            }
+            val appScope = runCatching { appContext.appEntryPoint.applicationScope() }.getOrNull()
+            if (appScope != null) {
+                appScope.launch(recoveryDispatcher) { check.run() }
+            } else {
+                recoveryDispatcher.dispatch(EmptyCoroutineContext, check)
             }
         }
 
@@ -136,7 +142,7 @@ internal class QuietEarcons(context: Context, private val main: Handler) {
         private const val STORE = "quiet_earcons"
         private const val KEY_MUTED = "notification_channel_muted"
 
-        private val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val recoveryDispatcher = Dispatchers.IO.limitedParallelism(1, "QuietEarconsRecovery")
         /** True once this process has ever muted [CHANNEL], avoiding disk XML reads on normal Activity resumes. */
         private val everMutedInProcess = AtomicBoolean(false)
         /** In-memory mirror of [KEY_MUTED] once this process has muted [CHANNEL]. */

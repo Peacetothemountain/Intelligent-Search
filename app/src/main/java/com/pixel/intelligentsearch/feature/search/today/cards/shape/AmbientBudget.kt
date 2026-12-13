@@ -13,6 +13,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.feature.search.today.LoopReader
 import com.pixel.intelligentsearch.feature.search.today.rememberLoop
+import com.pixel.intelligentsearch.feature.search.today.rememberPowerSaveMode
 
 /** The most cards that keep moving at once (the living light, a spinning record, the battery's shimmer). */
 internal const val MAX_AMBIENT = 2
@@ -69,8 +70,9 @@ internal fun ProvideAmbientBudget(content: @Composable () -> Unit) {
 internal fun rememberAmbientTime(wants: Boolean, onScreen: Boolean): LoopReader? {
     val budget = LocalAmbientBudget.current
     val animate by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
     val owner = remember { Any() }
-    val asking = budget != null && wants && onScreen && animate
+    val asking = budget != null && wants && onScreen && animate && !powerSave
     DisposableEffect(budget, asking) {
         if (asking) budget.request(owner)
         onDispose { budget?.release(owner) }

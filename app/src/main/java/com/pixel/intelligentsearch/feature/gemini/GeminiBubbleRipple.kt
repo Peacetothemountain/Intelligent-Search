@@ -15,9 +15,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -79,22 +79,101 @@ private val FALLBACK_SHADOW_LAYERS = floatArrayOf(9f, 6.5f, 4.2f, 2.2f, 1.0f)
 private val FALLBACK_SHADOW_WEIGHTS = floatArrayOf(0.08f, 0.13f, 0.20f, 0.26f, 0.30f)
 
 /**
+ * Thread-safe bounded LIFO shader pool with generation tracking, idempotent checkout state,
+ * and idle-vs-memory-pressure retention:
+ * - [acquire] reuses the most recently warmed instance before calling [factory].
+ * - [release] is idempotent per checkout and drops stale-generation instances checked out before
+ *   a memory-pressure [clear].
+ * - [trimIdle] retains up to [idleRetention] warm instances across routine overlay dismissals so
+ *   reopening avoids synchronous SkSL compilation on the main thread.
+ * - [clear] drops every pooled instance and bumps the generation under real memory pressure.
+ */
+internal class BoundedShaderPool<T : Any>(
+    private val maxPoolSize: Int,
+    private val idleRetention: Int = maxPoolSize,
+    private val factory: () -> T?
+) {
+    class Pooled<T : Any> internal constructor(
+        val value: T,
+        internal val generation: Int,
+        internal var checkedOut: Boolean = true
+    )
+
+    private val available = ArrayDeque<Pooled<T>>(maxPoolSize)
+    private var generation = 0
+    private var compileFailed = false
+
+    @Synchronized
+    fun acquire(): Pooled<T>? {
+        if (available.isNotEmpty()) {
+            val entry = available.removeLast()
+            entry.checkedOut = true
+            return entry
+        }
+        if (compileFailed) return null
+        val created = factory()
+        if (created == null) {
+            compileFailed = true
+            return null
+        }
+        return Pooled(created, generation, checkedOut = true)
+    }
+
+    @Synchronized
+    fun release(entry: Pooled<T>) {
+        if (!entry.checkedOut) return
+        entry.checkedOut = false
+        if (entry.generation != generation) return
+        if (available.size >= maxPoolSize) return
+        if (available.any { it.value === entry.value }) return
+        available.addLast(entry)
+    }
+
+    @Synchronized
+    fun trimIdle() {
+        val target = idleRetention.coerceIn(0, maxPoolSize)
+        while (available.size > target) {
+            available.removeFirst()
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        available.clear()
+        generation++
+        compileFailed = false
+    }
+
+    @Synchronized
+    internal fun availableCountForTest(): Int = available.size
+}
+
+/**
  * Process-scoped AGSL shader cache: compiles each [RuntimeShader] once per process rather than
  * synchronously compiling SkSL on the Main Thread every time the Gemini overlay opens.
  *
  * [acquireBarPlate] / [releaseBarPlate] pools separate [RuntimeShader] instances so simultaneously
- * drawn plates (e.g. `ShareScreenWithLivePill` and `UnifiedGeminiInputBar`) never clobber each
- * other's uniforms within a single display list.
+ * drawn plates (e.g. `ShareScreenWithLivePill`, `UnifiedGeminiInputBar`, and pill chips during
+ * mode crossfades) never clobber each other's uniforms within a single display list.
  *
  * Accessed on the UI thread during Compose composition / draw.
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal object GeminiShaderCache {
-    class CachedShader(val shader: RuntimeShader, val brush: ShaderBrush)
+    class CachedShader internal constructor(
+        val shader: RuntimeShader,
+        val brush: ShaderBrush,
+        internal var poolEntry: BoundedShaderPool.Pooled<CachedShader>? = null
+    )
 
-    private const val MAX_BAR_PLATE_POOL = 3
-    private val barPlatePool = ArrayDeque<CachedShader>(MAX_BAR_PLATE_POOL)
-    private var barPlateCompileFailed = false
+    internal const val MAX_BAR_PLATE_POOL = 7
+    internal const val IDLE_BAR_PLATE_RETENTION = 5
+    private val barPlatePool = BoundedShaderPool(
+        maxPoolSize = MAX_BAR_PLATE_POOL,
+        idleRetention = IDLE_BAR_PLATE_RETENTION
+    ) {
+        compile("BarPlate", AGSL_OFFICIAL_GEMINI_BAR_PLATE)
+    }
 
     private var starWaveResolved = false
     private var starWaveCached: CachedShader? = null
@@ -107,18 +186,16 @@ internal object GeminiShaderCache {
 
     @Synchronized
     fun acquireBarPlate(): CachedShader? {
-        if (barPlatePool.isNotEmpty()) return barPlatePool.removeLast()
-        if (barPlateCompileFailed) return null
-        return compile("BarPlate", AGSL_OFFICIAL_GEMINI_BAR_PLATE).also {
-            if (it == null) barPlateCompileFailed = true
-        }
+        val entry = barPlatePool.acquire() ?: return null
+        entry.value.poolEntry = entry
+        return entry.value
     }
 
     @Synchronized
     fun releaseBarPlate(shader: CachedShader) {
-        if (barPlatePool.size < MAX_BAR_PLATE_POOL) {
-            barPlatePool.addLast(shader)
-        }
+        val entry = shader.poolEntry ?: return
+        shader.poolEntry = null
+        barPlatePool.release(entry)
     }
 
     @Synchronized
@@ -148,11 +225,16 @@ internal object GeminiShaderCache {
         return openingEdgeWaveCached
     }
 
-    /** Drops cached native RuntimeShader instances when hidden UI caches are trimmed. */
+    /** Retains warm shaders across routine idle dismissals while capping excess pooled bar plates. */
+    @Synchronized
+    fun trimIdle() {
+        barPlatePool.trimIdle()
+    }
+
+    /** Drops cached native RuntimeShader instances when memory pressure requires full reclamation. */
     @Synchronized
     fun clear() {
         barPlatePool.clear()
-        barPlateCompileFailed = false
         starWaveCached = null
         starWaveResolved = false
         glowingOrbCached = null
@@ -168,6 +250,24 @@ internal object GeminiShaderCache {
         }.onFailure {
             android.util.Log.e("GeminiBubbleRipple", "$label AGSL compile failed", it)
         }.getOrNull()
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private class BarPlateShaderLease(val cached: GeminiShaderCache.CachedShader) : RememberObserver {
+    private var released = false
+
+    override fun onRemembered() = Unit
+
+    override fun onForgotten() = release()
+
+    override fun onAbandoned() = release()
+
+    private fun release() {
+        if (!released) {
+            released = true
+            GeminiShaderCache.releaseBarPlate(cached)
+        }
+    }
 }
 
 private class OfficialBarPlateDrawParams(
@@ -368,17 +468,16 @@ internal fun Modifier.officialGeminiBarPlate(
     val clampedAlpha = alpha.coerceIn(0f, 1f)
     val clampedBevel = bevelScale.coerceIn(0.35f, 1.5f)
 
-    val cachedShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !IS_ROBOLECTRIC) {
-            GeminiShaderCache.acquireBarPlate()
-        } else {
-            null
-        }
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && cachedShader != null) {
-        DisposableEffect(cachedShader) {
-            onDispose { GeminiShaderCache.releaseBarPlate(cachedShader) }
-        }
+    val cachedShader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        remember {
+            if (!IS_ROBOLECTRIC) {
+                GeminiShaderCache.acquireBarPlate()?.let(::BarPlateShaderLease)
+            } else {
+                null
+            }
+        }?.cached
+    } else {
+        null
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && cachedShader != null) {

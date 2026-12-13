@@ -184,6 +184,14 @@ internal class AndroidSiteCards private constructor(
     }
 
     override fun refresh(urls: Collection<String>) {
+        refreshInternal(urls, force = false)
+    }
+
+    override fun forceRefresh(urls: Collection<String>) {
+        refreshInternal(urls, force = true)
+    }
+
+    private fun refreshInternal(urls: Collection<String>, force: Boolean) {
         val asked = urls.toList()
         scope.launch {
             loaded.await()
@@ -193,7 +201,10 @@ internal class AndroidSiteCards private constructor(
             for (url in asked.distinct()) {
                 val known = state.value[url]
                 // A read from the future (the clock was ahead then) is stale, or it would never be read again.
-                if (known != null && time - known.readAt in 0 until REFRESH_AFTER_MS) continue
+                if (!force && known != null && time - known.readAt in 0 until REFRESH_AFTER_MS) continue
+                if (force) {
+                    synchronized(running) { lastTried.remove(url) }
+                }
                 val address = (normalizeSiteAddress(url) as? SiteAddressResult.Ok)?.address ?: continue
                 startRead(url, address, time)
             }

@@ -2,7 +2,9 @@ package com.pixel.intelligentsearch.feature.widget
 
 import android.Manifest
 import android.app.SearchManager
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -19,11 +21,26 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,46 +49,68 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.security.CustomSearchUrl
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
+import com.pixel.intelligentsearch.core.security.SafeWebLaunch
 import com.pixel.intelligentsearch.core.system.GoogleApps
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
+import com.pixel.intelligentsearch.core.theme.ThemeMode
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
+import com.pixel.intelligentsearch.feature.search.SearchActivity
 import com.pixel.intelligentsearch.feature.search.today.NebulaPainter
 import com.pixel.intelligentsearch.feature.search.today.SharedLoops
 import com.pixel.intelligentsearch.feature.search.today.hueOf
 import com.pixel.intelligentsearch.feature.search.today.rememberLoop
+import com.pixel.intelligentsearch.feature.search.webSearchLaunch
+import com.pixel.intelligentsearch.feature.search.webSearchTarget
 import com.pixel.intelligentsearch.feature.voice.MicFeed
 import com.pixel.intelligentsearch.feature.voice.QuietEarcons
+import com.pixel.intelligentsearch.feature.voice.VoiceAudioFocus
+import java.time.Instant
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * The search bar's Voice Nebula shortcut. Google's own speech recognizer listens while the voice nebula floats, small,
- * centered right above the bar (placed from where the tap came from), with no words shown. The moment it has the words,
- * the nebula settles into the bar and Google's search starts with them. Google's voice page is never shown, unless the
- * phone has no recognizer or the microphone isn't allowed: then it opens instead, as the mic does.
+ * centered right above the bar (placed from where the tap came from), accompanied by a subtle live-transcript pill
+ * above the nebula that lets the user see partial words and tap to submit early. The moment it has the words, the
+ * nebula settles into the bar and search starts with them using the user's configured search engine. Google's voice
+ * page is never shown, unless the phone has no recognizer or the microphone isn't allowed and Google is selected.
  *
  * Its haptics are the app's one haptic: the tap as it starts listening and as the words settle into the bar, and the
  * cancel haptic when it closes having heard nothing, as a gesture let go before it committed.
@@ -79,21 +118,42 @@ import kotlin.math.min
 class VoiceNebulaActivity : ComponentActivity() {
     private enum class Phase { AwaitingPermission, Listening, Searching, Closing }
 
+    internal interface AudioFeed {
+        val isDeliveringSignal: Boolean
+        fun into(intent: Intent, wholeSession: Boolean = false): Intent
+        fun stop()
+    }
+
     private val main = Handler(Looper.getMainLooper())
-    private val haptics by lazy { PixelHapticEngine.get(this) }
+    private val haptics: PixelHapticEngine? by lazy { runCatching { PixelHapticEngine.get(this) }.getOrNull() }
     private var recognizer: SpeechRecognizer? = null
     /** The app's own recording, handed to the engine so it plays no tones; null while the engine records itself. */
-    private var feed: MicFeed? = null
+    private var feed: AudioFeed? = null
+    internal var feedFactory: (onSignalLost: () -> Unit, onLevel: (Float) -> Unit) -> AudioFeed? = ::startDefaultFeed
+
+    @android.annotation.SuppressLint("MissingPermission") // Only invoked after RECORD_AUDIO is verified.
+    private fun startDefaultFeed(onSignalLost: () -> Unit, onLevel: (Float) -> Unit): AudioFeed? =
+        MicFeed.start(main = main, onSignalLost = onSignalLost, onLevel = onLevel)?.let { real ->
+            object : AudioFeed {
+                override val isDeliveringSignal: Boolean get() = real.isDeliveringSignal
+                override fun into(intent: Intent, wholeSession: Boolean): Intent = real.into(intent, wholeSession)
+                override fun stop() = real.stop()
+            }
+        }
     /**
      * Only where the engine can't be handed audio (Android 12): its start and stop tones, kept quiet. Its own handler,
      * so the channel is still given back after [onDestroy] clears [main].
      */
     private val tones by lazy { QuietEarcons(this, Handler(Looper.getMainLooper())) }
-    private val level = mutableFloatStateOf(0f)
-    private var heard by mutableStateOf("")
+    private val audioFocus by lazy { VoiceAudioFocus(this) }
+    internal val level = mutableFloatStateOf(0f)
+    internal var heard by mutableStateOf("")
     private var phase by mutableStateOf(Phase.AwaitingPermission)
     private var barTop by mutableIntStateOf(-1)
+    private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
     private var torActiveCached: Boolean = false
+    private var retriedWithoutFeed: Boolean = false
+    private var listenGeneration: Int = 0
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             phase = Phase.Listening
@@ -101,22 +161,22 @@ class VoiceNebulaActivity : ComponentActivity() {
         } else if (torActiveCached) {
             finishQuietly()
         } else {
-            openGoogleVoice()
+            openFallbackVoice()
         }
     }
 
     private fun readTorActive(): Boolean =
-        com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
-            com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(this)
-        )
+        NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         barTop = intent.sourceBounds?.top ?: -1
+        themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when (phase) {
@@ -126,7 +186,12 @@ class VoiceNebulaActivity : ComponentActivity() {
                 }
             }
         })
-        setContent { IntelligentSearchTheme(darkTheme = true) { Listening() } }
+        setContent {
+            val isDarkTheme = themeMode.isDark(isSystemInDarkTheme())
+            IntelligentSearchTheme(darkTheme = isDarkTheme, themeMode = themeMode) {
+                Listening(isDarkTheme = isDarkTheme)
+            }
+        }
         lifecycleScope.launch {
             val tor = withContext(Dispatchers.IO) { readTorActive() }
             torActiveCached = tor
@@ -144,7 +209,7 @@ class VoiceNebulaActivity : ComponentActivity() {
             } else if (!SpeechRecognizer.isRecognitionAvailable(this@VoiceNebulaActivity) &&
                 com.pixel.intelligentsearch.feature.voice.otherRecognitionService(this@VoiceNebulaActivity) == null
             ) {
-                openGoogleVoice()
+                openFallbackVoice()
                 return@launch
             }
             val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -157,14 +222,24 @@ class VoiceNebulaActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         barTop = intent.sourceBounds?.top ?: -1
+        themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
+        if (phase == Phase.Closing &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) {
+            main.removeCallbacksAndMessages(null)
+            heard = ""
+            phase = Phase.Listening
+            listen()
+        }
     }
 
     override fun onStop() {
         super.onStop()
         // Leaving (Home, a call) ends it: nothing keeps listening out of sight.
         // Stay alive while awaiting the first-time RECORD_AUDIO permission dialog.
-        if (!isChangingConfigurations && phase == Phase.Listening) {
+        if (!isChangingConfigurations && phase != Phase.AwaitingPermission) {
             stopListening()
+            main.removeCallbacksAndMessages(null)
             finishQuietly()
         }
     }
@@ -177,7 +252,10 @@ class VoiceNebulaActivity : ComponentActivity() {
 
     @android.annotation.SuppressLint("MissingPermission") // Only called with the microphone allowed.
     private fun listen(feedAudio: Boolean = true) {
+        if (feedAudio) retriedWithoutFeed = false
+        val sessionGen = ++listenGeneration
         val tor = torActiveCached
+        audioFocus.request()
         val r = runCatching {
             if (tor) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
@@ -188,23 +266,36 @@ class VoiceNebulaActivity : ComponentActivity() {
                 } ?: SpeechRecognizer.createSpeechRecognizer(this)
             }
         }.getOrNull() ?: run {
-            if (tor) finishQuietly() else openGoogleVoice()
+            stopListening()
+            if (tor) finishQuietly() else openFallbackVoice()
             return
         }
         recognizer = r
-        r.setRecognitionListener(listener)
-        if (feedAudio) haptics.performPredictiveBackHaptic(window.decorView)
+        r.setRecognitionListener(recognitionListener)
+        if (feedAudio) haptics?.performPredictiveBackHaptic(window.decorView)
         // The app records and hands the engine the audio, so the engine never opens the microphone and never plays
         // its start and stop tones. Android 12 can't hand it audio: there the tones are only muted.
-        feed = if (feedAudio) MicFeed.start(main) { setLevel(it) } else null
+        val createdFeed = if (feedAudio) {
+            feedFactory(
+                {
+                    if (listenGeneration == sessionGen && phase == Phase.Listening && heard.isBlank() && !retriedWithoutFeed) {
+                        retryWithoutFedAudio()
+                    }
+                },
+                { setLevel(it) }
+            )
+        } else {
+            null
+        }
+        feed = createdFeed
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             .apply { if (tor) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true) }
         main.postDelayed(enough, LONGEST_MS)
-        feed?.let {
-            // One session for as long as the audio runs; the first phrase heard is the search (see [listener]).
+        createdFeed?.let {
+            // One session for as long as the audio runs; the first phrase heard is the search (see [recognitionListener]).
             it.into(intent, wholeSession = true)
             main.postDelayed(noWords, NO_WORDS_MS)
         } ?: tones.hold()
@@ -212,15 +303,25 @@ class VoiceNebulaActivity : ComponentActivity() {
             r.startListening(intent)
         } catch (e: Exception) {
             stopListening()
-            if (tor) finishQuietly() else openGoogleVoice()
+            if (tor) finishQuietly() else openFallbackVoice()
         }
     }
+
+    private fun retryWithoutFedAudio() {
+        retriedWithoutFeed = true
+        stopListening(abandonFocus = false)
+        listen(feedAudio = false)
+    }
+
+    private fun shouldRetryWithoutFeed(): Boolean =
+        phase == Phase.Listening && feed != null && feed?.isDeliveringSignal != true && heard.isBlank() && !retriedWithoutFeed
 
     private fun setLevel(rmsdB: Float) {
         level.floatValue = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
     }
 
-    private fun stopListening() {
+    private fun stopListening(abandonFocus: Boolean = true) {
+        listenGeneration++
         main.removeCallbacks(noWords)
         main.removeCallbacks(enough)
         main.removeCallbacks(settled)
@@ -232,6 +333,7 @@ class VoiceNebulaActivity : ComponentActivity() {
         recognizer = null
         feed?.stop()
         feed = null
+        if (abandonFocus) audioFocus.abandon()
     }
 
     /** Fed audio, the engine never stops by itself: nothing said in time closes, as Google's page does. */
@@ -241,12 +343,20 @@ class VoiceNebulaActivity : ComponentActivity() {
     /** A safety stop for a microphone left open. */
     private val enough = Runnable { done(heard) }
 
+    /** Submits the current partial transcript immediately when tapped; returns false if nothing is ready yet. */
+    internal fun submitPartialTranscript(): Boolean {
+        val current = heard.trim()
+        if (phase != Phase.Listening || current.isEmpty()) return false
+        done(current)
+        return true
+    }
+
     private fun done(words: String) {
         if (phase != Phase.Listening) return
         if (words.isBlank()) close() else search(words)
     }
 
-    private val listener = object : RecognitionListener {
+    internal val recognitionListener: RecognitionListener = object : RecognitionListener {
         // Without fed audio (Android 12), the start tone plays as the engine becomes ready, the stop tone as it stops
         // hearing.
         override fun onReadyForSpeech(params: Bundle?) { if (feed == null) tones.hold() }
@@ -256,9 +366,9 @@ class VoiceNebulaActivity : ComponentActivity() {
         override fun onEvent(eventType: Int, params: Bundle?) {}
 
         // About -2 dB in silence to about 10 dB speaking up, as Google's recognizer reports it. Fed audio is measured
-        // by the app itself.
+        // by the app itself; fall back to recognizer RMS whenever MicFeed is absent or not actively delivering signal.
         override fun onRmsChanged(rmsdB: Float) {
-            if (feed == null) setLevel(rmsdB)
+            if (feed?.isDeliveringSignal != true) setLevel(rmsdB)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
@@ -277,24 +387,28 @@ class VoiceNebulaActivity : ComponentActivity() {
             if (words.isNotBlank()) done(words)
         }
 
-        override fun onEndOfSegmentedSession() = done(heard)
+        override fun onEndOfSegmentedSession() {
+            if (shouldRetryWithoutFeed()) retryWithoutFedAudio() else done(heard)
+        }
 
-        override fun onResults(results: Bundle?) = done(first(results) ?: heard)
+        override fun onResults(results: Bundle?) {
+            val words = first(results) ?: heard
+            if (words.isBlank() && shouldRetryWithoutFeed()) retryWithoutFedAudio() else done(words)
+        }
 
         override fun onError(error: Int) {
             if (phase != Phase.Listening) return
             when {
+                // Retry once without fed audio when MicFeed failed to deliver signal or the engine rejected fed audio.
+                feed != null && heard.isBlank() && !retriedWithoutFeed &&
+                    (feed?.isDeliveringSignal != true || error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_CLIENT) -> {
+                    retryWithoutFedAudio()
+                }
                 // Nothing said, or nothing it could make out: just go, as Google's page does.
                 error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> done(heard)
-                // An engine that won't take the audio: once more, letting it open the microphone itself.
-                feed != null && heard.isBlank() &&
-                    (error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_CLIENT) -> {
-                    stopListening()
-                    listen(feedAudio = false)
-                }
                 else -> {
                     stopListening()
-                    if (torActiveCached) close() else openGoogleVoice()
+                    if (torActiveCached) close() else openFallbackVoice()
                 }
             }
         }
@@ -303,18 +417,18 @@ class VoiceNebulaActivity : ComponentActivity() {
     private fun first(bundle: Bundle?): String? =
         bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
-    /** The words are in: the nebula settles into the bar, then search starts with them (Tor Browser only when Tor is selected). */
+    /**
+     * The words are in: the nebula settles into the bar, then routes to the user's configured search engine
+     * (Tor Browser under Tor, DuckDuckGo/Bing/Custom/Google as configured, or the local SearchActivity overlay when
+     * Web search is off or no external target exists — never leaking privacy-engine queries to Google or self-looping).
+     */
     private fun search(words: String) {
         heard = words
         phase = Phase.Searching
-        haptics.performPredictiveBackHaptic(window.decorView)
+        haptics?.performPredictiveBackHaptic(window.decorView)
         stopListening()
         main.postDelayed({
-            val target = torTopicSearch(this, words) ?: Intent(Intent.ACTION_WEB_SEARCH)
-                .putExtra(SearchManager.QUERY, words)
-                .setPackage(GoogleApps.GOOGLE_APP)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .also { if (packageManager.resolveActivityCompat(it) == null) it.setPackage(null) }
+            val target = resolveVoiceSearchTarget(this, words)
             runCatching { startActivity(target) }
             finishQuietly()
         }, SETTLE_MS)
@@ -322,19 +436,37 @@ class VoiceNebulaActivity : ComponentActivity() {
 
     private fun close() {
         phase = Phase.Closing
-        haptics.performPredictiveBackCancelHaptic(window.decorView)
+        haptics?.performPredictiveBackCancelHaptic(window.decorView)
         stopListening()
         main.postDelayed({ finishQuietly() }, SETTLE_MS)
     }
 
-    /** Google's own voice page, as the mic opened before: for phones without a recognizer, or without the microphone. */
-    private fun openGoogleVoice() {
+    /**
+     * Fallback when speech recognition cannot start or microphone permission is denied: only opens Google's voice page
+     * when Web search is on and Google is the user's chosen search engine; otherwise hands off cleanly to the local
+     * SearchActivity overlay without animation so privacy-engine queries never leak to Google.
+     */
+    private fun openFallbackVoice() {
         phase = Phase.Closing
-        val voice = Intent(Intent.ACTION_MAIN)
-            .setClassName(GoogleApps.GOOGLE_APP, GoogleApps.VOICE_SEARCH_ACTIVITY)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val target = if (packageManager.resolveActivityCompat(voice) != null) voice
-        else Intent(RecognizerIntent.ACTION_WEB_SEARCH).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        stopListening()
+        val prefs = SettingsManager.storedPrefs(this)
+        val allowGoogleVoice = prefs[SettingsManager.SEARCH_WEB] &&
+            !NetworkPolicy.torSelected(prefs) &&
+            prefs[SettingsManager.SEARCH_ENGINE].equals("Google", ignoreCase = true)
+        val target = if (allowGoogleVoice) {
+            val voice = Intent(Intent.ACTION_MAIN)
+                .setClassName(GoogleApps.GOOGLE_APP, GoogleApps.VOICE_SEARCH_ACTIVITY)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val webVoice = Intent(RecognizerIntent.ACTION_WEB_SEARCH).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            when {
+                packageManager.resolveActivityCompat(voice) != null -> voice
+                packageManager.resolveActivityCompat(webVoice)?.activityInfo?.packageName
+                    .let { it != null && it != packageName } -> webVoice
+                else -> localSearchOverlayIntent(this)
+            }
+        } else {
+            localSearchOverlayIntent(this)
+        }
         runCatching { startActivity(target) }
         finishQuietly()
     }
@@ -352,7 +484,7 @@ class VoiceNebulaActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Listening() {
+    private fun Listening(isDarkTheme: Boolean) {
         if (phase == Phase.AwaitingPermission) return
         val animations by rememberAnimationsEnabled()
         val context = LocalContext.current
@@ -360,12 +492,12 @@ class VoiceNebulaActivity : ComponentActivity() {
         val throttle by thermal.thermalThrottleLevel.collectAsStateWithLifecycle()
         val animateNebula = animations && throttle < ADPFThermalManager.ThermalThrottleLevel.SEVERE
         SharedLoops(active = animateNebula) {
-            ListeningNebula(animations = animations, moving = animateNebula)
+            ListeningNebula(animations = animations, moving = animateNebula, isDarkTheme = isDarkTheme)
         }
     }
 
     @Composable
-    private fun ListeningNebula(animations: Boolean, moving: Boolean) {
+    private fun ListeningNebula(animations: Boolean, moving: Boolean, isDarkTheme: Boolean) {
         val scheme = MaterialTheme.colorScheme
         val clock = rememberLoop(LOOP_MS, LinearEasing)
         val painter = remember { NebulaPainter() }
@@ -378,6 +510,15 @@ class VoiceNebulaActivity : ComponentActivity() {
             else shown.animateTo(0f, tween(if (animations) SETTLE_MS.toInt() - 40 else 0))
         }
         val density = LocalDensity.current
+        val transcriptState = remember(heard, phase) {
+            voiceNebulaTranscriptState(heard = heard, isListening = phase == Phase.Listening)
+        }
+        val shadeCenterColor = remember(isDarkTheme, scheme.surface) {
+            if (isDarkTheme) Color.Black.copy(alpha = 0.55f) else scheme.surface.copy(alpha = 0.72f)
+        }
+        val shadeMidColor = remember(isDarkTheme, scheme.surface) {
+            if (isDarkTheme) Color.Black.copy(alpha = 0.25f) else scheme.surface.copy(alpha = 0.32f)
+        }
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
@@ -391,23 +532,30 @@ class VoiceNebulaActivity : ComponentActivity() {
                 }
         ) {
             val heightPx = with(density) { maxHeight.toPx() }
+            val statusBarTopPx = WindowInsets.statusBars.getTop(density)
             // The tap's top edge is the bar's; without it, where a home screen's bottom search bar sits.
             val top = if (barTop > 0) barTop.toFloat() else heightPx - with(density) { DEFAULT_BAR_FROM_BOTTOM.toPx() }
             val centerY = top - with(density) { ABOVE_BAR.toPx() }
+            val nebulaPx = with(density) { NEBULA.toPx() }
+            val settleDropPx = with(density) { SETTLE_DROP.toPx() }
+            val pillGapPx = with(density) { TRANSCRIPT_PILL_GAP.toPx() }
+            val minPillTopPx = statusBarTopPx + with(density) { TRANSCRIPT_PILL_TOP_MARGIN.toPx() }
+            var pillHeightPx by remember { mutableIntStateOf(0) }
+            val desiredPillTop = centerY - nebulaPx * 0.56f - pillGapPx - pillHeightPx
+            val maxPillTop = (heightPx - pillHeightPx - with(density) { 24.dp.toPx() }).coerceAtLeast(minPillTopPx)
+            val pillTopPx = desiredPillTop.coerceIn(minPillTopPx, maxPillTop).roundToInt()
             Box(
                 Modifier
                     .fillMaxSize()
                     .drawWithCache {
                         // Shade gathered around the nebula, wherever the bar is, so it stands out on any wallpaper.
                         val shadeBrush = Brush.radialGradient(
-                            0f to Color.Black.copy(alpha = 0.55f),
-                            0.6f to Color.Black.copy(alpha = 0.25f),
+                            0f to shadeCenterColor,
+                            0.6f to shadeMidColor,
                             1f to Color.Transparent,
                             center = androidx.compose.ui.geometry.Offset(size.width / 2f, centerY),
                             radius = size.width * 0.95f
                         )
-                        val nebulaPx = NEBULA.toPx()
-                        val settleDropPx = SETTLE_DROP.toPx()
                         onDrawBehind {
                             val a = shown.value
                             drawRect(shadeBrush, alpha = a)
@@ -419,9 +567,36 @@ class VoiceNebulaActivity : ComponentActivity() {
                             last[0] = l
                             val drop = if (phase == Phase.Listening) 0f else (1f - a) * settleDropPx
                             drawIntoCanvas {
-                                painter.draw(it.nativeCanvas, size.width / 2f, centerY + drop, nebulaPx, seconds, sound, phase == Phase.Listening, true, hue, moving, a)
+                                painter.draw(
+                                    it.nativeCanvas,
+                                    size.width / 2f,
+                                    centerY + drop,
+                                    nebulaPx,
+                                    seconds,
+                                    sound,
+                                    phase == Phase.Listening,
+                                    isDarkTheme,
+                                    hue,
+                                    moving,
+                                    a
+                                )
                             }
                         }
+                    }
+            )
+            VoiceNebulaTranscriptPill(
+                state = transcriptState,
+                isDarkTheme = isDarkTheme,
+                onSubmit = { submitPartialTranscript() },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 24.dp)
+                    .offset { IntOffset(0, pillTopPx) }
+                    .onSizeChanged { pillHeightPx = it.height }
+                    .graphicsLayer {
+                        val a = shown.value
+                        alpha = a
+                        translationY = if (phase == Phase.Listening) 0f else (1f - a) * settleDropPx
                     }
             )
         }
@@ -442,5 +617,196 @@ class VoiceNebulaActivity : ComponentActivity() {
         val ABOVE_BAR = 58.dp
         val DEFAULT_BAR_FROM_BOTTOM = 96.dp
         val SETTLE_DROP = 24.dp
+        val TRANSCRIPT_PILL_GAP = 14.dp
+        val TRANSCRIPT_PILL_TOP_MARGIN = 12.dp
     }
+}
+
+internal const val VOICE_NEBULA_LISTENING_LABEL = "Listening…"
+internal const val VOICE_NEBULA_TRANSCRIPT_PILL_TAG = "voice_nebula_transcript_pill"
+
+/** Resolved theme mode and light/dark flag for [VoiceNebulaActivity]. */
+internal data class VoiceNebulaThemeSpec(
+    val themeMode: ThemeMode,
+    val isDark: Boolean
+)
+
+/** Resolves the active [ThemeMode] and light/dark state for [VoiceNebulaActivity]. */
+internal fun resolveVoiceNebulaTheme(
+    themeValue: String?,
+    includeHolidayThemes: Boolean,
+    systemIsDark: Boolean,
+    now: Instant = ThemeMode.holidayNow()
+): VoiceNebulaThemeSpec {
+    val mode = ThemeMode.resolve(themeValue, includeHolidayThemes, now)
+    return VoiceNebulaThemeSpec(themeMode = mode, isDark = mode.isDark(systemIsDark))
+}
+
+/** Convenience overload reading [SettingsManager.THEME] and [SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES]. */
+internal fun resolveVoiceNebulaTheme(
+    prefs: SharedPreferences,
+    systemIsDark: Boolean,
+    now: Instant = ThemeMode.holidayNow()
+): VoiceNebulaThemeSpec {
+    val mode = ThemeMode.resolve(prefs, now)
+    return VoiceNebulaThemeSpec(themeMode = mode, isDark = mode.isDark(systemIsDark))
+}
+
+/** UI state for the floating live-transcript pill rendered above the voice nebula. */
+internal data class VoiceNebulaTranscriptState(
+    val displayText: String,
+    val isPartialTranscript: Boolean,
+    val canTapToSubmit: Boolean
+)
+
+/** Derives the live-transcript pill state from the recognized [heard] text and active listening flag. */
+internal fun voiceNebulaTranscriptState(
+    heard: String,
+    isListening: Boolean
+): VoiceNebulaTranscriptState {
+    val trimmed = heard.trim()
+    val hasWords = trimmed.isNotEmpty()
+    return VoiceNebulaTranscriptState(
+        displayText = if (hasWords) trimmed else VOICE_NEBULA_LISTENING_LABEL,
+        isPartialTranscript = hasWords,
+        canTapToSubmit = hasWords && isListening
+    )
+}
+
+/**
+ * Subtle floating live-transcript / "Listening…" pill anchored above the nebula.
+ *
+ * Intentionally omits `liveRegion` so TalkBack never reads partial speech recognition
+ * updates out loud into the active microphone. When partial words are ready, tapping the
+ * pill submits them immediately instead of waiting for the silence timeout.
+ */
+@Composable
+internal fun VoiceNebulaTranscriptPill(
+    state: VoiceNebulaTranscriptState,
+    isDarkTheme: Boolean,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val pillShape = RoundedCornerShape(24.dp)
+    val containerColor = scheme.surfaceContainerHigh.copy(alpha = if (isDarkTheme) 0.90f else 0.95f)
+    val borderColor = scheme.outlineVariant.copy(alpha = if (isDarkTheme) 0.35f else 0.50f)
+    val textColor = if (state.isPartialTranscript) scheme.onSurface else scheme.onSurfaceVariant
+    val iconTint = if (state.isPartialTranscript) scheme.primary else scheme.onSurfaceVariant
+
+    Surface(
+        modifier = modifier.widthIn(max = 312.dp),
+        shape = pillShape,
+        color = containerColor,
+        contentColor = textColor,
+        tonalElevation = if (isDarkTheme) 4.dp else 2.dp,
+        shadowElevation = if (isDarkTheme) 8.dp else 6.dp,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(pillShape)
+                .testTag(VOICE_NEBULA_TRANSCRIPT_PILL_TAG)
+                .then(
+                    if (state.canTapToSubmit) {
+                        Modifier.clickable(onClickLabel = "Search now", onClick = onSubmit)
+                    } else {
+                        Modifier
+                    }
+                )
+                .semantics(mergeDescendants = true) {
+                    contentDescription = if (state.canTapToSubmit) {
+                        "${state.displayText}. Double-tap to search now."
+                    } else {
+                        state.displayText
+                    }
+                }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Symbols.Outlined.Mic,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = state.displayText,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (state.isPartialTranscript) FontWeight.Medium else FontWeight.Normal,
+                color = textColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (state.canTapToSubmit) {
+                Icon(
+                    imageVector = Symbols.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+/** Seamless zero-animation handoff into the app's own [SearchActivity] overlay with an optional [query]. */
+internal fun localSearchOverlayIntent(context: Context, query: String? = null): Intent =
+    Intent(context, SearchActivity::class.java).apply {
+        if (!query.isNullOrBlank()) {
+            action = Intent.ACTION_SEARCH
+            putExtra(SearchManager.QUERY, query)
+        }
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+    }
+
+/**
+ * Resolves where a completed Voice Nebula query [words] should open, respecting [SettingsManager.SEARCH_WEB],
+ * [SettingsManager.SEARCH_ENGINE], [SettingsManager.CUSTOM_SEARCH_ENGINE_URL], and [NetworkPolicy]:
+ * - With Web search off, hands off locally to [SearchActivity] (no external traffic).
+ * - Under Tor, routes strictly to Tor Browser's onion search (or its Play Store install page).
+ * - Under DuckDuckGo, Bing, or Custom, opens that engine's browsable search URL and never leaks to Google App.
+ * - Under Google, uses an external web search target (Google App or browser) without self-looping into this app.
+ * - Whenever no external handler exists, falls back cleanly to [SearchActivity] with [Intent.FLAG_ACTIVITY_NO_ANIMATION].
+ */
+internal fun resolveVoiceSearchTarget(
+    context: Context,
+    words: String,
+    prefs: SharedPreferences = SettingsManager.storedPrefs(context)
+): Intent {
+    if (!prefs[SettingsManager.SEARCH_WEB]) {
+        return localSearchOverlayIntent(context, words)
+    }
+    val engine = prefs[SettingsManager.SEARCH_ENGINE]
+    val customUrl = prefs[SettingsManager.CUSTOM_SEARCH_ENGINE_URL]
+
+    if (NetworkPolicy.isTorEngine(engine)) {
+        return torSearchOrInstallIntent(context, words)
+    }
+
+    if (engine.equals(NetworkPolicy.CUSTOM_ENGINE, ignoreCase = true)) {
+        val uri = CustomSearchUrl.build(customUrl, words) ?: return localSearchOverlayIntent(context, words)
+        val view = CustomSearchUrl.browsableViewIntent(uri)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val targetPkg = context.packageManager.resolveActivityCompat(view)?.activityInfo?.packageName
+        return if (targetPkg != null && targetPkg != context.packageName) view else localSearchOverlayIntent(context, words)
+    }
+
+    val isPrivacyEngine = engine.equals("DuckDuckGo", ignoreCase = true) || engine.equals("Bing", ignoreCase = true)
+    val openIntent = (webSearchLaunch(context, engine, customUrl, words) as? SafeWebLaunch.Launch.Open)?.intent
+    if (openIntent != null) {
+        if (isPrivacyEngine) {
+            val targetPkg = context.packageManager.resolveActivityCompat(openIntent)?.activityInfo?.packageName
+            return if (openIntent.action == Intent.ACTION_VIEW && targetPkg != null && targetPkg != context.packageName) {
+                openIntent
+            } else {
+                localSearchOverlayIntent(context, words)
+            }
+        }
+        webSearchTarget(context, openIntent, words)?.let { return it }
+    }
+
+    return localSearchOverlayIntent(context, words)
 }

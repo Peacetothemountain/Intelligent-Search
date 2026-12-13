@@ -7,10 +7,7 @@ import android.content.SharedPreferences
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.rounded.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -20,6 +17,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalContext
+import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
+import com.pixel.intelligentsearch.core.theme.LocalThemeMode
 import com.pixel.intelligentsearch.core.theme.SearchIconColors
 import com.pixel.intelligentsearch.core.data.*
 
@@ -78,6 +77,7 @@ private val SEARCH_ICON_PREF_KEYS = setOf(
 internal fun rememberSearchIconPalette(): SearchIconPalette {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
+    val themeMode = LocalThemeMode.current
     val isLight = scheme.surface.luminance() >= 0.5f
     val widgetThemeStyle by rememberSetting(SettingsManager.WIDGET_THEME_STYLE)
 
@@ -93,7 +93,16 @@ internal fun rememberSearchIconPalette(): SearchIconPalette {
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    val accents = remember(context, isLight) { SearchIconColors.themeAccents(context, isLight) }
+    val paletteVersion by DynamicThemeDetector.paletteVersion.collectAsState()
+    val dynamicColor = remember(context, paletteVersion) { DynamicThemeDetector.isDynamicColorActive(context) }
+    val accents = remember(context, isLight, themeMode, dynamicColor, paletteVersion) {
+        SearchIconColors.themeAccents(
+            context = context,
+            isLight = isLight,
+            themeMode = themeMode,
+            dynamicColor = dynamicColor
+        )
+    }
     val colors = remember(accents, isLight) { SearchIconColors.of(accents, isLight) }
     val primaryArgb = scheme.primary.toArgb()
 

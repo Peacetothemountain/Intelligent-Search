@@ -30,20 +30,46 @@ object WidgetDoodles {
     /** A doodle Developer Settings is previewing on the widgets, whatever the date. Never backed up (debug_ key). */
     const val PREVIEW_KEY = "debug_doodle_preview"
 
+    internal const val ROTATION_SALT_KEY = "widget_doodle_rotation_salt"
+
     private const val ROTATION_HOURS = 4
     private const val OVERNIGHT_RESUME_HOUR = 6
     private val AFTER_BOUNDARY_MS = TimeUnit.SECONDS.toMillis(30)
+    private val saltLock = Any()
 
-    /** Per-process random salt for multi-occasion day rotation. Tests may replace it for deterministic checks. */
+    /** Optional test override for multi-occasion day rotation; when null, the persisted salt in [SharedPreferences] is used. */
     @Volatile
-    internal var rotationSalt: Long = Random.nextLong()
+    internal var rotationSalt: Long? = null
+
+    /**
+     * Returns the persistent random salt for multi-occasion day rotation, generating and saving it once on first use
+     * so round-robin doodle order survives process restarts instead of resetting on every cold start.
+     */
+    internal fun resolveRotationSalt(prefs: SharedPreferences): Long {
+        rotationSalt?.let { return it }
+        if (prefs.contains(ROTATION_SALT_KEY)) {
+            val existing = runCatching { prefs.getLong(ROTATION_SALT_KEY, 0L) }.getOrNull()
+            if (existing != null) return existing
+        }
+        return synchronized(saltLock) {
+            rotationSalt?.let { return@synchronized it }
+            if (prefs.contains(ROTATION_SALT_KEY)) {
+                val existing = runCatching { prefs.getLong(ROTATION_SALT_KEY, 0L) }.getOrNull()
+                if (existing != null) return@synchronized existing
+            }
+            val generated = Random.nextLong()
+            prefs.edit { putLong(ROTATION_SALT_KEY, generated) }
+            generated
+        }
+    }
 
     /** The doodle to draw now: the one being previewed, else today's (rotating randomly when several share the day). */
     fun current(prefs: SharedPreferences): Occasion? {
         previewing(prefs)?.let { return it }
         val now = OccasionCalendar.now()
         val todays = OccasionCalendar.allOn(now.toLocalDate(), now.zone, OccasionCalendar.region())
-        return pickForMoment(todays, now)
+        val salt = if (todays.size > 1) resolveRotationSalt(prefs) else 0L
+        return pickForMoment(todays, now, salt)
     }
 
     /**
@@ -51,14 +77,18 @@ object WidgetDoodles {
      * each round of [ROTATION_HOURS]-hour slots with a random seed per day and round so all overlapping doodles play
      * throughout the day in unpredictable order while staying synchronized across every widget during a slot.
      */
-    internal fun pickForMoment(todays: List<Occasion>, now: ZonedDateTime): Occasion? = when (todays.size) {
+    internal fun pickForMoment(
+        todays: List<Occasion>,
+        now: ZonedDateTime,
+        salt: Long = rotationSalt ?: 0L
+    ): Occasion? = when (todays.size) {
         0 -> null
         1 -> todays[0]
         else -> {
             val slot = now.hour / ROTATION_HOURS
             val round = slot / todays.size
             val pos = slot % todays.size
-            val seed = rotationSalt xor (now.toLocalDate().toEpochDay() * 0x9E3779B97F4A7C15UL.toLong()) xor (round * 31L)
+            val seed = salt xor (now.toLocalDate().toEpochDay() * 0x9E3779B97F4A7C15UL.toLong()) xor (round * 31L)
             todays.shuffled(Random(seed))[pos]
         }
     }
@@ -159,6 +189,14 @@ object WidgetDoodles {
             setMinimumLatency(delayMs)
             setPersisted(true)
         }
+    }
+
+    /**
+     * Re-evaluates [AppJob.DOODLE_CHANGE] after toggling doodles, changing widget design/theme style,
+     * or switching app/holiday themes so the wakeup job is scheduled when needed and cancelled when not.
+     */
+    fun onSettingsChanged(context: Context) {
+        runCatching { scheduleNextChange(context, keepExisting = false) }
     }
 
     /** Redraws the widgets at a doodle day's start, slot swap or end, then arranges the next one. */

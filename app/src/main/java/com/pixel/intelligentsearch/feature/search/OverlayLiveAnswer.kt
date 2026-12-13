@@ -29,11 +29,13 @@ import com.pixel.intelligentsearch.core.answers.LiveAnswer
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.put
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.core.ui.DefinitionOneBox
 import com.pixel.intelligentsearch.core.ui.ScreenTimeOneBox
 import com.pixel.intelligentsearch.core.ui.TranslationOneBox
 import com.pixel.intelligentsearch.core.ui.WeatherLocationOneBox
 import com.pixel.intelligentsearch.core.ui.WeatherOneBox
+import com.pixel.intelligentsearch.core.ui.WikipediaOneBox
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 
 /** Settings' Wellbeing tab, opened from the search (SettingsActivity reads the page key). */
@@ -77,17 +79,42 @@ internal fun OverlayLiveAnswer(s: OverlayScope, answer: LiveAnswer) {
             }
         )
         is LiveAnswer.ScreenTime -> ScreenTimePrompt(s, answer)
+        is LiveAnswer.Wikipedia -> WikipediaOneBox(
+            summary = answer.summary,
+            onOpenWikipedia = {
+                s.ui.hasStartedTyping = false
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                s.openWebAddress(answer.summary.url)
+            }
+        )
     }
 }
 
 /**
  * Hands [text] to Google Translate, [source] to [target]: the app with the text, as the widget's Translate shortcut
- * opens, else its web page. For the translation card's button and the keyboard's Enter on it.
+ * opens, else its web page. While Tor is the search engine, skips the native app and opens the web page through
+ * [OverlayScope.openWebAddress] (Tor Browser only). For the translation card's button and the keyboard's Enter on it.
  */
-internal fun openInGoogleTranslate(context: android.content.Context, s: OverlayScope, text: String, source: String?, target: String) {
+internal fun openInGoogleTranslate(context: Context, s: OverlayScope, text: String, source: String?, target: String) {
     s.ui.hasStartedTyping = false
+    openInGoogleTranslate(context, s.settingsState.searchEngine, text, source, target, s.openWebAddress)
+}
+
+internal fun openInGoogleTranslate(
+    context: Context,
+    searchEngine: String,
+    text: String,
+    source: String?,
+    target: String,
+    openWebAddress: (String) -> Unit
+) {
+    if (NetworkPolicy.isTorEngine(searchEngine)) {
+        openWebAddress(GoogleTranslate.webAddress(text, source, target))
+        return
+    }
     val app = GoogleTranslate.appIntent(text, source, target) { context.packageManager.resolveActivityCompat(it) != null }
-    if (app == null || !launchSafeIntent(context, app)) s.openWebAddress(GoogleTranslate.webAddress(text, source, target))
+    if (app == null || !launchSafeIntent(context, app)) openWebAddress(GoogleTranslate.webAddress(text, source, target))
 }
 
 /** A forecast; one for "here" can have its location changed from the card. */
@@ -104,7 +131,11 @@ private fun WeatherAnswer(s: OverlayScope, answer: LiveAnswer.Weather) {
             s.ui.hasStartedTyping = false
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
-            val app = GoogleApps.weatherIntent(context)
+            val app = if (NetworkPolicy.isTorEngine(s.settingsState.searchEngine)) {
+                null
+            } else {
+                GoogleApps.weatherIntent(context)
+            }
             if (app == null || !launchSafeIntent(context, app)) s.launchWebSearch(answer.query)
         }
     )

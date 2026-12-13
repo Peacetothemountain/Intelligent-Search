@@ -1,9 +1,6 @@
 package com.pixel.intelligentsearch.feature.search.today.cards.shape
 
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.Event
-import com.pixel.intelligentsearch.core.ui.icons.filled.Forum
-import com.pixel.intelligentsearch.core.ui.icons.filled.History
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.feature.search.today.cards.ShapedContent
 import kotlin.math.min
 
@@ -21,7 +18,7 @@ internal fun Stage.event(c: ShapedContent.Event) {
     clipped { glow(colors.acc, 0.2f, 0.5f, 0.18f, 0.75f) }
     gauge(0.85f, colors.acc, 6f, c.fraction.coerceIn(0f, 1f) * p(150f, 900f))
     content {
-        icon(Icons.Filled.Event, MID, MID - 36f, 16f, colors.acc)
+        icon(Symbols.Filled.Event, MID, MID - 36f, 16f, colors.acc)
         text(c.time, MID, MID + 4f, 30f, colors.on, maxWidth = 130f, main = true)
         text(c.title, MID, MID + 24f, 12.5f, colors.on, weight = W_MEDIUM, maxWidth = 118f)
         curved(c.until, 11f, colors.acc, top = false, inset = 0.74f, weight = W_MEDIUM)
@@ -59,7 +56,7 @@ internal fun Stage.catchUp(c: ShapedContent.CatchUp) {
         if (a > 0f) scope.drawCircle(dim(if (k < n) colors.acc else colors.on, if (k < n) a else 0.1f * a), 2.6f, at)
     }
     content {
-        icon(Icons.Filled.Forum, MID, MID - 34f, 18f, colors.acc)
+        icon(Symbols.Filled.Forum, MID, MID - 34f, 18f, colors.acc)
         text("${c.count}", MID, MID + 12f, 44f, colors.on, maxWidth = 120f, main = true)
         text("to catch up on", MID, MID + 30f, 11f, colors.sub, maxWidth = 112f)
         curved(c.who, 11.5f, colors.on, top = false, inset = 0.74f, weight = W_MEDIUM)
@@ -71,7 +68,7 @@ internal fun Stage.search(c: ShapedContent.Search) {
     fill(colors.card)
     living(colors.acc, 0.13f)
     content {
-        icon(Icons.Filled.History, MID, MID - 30f, 20f, colors.acc)
+        icon(Symbols.Filled.History, MID, MID - 30f, 20f, colors.acc)
         val lines = lines(c.query, 15f, 124f, 2, W_MEDIUM)
         lines.forEachIndexed { i, line ->
             val y = if (lines.size == 1) MID + 8f else MID + 2f + i * 18f

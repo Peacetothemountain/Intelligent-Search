@@ -67,7 +67,8 @@ internal class SwipeToDismissState(
     private val view: View,
     private val threshold: Float,
     private val fadeDistance: Float,
-    private val maxDragFade: Float
+    private val maxDragFade: Float,
+    internal val allowDissolveBlur: () -> Boolean = { true }
 ) {
     val offsetX = Animatable(0f)
     val alpha = Animatable(1f)
@@ -171,8 +172,17 @@ internal fun rememberSwipeToDismiss(
     val thresholdPx = with(density) { threshold.toPx() }
     val fadeDistancePx = with(density) { fadeDistance.toPx() }.coerceAtLeast(1f)
     val flyOffPx = with(density) { 600.dp.toPx() }
-    val state = remember(scope, sensoryEngine, view, thresholdPx, fadeDistancePx, maxDragFade) {
-        SwipeToDismissState(scope, sensoryEngine, view, thresholdPx, fadeDistancePx, maxDragFade)
+    val blurAllowedState = com.pixel.intelligentsearch.core.ui.rememberBackdropBlurAllowed()
+    val state = remember(scope, sensoryEngine, view, thresholdPx, fadeDistancePx, maxDragFade, blurAllowedState) {
+        SwipeToDismissState(
+            scope = scope,
+            sensoryEngine = sensoryEngine,
+            view = view,
+            threshold = thresholdPx,
+            fadeDistance = fadeDistancePx,
+            maxDragFade = maxDragFade,
+            allowDissolveBlur = { blurAllowedState.value }
+        )
     }
     val currentOnDismissed by rememberUpdatedState(onDismissed)
     LaunchedEffect(state, state.dismissed) {
@@ -206,7 +216,8 @@ internal fun Modifier.swipeOffset(state: SwipeToDismissState): Modifier = graphi
     renderEffect = state.dissolveEffect.effectFor(
         width = size.width,
         height = size.height,
-        blurPx = swipeDissolve(state.dragFraction) * SWIPE_DISSOLVE_MAX_BLUR.toPx()
+        blurPx = swipeDissolve(state.dragFraction) * SWIPE_DISSOLVE_MAX_BLUR.toPx(),
+        allowBlur = state.allowDissolveBlur()
     )
 }
 

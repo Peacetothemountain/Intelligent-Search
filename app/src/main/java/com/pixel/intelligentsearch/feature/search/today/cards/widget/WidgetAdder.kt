@@ -180,7 +180,12 @@ private class AdderFlow(
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, choice.provider)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, Process.myUserHandle())
-                if (!launchWaiting(context, bindLauncher, ask)) fail(id, CANT_ADD)
+                if (!launchWaiting(context, bindLauncher, ask)) {
+                    fail(id, CANT_ADD)
+                } else if (context.findActivity() == null) {
+                    // Handed off from the -1 overlay to DiscoverActivity; keep the widget id held without deleting on dispose.
+                    clear()
+                }
             } catch (e: CancellationException) {
                 val leak = pendingId.intValue.takeIf { it != 0 } ?: allocated.get()
                 if (leak != 0) {
@@ -244,7 +249,10 @@ private class AdderFlow(
             finish(id, needsSetup = false)
             return
         }
-        if (launchWaiting(context, configureLauncher, configureIntent(id, configure))) return
+        if (launchWaiting(context, configureLauncher, configureIntent(id, configure))) {
+            if (context.findActivity() == null) clear()
+            return
+        }
         // The setup page isn't open to other apps: Android opens it for the host instead but doesn't say how it ended,
         // so the card waits for setup until the widget shows real values.
         if (startForHost(context, cards.host, id)) {

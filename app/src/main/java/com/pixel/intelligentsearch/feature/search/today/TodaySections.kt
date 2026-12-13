@@ -3,6 +3,7 @@ package com.pixel.intelligentsearch.feature.search.today
 import android.app.Notification
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
@@ -10,6 +11,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
@@ -45,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +63,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -72,6 +78,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.layout.layout
@@ -88,29 +95,8 @@ import com.pixel.intelligentsearch.core.glance.IndexedNotification
 import com.pixel.intelligentsearch.core.system.GoogleApps
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import com.pixel.intelligentsearch.core.system.openPendingOrApp
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.MenuBook
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.Message
-import com.pixel.intelligentsearch.core.ui.icons.filled.AcUnit
-import com.pixel.intelligentsearch.core.ui.icons.filled.Alarm
-import com.pixel.intelligentsearch.core.ui.icons.filled.Call
-import com.pixel.intelligentsearch.core.ui.icons.filled.Cloud
-import com.pixel.intelligentsearch.core.ui.icons.filled.Email
-import com.pixel.intelligentsearch.core.ui.icons.filled.Event
-import com.pixel.intelligentsearch.core.ui.icons.filled.Forum
-import com.pixel.intelligentsearch.core.ui.icons.outlined.CalendarMonth
-import com.pixel.intelligentsearch.core.ui.icons.outlined.AutoAwesome
 import com.pixel.intelligentsearch.feature.settings.Button
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.PartStatus
-import com.pixel.intelligentsearch.core.ui.icons.outlined.ChevronRight
-import com.pixel.intelligentsearch.core.ui.icons.filled.History
-import com.pixel.intelligentsearch.core.ui.icons.filled.HourglassBottom
-import com.pixel.intelligentsearch.core.ui.icons.filled.NightsStay
-import com.pixel.intelligentsearch.core.ui.icons.filled.Person
-import com.pixel.intelligentsearch.core.ui.icons.filled.Thunderstorm
-import com.pixel.intelligentsearch.core.ui.icons.filled.Umbrella
-import com.pixel.intelligentsearch.core.ui.icons.filled.WbCloudy
-import com.pixel.intelligentsearch.core.ui.icons.filled.WbSunny
-import com.pixel.intelligentsearch.core.ui.icons.outlined.BatteryStd
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.core.util.Durations
 import com.pixel.intelligentsearch.core.util.initialOf
@@ -126,10 +112,11 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.runtime.mutableIntStateOf
-import com.pixel.intelligentsearch.core.ui.icons.filled.LocalShipping
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.EditIcons
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import kotlin.math.ceil
 
 /**
  * The notification index while [enabled]: Catch Up and the delivery tile read it. Read while [active]; the last reading
@@ -293,7 +280,7 @@ internal fun DeliveryTile(delivery: TodayDelivery, modifier: Modifier) {
             .bouncyClickable(shape = CardShape) { openPendingOrApp(context, delivery.entry.contentIntent, delivery.entry.packageName) }
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
-        TileLabel(Icons.Filled.LocalShipping, "Package")
+        TileLabel(Symbols.Filled.LocalShipping, "Package")
         Text(delivery.headline, style = MaterialTheme.typography.titleLarge, color = scheme.onSurface, modifier = Modifier.padding(top = 4.dp))
         Text(delivery.detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.weight(1f, fill = false).height(10.dp))
@@ -372,12 +359,12 @@ internal fun rememberSlowTurn(on: Boolean): LoopReader {
 
 /** The weather's icon for a WMO [code], by day or night. */
 internal fun weatherIcon(code: Int, isDay: Boolean): ImageVector = when (WeatherCodes.kind(code)) {
-    WeatherCodes.Kind.CLEAR -> if (isDay) Icons.Filled.WbSunny else Icons.Filled.NightsStay
-    WeatherCodes.Kind.PARTLY_CLOUDY -> if (isDay) Icons.Filled.WbCloudy else Icons.Filled.NightsStay
-    WeatherCodes.Kind.CLOUDY, WeatherCodes.Kind.FOG -> Icons.Filled.Cloud
-    WeatherCodes.Kind.DRIZZLE, WeatherCodes.Kind.RAIN, WeatherCodes.Kind.SHOWERS, WeatherCodes.Kind.FREEZING_RAIN -> Icons.Filled.Umbrella
-    WeatherCodes.Kind.SNOW -> Icons.Filled.AcUnit
-    WeatherCodes.Kind.THUNDERSTORM -> Icons.Filled.Thunderstorm
+    WeatherCodes.Kind.CLEAR -> if (isDay) Symbols.Filled.WbSunny else Symbols.Filled.NightsStay
+    WeatherCodes.Kind.PARTLY_CLOUDY -> if (isDay) Symbols.Filled.WbCloudy else Symbols.Filled.NightsStay
+    WeatherCodes.Kind.CLOUDY, WeatherCodes.Kind.FOG -> Symbols.Filled.Cloud
+    WeatherCodes.Kind.DRIZZLE, WeatherCodes.Kind.RAIN, WeatherCodes.Kind.SHOWERS, WeatherCodes.Kind.FREEZING_RAIN -> Symbols.Filled.Umbrella
+    WeatherCodes.Kind.SNOW -> Symbols.Filled.AcUnit
+    WeatherCodes.Kind.THUNDERSTORM -> Symbols.Filled.Thunderstorm
 }
 
 /** The weather app, else a web search for the weather. */
@@ -445,8 +432,62 @@ private fun popIn(t: Float): Float {
 }
 
 /**
- * The next hours' temperatures as a smooth curve that draws itself in from the left, a dot and a temperature at each
- * hour and the hour under it, over a soft fill that fades in behind it. Tap opens the weather app.
+ * Computes the adaptive label stride so forecast hour and temperature labels never collide on narrow cards or dense
+ * multi-hour forecasts.
+ */
+internal fun weatherLabelStride(hourCount: Int, availableWidthPx: Float, minLabelSpacingPx: Float): Int {
+    if (hourCount <= 1 || availableWidthPx <= 0f || minLabelSpacingPx <= 0f) return 1
+    val maxLabels = ((availableWidthPx / minLabelSpacingPx).toInt() + 1).coerceAtLeast(2)
+    if (hourCount <= maxLabels) return 1
+    return ceil((hourCount - 1).toFloat() / (maxLabels - 1)).toInt().coerceAtLeast(1)
+}
+
+/** Finds the closest hour index along [WeatherAhead]'s horizontal chart span ([left]..[right]) for [touchX]. */
+internal fun nearestWeatherHourIndex(touchX: Float, left: Float, right: Float, hourCount: Int): Int {
+    if (hourCount <= 0) return -1
+    if (hourCount == 1) return 0
+    val span = (right - left).coerceAtLeast(1f)
+    val frac = ((touchX - left) / span).coerceIn(0f, 1f)
+    return (frac * (hourCount - 1)).roundToInt().coerceIn(0, hourCount - 1)
+}
+
+/** Explicit offline/error fallback card for Weather with a direct Retry action. */
+@Composable
+internal fun WeatherRetryCard(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
+            .padding(14.dp)
+    ) {
+        CardLabel(Symbols.Outlined.ErrorOutline, "Weather ahead", detail = "Offline")
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                "Couldn't load the forecast. Check your connection and try again.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            Button(onClick = onRetry) {
+                Icon(Symbols.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Retry")
+            }
+        }
+    }
+}
+
+/**
+ * The next hours' temperatures as an interactive smooth curve: shows the active location name, adapts label spacing so
+ * labels never collide, supports touch-scrubbing to inspect any forecast hour, and opens Weather on header tap.
  */
 @Composable
 internal fun WeatherAhead(report: WeatherReport) {
@@ -454,18 +495,15 @@ internal fun WeatherAhead(report: WeatherReport) {
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
     val is24 = rememberIs24HourFormat()
+    val overlayLock = LocalOverlayGestureLock.current
     var seen by remember { mutableStateOf(false) }
     var onScreen by remember { mutableStateOf(false) }
     val drawIn = rememberDrawIn(delayMs = 250, durationMs = 1300, start = seen)
-    // The fill under the line fades in on its own while the line is still drawing, as in the approved design.
     val fillIn = rememberDrawIn(delayMs = 700, durationMs = 800, start = seen, easing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f))
     val drawn by remember(drawIn) { derivedStateOf { drawIn() >= 1f } }
     val animate by rememberAnimationsEnabled()
     val containerSize = LocalWindowInfo.current.containerSize
-    // Once drawn, the line floats: each hour rises and falls a little in turn, a slow wave every 5 seconds. Read only
-    // in the drawing, so the wave redraws the curve and never rebuilds the card.
     val wave: LoopReader? = if (animate && drawn && onScreen) rememberLoop(5_000, LinearEasing) else null
-    // The wave swells from the still line it starts on; at full height from its first frame, the line would jump.
     val waveIn = rememberDrawIn(delayMs = 0, durationMs = 1200, start = drawn)
     val measurer = rememberTextMeasurer()
     val dark = scheme.surface.luminance() < 0.5f
@@ -474,7 +512,7 @@ internal fun WeatherAhead(report: WeatherReport) {
     val labelStyle = MaterialTheme.typography.labelMedium.copy(color = scheme.onSurface)
     val hourStyle = MaterialTheme.typography.labelSmall.copy(color = scheme.onSurfaceVariant)
     val hours = report.hours
-    // The page is the phone's day, so its hours read on the phone's clock, as sunset and the events do
+    var scrubbedIndex by remember(hours) { mutableIntStateOf(-1) }
     val zone = java.time.ZoneId.systemDefault()
     val firstHourFmt = remember(is24, locale) { DateTimeFormatter.ofPattern(if (is24) "HH" else "h a", locale) }
     val nextHourFmt = remember(is24, locale) { if (is24) firstHourFmt else DateTimeFormatter.ofPattern("h", locale) }
@@ -487,17 +525,21 @@ internal fun WeatherAhead(report: WeatherReport) {
             h.time.withZoneSameInstant(zone).format(if (i == 0) firstHourFmt else nextHourFmt)
         }
     }
-    // Laid out once per set of hours: the floating line redraws every frame, and the measurer keeps only a few
-    // layouts, fewer than a forecast's labels, so measuring while drawing laid every label out again each frame.
     val tempTexts = remember(temps, labelStyle, measurer) { temps.map { measurer.measure("${it.roundToInt()}°", labelStyle) } }
     val hourTexts = remember(labels, hourStyle, measurer) { labels.map { measurer.measure(it, hourStyle) } }
-    // The chart takes any height the card is given beyond its own.
+    val maxLabelWidthPx = remember(tempTexts, hourTexts) {
+        maxOf(
+            tempTexts.maxOfOrNull { it.size.width } ?: 0,
+            hourTexts.maxOfOrNull { it.size.width } ?: 0
+        ).toFloat()
+    }
+    val scrubbedHour = hours.getOrNull(scrubbedIndex)
+
     StretchColumn(
         Modifier
             .fillMaxWidth()
             .clip(CardShape)
             .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
-            .bouncyClickable(shape = CardShape) { openWeather(context) }
             .onFirstSeen { seen = true }
             .then(
                 if (animate) {
@@ -509,28 +551,90 @@ internal fun WeatherAhead(report: WeatherReport) {
             )
             .padding(14.dp)
     ) {
-        // The first hour rain or snow is likely.
         val wet = RainAhead.hour(hours)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (wet != null) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .bouncyClickable(shape = RoundedCornerShape(12.dp)) { openWeather(context) }
+        ) {
+            if (scrubbedHour != null) {
+                val atTime = scrubbedHour.time.withZoneSameInstant(zone).format(spokenHourFmt)
+                val desc = WeatherCodes.describe(scrubbedHour.code)
+                val precip = scrubbedHour.precipitation?.takeIf { it > 0 }?.let { pct ->
+                    val kind = if (WeatherCodes.kind(scrubbedHour.code) == WeatherCodes.Kind.SNOW) "snow" else "rain"
+                    " · $pct% $kind"
+                }.orEmpty()
+                CardLabel(
+                    weatherIcon(scrubbedHour.code, scrubbedHour.isDay),
+                    "$atTime · ${scrubbedHour.temperature.roundToInt()}°",
+                    detail = "$desc$precip"
+                )
+            } else if (wet != null) {
                 CardLabel(
                     weatherIcon(report.code, report.isDay),
                     "Weather ahead",
                     detail = RainAhead.words(RainAhead.isSnow(wet), wet.time.withZoneSameInstant(zone), is24, locale)
                 )
             } else {
-                CardLabel(weatherIcon(report.code, report.isDay), "Weather ahead", detail = HighLow.drawn(report.high, report.low), spokenDetail = HighLow.spoken(report.high, report.low))
+                CardLabel(
+                    weatherIcon(report.code, report.isDay),
+                    "Weather ahead",
+                    detail = HighLow.drawn(report.high, report.low),
+                    spokenDetail = HighLow.spoken(report.high, report.low)
+                )
+            }
+            if (report.placeName.isNotBlank()) {
+                Row(
+                    Modifier.padding(top = 3.dp, start = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Symbols.Outlined.LocationOn, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                    Text(
+                        report.placeName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
-        // A Box, not a Spacer: a Spacer is only as tall as a fixed height, and this one is at least 118 dp.
         Box(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 118.dp)
                 .padding(top = 6.dp)
-                // TalkBack hears each hour in full and its chance of rain or snow, which the bars show only by height.
+                .pointerInput(hours) {
+                    detectTapGestures { tap ->
+                        val pad = 16.dp.toPx()
+                        val idx = nearestWeatherHourIndex(tap.x, pad, (size.width - pad).coerceAtLeast(pad + 1f), hours.size)
+                        scrubbedIndex = if (scrubbedIndex == idx) -1 else idx
+                    }
+                }
+                .pointerInput(hours, overlayLock) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { start ->
+                            overlayLock?.acquireScrubber()
+                            val pad = 16.dp.toPx()
+                            scrubbedIndex = nearestWeatherHourIndex(start.x, pad, (size.width - pad).coerceAtLeast(pad + 1f), hours.size)
+                        },
+                        onDragEnd = { overlayLock?.releaseScrubber() },
+                        onDragCancel = {
+                            overlayLock?.releaseScrubber()
+                            scrubbedIndex = -1
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val pad = 16.dp.toPx()
+                            scrubbedIndex = nearestWeatherHourIndex(change.position.x, pad, (size.width - pad).coerceAtLeast(pad + 1f), hours.size)
+                        }
+                    )
+                }
                 .semantics {
-                    contentDescription = hours.joinToString { hour ->
+                    val place = report.placeName.takeIf { it.isNotBlank() }?.let { "$it. " }.orEmpty()
+                    contentDescription = place + hours.joinToString { hour ->
                         val time = hour.time.withZoneSameInstant(zone).format(spokenHourFmt)
                         val chance = hour.precipitation?.takeIf { it > 0 }?.let { percent ->
                             val kind = if (WeatherCodes.kind(hour.code) == WeatherCodes.Kind.SNOW) "snow" else "rain"
@@ -539,54 +643,55 @@ internal fun WeatherAhead(report: WeatherReport) {
                         "$time ${hour.temperature.roundToInt()}°$chance"
                     }
                 }
-                // The paths, the fill's gradient and the stroke are made once per size and refilled each frame: the
-                // floating line redraws every frame, and new ones each time kept the collector busy at rest.
                 .drawWithCache {
                     val left = 16.dp.toPx()
                     val right = size.width - 16.dp.toPx()
                     val top = 26.dp.toPx()
-                    // The curve keeps its place over the rain bars and hours, and grows with a taller chart.
                     val bottom = size.height - 52.dp.toPx()
                     val step = if (hours.size > 1) (right - left) / (hours.size - 1) else 0f
                     val lift = 3.dp.toPx()
+                    val minSpacingPx = maxOf(maxLabelWidthPx + 10.dp.toPx(), 36.dp.toPx())
+                    val stride = weatherLabelStride(hours.size, (right - left).coerceAtLeast(0f), minSpacingPx)
                     val xs = FloatArray(temps.size) { left + it * step }
                     val ys = FloatArray(temps.size)
                     val line = Path()
                     val area = Path()
                     val fill = Brush.verticalGradient(listOf(warm.copy(alpha = 0.32f), Color.Transparent), startY = top, endY = bottom + 12.dp.toPx())
                     val stroke = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
+                    val guideColor = scheme.primary.copy(alpha = 0.35f)
                     onDrawBehind {
                         val shown = drawIn()
                         val filled = fillIn()
-                        val phase = if (wave != null) wave() * (2 * Math.PI).toFloat() else 0f
-                        val swell = if (wave != null) waveIn() else 0f
+                        val activeIdx = scrubbedIndex
+                        val phase = if (wave != null && activeIdx < 0) wave() * (2 * Math.PI).toFloat() else 0f
+                        val swell = if (wave != null && activeIdx < 0) waveIn() else 0f
                         for (i in temps.indices) {
-                            val float = if (wave != null) kotlin.math.sin(phase + i * 0.8f) * lift * swell else 0f
+                            val float = if (wave != null && activeIdx < 0) kotlin.math.sin(phase + i * 0.8f) * lift * swell else 0f
                             ys[i] = bottom - ((temps[i] - lo) / (hi - lo)).toFloat() * (bottom - top) + float
                         }
                         val last = xs.size - 1
-                        line.rewind()
-                        line.moveTo(xs[0], ys[0])
-                        for (i in 0 until last) {
-                            val i0 = maxOf(0, i - 1)
-                            val i3 = minOf(last, i + 2)
-                            line.cubicTo(
-                                xs[i] + (xs[i + 1] - xs[i0]) / 6f, ys[i] + (ys[i + 1] - ys[i0]) / 6f,
-                                xs[i + 1] - (xs[i3] - xs[i]) / 6f, ys[i + 1] - (ys[i3] - ys[i]) / 6f,
-                                xs[i + 1], ys[i + 1]
-                            )
+                        if (last >= 0) {
+                            line.rewind()
+                            line.moveTo(xs[0], ys[0])
+                            for (i in 0 until last) {
+                                val i0 = maxOf(0, i - 1)
+                                val i3 = minOf(last, i + 2)
+                                line.cubicTo(
+                                    xs[i] + (xs[i + 1] - xs[i0]) / 6f, ys[i] + (ys[i + 1] - ys[i0]) / 6f,
+                                    xs[i + 1] - (xs[i3] - xs[i]) / 6f, ys[i + 1] - (ys[i3] - ys[i]) / 6f,
+                                    xs[i + 1], ys[i + 1]
+                                )
+                            }
+                            area.rewind()
+                            area.addPath(line)
+                            area.lineTo(xs[last], bottom + 12.dp.toPx())
+                            area.lineTo(xs[0], bottom + 12.dp.toPx())
+                            area.close()
+                            drawPath(area, fill, alpha = filled)
+                            clipRect(right = size.width * shown) {
+                                drawPath(line, warm, style = stroke)
+                            }
                         }
-                        area.rewind()
-                        area.addPath(line)
-                        area.lineTo(xs[last], bottom + 12.dp.toPx())
-                        area.lineTo(xs[0], bottom + 12.dp.toPx())
-                        area.close()
-                        drawPath(area, fill, alpha = filled)
-                        clipRect(right = size.width * shown) {
-                            drawPath(line, warm, style = stroke)
-                        }
-                        // Rain chances as short bars along the bottom, growing in after the line. The lag behind the dots is inside
-                        // the draw-in, so every bar, the last one too, is at its full height once the line is drawn.
                         val rainTop = bottom + 10.dp.toPx()
                         val rainBottom = size.height - 18.dp.toPx()
                         for (i in hours.indices) {
@@ -598,20 +703,39 @@ internal fun WeatherAhead(report: WeatherReport) {
                                 rain.copy(alpha = 0.75f),
                                 topLeft = Offset(xs[i] - 5.dp.toPx(), rainBottom - h),
                                 size = Size(10.dp.toPx(), h),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx())
+                                cornerRadius = CornerRadius(3.dp.toPx())
                             )
                         }
+                        if (activeIdx in xs.indices) {
+                            val sx = xs[activeIdx]
+                            drawLine(guideColor, Offset(sx, top - 6.dp.toPx()), Offset(sx, rainBottom), strokeWidth = 1.5.dp.toPx())
+                        }
+                        var lastDrawnLabelX = Float.NEGATIVE_INFINITY
                         for (i in xs.indices) {
                             val visible = ((shown * xs.size) - i).coerceIn(0f, 1f)
                             if (visible <= 0f) continue
                             val p = Offset(xs[i], ys[i])
                             val pop = popIn(visible)
-                            drawCircle(warm, 3.6.dp.toPx() * pop, p)
-                            drawCircle(scheme.surfaceContainer, 2.dp.toPx() * pop, p)
-                            val temp = tempTexts[i]
-                            drawText(temp, topLeft = Offset(p.x - temp.size.width / 2f, p.y - 8.dp.toPx() - temp.size.height), alpha = visible)
-                            val hour = hourTexts[i]
-                            drawText(hour, topLeft = Offset(p.x - hour.size.width / 2f, size.height - hour.size.height), alpha = visible)
+                            val isActive = i == activeIdx
+                            if (isActive) {
+                                drawCircle(warm.copy(alpha = 0.25f), 10.dp.toPx(), p)
+                                drawCircle(warm, 5.2.dp.toPx(), p)
+                                drawCircle(scheme.surfaceContainer, 2.5.dp.toPx(), p)
+                            } else {
+                                drawCircle(warm, 3.6.dp.toPx() * pop, p)
+                                drawCircle(scheme.surfaceContainer, 2.dp.toPx() * pop, p)
+                            }
+                            val wantsLabel = isActive || (i % stride == 0 && (i == 0 || xs[i] - lastDrawnLabelX >= minSpacingPx))
+                            val fitsNearActive = activeIdx < 0 || isActive || kotlin.math.abs(xs[i] - xs[activeIdx]) >= minSpacingPx
+                            if (wantsLabel && fitsNearActive) {
+                                lastDrawnLabelX = xs[i]
+                                val temp = tempTexts[i]
+                                val tx = (p.x - temp.size.width / 2f).coerceIn(0f, (size.width - temp.size.width).coerceAtLeast(0f))
+                                drawText(temp, topLeft = Offset(tx, (p.y - 8.dp.toPx() - temp.size.height).coerceAtLeast(0f)), alpha = visible)
+                                val hour = hourTexts[i]
+                                val hx = (p.x - hour.size.width / 2f).coerceIn(0f, (size.width - hour.size.width).coerceAtLeast(0f))
+                                drawText(hour, topLeft = Offset(hx, size.height - hour.size.height), alpha = visible)
+                            }
                         }
                     }
                 }
@@ -643,21 +767,23 @@ private fun StretchColumn(modifier: Modifier = Modifier, content: @Composable ()
     }
 }
 
-/** Missed calls, unread messages and emails, each opening where it came from. */
+/** Missed calls, unread messages and emails, each opening where it came from, with inline Show all / Show less expansion. */
 @Composable
 internal fun CatchUp(entries: List<IndexedNotification>, now: Long) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val canExpand = entries.size > CATCH_UP_ROWS
+    val rows = if (expanded || !canExpand) entries else entries.take(CATCH_UP_ROWS)
     Column {
-        Card(padding = 6) {
-            CardLabel(Icons.Filled.Forum, "Catch up", detail = "${entries.size} new", modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp))
-            val rows = entries.take(CATCH_UP_ROWS)
+        Card(modifier = Modifier.animateContentSize(), padding = 6) {
+            CardLabel(Symbols.Filled.Forum, "Catch up", detail = "${entries.size} new", modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp))
             rows.forEachIndexed { i, entry ->
                 val icon = when (entry.category) {
-                    Notification.CATEGORY_MISSED_CALL -> Icons.Filled.Call
-                    Notification.CATEGORY_EMAIL -> Icons.Filled.Email
-                    else -> Icons.AutoMirrored.Filled.Message
+                    Notification.CATEGORY_MISSED_CALL -> Symbols.Filled.Call
+                    Notification.CATEGORY_EMAIL -> Symbols.Filled.Email
+                    else -> Symbols.AutoMirrored.Filled.Message
                 }
                 Row(
                     Modifier
@@ -667,7 +793,6 @@ internal fun CatchUp(entries: List<IndexedNotification>, now: Long) {
                         .padding(horizontal = 8.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Only a picture: the title beside it says who, so TalkBack reads that once.
                     Box(
                         Modifier.size(40.dp).background(scheme.secondaryContainer, CircleShape).clearAndSetSemantics {},
                         contentAlignment = Alignment.Center
@@ -676,14 +801,13 @@ internal fun CatchUp(entries: List<IndexedNotification>, now: Long) {
                         if (initial != null) {
                             Text(initial, style = MaterialTheme.typography.titleMedium, color = scheme.onSecondaryContainer)
                         } else {
-                            Icon(Icons.Filled.Person, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(22.dp))
+                            Icon(Symbols.Filled.Person, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(22.dp))
                         }
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(entry.title, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         DetailLine(previewLine(entry), Durations.ago(now - entry.postedAt))
                     }
-                    // Only a picture of what the notification is: the row's one tap opens it, it calls or replies to no one.
                     Box(
                         Modifier.size(40.dp).background(scheme.primaryContainer, CircleShape).clearAndSetSemantics {},
                         contentAlignment = Alignment.Center
@@ -693,6 +817,32 @@ internal fun CatchUp(entries: List<IndexedNotification>, now: Long) {
                 }
                 if (i < rows.lastIndex) {
                     Box(Modifier.fillMaxWidth().padding(start = 60.dp, end = 8.dp).height(1.dp).background(scheme.outlineVariant.copy(alpha = 0.5f)))
+                }
+            }
+            if (canExpand) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .bouncyClickable(shape = RoundedCornerShape(14.dp)) { expanded = !expanded }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        if (expanded) "Show less" else "Show all ${entries.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.primary
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        if (expanded) Symbols.Filled.ExpandLess else Symbols.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -742,7 +892,7 @@ internal fun ControlTile(label: String, icon: ImageVector, state: Boolean?, open
             // A control that opens a page shows it as Quick Settings does: a chevron at its end.
             if (opens) {
                 Icon(
-                    Icons.Outlined.ChevronRight,
+                    Symbols.Outlined.ChevronRight,
                     contentDescription = null,
                     tint = ink.copy(alpha = 0.7f),
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).size(16.dp)
@@ -760,34 +910,82 @@ internal fun ControlTile(label: String, icon: ImageVector, state: Boolean?, open
     }
 }
 
-/** The battery, as a ring that fills to its level, and today's screen time with the apps that took most of it, side by side at the taller one's height. */
+private data class UsageLoadState(
+    val loading: Boolean,
+    val allowed: Boolean,
+    val report: ScreenTimeReport?
+)
+
+/**
+ * The battery, as a ring that fills to its level, and today's screen time with the apps that took most of it, side by
+ * side at the taller one's height. Reserves the split row with a shimmer skeleton while screen time loads so
+ * [BatteryTile] never jumps width across two stages.
+ */
 @Composable
-internal fun PhoneToday(sources: TodaySources, active: Boolean) {
+internal fun PhoneToday(sources: TodaySources, active: Boolean, refreshToken: Int = 0) {
     val context = LocalContext.current
     val phoneSeen = remember { mutableStateOf(false) }
     val battery = remember(sources, active) { if (active) sources.battery() else kotlinx.coroutines.flow.emptyFlow() }
         .collectAsState(initial = null).value
-    // Whether Usage Access is granted, a quick check read first, then today's screen time, which takes longer. Battery
-    // is slim only where Screen time can't join it: with access it starts as the full tile, not slim and then twice
-    // the height once the screen time comes in.
-    // Read again each time the page opens, and kept as it closes, so the tiles don't empty out as the page leaves.
-    val usage = produceState<Pair<Boolean, ScreenTimeReport?>?>(null, active) {
+    val usage by produceState(UsageLoadState(loading = true, allowed = true, report = null), sources, active, refreshToken) {
         if (!active) return@produceState
+        value = value.copy(loading = true)
         val allowed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sources.screenTimeAllowed() }
-        value = allowed to null
-        if (allowed) value = true to kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sources.screenTime() }
-    }.value ?: return
-    val screenTime = usage.second
-    // The tile shows only with Usage Access, so a tap opens the full breakdown in the app's own Wellbeing tab, as the
-    // search's screen time answer does.
+        if (!allowed) {
+            value = UsageLoadState(loading = false, allowed = false, report = null)
+            return@produceState
+        }
+        value = UsageLoadState(loading = true, allowed = true, report = value.report)
+        val report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sources.screenTime() }
+        value = UsageLoadState(loading = false, allowed = true, report = report)
+    }
     val wellbeing = remember(context) { ownWellbeingIntent(context) }
-    if (battery == null && screenTime == null) return
+    val screenTime = usage.report
+    val showSplitSkeleton = usage.loading && usage.allowed && screenTime == null
+    if (battery == null && screenTime == null && !showSplitSkeleton) return
     Column(Modifier.onFirstSeen { phoneSeen.value = true }) {
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (battery != null) BatteryTile(battery, Modifier.weight(1f).fillMaxHeight(), phoneSeen.value, compact = !usage.first)
+            if (battery != null) {
+                BatteryTile(
+                    battery = battery,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    seen = phoneSeen.value,
+                    compact = !usage.allowed && !usage.loading
+                )
+            }
             if (screenTime != null) {
                 ScreenTimeTile(screenTime, Modifier.weight(1f).fillMaxHeight(), phoneSeen.value) { launchSafeIntent(context, wellbeing) }
+            } else if (showSplitSkeleton) {
+                ScreenTimeShimmerTile(Modifier.weight(1f).fillMaxHeight())
             }
+        }
+    }
+}
+
+/** Placeholder reserving [ScreenTimeTile]'s column while usage stats load so [PhoneToday] has zero layout jump. */
+@Composable
+private fun ScreenTimeShimmerTile(modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val animate by rememberAnimationsEnabled()
+    val pulse: LoopReader? = if (animate) rememberLoop(1_400, reverse = true) else null
+    val base = scheme.surfaceContainerHighest
+    Column(
+        modifier
+            .heightIn(min = 108.dp)
+            .clip(CardShape)
+            .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
+            .padding(horizontal = 14.dp, vertical = 13.dp)
+            .clearAndSetSemantics { contentDescription = "Loading screen time" }
+    ) {
+        TileLabel(Symbols.Filled.HourglassBottom, "Screen time")
+        Spacer(Modifier.height(8.dp))
+        Canvas(Modifier.fillMaxWidth().height(56.dp)) {
+            val alpha = 0.45f + 0.35f * (pulse?.invoke() ?: 0.5f)
+            val tint = base.copy(alpha = alpha)
+            val radius = CornerRadius(4.dp.toPx())
+            drawRoundRect(tint, topLeft = Offset.Zero, size = Size(size.width * 0.52f, 16.dp.toPx()), cornerRadius = radius)
+            drawRoundRect(tint, topLeft = Offset(0f, 24.dp.toPx()), size = Size(size.width * 0.88f, 8.dp.toPx()), cornerRadius = radius)
+            drawRoundRect(tint, topLeft = Offset(0f, 38.dp.toPx()), size = Size(size.width * 0.68f, 8.dp.toPx()), cornerRadius = radius)
         }
     }
 }
@@ -879,7 +1077,7 @@ private fun BatteryTile(battery: TodayBattery, modifier: Modifier, seen: Boolean
         val track = scheme.surfaceContainerHighest
         val fill = scheme.primary
         Column(box.padding(horizontal = 14.dp, vertical = 13.dp)) {
-            CardLabel(Icons.Outlined.BatteryStd, "Battery", detail = "${battery.level}% · $status", spokenDetail = "${battery.level} percent, $status")
+            CardLabel(Symbols.Outlined.BatteryStd, "Battery", detail = "${battery.level}% · $status", spokenDetail = "${battery.level} percent, $status")
             Canvas(Modifier.padding(top = 10.dp).fillMaxWidth().height(6.dp)) {
                 val r = CornerRadius(size.height / 2f)
                 drawRoundRect(track, cornerRadius = r)
@@ -896,7 +1094,7 @@ private fun BatteryTile(battery: TodayBattery, modifier: Modifier, seen: Boolean
             .heightIn(min = 108.dp)
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
-        TileLabel(Icons.Outlined.BatteryStd, "Battery")
+        TileLabel(Symbols.Outlined.BatteryStd, "Battery")
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val track = scheme.surfaceContainerHighest
             val fill = scheme.primary
@@ -933,7 +1131,7 @@ private fun ScreenTimeTile(report: ScreenTimeReport, modifier: Modifier, seen: B
             .then(if (onClick != null) Modifier.bouncyClickable(shape = CardShape, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {})
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
-        TileLabel(Icons.Filled.HourglassBottom, "Screen time")
+        TileLabel(Symbols.Filled.HourglassBottom, "Screen time")
         Text(Durations.minutes(report.totalMs), style = MaterialTheme.typography.titleLarge, color = scheme.onSurface, modifier = Modifier.padding(top = 4.dp))
         // The names share one column, as wide as the longest needs (at least 62 dp, at most two thirds of the row, so
         // the bars keep a third), so "Intelligent Search" reads whole and the bars still start together.
@@ -970,15 +1168,28 @@ private fun ScreenTimeTile(report: ScreenTimeReport, modifier: Modifier, seen: B
     }
 }
 
-/** The last searches, side by side; a tap searches again. */
+/** The last searches, side by side; a tap searches again. Registers with [LocalOverlayGestureLock] so `-1` never steals horizontal drags. */
 @Composable
 internal fun LeftOff(searches: List<String>, onSearch: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val scrollState = rememberScrollState()
+    val overlayLock = LocalOverlayGestureLock.current
+    val coordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    DisposableEffect(overlayLock, scrollState) {
+        if (overlayLock == null) return@DisposableEffect onDispose {}
+        val region = OverlayGestureLock.HorizontalScrollRegion(
+            boundsInWindow = { coordsRef[0]?.takeIf { it.isAttached }?.boundsInWindow() },
+            canScrollTowardHome = { scrollState.canScrollForward }
+        )
+        overlayLock.registerHorizontalRegion(region)
+        onDispose { overlayLock.unregisterHorizontalRegion(region) }
+    }
     Card(padding = 0) {
-        CardLabel(Icons.Filled.History, "Pick up where you left off", modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp))
+        CardLabel(Symbols.Filled.History, "Pick up where you left off", modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp))
         Row(
             Modifier
-                .horizontalScroll(rememberScrollState())
+                .onGloballyPositioned { coordsRef[0] = it }
+                .horizontalScroll(scrollState)
                 .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -993,7 +1204,7 @@ internal fun LeftOff(searches: List<String>, onSearch: (String) -> Unit) {
                         .padding(11.dp)
                 ) {
                     Box(Modifier.size(30.dp).background(scheme.secondaryContainer, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.History, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(18.dp))
+                        Icon(Symbols.Filled.History, null, tint = scheme.onSecondaryContainer, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.weight(1f))
                     Text(query, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1157,17 +1368,29 @@ private class WordSpeaker(
 }
 
 /**
- * Today's word, what kind of word it is and what it means, on the page's own card color with the word in the accent
- * color. Hear it says it aloud (Android's text to speech), Look it up searches its definition, and a tap anywhere else
- * on the card makes the letters hop.
+ * Today's word with phonetic pronunciation, plain meaning, example sentence, TTS playback, Look it up search, and a
+ * Next word explore button.
  */
 @Composable
-internal fun WordOfTheDay(word: TodayWord, onSearch: (String) -> Unit) {
+internal fun WordOfTheDay(
+    word: TodayWord,
+    onSearch: (String) -> Unit,
+    onNextWord: (() -> Unit)? = null
+) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val animate by rememberAnimationsEnabled()
     var speaking by remember { mutableStateOf(false) }
     var hops by remember { mutableIntStateOf(0) }
+    var localOffset by remember(word) { mutableIntStateOf(0) }
+    val activeWord = remember(word, localOffset) {
+        if (localOffset == 0) {
+            word
+        } else {
+            val baseIndex = TODAY_WORDS.indexOfFirst { it.word == word.word }.takeIf { it >= 0 } ?: 0
+            TODAY_WORDS[Math.floorMod(baseIndex + localOffset, TODAY_WORDS.size)]
+        }
+    }
     val speaker = remember(context) { WordSpeaker(context.applicationContext) { speaking = it } }
     DisposableEffect(speaker) { onDispose { speaker.dispose() } }
     Column(
@@ -1181,7 +1404,7 @@ internal fun WordOfTheDay(word: TodayWord, onSearch: (String) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.AutoMirrored.Filled.MenuBook, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    Icon(Symbols.AutoMirrored.Filled.MenuBook, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
                         "WORD OF THE DAY",
@@ -1191,21 +1414,18 @@ internal fun WordOfTheDay(word: TodayWord, onSearch: (String) -> Unit) {
                         color = scheme.onSurfaceVariant
                     )
                 }
-                HopText(word.word, hops, MaterialTheme.typography.headlineMedium, scheme.primary, Modifier.padding(top = 4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(word.kind, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-                    Text(
-                        "  ·  Look it up",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.primary,
-                        // TalkBack hears the link's words, not the drawn separator before them.
-                        modifier = Modifier
-                            .bouncyClickable { onSearch("define ${word.word}") }
-                            .clearAndSetSemantics { text = AnnotatedString("Look it up") }
-                    )
+                HopText(activeWord.word, hops, MaterialTheme.typography.headlineMedium, scheme.primary, Modifier.padding(top = 4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(activeWord.kind, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                    if (activeWord.phonetic.isNotBlank()) {
+                        Text(
+                            activeWord.phonetic,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
-            // Read only where the ring is drawn, so it redraws the ring and never rebuilds the card.
             val ripple: LoopReader? = if (animate && speaking) rememberLoop(1_000) else null
             val ring = scheme.primary
             val rippleDensity = androidx.compose.ui.platform.LocalDensity.current
@@ -1220,17 +1440,61 @@ internal fun WordOfTheDay(word: TodayWord, onSearch: (String) -> Unit) {
                         }
                     }
                     .bouncyClickable(shape = CircleShape) {
-                        speaker.speak(word.word)
+                        speaker.speak(activeWord.word)
                         hops++
                     }
                     .semantics { contentDescription = "Hear it" },
                 contentAlignment = Alignment.Center
             ) {
-                // Flush with the target's right edge, so the head lines up with the card's text inset rather than floating in.
                 Icon(SpeakingHead, null, tint = scheme.primary, modifier = Modifier.offset(x = 5.dp).size(38.dp))
             }
         }
-        Text(word.meaning, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface, modifier = Modifier.padding(top = 8.dp))
+        Text(activeWord.meaning, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface, modifier = Modifier.padding(top = 8.dp))
+        if (activeWord.example.isNotBlank()) {
+            Text(
+                "“${activeWord.example}”",
+                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "Look it up",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = scheme.primary,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .bouncyClickable(shape = CircleShape) { onSearch("define ${activeWord.word}") }
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHigh)
+                    .bouncyClickable(shape = CircleShape) {
+                        if (onNextWord != null) {
+                            onNextWord()
+                        } else {
+                            localOffset++
+                        }
+                        hops++
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text("Next word", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                Icon(EditIcons.ArrowForward, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+            }
+        }
     }
 }
 
@@ -1279,7 +1543,7 @@ internal fun AccessCard(asks: List<PartStatus>) {
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
         CardLabel(
-            Icons.Outlined.AutoAwesome, "Show more here",
+            Symbols.Outlined.AutoAwesome, "Show more here",
             detail = if (asks.size > 1) "${asks.size} to allow" else null
         )
         Text(
@@ -1316,7 +1580,7 @@ internal fun CountdownCard(countdown: TodayCountdown) {
             .bouncyClickable(shape = CardShape) { confetti.burst(center) }
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
-        TileLabel(Icons.Filled.Event, "Countdown")
+        TileLabel(Symbols.Filled.Event, "Countdown")
         Row(Modifier.padding(top = 2.dp)) {
             CountUp(countdown.days, shown, Modifier.alignByBaseline())
             Text(
@@ -1364,14 +1628,14 @@ internal fun Tomorrow(date: LocalDate, alarmAt: Long?, weather: WeatherReport?, 
             .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
             .padding(14.dp)
     ) {
-        CardLabel(Icons.Outlined.CalendarMonth, "Tomorrow")
+        CardLabel(Symbols.Outlined.CalendarMonth, "Tomorrow")
         Text(
             dateText,
             style = MaterialTheme.typography.titleLarge,
             color = scheme.onSurface,
             modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
         )
-        if (alarmAt != null) TomorrowRow(Icons.Filled.Alarm, "Alarm", timeFormat.format(java.util.Date(alarmAt)))
+        if (alarmAt != null) TomorrowRow(Symbols.Filled.Alarm, "Alarm", timeFormat.format(java.util.Date(alarmAt)))
         if (weather != null) {
             val kind = WeatherCodes.describe(weather.code).lowercase(locale)
             TomorrowRow(
@@ -1382,7 +1646,7 @@ internal fun Tomorrow(date: LocalDate, alarmAt: Long?, weather: WeatherReport?, 
                 spoken = "${HighLow.spoken(weather.high, weather.low)}, $kind"
             )
         }
-        if (firstEvent != null) TomorrowRow(Icons.Filled.Event, firstEvent.title, timeFormat.format(java.util.Date(firstEvent.beginMillis)))
+        if (firstEvent != null) TomorrowRow(Symbols.Filled.Event, firstEvent.title, timeFormat.format(java.util.Date(firstEvent.beginMillis)))
     }
 }
 

@@ -1,10 +1,14 @@
 package com.pixel.intelligentsearch.feature.search.today
 
+import android.appwidget.AppWidgetManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -26,35 +30,31 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Alarm
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Cake
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
-import com.pixel.intelligentsearch.core.glance.NotificationAccess
-import com.pixel.intelligentsearch.feature.search.today.cards.grid.PartStatus
-import com.pixel.intelligentsearch.feature.search.today.cards.grid.CardAccess
-import com.pixel.intelligentsearch.feature.settings.NotificationAccessDialog
-import com.pixel.intelligentsearch.feature.settings.rememberCalendarRequest
-import com.pixel.intelligentsearch.feature.settings.rememberNotificationAccessRequest
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,27 +63,31 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
-import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -92,17 +96,37 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.pixel.intelligentsearch.core.answers.AndroidDeviceLocation
+import com.pixel.intelligentsearch.core.answers.HighLow
+import com.pixel.intelligentsearch.core.answers.TemperatureUnit
+import com.pixel.intelligentsearch.core.answers.WeatherCodes
+import com.pixel.intelligentsearch.core.answers.WeatherReport
+import com.pixel.intelligentsearch.core.data.CalendarEvent
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.glance.AndroidGlanceSource
+import com.pixel.intelligentsearch.core.glance.GLANCE_EVENT_WINDOW_MS
+import com.pixel.intelligentsearch.core.glance.GlanceAlarm
 import com.pixel.intelligentsearch.core.glance.GlanceBirthday
 import com.pixel.intelligentsearch.core.glance.GlanceItem
+import com.pixel.intelligentsearch.core.glance.GlanceMedia
 import com.pixel.intelligentsearch.core.glance.GlanceSnapshot
+import com.pixel.intelligentsearch.core.glance.GlanceTimer
 import com.pixel.intelligentsearch.core.glance.GlanceToggles
-import com.pixel.intelligentsearch.core.glance.GLANCE_EVENT_WINDOW_MS
 import com.pixel.intelligentsearch.core.glance.IndexedNotification
+import com.pixel.intelligentsearch.core.glance.NotificationAccess
+import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.core.system.ComesBackContext
 import com.pixel.intelligentsearch.core.system.WaitsForPermissionGrant
+import com.pixel.intelligentsearch.core.system.openPendingOrApp
+import com.pixel.intelligentsearch.core.theme.LocalThemeMode
+import com.pixel.intelligentsearch.core.ui.FestiveChristmasTree
+import com.pixel.intelligentsearch.core.ui.FestiveHollySprig
+import com.pixel.intelligentsearch.core.ui.FestiveSnowfallOverlay
+import com.pixel.intelligentsearch.core.ui.FestiveStringLights
+import com.pixel.intelligentsearch.core.ui.christmasCountdownText
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.core.util.findActivity
 import com.pixel.intelligentsearch.di.appEntryPoint
@@ -112,28 +136,22 @@ import com.pixel.intelligentsearch.feature.search.openGlanceItem
 import com.pixel.intelligentsearch.feature.search.rememberCalendarAllowed
 import com.pixel.intelligentsearch.feature.search.rememberGlanceNow
 import com.pixel.intelligentsearch.feature.search.rememberNotificationAccessGranted
-import com.pixel.intelligentsearch.feature.settings.bouncyClickable
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.graphics.ImageBitmap
+import com.pixel.intelligentsearch.feature.search.today.cards.AppCardData
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardState
+import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
 import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.CardMode
 import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
+import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayout
 import com.pixel.intelligentsearch.feature.search.today.cards.ShapedContent
+import com.pixel.intelligentsearch.feature.search.today.cards.SiteData
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.CardAccess
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverEditChrome
-import com.pixel.intelligentsearch.feature.search.today.cards.widget.LiveWidget
-import com.pixel.intelligentsearch.feature.search.today.cards.AppCardData
-import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
-import com.pixel.intelligentsearch.core.system.openPendingOrApp
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverEditState
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverGrid
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.PartStatus
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.partIcon
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.rememberDiscoverEditState
 import com.pixel.intelligentsearch.feature.search.today.cards.shape.AppCardBox
 import com.pixel.intelligentsearch.feature.search.today.cards.shape.CardOutlineShape
@@ -143,31 +161,44 @@ import com.pixel.intelligentsearch.feature.search.today.cards.shape.ProvideAmbie
 import com.pixel.intelligentsearch.feature.search.today.cards.shape.ShapedCard
 import com.pixel.intelligentsearch.feature.search.today.cards.shape.SiteCardBox
 import com.pixel.intelligentsearch.feature.search.today.cards.site.siteCards
+import com.pixel.intelligentsearch.feature.search.today.cards.widget.LiveWidget
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.appCardIcon
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.rememberWidgetAdder
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.rememberWidgetSetup
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.widgetCards
+import com.pixel.intelligentsearch.feature.settings.NotificationAccessDialog
+import com.pixel.intelligentsearch.feature.settings.bouncyClickable
+import com.pixel.intelligentsearch.feature.settings.rememberCalendarRequest
+import com.pixel.intelligentsearch.feature.settings.rememberNotificationAccessRequest
+import com.pixel.intelligentsearch.feature.settings.rememberPermissionState
+import com.pixel.intelligentsearch.feature.settings.rememberTodayLocationRequest
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Date
+import java.util.Locale
 import kotlin.math.hypot
-import com.pixel.intelligentsearch.feature.settings.rememberTodayLocationRequest
-import com.pixel.intelligentsearch.feature.settings.rememberPermissionState
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.ui.graphics.luminance
 import kotlin.math.roundToInt
-import com.pixel.intelligentsearch.core.answers.WeatherReport
-import com.pixel.intelligentsearch.core.answers.WeatherCodes
-import com.pixel.intelligentsearch.core.answers.HighLow
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.layout.positionInRoot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** Test tags for the Today button, page and bar. */
+/** Test tags for the Today button, page, and quiet-cards collapse pill. */
 internal const val TODAY_BUTTON_TAG = "today_button"
 internal const val TODAY_PAGE_TAG = "today_page"
+internal const val QUIET_CARDS_PILL_TAG = "quiet_cards_pill"
 
 /** Whether the phone uses a 24-hour clock, hoisted once in [TodayPage] (null falls back to reading directly). */
 internal val LocalIs24HourFormat = staticCompositionLocalOf<Boolean?> { null }
+
+/** Live ticking clock lambda provided by [TodayPage] so leaf timestamps like `rememberAgo` never freeze. */
+internal val LocalTodayNow = staticCompositionLocalOf<(() -> Long)?> { null }
 
 /** Reads the hoisted 24-hour clock preference when inside [TodayPage], or falls back to reading it per configuration. */
 @Composable
@@ -182,28 +213,36 @@ internal fun rememberIs24HourFormat(): Boolean {
 internal val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 private val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 private const val OPEN_MS = 560
-
 private const val CLOSE_MS = 380
 
-/** Caches Discover's loaded forecast across open/close within a search session without eager fetching. */
+/** Caches Discover's loaded forecast across open/close within a search or `-1` overlay session without eager fetching. */
 @Stable
 internal class TodayWeatherCache {
     var report by mutableStateOf<Pair<WeatherReport, WeatherReport?>?>(null)
+    var failed by mutableStateOf(false)
     var loadedAt: Long = 0L
     var homePlace: String? = null
-    var loadedUnit: com.pixel.intelligentsearch.core.answers.TemperatureUnit? = null
+    var loadedUnit: TemperatureUnit? = null
 }
+
+/**
+ * Whether [spec] is a quiet/ephemeral empty built-in card that should auto-collapse during normal browsing into the
+ * compact `"Quiet right now · N cards"` pill (keeping cards with active content or an actionable card-level CTA visible).
+ */
+internal fun isQuietEmptyCard(spec: CardSpec, hasContent: Boolean, status: PartStatus): Boolean =
+    spec.kind.builtIn && !hasContent && status.fix == null
+
+/** Summary label shown on the collapsed quiet-cards pill. */
+internal fun quietCardsPillText(count: Int): String =
+    if (count == 1) "Quiet right now · 1 card" else "Quiet right now · $count cards"
 
 /**
  * The Today page over the search panel, open while [isOpen], opening out of its button in the search bar ([origin], in
  * the window's coordinates) as a growing circle and closing back into it (at once with animations off). Back closes it.
- * [recentSearches] feed Pick Up Where You Left Off, whose cards search again with [onSearch]. [isOpen] and [origin] are
- * read here, the origin only as the circle is drawn, so the button moving doesn't recompose the screen around it.
  */
 @Composable
 internal fun TodayLayer(
     isOpen: () -> Boolean,
-    /** Whether a close is at once, with no circle closing in (a new search opened while the page was up). */
     closesAtOnce: () -> Boolean,
     origin: () -> Offset,
     hiddenApps: Set<String>,
@@ -216,7 +255,6 @@ internal fun TodayLayer(
     val open = isOpen()
     val animate by rememberAnimationsEnabled()
     val reveal = remember { Animatable(if (open) 1f else 0f) }
-    // Whether any of the circle shows, so closing recomposes once at its end rather than on every frame.
     val revealed by remember { derivedStateOf { reveal.value > 0f } }
     val occluded by remember { derivedStateOf { reveal.value >= 0.999f } }
     val currentOnOccludedChanged by rememberUpdatedState(onOccludedChanged)
@@ -228,8 +266,6 @@ internal fun TodayLayer(
         onDispose { currentOnOccludedChanged(false) }
     }
     var layerTopLeft by remember { mutableStateOf(Offset.Zero) }
-    // Keep sources and loaded forecast across close/reopen within the same search session, but defer creating
-    // sources, attaching settings listeners, and fetching weather until Discover is actually opened.
     val weatherCache = remember { TodayWeatherCache() }
     val cachedSources = remember { arrayOfNulls<TodaySources>(1) }
 
@@ -243,7 +279,6 @@ internal fun TodayLayer(
     }
     val view = LocalView.current
     BackHandler(enabled = open) {
-        // The back gesture's haptic, as the search's own back plays it.
         PixelHapticEngine.playButtonTap(view.context, view)
         onClose()
     }
@@ -276,11 +311,7 @@ internal fun TodayLayer(
                         }
                     }
             ) {
-                // The page reads from the layer's sources, so what they keep lasts while the search is open. Whatever
-                // it opens (the weather, an event, a notification, a player, one of Android's pages) comes Back to it:
-                // the search waits behind instead of closing.
                 CompositionLocalProvider(LocalTodaySources provides sources, LocalContext provides comesBack) {
-                    // One frame loop drives all of the page's endless motion.
                     SharedLoops(active = open) {
                         TodayPage(
                             active = open,
@@ -298,7 +329,7 @@ internal fun TodayLayer(
     }
 }
 
-/** How old the weather may get before opening the page reads it again. */
+/** How old the weather may get before opening or resuming the page reads it again. */
 private const val REFRESH_MS = 15 * 60_000L
 
 /** A circle of [radius] around [center], the Today page's edge as it opens out of its button. */
@@ -343,10 +374,204 @@ internal fun TodayBarButton(onClick: () -> Unit, modifier: Modifier = Modifier) 
 internal val CardShape = RoundedCornerShape(24.dp)
 
 /**
- * The Today page: the day's greeting and what is coming, the weather ahead, what is running and playing, what to catch
- * up on, quick controls, the phone's day, where you left off, a word and a countdown, and tomorrow. Each part is there
- * while its switch (Appearance > Discover Overlay) is on, playing the idle light until it has something to show. Read while
- * [active] and on screen. The bar at the bottom goes back to the search or to Today's settings.
+ * Per-card isolated reactive state holder for [TodayPage]. Keeps rapidly changing feeds (notifications, media progress,
+ * widget snapshots, site data, private-card reveal set) out of [TodayPage]'s top-level composition scope so updates
+ * recompose only the affected card slot instead of the entire page tree.
+ */
+@Stable
+private class TodayPageState(
+    val sources: TodaySources,
+    val nowState: State<Long>,
+    val snapshotState: State<GlanceSnapshot>,
+    val notificationsState: State<List<IndexedNotification>>,
+    val appsState: State<Map<Int, AppCardData>>,
+    val sitesState: State<Map<String, SiteData>>,
+    val batteryState: State<TodayBattery?>
+) {
+    var active by mutableStateOf(true)
+    var hiddenApps by mutableStateOf<Set<String>>(emptySet())
+    var recentSearches by mutableStateOf<List<String>>(emptyList())
+    var upNextOn by mutableStateOf(true)
+    var weatherOn by mutableStateOf(true)
+    var catchUpOn by mutableStateOf(true)
+    var controlsOn by mutableStateOf(true)
+    var phoneOn by mutableStateOf(true)
+    var leftOffOn by mutableStateOf(true)
+    var extrasOn by mutableStateOf(true)
+    var leaveByOn by mutableStateOf(true)
+    var locationOk by mutableStateOf(false)
+    var leaveByBlocked by mutableStateOf(false)
+    var homePlace by mutableStateOf("")
+    var web by mutableStateOf(true)
+    var webSuggestions by mutableStateOf(true)
+    var engine by mutableStateOf("")
+    var weather by mutableStateOf<WeatherReport?>(null)
+    var tomorrowWeather by mutableStateOf<WeatherReport?>(null)
+    var weatherFailed by mutableStateOf(false)
+    var refreshToken by mutableIntStateOf(0)
+    var wordOffset by mutableIntStateOf(0)
+    var appIcons by mutableStateOf<Map<String, ImageBitmap?>>(emptyMap())
+    var revealed by mutableStateOf<Set<String>>(emptySet())
+    var partStatuses by mutableStateOf<Map<CardKind, PartStatus>>(emptyMap())
+    var pageStatuses by mutableStateOf<Map<CardKind, PartStatus>>(emptyMap())
+
+    val zone: ZoneId get() = ZoneId.systemDefault()
+    val readNow: () -> Long = { nowState.value }
+
+    val effectiveRevealed: Set<String> by derivedStateOf { if (active) revealed else emptySet() }
+
+    val today: LocalDate by derivedStateOf {
+        Instant.ofEpochMilli(nowState.value).atZone(zone).toLocalDate()
+    }
+
+    val filteredNotifications: List<IndexedNotification> by derivedStateOf {
+        val all = notificationsState.value
+        val hidden = hiddenApps
+        if (all.isEmpty() || hidden.isEmpty()) all else all.filterNot { it.packageName in hidden }
+    }
+
+    val catchUp: List<IndexedNotification> by derivedStateOf {
+        val entries = filteredNotifications
+        if (entries.isEmpty()) emptyList() else catchUpFrom(entries, nowState.value)
+    }
+
+    val delivery: TodayDelivery? by derivedStateOf {
+        val entries = filteredNotifications
+        if (entries.isEmpty()) null else deliveryFrom(entries, nowState.value, zone)
+    }
+
+    val events: List<CalendarEvent> by derivedStateOf {
+        val all = snapshotState.value.events
+        if (all.isEmpty()) emptyList() else all.filter { !it.allDay && it.beginMillis > nowState.value }
+    }
+
+    val upNext: CalendarEvent? by derivedStateOf {
+        if (!upNextOn) null else events.firstOrNull()?.takeIf { it.beginMillis - nowState.value < GLANCE_EVENT_WINDOW_MS }
+    }
+
+    val laterToday: List<CalendarEvent> by derivedStateOf {
+        val day = today
+        events.filter { Instant.ofEpochMilli(it.beginMillis).atZone(zone).toLocalDate() == day }
+    }
+
+    val tomorrowEvent: CalendarEvent? by derivedStateOf {
+        if (!upNextOn) {
+            null
+        } else {
+            val tomorrow = today.plusDays(1)
+            events.firstOrNull { Instant.ofEpochMilli(it.beginMillis).atZone(zone).toLocalDate() == tomorrow }
+        }
+    }
+
+    val birthdaysToday: List<GlanceBirthday> by derivedStateOf {
+        snapshotState.value.birthdays.filter { it.daysAway == 0 }
+    }
+
+    val timer: GlanceTimer? by derivedStateOf { snapshotState.value.timers.firstOrNull() }
+
+    val alarm: GlanceAlarm? by derivedStateOf {
+        snapshotState.value.alarm?.takeIf { it.triggerAt > nowState.value && it.triggerAt - nowState.value < 24 * 3_600_000L }
+    }
+
+    val alarmTomorrow: GlanceAlarm? by derivedStateOf {
+        snapshotState.value.alarm?.takeIf {
+            Instant.ofEpochMilli(it.triggerAt).atZone(zone).toLocalDate() == today.plusDays(1)
+        }
+    }
+
+    val media: GlanceMedia? by derivedStateOf { snapshotState.value.media }
+
+    val sunset: Long? by derivedStateOf {
+        weather?.sunset?.toEpochMilli()?.takeIf { it > nowState.value }
+    }
+
+    val countdown: TodayCountdown? by derivedStateOf {
+        if (extrasOn) sources.countdown(today) else null
+    }
+
+    val word: TodayWord by derivedStateOf { wordOfTheDay(today, wordOffset) }
+
+    val hasUpNext: Boolean by derivedStateOf { upNext != null }
+    val hasRestOfDay: Boolean by derivedStateOf { laterToday.size + (if (sunset != null) 1 else 0) >= 2 }
+    val hasWeather: Boolean by derivedStateOf {
+        val w = weather
+        w != null && w.hours.size >= 3
+    }
+    val hasTiles: Boolean by derivedStateOf { timer != null || alarm != null || delivery != null }
+    val hasMedia: Boolean by derivedStateOf { snapshotState.value.media != null }
+    val hasCatchUp: Boolean by derivedStateOf { catchUp.isNotEmpty() }
+    val hasBattery: Boolean by derivedStateOf { batteryState.value != null }
+    val hasRecentSearches: Boolean by derivedStateOf { recentSearches.isNotEmpty() }
+    val hasCountdown: Boolean by derivedStateOf { countdown != null }
+    val hasTomorrow: Boolean by derivedStateOf { alarmTomorrow != null || tomorrowWeather != null || tomorrowEvent != null }
+
+    fun baseShown(spec: CardSpec): Boolean = when (spec.kind) {
+        CardKind.UP_NEXT, CardKind.REST_OF_DAY -> upNextOn
+        CardKind.WEATHER -> weatherOn
+        CardKind.TILES, CardKind.NOW_PLAYING, CardKind.TOMORROW -> true
+        CardKind.CATCH_UP -> catchUpOn
+        CardKind.CONTROLS -> controlsOn
+        CardKind.PHONE -> phoneOn
+        CardKind.LEFT_OFF -> leftOffOn
+        CardKind.WORD, CardKind.YEAR -> extrasOn
+        CardKind.APP -> spec.form == CardForm.CARD || spec.widgetId in appsState.value
+        CardKind.SITE -> spec.url in sitesState.value
+    }
+
+    fun hasContent(spec: CardSpec): Boolean = when (spec.kind) {
+        CardKind.UP_NEXT -> hasUpNext
+        CardKind.REST_OF_DAY -> hasRestOfDay
+        CardKind.WEATHER -> hasWeather
+        CardKind.TILES -> hasTiles
+        CardKind.NOW_PLAYING -> hasMedia
+        CardKind.CATCH_UP -> hasCatchUp
+        CardKind.CONTROLS, CardKind.WORD -> true
+        CardKind.PHONE -> spec.mode != CardMode.SHAPED || hasBattery
+        CardKind.LEFT_OFF -> hasRecentSearches
+        CardKind.YEAR -> hasCountdown
+        CardKind.TOMORROW -> hasTomorrow
+        CardKind.APP, CardKind.SITE -> true
+    }
+
+    fun partStatus(kind: CardKind): PartStatus = partStatuses[kind] ?: DEFAULT_STATUS
+    fun pageStatus(kind: CardKind): PartStatus = pageStatuses[kind] ?: DEFAULT_STATUS
+
+    fun shapedContent(
+        context: Context,
+        spec: CardSpec,
+        forceCompact: Boolean = false,
+        elapsedMs: Long = android.os.SystemClock.elapsedRealtime()
+    ): ShapedContent? {
+        val has = if (forceCompact && spec.kind == CardKind.PHONE) batteryState.value != null else hasContent(spec)
+        if (!has) return null
+        return when (spec.kind) {
+            CardKind.UP_NEXT -> upNext?.let { shapedEvent(context, it, nowState.value) }
+            CardKind.REST_OF_DAY -> shapedAgenda(context, laterToday, sunset)
+            CardKind.CATCH_UP -> shapedCatchUp(catchUp)
+            CardKind.LEFT_OFF -> recentSearches.firstOrNull()?.let { ShapedContent.Search(it) }
+            CardKind.TOMORROW -> shapedTomorrow(context, today.plusDays(1), alarmTomorrow?.triggerAt, tomorrowWeather, tomorrowEvent)
+            CardKind.WEATHER -> weather?.let { shapedWeather(context, it, nowState.value) }
+            CardKind.TILES -> timer?.let { shapedTimer(it, nowState.value) }
+                ?: alarm?.let { shapedAlarm(context, it, nowState.value) }
+                ?: delivery?.let(::shapedDelivery)
+            CardKind.NOW_PLAYING -> media?.let { shapedMedia(it, elapsedMs) }
+            CardKind.PHONE -> batteryState.value?.let(::shapedBattery)
+            CardKind.WORD -> shapedWord(word)
+            CardKind.YEAR -> countdown?.let(::shapedCountdown)
+            CardKind.APP -> appsState.value[spec.widgetId]?.let { ShapedContent.App(it, appIcons[it.packageName]) }
+            CardKind.SITE -> sitesState.value[spec.url]?.let { ShapedContent.Site(it) }
+            CardKind.CONTROLS -> null
+        }
+    }
+
+    private companion object {
+        val DEFAULT_STATUS = PartStatus("Has nothing to show right now")
+    }
+}
+
+/**
+ * The Today page: curated Bento + Expressive Shape layout, pull-to-refresh, auto-collapsed quiet cards pill during
+ * browsing (full empty cards visible during Edit Mode), isolated per-card recomposition scopes, and live timestamps.
  */
 @Composable
 internal fun TodayPage(
@@ -357,14 +582,19 @@ internal fun TodayPage(
     recentSearches: List<String> = emptyList(),
     onSearch: (String) -> Unit = {},
     preloadedWeather: Pair<WeatherReport, WeatherReport?>? = null,
-    weatherCache: TodayWeatherCache? = null
+    weatherCache: TodayWeatherCache? = null,
+    immediateEntrance: Boolean = false,
+    onEditingChanged: (Boolean) -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val sources = LocalTodaySources.current ?: remember(context) { AndroidTodaySources(context) }
     val nowState = rememberTodayNowState(30_000L, enabled = active)
-    val readNow = remember(nowState) { { nowState.value } }
-    val snapshot = rememberTodaySnapshot(hiddenApps, active)
+    var refreshToken by remember { mutableIntStateOf(0) }
+    var weatherRefreshToken by remember { mutableIntStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
+
+    val snapshotState = rememberTodaySnapshotState(hiddenApps, active, refreshToken)
     var upNextOn by rememberSetting(SettingsManager.TODAY_UP_NEXT)
     var weatherOn by rememberSetting(SettingsManager.TODAY_WEATHER)
     var catchUpOn by rememberSetting(SettingsManager.TODAY_CATCH_UP)
@@ -373,135 +603,140 @@ internal fun TodayPage(
     var leftOffOn by rememberSetting(SettingsManager.TODAY_LEFT_OFF)
     var extrasOn by rememberSetting(SettingsManager.TODAY_EXTRAS)
     val leaveByOn by rememberSetting(SettingsManager.TODAY_LEAVE_BY)
-    // A saved home place gives the weather without the phone's location.
     val homePlace by rememberSetting(SettingsManager.WEATHER_HOME_LOCATION)
-    // The forecast is asked for only while web answers may go out (Web and Web Suggestions on, Tor not the engine).
-    // Until then Weather waits for that, and doesn't ask for a location it couldn't use.
     val web by rememberSetting(SettingsManager.SEARCH_WEB)
     val webSuggestions by rememberSetting(SettingsManager.SEARCH_WEB_SUGGESTIONS)
     val engine by rememberSetting(SettingsManager.SEARCH_ENGINE)
-    val weatherBlock = com.pixel.intelligentsearch.core.security.NetworkPolicy.webAnswersBlock(web, webSuggestions, engine)
-    // Weather with no saved place, and the leave-by time, need the phone's location, so allowing it reads both again.
-    val locationOk = rememberPermissionState { com.pixel.intelligentsearch.core.answers.AndroidDeviceLocation(it).permitted() }
+    val weatherBlock = NetworkPolicy.webAnswersBlock(web, webSuggestions, engine)
+    val locationOk = rememberPermissionState { AndroidDeviceLocation(it).permitted() }
     val locationRequest = rememberTodayLocationRequest { }
-    // A forecast in the other scale or for a different home place is cleared immediately and refreshed once active;
-    // within REFRESH_MS the cached report stays ready across open/close without repeating location or network work.
     val temperatureChoice by rememberSetting(SettingsManager.TEMPERATURE_UNIT)
-    val preferredUnit = com.pixel.intelligentsearch.core.answers.TemperatureUnit.chosen(
-        temperatureChoice,
-        androidx.compose.ui.platform.LocalLocale.current.platformLocale
-    )
+    val preferredUnit = TemperatureUnit.chosen(temperatureChoice, LocalLocale.current.platformLocale)
     val cache = weatherCache ?: remember { TodayWeatherCache() }
+
     LaunchedEffect(
         sources, cache, preloadedWeather == null, active, weatherOn, locationOk,
-        preferredUnit, homePlace, weatherBlock
+        preferredUnit, homePlace, weatherBlock, weatherRefreshToken
     ) {
         if (weatherBlock != null) {
             cache.report = null
+            cache.failed = false
             cache.loadedAt = 0L
             return@LaunchedEffect
         }
         if (!weatherOn || preloadedWeather != null || !active) return@LaunchedEffect
         if (cache.homePlace != homePlace || cache.loadedUnit != preferredUnit) {
             cache.report = null
+            cache.failed = false
             cache.loadedAt = 0L
             cache.homePlace = homePlace
             cache.loadedUnit = preferredUnit
         }
+        if (!locationOk && homePlace.isBlank()) {
+            cache.failed = false
+            return@LaunchedEffect
+        }
         val nowMs = System.currentTimeMillis()
-        if (cache.report == null || nowMs - cache.loadedAt > REFRESH_MS) {
-            sources.weather()?.let {
+        if (cache.report == null || cache.failed || nowMs - cache.loadedAt > REFRESH_MS) {
+            val fetched = sources.weather()
+            if (fetched != null) {
                 cache.homePlace = homePlace
                 cache.loadedUnit = preferredUnit
-                cache.loadedAt = nowMs
-                cache.report = it
+                cache.loadedAt = System.currentTimeMillis()
+                cache.report = fetched
+                cache.failed = false
+            } else if (cache.report == null) {
+                cache.failed = true
             }
         }
     }
+
     val cachedWeather = cache.report?.takeIf {
         cache.homePlace == homePlace && cache.loadedUnit == preferredUnit
     }
     val loadedWeather = (preloadedWeather ?: cachedWeather)?.takeIf { weatherOn && weatherBlock == null }
     val weather = loadedWeather?.first
     val tomorrowWeather = loadedWeather?.second
-    val allNotifications = rememberNotifications(sources, active, catchUpOn)
-    // Hidden apps stay out of Catch Up and the package tile, as they do from search and At a Glance.
-    val notifications = remember(allNotifications, hiddenApps) { allNotifications.filterNot { it.packageName in hiddenApps } }
-    val catchUp by remember(notifications, nowState) {
-        derivedStateOf { if (notifications.isEmpty()) emptyList() else catchUpFrom(notifications, nowState.value) }
-    }
+    val weatherFailed = preloadedWeather == null &&
+        weatherOn &&
+        weatherBlock == null &&
+        (locationOk || homePlace.isNotBlank()) &&
+        weather == null &&
+        cache.failed
 
-    val zone = ZoneId.systemDefault()
-    val delivery by remember(notifications, nowState, zone) {
-        derivedStateOf { if (notifications.isEmpty()) null else deliveryFrom(notifications, nowState.value, zone) }
-    }
-    val today by remember(nowState, zone) {
-        derivedStateOf { Instant.ofEpochMilli(nowState.value).atZone(zone).toLocalDate() }
-    }
-    val events by remember(snapshot.events, nowState) {
-        derivedStateOf {
-            if (snapshot.events.isEmpty()) emptyList()
-            else snapshot.events.filter { !it.allDay && it.beginMillis > nowState.value }
-        }
-    }
-    val upNext by remember(events, upNextOn, nowState) {
-        derivedStateOf {
-            if (!upNextOn) null
-            else events.firstOrNull()?.takeIf { it.beginMillis - nowState.value < GLANCE_EVENT_WINDOW_MS }
-        }
-    }
-    val laterToday = remember(events, today, zone) {
-        events.filter { Instant.ofEpochMilli(it.beginMillis).atZone(zone).toLocalDate() == today }
-    }
-    val tomorrowEvent = remember(events, today, zone, upNextOn) {
-        if (!upNextOn) null
-        else {
-            val tomorrow = today.plusDays(1)
-            events.firstOrNull { Instant.ofEpochMilli(it.beginMillis).atZone(zone).toLocalDate() == tomorrow }
-        }
-    }
-    val birthdaysToday = remember(snapshot.birthdays) { snapshot.birthdays.filter { it.daysAway == 0 } }
-    val timer = snapshot.timers.firstOrNull()
-    val alarm by remember(snapshot.alarm, nowState) {
-        derivedStateOf {
-            snapshot.alarm?.takeIf { it.triggerAt > nowState.value && it.triggerAt - nowState.value < 24 * 3_600_000L }
-        }
-    }
-    val alarmTomorrow = remember(snapshot.alarm, today, zone) {
-        snapshot.alarm?.takeIf {
-            Instant.ofEpochMilli(it.triggerAt).atZone(zone).toLocalDate() == today.plusDays(1)
-        }
-    }
-    // Kept while the page closes, so Up Next doesn't lose its leave-by time as it leaves.
-    val trip = produceState<TodayTrip?>(
-        null,
-        upNext?.eventId, upNext?.beginMillis, upNext?.location, leaveByOn, active, locationOk, homePlace, web, webSuggestions, engine
-    ) {
-        if (!active) return@produceState
-        val nextEvent = upNext
-        value = if (nextEvent != null && leaveByOn) sources.trip(nextEvent) else null
-    }.value
-    // Leave-by looks up the event's place only with Web on and Tor not the engine; without that, no location is asked.
-    val leaveByBlocked = com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(web, engine) != null
-    val askLocation = if (leaveByOn && !locationOk && !leaveByBlocked) ({ locationRequest.request() }) else null
-    val sunset by remember(weather, nowState) {
-        derivedStateOf { weather?.sunset?.toEpochMilli()?.takeIf { it > nowState.value } }
-    }
-    val warm = if (scheme.surface.luminance() < 0.5f) Color(0xFFF2B872) else Color(0xFFB5651D)
-    val scroll = rememberScrollState()
-    val density = LocalDensity.current
-    val animate by rememberAnimationsEnabled()
-    val parts = remember { PartsInTurn(all = !animate) }
-    LaunchedEffect(parts) { parts.composeInTurn() }
-
-    // The cards: the layout the user made, the app cards read from widgets and the website cards.
+    val notificationsState = rememberNotificationsState(sources, active, catchUpOn)
     val cardStore = remember(context) { cardLayoutStore(context.applicationContext) }
     val cardLayout by cardStore.layout.collectAsState()
     val cardsLoaded by cardStore.isLoaded.collectAsState()
     val editState = rememberDiscoverEditState()
-    // Where each of the page's own parts stands when it has nothing to show: switched off on Appearance's Discover
-    // Overlay card (Add to Discover's tile turns it on), waiting for what it reads (its empty card's button, or a tap on
-    // its tile, asks the app's usual way, and switches it on once allowed), or waiting for something to show.
+    val currentOnEditingChanged by rememberUpdatedState(onEditingChanged)
+    LaunchedEffect(editState.editing) {
+        currentOnEditingChanged(editState.editing)
+    }
+
+    val widgets = remember(context) { widgetCards(context.applicationContext) }
+    val appsState = widgets.cards.collectAsState()
+    val siteSource = remember(context) { siteCards(context.applicationContext) }
+    val sitesState = siteSource.sites.collectAsState()
+
+    val phoneNeedsBattery = remember(cardLayout.cards) {
+        cardLayout.cards.any { it.kind == CardKind.PHONE && (it.mode == CardMode.SHAPED || it.frame.width < 0.75f) }
+    }
+    val batteryState = remember(sources, active && phoneNeedsBattery) {
+        if (active && phoneNeedsBattery) sources.battery() else emptyFlow()
+    }.collectAsState(initial = null)
+
+    val pageState = remember(sources, nowState, snapshotState, notificationsState, appsState, sitesState, batteryState) {
+        TodayPageState(sources, nowState, snapshotState, notificationsState, appsState, sitesState, batteryState)
+    }
+    pageState.active = active
+    pageState.hiddenApps = hiddenApps
+    pageState.recentSearches = recentSearches
+    pageState.upNextOn = upNextOn
+    pageState.weatherOn = weatherOn
+    pageState.catchUpOn = catchUpOn
+    pageState.controlsOn = controlsOn
+    pageState.phoneOn = phoneOn
+    pageState.leftOffOn = leftOffOn
+    pageState.extrasOn = extrasOn
+    pageState.leaveByOn = leaveByOn
+    pageState.locationOk = locationOk
+    pageState.leaveByBlocked = NetworkPolicy.aiBlock(web, engine) != null
+    pageState.homePlace = homePlace
+    pageState.web = web
+    pageState.webSuggestions = webSuggestions
+    pageState.engine = engine
+    pageState.weather = weather
+    pageState.tomorrowWeather = tomorrowWeather
+    pageState.weatherFailed = weatherFailed
+    pageState.refreshToken = refreshToken
+
+    val widgetIds = remember(cardLayout.cards) { cardLayout.cards.filter { it.kind == CardKind.APP }.map { it.widgetId }.toSet() }
+    val shapedWidgetIds = remember(cardLayout.cards) {
+        cardLayout.cards.filter { it.kind == CardKind.APP && it.form == CardForm.SHAPE }.map { it.widgetId }.toSet()
+    }
+    val siteUrls = remember(cardLayout.cards) { cardLayout.cards.mapNotNull { it.url }.toSet() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(active, shapedWidgetIds) {
+        if (!active) return@LaunchedEffect
+        if (shapedWidgetIds.isNotEmpty()) widgets.refresh(shapedWidgetIds)
+    }
+    LaunchedEffect(active, siteUrls, lifecycleOwner) {
+        if (!active || siteUrls.isEmpty()) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            siteSource.refresh(siteUrls)
+        }
+    }
+    LaunchedEffect(cardsLoaded, widgetIds) {
+        if (!cardsLoaded) return@LaunchedEffect
+        val saved = cardStore.layout.value.cards.filter { it.kind == CardKind.APP }.map { it.widgetId }.toSet()
+        widgets.keepOnly(saved + widgetIds + listOfNotNull(editState.pendingWidget))
+    }
+
+    // Isolated observer for app card icons so widget map emissions never recompose TodayPage.
+    AppIconsObserver(pageState, context)
+
     val calendarOk = rememberCalendarAllowed()
     val calendarRequest = rememberCalendarRequest { upNextOn = true }
     val notificationsOk = rememberNotificationAccessGranted()
@@ -514,123 +749,140 @@ internal fun TodayPage(
         notificationsFor = null
     }
     NotificationAccessDialog(notificationsRequest)
-    fun turnOn(on: () -> Unit) = PartStatus("Turned off", "Tap to turn on", "Turn On", on)
-    fun askNotifications(kind: CardKind) = PartStatus("Needs notification access", "Tap to allow", "Allow Notification Access", access = CardAccess.NOTIFICATIONS, fix = {
-        notificationsFor = kind.key
-        notificationsRequest.request()
-    })
-    val calendarNeeded = PartStatus("Needs calendar access", "Tap to allow", "Allow Calendar Access", access = CardAccess.CALENDAR, fix = { calendarRequest.request() })
-    fun partStatus(kind: CardKind): PartStatus = when (kind) {
-        CardKind.UP_NEXT -> when {
-            !calendarOk -> calendarNeeded
-            !upNextOn -> turnOn { upNextOn = true }
-            else -> PartStatus("Shows when you have an event in the next 24 hours")
+
+    val retryWeather: () -> Unit = remember(cache) {
+        {
+            cache.loadedAt = 0L
+            cache.failed = false
+            weatherRefreshToken += 1
         }
-        CardKind.REST_OF_DAY -> when {
-            !calendarOk -> calendarNeeded
-            !upNextOn -> turnOn { upNextOn = true }
-            else -> PartStatus("Shows when two or more things are left today")
-        }
-        CardKind.WEATHER -> when {
-            !weatherOn -> turnOn { weatherOn = true }
-            weatherBlock != null -> PartStatus(
-                when (weatherBlock) {
-                    com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.TOR -> "Off while Tor is your search engine"
-                    com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.WEB_OFF -> "Needs Web on in Search Sources"
-                    com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.WEB_SUGGESTIONS_OFF -> "Needs Web Suggestions on in Web Search"
+    }
+
+    val statusMap = remember(
+        calendarOk, notificationsOk, locationOk, upNextOn, weatherOn, catchUpOn,
+        controlsOn, phoneOn, leftOffOn, extrasOn, weatherBlock, homePlace.isBlank(), weatherFailed
+    ) {
+        fun turnOn(on: () -> Unit) = PartStatus("Turned off", "Tap to turn on", "Turn On", on)
+        fun askNotifications(kind: CardKind) = PartStatus(
+            "Needs notification access",
+            "Tap to allow",
+            "Allow Notification Access",
+            access = CardAccess.NOTIFICATIONS,
+            fix = {
+                notificationsFor = kind.key
+                notificationsRequest.request()
+            }
+        )
+        val calendarNeeded = PartStatus(
+            "Needs calendar access",
+            "Tap to allow",
+            "Allow Calendar Access",
+            access = CardAccess.CALENDAR,
+            fix = { calendarRequest.request() }
+        )
+        CardKind.entries.associateWith { kind ->
+            when (kind) {
+                CardKind.UP_NEXT -> when {
+                    !calendarOk -> calendarNeeded
+                    !upNextOn -> turnOn { upNextOn = true }
+                    else -> PartStatus("Shows when you have an event in the next 24 hours")
                 }
-            )
-            !locationOk && homePlace.isBlank() -> PartStatus("Needs your location", "Tap to allow", "Allow Location", access = CardAccess.LOCATION, fix = { locationRequest.request() })
-            else -> PartStatus("Shows once the forecast is in")
+                CardKind.REST_OF_DAY -> when {
+                    !calendarOk -> calendarNeeded
+                    !upNextOn -> turnOn { upNextOn = true }
+                    else -> PartStatus("Shows when two or more things are left today")
+                }
+                CardKind.WEATHER -> when {
+                    !weatherOn -> turnOn { weatherOn = true }
+                    weatherBlock != null -> PartStatus(
+                        when (weatherBlock) {
+                            NetworkPolicy.Block.TOR -> "Off while Tor is your search engine"
+                            NetworkPolicy.Block.WEB_OFF -> "Needs Web on in Search Sources"
+                            NetworkPolicy.Block.WEB_SUGGESTIONS_OFF -> "Needs Web Suggestions on in Web Search"
+                        }
+                    )
+                    !locationOk && homePlace.isBlank() -> PartStatus(
+                        "Needs your location",
+                        "Tap to allow",
+                        "Allow Location",
+                        access = CardAccess.LOCATION,
+                        fix = { locationRequest.request() }
+                    )
+                    weatherFailed -> PartStatus(
+                        "Couldn't load the forecast",
+                        "Tap to retry",
+                        "Retry",
+                        fix = retryWeather
+                    )
+                    else -> PartStatus("Shows once the forecast is in")
+                }
+                CardKind.TILES -> if (!notificationsOk) askNotifications(kind) else PartStatus("Shows with a timer, an alarm within a day, or a package on its way while Catch Up is on")
+                CardKind.NOW_PLAYING -> if (!notificationsOk) askNotifications(kind) else PartStatus("Shows while something is playing")
+                CardKind.CATCH_UP -> when {
+                    !notificationsOk -> askNotifications(kind)
+                    !catchUpOn -> turnOn { catchUpOn = true }
+                    else -> PartStatus("Shows missed calls, messages and emails from the last 12 hours")
+                }
+                CardKind.CONTROLS -> if (!controlsOn) turnOn { controlsOn = true } else PartStatus("Shows your quick controls")
+                CardKind.PHONE -> if (!phoneOn) turnOn { phoneOn = true } else PartStatus("Shows your battery and screen time")
+                CardKind.LEFT_OFF -> if (!leftOffOn) turnOn { leftOffOn = true } else PartStatus("Shows after your first search")
+                CardKind.WORD -> if (!extrasOn) turnOn { extrasOn = true } else PartStatus("Shows today's word")
+                CardKind.YEAR -> if (!extrasOn) turnOn { extrasOn = true } else PartStatus("Shows when a holiday is coming up")
+                CardKind.TOMORROW -> PartStatus("Shows when tomorrow has an alarm, an event or a forecast")
+                CardKind.APP, CardKind.SITE -> PartStatus("Has nothing to show right now")
+            }
         }
-        // Alarms need nothing; timers and packages are read from their apps' notifications.
-        CardKind.TILES -> if (!notificationsOk) askNotifications(kind) else PartStatus("Shows with a timer, an alarm within a day, or a package on its way while Catch Up is on")
-        CardKind.NOW_PLAYING -> if (!notificationsOk) askNotifications(kind) else PartStatus("Shows while something is playing")
-        CardKind.CATCH_UP -> when {
-            !notificationsOk -> askNotifications(kind)
-            !catchUpOn -> turnOn { catchUpOn = true }
-            else -> PartStatus("Shows missed calls, messages and emails from the last 12 hours")
-        }
-        CardKind.CONTROLS -> if (!controlsOn) turnOn { controlsOn = true } else PartStatus("Shows your quick controls")
-        CardKind.PHONE -> if (!phoneOn) turnOn { phoneOn = true } else PartStatus("Shows your battery and screen time")
-        CardKind.LEFT_OFF -> if (!leftOffOn) turnOn { leftOffOn = true } else PartStatus("Shows after your first search")
-        CardKind.WORD -> if (!extrasOn) turnOn { extrasOn = true } else PartStatus("Shows today's word")
-        CardKind.YEAR -> if (!extrasOn) turnOn { extrasOn = true } else PartStatus("Shows when a holiday is coming up")
-        CardKind.TOMORROW -> PartStatus("Shows when tomorrow has an alarm, an event or a forecast")
-        CardKind.APP, CardKind.SITE -> PartStatus("Has nothing to show right now")
     }
-    SideEffect { editState.partStatus = ::partStatus }
-    // On the page an empty card says what it waits for, but asks for none of it: the access card above the cards asks,
-    // once for each thing, however many cards wait for it. Add to Discover's tiles still ask, one card at a time.
-    fun pageStatus(kind: CardKind): PartStatus = partStatus(kind).let { if (it.access != null) PartStatus(it.note, access = it.access) else it }
-    val widgets = remember(context) { widgetCards(context.applicationContext) }
-    val apps by widgets.cards.collectAsState()
-    val siteSource = remember(context) { siteCards(context.applicationContext) }
-    val sites by siteSource.sites.collectAsState()
-    // Read again when the page opens or a shaped card is added, not on every move or resize: each read wakes the
-    // widgets' apps, and full app cards run as live widgets directly (starting the reader would steal their updates).
-    val widgetIds = remember(cardLayout.cards) { cardLayout.cards.filter { it.kind == CardKind.APP }.map { it.widgetId }.toSet() }
-    val shapedWidgetIds = remember(cardLayout.cards) {
-        cardLayout.cards.filter { it.kind == CardKind.APP && it.form == CardForm.SHAPE }.map { it.widgetId }.toSet()
+    val pageStatusMap = remember(statusMap) {
+        statusMap.mapValues { (_, st) -> if (st.access != null) PartStatus(st.note, access = st.access) else st }
     }
-    val siteUrls = remember(cardLayout.cards) { cardLayout.cards.mapNotNull { it.url }.toSet() }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(active, shapedWidgetIds) {
-        if (!active) return@LaunchedEffect
-        if (shapedWidgetIds.isNotEmpty()) widgets.refresh(shapedWidgetIds)
-    }
-    LaunchedEffect(active, siteUrls, lifecycleOwner) {
-        if (!active || siteUrls.isEmpty()) return@LaunchedEffect
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            siteSource.refresh(siteUrls)
+    pageState.partStatuses = statusMap
+    pageState.pageStatuses = pageStatusMap
+    editState.updatePartStatuses(statusMap)
+
+    // Private cards re-lock immediately when Discover becomes inactive or the host pauses.
+    val currentActive by rememberUpdatedState(active)
+    val scope = rememberCoroutineScope()
+    val accessibility = LocalAccessibilityManager.current
+    val revealJobs = remember { HashMap<String, Job>() }
+    val clearRevealed = remember(pageState, revealJobs) {
+        {
+            revealJobs.values.forEach { it.cancel() }
+            revealJobs.clear()
+            if (pageState.revealed.isNotEmpty()) pageState.revealed = emptySet()
         }
     }
-    // Widgets bound for cards that no longer exist (an add left halfway, a card removed while the app was closing) are
-    // let go, with what was read from them, once the saved layout is known. Judged by the store's own layout: the one
-    // this screen shows can be a frame behind it, still the default with no app cards just after the saved one is
-    // read, and judging by that unbound every app card's widget when the app started.
-    LaunchedEffect(cardsLoaded, widgetIds) {
-        if (!cardsLoaded) return@LaunchedEffect
-        val saved = cardStore.layout.value.cards.filter { it.kind == CardKind.APP }.map { it.widgetId }.toSet()
-        widgets.keepOnly(saved + widgetIds + listOfNotNull(editState.pendingWidget))
-    }
-    val appPackages = remember(apps) { apps.values.map { it.packageName }.toSet() }
-    val appIcons by produceState(emptyMap<String, ImageBitmap?>(), appPackages) {
-        value = if (appPackages.isEmpty()) {
-            emptyMap()
-        } else {
-            withContext(Dispatchers.IO) {
-                coroutineScope {
-                    appPackages.map { pkg -> pkg to async { appCardIcon(context, pkg) } }
-                        .associate { (pkg, deferred) -> pkg to deferred.await() }
+    val revealCard: (CardSpec) -> Unit = remember(pageState, revealJobs, scope, accessibility) {
+        { spec ->
+            if (currentActive) {
+                pageState.revealed = pageState.revealed + spec.id
+                revealJobs.remove(spec.id)?.cancel()
+                revealJobs[spec.id] = scope.launch {
+                    delay(
+                        accessibility?.calculateRecommendedTimeoutMillis(
+                            PRIVATE_SHOWN_MS,
+                            containsIcons = true,
+                            containsText = true,
+                            containsControls = true
+                        ) ?: PRIVATE_SHOWN_MS
+                    )
+                    revealJobs.remove(spec.id)
+                    pageState.revealed = pageState.revealed - spec.id
                 }
             }
         }
     }
-    // The battery, read here only for a shaped phone card (the phone card's own design reads it for itself). The last
-    // reading stays while the page closes, so the card doesn't fall back to its empty light as it leaves.
-    val phoneShaped = remember(cardLayout.cards) {
-        cardLayout.cards.any { it.kind == CardKind.PHONE && it.mode == CardMode.SHAPED }
+    LaunchedEffect(active) {
+        if (!active) clearRevealed()
     }
-    val battery = remember(sources, active && phoneShaped) {
-        if (active && phoneShaped) sources.battery() else kotlinx.coroutines.flow.emptyFlow()
-    }.collectAsState(initial = null).value
-    // Private cards show for a few seconds after a tap, then cover again.
-    var revealed by remember { mutableStateOf(emptySet<String>()) }
-    val scope = rememberCoroutineScope()
-    val accessibility = LocalAccessibilityManager.current
-    fun reveal(spec: CardSpec) {
-        revealed = revealed + spec.id
-        scope.launch {
-            // Longer for people who have asked Android for more time to read (Accessibility, Time to take action).
-            delay(accessibility?.calculateRecommendedTimeoutMillis(PRIVATE_SHOWN_MS, containsIcons = true, containsText = true, containsControls = true) ?: PRIVATE_SHOWN_MS)
-            revealed = revealed - spec.id
+
+    val removeCard: (CardSpec) -> Unit = remember(cardStore, widgets, siteSource) {
+        { spec ->
+            cardStore.edit { now -> now.copy(cards = now.cards.filterNot { it.id == spec.id }) }
+            forgetCard(spec, cardStore.layout.value, widgets, siteSource)
         }
     }
-    fun removeCard(spec: CardSpec) {
-        cardStore.edit { now -> now.copy(cards = now.cards.filterNot { it.id == spec.id }) }
-        forgetCard(spec, cardStore.layout.value, widgets, siteSource)
-    }
+
     val config = LocalConfiguration.current
     val is24HourState = remember { mutableStateOf(android.text.format.DateFormat.is24HourFormat(context)) }
     val last24HourKey = remember { arrayOf<Any?>(context, config) }
@@ -640,315 +892,238 @@ internal fun TodayPage(
         is24HourState.value = android.text.format.DateFormat.is24HourFormat(context)
     }
     var setupLaunched by rememberSaveable { mutableStateOf(false) }
-    val currentActive by rememberUpdatedState(active)
-    val shapedSetupIds = remember(shapedWidgetIds, apps) {
-        shapedWidgetIds.filter { apps[it]?.state == AppCardState.SETUP }
-    }
-    val currentShapedSetupIds by rememberUpdatedState(shapedSetupIds)
-    DisposableEffect(lifecycleOwner, widgets, context) {
+    val currentShapedWidgetIds by rememberUpdatedState(shapedWidgetIds)
+    val currentWeatherOn by rememberUpdatedState(weatherOn)
+    val currentWeatherBlock by rememberUpdatedState(weatherBlock)
+    val currentPreloadedWeather by rememberUpdatedState(preloadedWeather)
+
+    DisposableEffect(lifecycleOwner, widgets, context, cache) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                clearRevealed()
+            } else if (event == Lifecycle.Event.ON_RESUME) {
                 val now24 = android.text.format.DateFormat.is24HourFormat(context)
                 if (is24HourState.value != now24) is24HourState.value = now24
                 if (setupLaunched && currentActive) {
                     setupLaunched = false
-                    val ids = currentShapedSetupIds
+                    val apps = pageState.appsState.value
+                    val ids = currentShapedWidgetIds.filter { apps[it]?.state == AppCardState.SETUP }
                     if (ids.isNotEmpty()) widgets.refresh(ids)
+                }
+                if (currentActive && currentWeatherOn && currentWeatherBlock == null && currentPreloadedWeather == null) {
+                    val stale = cache.report == null || cache.failed || System.currentTimeMillis() - cache.loadedAt > REFRESH_MS
+                    if (stale) {
+                        weatherRefreshToken++
+                    }
                 }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            clearRevealed()
+        }
     }
-    val setUpWidget = rememberWidgetSetup(onLaunched = { setupLaunched = true })
-    val addWidget = rememberWidgetAdder(
-        onAdded = { id, provider ->
-            val info = runCatching { android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(id) }.getOrNull()
-            // No haptic of its own: the widget's tile played the tap's, often only moments before.
-            cardStore.edit { now -> now.copy(cards = now.cards + newAppCard(id, provider, info, density.density)) }
-            editState.announce("Card added")
-        },
-        onFailed = { message -> android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show() },
-        onSetupLaunched = { setupLaunched = true }
-    )
-    // A card that is one thing to TalkBack says itself: only "Private card" while it is covered; once shown, its name
-    // and, for a shape (whose drawing TalkBack can't see), what it shows. Editing can start from it, as from any card.
-    fun Modifier.named(spec: CardSpec, content: ShapedContent? = null): Modifier = semantics {
-        val covered = spec.private && spec.id !in revealed
-        val name = cardLabel(if (covered) spec else spec.copy(private = false), apps, sites)
-        contentDescription = if (covered || content == null) name else listOfNotNull(name, shapedSpoken(content)).joinToString(", ")
-        customActions = listOf(
-            CustomAccessibilityAction("Edit Discover") {
-                editState.enter(spec.id)
-                true
-            }
-        )
-    }
-    // A tap on a shaped or box card: a private card shows itself first; an app card that needs a choice opens it. A
-    // card with nowhere to go (a countdown, tomorrow, a package) is no button: nothing would answer the tap.
-    // [name] unless the card is already named over it (a full app card whose app is gone).
-    fun Modifier.cardTap(spec: CardSpec, content: ShapedContent, onSearch: (String) -> Unit, reveal: (CardSpec) -> Unit, remove: (CardSpec) -> Unit, name: Boolean = true): Modifier {
-        val said = if (name) named(spec, content) else this
-        val covered = spec.private && spec.id !in revealed
-        val state = (content as? ShapedContent.App)?.data?.state
-        if (!covered && !opensSomething(content) && state != AppCardState.REMOVED && state != AppCardState.SETUP) return said
-        return said.bouncyClickable {
-            when {
-                spec.private && spec.id !in revealed -> reveal(spec)
-                content is ShapedContent.App && content.data.state == AppCardState.REMOVED -> remove(spec)
-                content is ShapedContent.App && content.data.state == AppCardState.SETUP -> setUpWidget(content.data.widgetId)
-                else -> openShapedCard(context, content, snapshot.media, timer, alarm, upNext, { catchUp.firstOrNull()?.let { openPendingOrApp(context, it.contentIntent, it.packageName) } }, onSearch)
+
+    val triggerManualRefresh: () -> Unit = {
+        if (!refreshing) {
+            refreshing = true
+            scope.launch {
+                val startedAt = System.currentTimeMillis()
+                if (weatherOn && weatherBlock == null && preloadedWeather == null && (locationOk || homePlace.isNotBlank())) {
+                    cache.loadedAt = 0L
+                    cache.failed = false
+                    val fetched = sources.weather()
+                    if (fetched != null) {
+                        cache.homePlace = homePlace
+                        cache.loadedUnit = preferredUnit
+                        cache.loadedAt = System.currentTimeMillis()
+                        cache.report = fetched
+                        cache.failed = false
+                    } else if (cache.report == null) {
+                        cache.failed = true
+                    }
+                }
+                if (siteUrls.isNotEmpty()) siteSource.forceRefresh(siteUrls)
+                if (shapedWidgetIds.isNotEmpty()) widgets.refresh(shapedWidgetIds)
+                refreshToken++
+                val elapsed = System.currentTimeMillis() - startedAt
+                if (elapsed < 350L) delay(350L - elapsed)
+                refreshing = false
             }
         }
     }
 
-    val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
+    val density = LocalDensity.current
+    val setUpWidget = rememberWidgetSetup(onLaunched = { setupLaunched = true })
+    val addWidget = rememberWidgetAdder(
+        onAdded = { id, provider ->
+            val info = runCatching { AppWidgetManager.getInstance(context).getAppWidgetInfo(id) }.getOrNull()
+            cardStore.edit { now -> now.copy(cards = now.cards + newAppCard(id, provider, info, density.density)) }
+            editState.announce("Card added")
+        },
+        onFailed = { message -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() },
+        onSetupLaunched = { setupLaunched = true }
+    )
+
+    val warm = if (scheme.surface.luminance() < 0.5f) Color(0xFFF2B872) else Color(0xFFB5651D)
+    val scroll = rememberScrollState()
+    val animate by rememberAnimationsEnabled()
+    val parts = remember(immediateEntrance) { PartsInTurn(all = !animate || immediateEntrance) }
+    LaunchedEffect(parts, animate, immediateEntrance) {
+        if (!animate || immediateEntrance) parts.revealAll() else parts.composeInTurn()
+    }
+
+    val themeMode = LocalThemeMode.current
+    val askLocationCallback = remember(locationRequest) { { locationRequest.request() } }
     Box(
         Modifier
             .fillMaxSize()
             .background(scheme.surface)
-            // Taps on the page stay on it rather than reaching the search beneath.
             .pointerInput(Unit) { detectTapGestures { } }
             .testTag(TODAY_PAGE_TAG)
     ) {
-      LivingLight(warm, moving = active)
-      if (themeMode.isFullChristmas) {
-          com.pixel.intelligentsearch.core.ui.FestiveSnowfallOverlay(isPaused = !active)
-      }
-      CompositionLocalProvider(LocalIs24HourFormat provides is24HourState.value) {
-      ConfettiHost { ProvideAmbientBudget {
-        Column(
-            Modifier
-                .fillMaxSize()
-                // Outside the scroll: the page scrolls under its own top edge, below the status bar, not under the
-                // clock and battery.
-                .statusBarsPadding()
-                .verticalScroll(scroll)
-                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 100.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        LivingLight(warm, moving = active)
+        if (themeMode.isFullChristmas) {
+            FestiveSnowfallOverlay(isPaused = !active)
+        }
+        CompositionLocalProvider(
+            LocalIs24HourFormat provides is24HourState.value,
+            LocalTodayNow provides pageState.readNow
         ) {
-            var index = 0
-            // The greeting fades as it scrolls away. It moves with the page, so the cards under it never slide over its pills.
-            Box(Modifier.graphicsLayer {
-                alpha = (1f - scroll.value / with(density) { 260.dp.toPx() }).coerceIn(0f, 1f)
-            }) {
-                Enter(index++, parts) { Greeting(readNow, weather, sunset, birthdaysToday, warm, active) }
-            }
-            // Each part is a card the user can move, resize, shape and hide (long-press), shown in the layout's order. One
-            // of the page's own parts is always there while its switch is on; with nothing to show yet it plays the idle
-            // light, and asks for what it reads if it needs something.
-            val countdown = remember(today, extrasOn) { if (extrasOn) sources.countdown(today) else null }
-            val word = remember(today) { wordOfTheDay(today) }
-            fun shown(spec: CardSpec): Boolean = when (spec.kind) {
-                CardKind.UP_NEXT, CardKind.REST_OF_DAY -> upNextOn
-                CardKind.WEATHER -> weatherOn
-                CardKind.TILES, CardKind.NOW_PLAYING, CardKind.TOMORROW -> true
-                CardKind.CATCH_UP -> catchUpOn
-                CardKind.CONTROLS -> controlsOn
-                CardKind.PHONE -> phoneOn
-                CardKind.LEFT_OFF -> leftOffOn
-                CardKind.WORD, CardKind.YEAR -> extrasOn
-                CardKind.APP -> spec.form == CardForm.CARD || spec.widgetId in apps
-                CardKind.SITE -> spec.url in sites
-            }
-            // Whether one of the page's own parts has something to show now; without, its card plays the idle light.
-            fun hasContent(spec: CardSpec): Boolean = when (spec.kind) {
-                CardKind.UP_NEXT -> upNext != null
-                CardKind.REST_OF_DAY -> laterToday.size + (if (sunset != null) 1 else 0) >= 2
-                CardKind.WEATHER -> weather != null && weather.hours.size >= 3
-                CardKind.TILES -> timer != null || alarm != null || delivery != null
-                CardKind.NOW_PLAYING -> snapshot.media != null
-                CardKind.CATCH_UP -> catchUp.isNotEmpty()
-                CardKind.CONTROLS, CardKind.WORD -> true
-                CardKind.PHONE -> spec.mode != CardMode.SHAPED || battery != null
-                CardKind.LEFT_OFF -> recentSearches.isNotEmpty()
-                CardKind.YEAR -> countdown != null
-                CardKind.TOMORROW -> alarmTomorrow != null || tomorrowWeather != null || tomorrowEvent != null
-                CardKind.APP, CardKind.SITE -> true
-            }
-            // The light every empty card plays, one clock for all of them, active only while at least one empty card shows.
-            val hasEmptyCards = cardLayout.cards.any { spec -> shown(spec) && spec.kind.builtIn && !hasContent(spec) }
-            val idleTime = rememberIdleTime(moving = active && hasEmptyCards)
-            // Each shown card's turn to be built and spring in, after the greeting's.
-            val turns = remember(cardLayout, upNextOn, weatherOn, catchUpOn, controlsOn, phoneOn, leftOffOn, extrasOn, apps, sites) {
-                cardLayout.cards.filter(::shown).withIndex().associate { (i, spec) -> spec.id to index + i }
-            }
-
-            /** The design of a built-in card at its full, natural size: the page's own parts, or its empty card. */
-            @Composable
-            fun natural(spec: CardSpec) {
-                val kind = spec.kind
-                if (kind.builtIn && !hasContent(spec)) {
-                    IdleCard(kind, pageStatus(kind), idleTime)
-                    return
-                }
-                when (kind) {
-                    CardKind.UP_NEXT -> upNext?.let { UpNextCard(it, readNow, trip, askLocation) }
-                    CardKind.REST_OF_DAY -> RestOfDay(laterToday, readNow, sunset)
-                    CardKind.WEATHER -> weather?.let { WeatherAhead(it) }
-                    CardKind.TILES -> TimerAlarmTiles(timer, alarm?.let { GlanceItem.Alarm(it) }, delivery, readNow)
-                    CardKind.NOW_PLAYING -> snapshot.media?.let { NowPlaying(it, isPaused = !active) }
-                    CardKind.CATCH_UP -> LiveCatchUpCard(catchUp, readNow)
-                    CardKind.CONTROLS -> QuickControls(sources.controls)
-                    CardKind.PHONE -> PhoneToday(sources, active)
-                    CardKind.LEFT_OFF -> LeftOff(recentSearches.take(6), onSearch)
-                    CardKind.WORD -> WordOfTheDay(word, onSearch)
-                    CardKind.YEAR -> countdown?.let { CountdownCard(it) }
-                    CardKind.TOMORROW -> Tomorrow(today.plusDays(1), alarmTomorrow?.triggerAt, tomorrowWeather, tomorrowEvent)
-                    CardKind.APP, CardKind.SITE -> Unit
-                }
-            }
-
-            /** What a card draws in its shape, or null when it has nothing to draw one from. */
-            fun shapedContent(spec: CardSpec, now: () -> Long): ShapedContent? = if (!hasContent(spec)) null else when (spec.kind) {
-                CardKind.UP_NEXT -> upNext?.let { shapedEvent(context, it, now()) }
-                CardKind.REST_OF_DAY -> shapedAgenda(context, laterToday, sunset)
-                CardKind.CATCH_UP -> shapedCatchUp(catchUp)
-                CardKind.LEFT_OFF -> recentSearches.firstOrNull()?.let { ShapedContent.Search(it) }
-                CardKind.TOMORROW -> shapedTomorrow(context, today.plusDays(1), alarmTomorrow?.triggerAt, tomorrowWeather, tomorrowEvent)
-                CardKind.WEATHER -> weather?.let { shapedWeather(context, it, now()) }
-                CardKind.TILES -> timer?.let { shapedTimer(it, now()) } ?: alarm?.let { shapedAlarm(context, it, now()) } ?: delivery?.let(::shapedDelivery)
-                CardKind.NOW_PLAYING -> snapshot.media?.let(::shapedMedia)
-                CardKind.PHONE -> battery?.let(::shapedBattery)
-                CardKind.WORD -> shapedWord(word)
-                CardKind.YEAR -> countdown?.let(::shapedCountdown)
-                CardKind.APP -> apps[spec.widgetId]?.let { ShapedContent.App(it, appIcons[it.packageName]) }
-                CardKind.SITE -> sites[spec.url]?.let { ShapedContent.Site(it) }
-                else -> null
-            }
-            // What the empty cards wait for the user to allow, asked in one place, one thing at a time.
-            if (hasEmptyCards && !editState.editing) {
-                val asks = cardLayout.cards
-                    .filter { it.kind.builtIn && shown(it) && !hasContent(it) }
-                    .map { partStatus(it.kind) }
-                    .filter { it.access != null && it.fix != null }
-                    .distinctBy { it.access }
-                if (asks.isNotEmpty()) Enter(index, parts) { AccessCard(asks) }
-            }
-            DiscoverGrid(
-                state = editState,
-                layout = cardLayout,
-                onLayoutChange = cardStore::update,
-                shown = ::shown,
-                minShape = { spec -> leastShapeDp(shapedContent(spec, readNow), density.fontScale, emptyKind = spec.kind) },
-                label = { spec -> cardLabel(spec, apps, sites) },
-                scroll = scroll
-            ) { spec, cardModifier ->
-                Enter(turns[spec.id] ?: index, parts) {
-                    when (spec.mode) {
-                        // A private card is covered whole until tapped, as shapes and app cards are.
-                        CardMode.NATURAL -> {
-                            val covered = spec.private && spec.id !in revealed
-                            // A private card says itself here, covered or shown: the grid names only cards that aren't private.
-                            val own = if (spec.private) cardModifier.named(spec) else cardModifier
-                            CoveredCard(covered, CardShape, if (covered) own.bouncyClickable(shape = CardShape) { reveal(spec) } else own) {
-                                natural(spec)
-                            }
-                        }
-                        CardMode.SHAPED -> {
-                            val content = shapedContent(spec, readNow)
-                            if (content != null) {
-                                ShapedCard(
-                                    content = content,
-                                    shape = spec.shape,
-                                    private = spec.private,
-                                    revealed = spec.id in revealed,
-                                    modifier = cardModifier.cardTap(spec, content, onSearch, ::reveal, ::removeCard)
-                                )
-                            } else if (spec.kind.builtIn) {
-                                // Empty: the idle light in its shape. One that needs something asks on a tap; a private
-                                // one is covered like any other until tapped.
-                                val status = pageStatus(spec.kind)
-                                val covered = spec.private && spec.id !in revealed
-                                val fix = status.fix?.takeIf { status.button != null }
-                                val said = cardModifier.named(spec).let { if (covered) it else it.semantics { stateDescription = status.note } }
-                                CoveredBox(
-                                    covered = covered,
-                                    shape = CardOutlineShape(spec.shape),
-                                    modifier = when {
-                                        covered -> said.bouncyClickable { reveal(spec) }
-                                        fix != null -> said.bouncyClickable(onClickLabel = status.button) { fix() }
-                                        else -> said
-                                    }
-                                ) {
-                                    IdleShapedCard(spec.shape, spec.kind, idleTime, action = if (fix != null) status.button else null, modifier = Modifier.fillMaxSize())
+            ConfettiHost {
+                ProvideAmbientBudget {
+                    PullToRefreshBox(
+                        isRefreshing = refreshing,
+                        onRefresh = triggerManualRefresh,
+                        enabled = !editState.editing,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                    ) {
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scroll)
+                                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 100.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(Modifier.graphicsLayer {
+                                alpha = (1f - scroll.value / with(density) { 260.dp.toPx() }).coerceIn(0f, 1f)
+                            }) {
+                                Enter(0, parts, immediate = immediateEntrance) {
+                                    GreetingHost(pageState, warm)
                                 }
                             }
-                        }
-                        // A full app card is the app's own widget, live: it updates, and its buttons work.
-                        CardMode.BOX -> if (spec.kind == CardKind.APP) {
-                            val covered = spec.private && spec.id !in revealed
-                            LiveWidget(
-                                widgetId = spec.widgetId,
-                                modifier = (if (spec.private) cardModifier.named(spec) else cardModifier).let { own ->
-                                    if (covered) own.bouncyClickable { reveal(spec) } else own
-                                },
-                                private = spec.private,
-                                revealed = spec.id in revealed,
-                                active = active,
-                                onGone = { _ ->
-                                    val gone = apps[spec.widgetId]?.copy(state = AppCardState.REMOVED)
-                                        ?: AppCardData(spec.widgetId, "", "App", "", 0xFF8A8A8A.toInt(), AppCardState.REMOVED, null, 0L)
-                                    val content = ShapedContent.App(gone, null)
-                                    // Covered like any private card: its app's name is still on it.
-                                    AppCardBox(
-                                        gone, null,
-                                        modifier = cardModifier.cardTap(spec, content, onSearch, ::reveal, ::removeCard, name = spec.private),
-                                        private = spec.private, revealed = spec.id in revealed
+                            AccessCardHost(
+                                layout = cardLayout,
+                                state = pageState,
+                                editing = editState.editing,
+                                parts = parts,
+                                immediateEntrance = immediateEntrance
+                            )
+                            val shownInGrid = remember(pageState, editState) {
+                                { spec: CardSpec ->
+                                    if (!pageState.baseShown(spec)) {
+                                        false
+                                    } else if (editState.editing) {
+                                        true
+                                    } else {
+                                        !isQuietEmptyCard(spec, pageState.hasContent(spec), pageState.pageStatus(spec.kind))
+                                    }
+                                }
+                            }
+                            val turns = remember(cardLayout.cards) {
+                                cardLayout.cards.withIndex().associate { (i, spec) -> spec.id to (1 + i) }
+                            }
+                            val glanceClock = LocalGlanceClock.current
+                            IdleClockScope(layout = cardLayout, state = pageState, editing = editState.editing, active = active) { idleTime ->
+                                DiscoverGrid(
+                                    state = editState,
+                                    layout = cardLayout,
+                                    onLayoutChange = cardStore::update,
+                                    shown = shownInGrid,
+                                    minShape = { spec ->
+                                        leastShapeDp(pageState.shapedContent(context, spec, elapsedMs = glanceClock.elapsed()), density.fontScale, emptyKind = spec.kind)
+                                    },
+                                    label = { spec -> cardLabel(spec, pageState.appsState.value, pageState.sitesState.value) },
+                                    scroll = scroll,
+                                    compactCard = { spec, cardModifier ->
+                                        Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance) {
+                                            TodayShapedSlot(
+                                                spec = spec,
+                                                state = pageState,
+                                                editState = editState,
+                                                idleTime = idleTime,
+                                                onSearch = onSearch,
+                                                onReveal = revealCard,
+                                                onRemove = removeCard,
+                                                onSetupWidget = setUpWidget,
+                                                forceCompact = true,
+                                                modifier = cardModifier
+                                            )
+                                        }
+                                    }
+                                ) { spec, cardModifier ->
+                                    Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance) {
+                                        TodayCardSlot(
+                                            spec = spec,
+                                            state = pageState,
+                                            editState = editState,
+                                            idleTime = idleTime,
+                                            onSearch = onSearch,
+                                            onReveal = revealCard,
+                                            onRemove = removeCard,
+                                            onSetupWidget = setUpWidget,
+                                            onRetryWeather = retryWeather,
+                                            onAskLocation = askLocationCallback,
+                                            modifier = cardModifier
+                                        )
+                                    }
+                                }
+                            }
+                            QuietCardsHost(
+                                layout = cardLayout,
+                                state = pageState,
+                                editing = editState.editing,
+                                onEditCard = { editState.enter(it.id) }
+                            )
+                            if (themeMode.isFestive) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp, bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    val confettiFooter = LocalConfetti.current
+                                    FestiveChristmasTree(
+                                        size = if (themeMode.isFullChristmas) 38.dp else 32.dp,
+                                        ornate = themeMode.isFullChristmas,
+                                        isPaused = !active,
+                                        onTap = { pos -> confettiFooter.burst(pos) }
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    FestiveChristmasTree(
+                                        size = if (themeMode.isFullChristmas) 48.dp else 40.dp,
+                                        ornate = themeMode.isFullChristmas,
+                                        isPaused = !active,
+                                        onTap = { pos -> confettiFooter.burst(pos) }
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    FestiveChristmasTree(
+                                        size = if (themeMode.isFullChristmas) 38.dp else 32.dp,
+                                        ornate = themeMode.isFullChristmas,
+                                        isPaused = !active,
+                                        onTap = { pos -> confettiFooter.burst(pos) }
                                     )
                                 }
-                            )
-                        } else when (val content = shapedContent(spec, readNow)) {
-                            is ShapedContent.App -> AppCardBox(
-                                content.data, content.icon,
-                                modifier = cardModifier.cardTap(spec, content, onSearch, ::reveal, ::removeCard),
-                                private = spec.private, revealed = spec.id in revealed
-                            )
-                            is ShapedContent.Site -> SiteCardBox(
-                                content.data,
-                                modifier = cardModifier.cardTap(spec, content, onSearch, ::reveal, ::removeCard),
-                                private = spec.private, revealed = spec.id in revealed
-                            )
-                            else -> Box(cardModifier, propagateMinConstraints = true) { natural(spec) }
+                            }
                         }
                     }
                 }
             }
-            if (themeMode.isFestive) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    val confettiFooter = LocalConfetti.current
-                    com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
-                        size = if (themeMode.isFullChristmas) 38.dp else 32.dp,
-                        ornate = themeMode.isFullChristmas,
-                        isPaused = !active,
-                        onTap = { pos -> confettiFooter.burst(pos) }
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
-                        size = if (themeMode.isFullChristmas) 48.dp else 40.dp,
-                        ornate = themeMode.isFullChristmas,
-                        isPaused = !active,
-                        onTap = { pos -> confettiFooter.burst(pos) }
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
-                        size = if (themeMode.isFullChristmas) 38.dp else 32.dp,
-                        ornate = themeMode.isFullChristmas,
-                        isPaused = !active,
-                        onTap = { pos -> confettiFooter.burst(pos) }
-                    )
-                }
-            }
         }
-      } }
-      }
-        // The page fades under the bar as it scrolls.
         val bottomFade = remember(scheme.surface) { Brush.verticalGradient(listOf(Color.Transparent, scheme.surface)) }
         Box(
             Modifier
@@ -963,7 +1138,7 @@ internal fun TodayPage(
             modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
         )
         if (themeMode.isFestive) {
-            com.pixel.intelligentsearch.core.ui.FestiveStringLights(
+            FestiveStringLights(
                 dense = themeMode.isFullChristmas,
                 isPaused = !active,
                 modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding()
@@ -974,23 +1149,475 @@ internal fun TodayPage(
             onClick = { editState.enter(null) },
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
         )
-        // Edit mode's bar, its drop target and its sheets, over the page.
         DiscoverEditChrome(
             state = editState,
             layout = cardLayout,
             onLayoutChange = cardStore::update,
             widgetChoices = { widgets.choices() },
             onAddWidget = addWidget,
-            onAddSite = { input ->
-                siteSource.add(input).mapCatching { data ->
-                    // The same page twice would share one reading, and removing either would blank the other.
-                    if (cardStore.layout.value.cards.any { it.url == data.url }) throw IllegalStateException(SITE_ALREADY_ADDED)
-                    cardStore.edit { now -> now.copy(cards = now.cards + newSiteCard(data.url)) }
-                }
+            onAddSite = { input, form, shape ->
+                addNormalizedSiteCard(
+                    input = input,
+                    existingCards = { cardStore.layout.value.cards },
+                    addSite = { siteSource.add(it) },
+                    onCommit = { data ->
+                        cardStore.edit { now -> now.copy(cards = now.cards + newSiteCard(data.url, form, shape)) }
+                    }
+                )
             },
             onRemoveCustom = { forgetCard(it, cardStore.layout.value, widgets, siteSource) },
             modifier = Modifier.fillMaxSize()
         )
+    }
+}
+
+/** Loads app-card icons off-main inside its own scope so widget updates never recompose [TodayPage]. */
+@Composable
+private fun AppIconsObserver(state: TodayPageState, context: Context) {
+    val packages by remember(state) {
+        derivedStateOf { state.appsState.value.values.map { it.packageName }.toSet() }
+    }
+    LaunchedEffect(packages, context) {
+        state.appIcons = if (packages.isEmpty()) {
+            emptyMap()
+        } else {
+            withContext(Dispatchers.IO) {
+                coroutineScope {
+                    packages.map { pkg -> pkg to async { appCardIcon(context, pkg) } }
+                        .associate { (pkg, deferred) -> pkg to deferred.await() }
+                }
+            }
+        }
+    }
+}
+
+/** Isolates greeting state reads (weather, sunset, birthdays) from notifications and media ticks. */
+@Composable
+private fun GreetingHost(state: TodayPageState, warm: Color) {
+    Greeting(
+        now = state.readNow,
+        weather = state.weather,
+        sunset = state.sunset,
+        birthdays = state.birthdaysToday,
+        warm = warm,
+        active = state.active
+    )
+}
+
+/** Isolates the permission-prompt [AccessCard] from unrelated per-card updates. */
+@Composable
+private fun AccessCardHost(
+    layout: DiscoverLayout,
+    state: TodayPageState,
+    editing: Boolean,
+    parts: PartsInTurn,
+    immediateEntrance: Boolean
+) {
+    if (editing) return
+    val asks by remember(layout, state) {
+        derivedStateOf {
+            layout.cards
+                .filter { it.kind.builtIn && state.baseShown(it) && !state.hasContent(it) }
+                .map { state.partStatus(it.kind) }
+                .filter { it.access != null && it.fix != null }
+                .distinctBy { it.access }
+        }
+    }
+    if (asks.isNotEmpty()) {
+        Enter(1, parts, immediate = immediateEntrance) { AccessCard(asks) }
+    }
+}
+
+/** Provides a single [rememberIdleTime] clock active only while at least one empty card is visibly rendered. */
+@Composable
+private fun IdleClockScope(
+    layout: DiscoverLayout,
+    state: TodayPageState,
+    editing: Boolean,
+    active: Boolean,
+    content: @Composable (LoopReader) -> Unit
+) {
+    val hasVisibleEmptyCards by remember(layout, state, editing) {
+        derivedStateOf {
+            layout.cards.any { spec ->
+                state.baseShown(spec) &&
+                    spec.kind.builtIn &&
+                    !state.hasContent(spec) &&
+                    (editing || !isQuietEmptyCard(spec, false, state.pageStatus(spec.kind)))
+            }
+        }
+    }
+    val idleTime = rememberIdleTime(moving = active && hasVisibleEmptyCards)
+    content(idleTime)
+}
+
+/**
+ * Compact expandable `"Quiet right now · N cards"` pill replacing a vertical wall of blank idle cards during normal
+ * browsing. Expanding shows each quiet card's icon, name, reason, and quick action/customize link.
+ */
+@Composable
+private fun QuietCardsHost(
+    layout: DiscoverLayout,
+    state: TodayPageState,
+    editing: Boolean,
+    onEditCard: (CardSpec) -> Unit
+) {
+    if (editing) return
+    val quietCards by remember(layout, state) {
+        derivedStateOf {
+            layout.cards.filter { spec ->
+                state.baseShown(spec) && isQuietEmptyCard(spec, state.hasContent(spec), state.pageStatus(spec.kind))
+            }
+        }
+    }
+    if (quietCards.isEmpty()) return
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = scheme.surfaceContainerHigh.copy(alpha = 0.92f),
+            tonalElevation = 1.dp,
+            modifier = Modifier
+                .testTag(QUIET_CARDS_PILL_TAG)
+                .clip(CircleShape)
+                .bouncyClickable(shape = CircleShape) { expanded = !expanded }
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    quietCardsPillText(quietCards.size),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.onSurfaceVariant
+                )
+                Icon(
+                    if (expanded) Symbols.Filled.ExpandLess else Symbols.Filled.ExpandMore,
+                    contentDescription = if (expanded) "Collapse quiet cards" else "Expand quiet cards",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(CardShape)
+                    .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (spec in quietCards) {
+                    val status = state.partStatus(spec.kind)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(scheme.surfaceContainerHigh.copy(alpha = 0.7f))
+                            .bouncyClickable(shape = RoundedCornerShape(16.dp)) {
+                                status.fix?.invoke() ?: onEditCard(spec)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(scheme.surfaceContainerHighest),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(partIcon(spec.kind), contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                spec.kind.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                status.note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        val action = status.button
+                        if (action != null && status.fix != null) {
+                            Text(
+                                action,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.primary
+                            )
+                        } else {
+                            Icon(Symbols.Outlined.Tune, contentDescription = "Arrange ${spec.kind.label}", tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Renders one individual card slot, reading ONLY the reactive slice of [state] needed by [spec] so updates in other
+ * cards (e.g. a notification or media progress tick) never recompose unrelated cards.
+ */
+@Composable
+private fun TodayCardSlot(
+    spec: CardSpec,
+    state: TodayPageState,
+    editState: DiscoverEditState,
+    idleTime: LoopReader,
+    onSearch: (String) -> Unit,
+    onReveal: (CardSpec) -> Unit,
+    onRemove: (CardSpec) -> Unit,
+    onSetupWidget: (Int) -> Unit,
+    onRetryWeather: () -> Unit,
+    onAskLocation: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isRevealed by remember(spec.id, state) { derivedStateOf { spec.id in state.effectiveRevealed } }
+    val covered = spec.private && !isRevealed
+    when (spec.mode) {
+        CardMode.NATURAL -> {
+            val own = if (spec.private) modifier.namedCard(spec, state, editState, covered) else modifier
+            CoveredCard(
+                covered = covered,
+                shape = CardShape,
+                modifier = if (covered) own.bouncyClickable(shape = CardShape) { onReveal(spec) } else own
+            ) {
+                NaturalCardBody(
+                    spec = spec,
+                    state = state,
+                    idleTime = idleTime,
+                    onSearch = onSearch,
+                    onRetryWeather = onRetryWeather,
+                    onAskLocation = onAskLocation
+                )
+            }
+        }
+        CardMode.SHAPED -> {
+            TodayShapedSlot(
+                spec = spec,
+                state = state,
+                editState = editState,
+                idleTime = idleTime,
+                onSearch = onSearch,
+                onReveal = onReveal,
+                onRemove = onRemove,
+                onSetupWidget = onSetupWidget,
+                forceCompact = false,
+                modifier = modifier
+            )
+        }
+        CardMode.BOX -> if (spec.kind == CardKind.APP) {
+            LiveWidget(
+                widgetId = spec.widgetId,
+                modifier = (if (spec.private) modifier.namedCard(spec, state, editState, covered) else modifier).let { own ->
+                    if (covered) own.bouncyClickable { onReveal(spec) } else own
+                },
+                private = spec.private,
+                revealed = isRevealed,
+                active = state.active,
+                onGone = { _ ->
+                    val gone = state.appsState.value[spec.widgetId]?.copy(state = AppCardState.REMOVED)
+                        ?: AppCardData(spec.widgetId, "", "App", "", 0xFF8A8A8A.toInt(), AppCardState.REMOVED, null, 0L)
+                    val content = ShapedContent.App(gone, null)
+                    AppCardBox(
+                        gone,
+                        null,
+                        modifier = modifier.cardTapAction(spec, content, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget, name = spec.private),
+                        private = spec.private,
+                        revealed = isRevealed
+                    )
+                }
+            )
+        } else {
+            val context = LocalContext.current
+            when (val content = state.shapedContent(context, spec)) {
+                is ShapedContent.App -> AppCardBox(
+                    content.data,
+                    content.icon,
+                    modifier = modifier.cardTapAction(spec, content, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget),
+                    private = spec.private,
+                    revealed = isRevealed
+                )
+                is ShapedContent.Site -> SiteCardBox(
+                    content.data,
+                    modifier = modifier.cardTapAction(spec, content, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget),
+                    private = spec.private,
+                    revealed = isRevealed
+                )
+                else -> Box(modifier, propagateMinConstraints = true) {
+                    NaturalCardBody(spec, state, idleTime, onSearch, onRetryWeather, onAskLocation)
+                }
+            }
+        }
+    }
+}
+
+/** Isolated shaped card slot used both for [CardMode.SHAPED] and narrowed [CardMode.NATURAL] compact transitions. */
+@Composable
+private fun TodayShapedSlot(
+    spec: CardSpec,
+    state: TodayPageState,
+    editState: DiscoverEditState,
+    idleTime: LoopReader,
+    onSearch: (String) -> Unit,
+    onReveal: (CardSpec) -> Unit,
+    onRemove: (CardSpec) -> Unit,
+    onSetupWidget: (Int) -> Unit,
+    forceCompact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val clock = LocalGlanceClock.current
+    val isRevealed by remember(spec.id, state) { derivedStateOf { spec.id in state.effectiveRevealed } }
+    val covered = spec.private && !isRevealed
+    val content = state.shapedContent(context, spec, forceCompact = forceCompact, elapsedMs = clock.elapsed())
+    if (content != null) {
+        ShapedCard(
+            content = content,
+            shape = spec.shape,
+            private = spec.private,
+            revealed = isRevealed,
+            modifier = modifier.cardTapAction(spec, content, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget)
+        )
+    } else if (spec.kind.builtIn) {
+        val status = state.pageStatus(spec.kind)
+        val fix = status.fix?.takeIf { status.button != null }
+        val said = modifier
+            .namedCard(spec, state, editState, covered)
+            .let { if (covered) it else it.semantics { stateDescription = status.note } }
+        val outlineShape = remember(spec.shape) { CardOutlineShape(spec.shape) }
+        CoveredBox(
+            covered = covered,
+            shape = outlineShape,
+            modifier = when {
+                covered -> said.bouncyClickable { onReveal(spec) }
+                fix != null -> said.bouncyClickable(onClickLabel = status.button) { fix() }
+                else -> said
+            }
+        ) {
+            IdleShapedCard(spec.shape, spec.kind, idleTime, action = if (fix != null) status.button else null, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+/** Natural built-in card body, reading ONLY the slice of [state] relevant to [spec.kind]. */
+@Composable
+private fun NaturalCardBody(
+    spec: CardSpec,
+    state: TodayPageState,
+    idleTime: LoopReader,
+    onSearch: (String) -> Unit,
+    onRetryWeather: () -> Unit,
+    onAskLocation: () -> Unit
+) {
+    val kind = spec.kind
+    if (kind == CardKind.WEATHER && state.weatherFailed && state.weather == null) {
+        WeatherRetryCard(onRetry = onRetryWeather)
+        return
+    }
+    if (kind.builtIn && !state.hasContent(spec)) {
+        IdleCard(kind, state.pageStatus(kind), idleTime)
+        return
+    }
+    when (kind) {
+        CardKind.UP_NEXT -> {
+            val nextEvent = state.upNext ?: return
+            val trip by produceState<TodayTrip?>(
+                null,
+                nextEvent.eventId, nextEvent.beginMillis, nextEvent.location,
+                state.leaveByOn, state.active, state.locationOk, state.homePlace, state.web, state.webSuggestions, state.engine
+            ) {
+                if (!state.active) return@produceState
+                value = if (state.leaveByOn) state.sources.trip(nextEvent) else null
+            }
+            val askLocation = if (state.leaveByOn && !state.locationOk && !state.leaveByBlocked) onAskLocation else null
+            UpNextCard(nextEvent, state.readNow, trip, askLocation)
+        }
+        CardKind.REST_OF_DAY -> RestOfDay(state.laterToday, state.readNow, state.sunset)
+        CardKind.WEATHER -> state.weather?.let { WeatherAhead(it) }
+        CardKind.TILES -> TimerAlarmTiles(state.timer, state.alarm?.let { GlanceItem.Alarm(it) }, state.delivery, state.readNow)
+        CardKind.NOW_PLAYING -> state.media?.let { NowPlaying(it, isPaused = !state.active) }
+        CardKind.CATCH_UP -> LiveCatchUpCard(state.catchUp, state.readNow)
+        CardKind.CONTROLS -> QuickControls(state.sources.controls, active = state.active)
+        CardKind.PHONE -> PhoneToday(state.sources, state.active, refreshToken = state.refreshToken)
+        CardKind.LEFT_OFF -> LeftOff(state.recentSearches.take(6), onSearch)
+        CardKind.WORD -> WordOfTheDay(state.word, onSearch, onNextWord = { state.wordOffset++ })
+        CardKind.YEAR -> state.countdown?.let { CountdownCard(it) }
+        CardKind.TOMORROW -> Tomorrow(state.today.plusDays(1), state.alarmTomorrow?.triggerAt, state.tomorrowWeather, state.tomorrowEvent)
+        CardKind.APP, CardKind.SITE -> Unit
+    }
+}
+
+private fun Modifier.namedCard(
+    spec: CardSpec,
+    state: TodayPageState,
+    editState: DiscoverEditState,
+    covered: Boolean,
+    content: ShapedContent? = null
+): Modifier = semantics {
+    val name = cardLabel(if (covered) spec else spec.copy(private = false), state.appsState.value, state.sitesState.value)
+    contentDescription = if (covered || content == null) name else listOfNotNull(name, shapedSpoken(content)).joinToString(", ")
+    customActions = listOf(
+        CustomAccessibilityAction("Edit Discover") {
+            editState.enter(spec.id)
+            true
+        }
+    )
+}
+
+@Composable
+private fun Modifier.cardTapAction(
+    spec: CardSpec,
+    content: ShapedContent,
+    state: TodayPageState,
+    editState: DiscoverEditState,
+    covered: Boolean,
+    onSearch: (String) -> Unit,
+    onReveal: (CardSpec) -> Unit,
+    onRemove: (CardSpec) -> Unit,
+    onSetupWidget: (Int) -> Unit,
+    name: Boolean = true
+): Modifier {
+    val context = LocalContext.current
+    val said = if (name) namedCard(spec, state, editState, covered, content) else this
+    val appState = (content as? ShapedContent.App)?.data?.state
+    if (!covered && !opensSomething(content) && appState != AppCardState.REMOVED && appState != AppCardState.SETUP) return said
+    return said.bouncyClickable {
+        when {
+            covered -> onReveal(spec)
+            content is ShapedContent.App && content.data.state == AppCardState.REMOVED -> onRemove(spec)
+            content is ShapedContent.App && content.data.state == AppCardState.SETUP -> onSetupWidget(content.data.widgetId)
+            else -> openShapedCard(
+                context = context,
+                content = content,
+                media = state.media,
+                timer = state.timer,
+                alarm = state.alarm,
+                upNext = state.upNext,
+                onCatchUp = { state.catchUp.firstOrNull()?.let { openPendingOrApp(context, it.contentIntent, it.packageName) } },
+                onSearch = onSearch
+            )
+        }
     }
 }
 
@@ -1022,9 +1649,21 @@ private fun LiveCatchUpCard(entries: List<IndexedNotification>, now: () -> Long)
     CatchUp(entries, now())
 }
 
-/** At a Glance's sources, read for Today: all of its items, with Up Next deciding whether the calendar is read. */
+/** Returns notification state as a [State] so [TodayPage] itself doesn't subscribe to notification ticks. */
 @Composable
-private fun rememberTodaySnapshot(hiddenApps: Set<String>, active: Boolean): GlanceSnapshot {
+private fun rememberNotificationsState(sources: TodaySources, active: Boolean, enabled: Boolean): State<List<IndexedNotification>> {
+    val flow = remember(sources, active && enabled) {
+        if (active && enabled) sources.notifications() else emptyFlow()
+    }
+    val collected = flow.collectAsState(initial = emptyList())
+    return remember(collected, enabled) {
+        derivedStateOf { if (enabled) collected.value else emptyList() }
+    }
+}
+
+/** Returns At a Glance snapshot as a [State] so [TodayPage] itself doesn't subscribe to media/timer/event ticks. */
+@Composable
+private fun rememberTodaySnapshotState(hiddenApps: Set<String>, active: Boolean, refreshToken: Int): State<GlanceSnapshot> {
     val context = LocalContext.current
     val upNext by rememberSetting(SettingsManager.TODAY_UP_NEXT)
     val contacts by rememberSetting(SettingsManager.SEARCH_CONTACTS)
@@ -1040,64 +1679,70 @@ private fun rememberTodaySnapshot(hiddenApps: Set<String>, active: Boolean): Gla
         AndroidGlanceSource(context.applicationContext, context.appEntryPoint.notificationIndex())
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    return produceState(GlanceSnapshot.EMPTY, source, toggles, hiddenApps, lifecycle, active) {
+    return produceState(GlanceSnapshot.EMPTY, source, toggles, hiddenApps, lifecycle, active, refreshToken) {
         if (!active) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             source.snapshots(toggles, hiddenApps).collect { value = it }
         }
-    }.value
+    }
 }
 
 /**
- * Which of the page's parts have been built so far: one more on each frame as the page opens, the greeting first, so
- * no single frame builds the whole page. Each part shows only after its turn in [Enter] (80 ms and more), so none is
- * seen late. With animations off, [all] of them are built at once, as the page shows at once.
+ * Which of the page's parts have been built so far: above-the-fold parts compose together in a single initial batch
+ * ([FIRST_WAVE]) so Discover never triggers a 14-frame full-page relayout cascade, and any remaining below-the-fold
+ * parts compose together in one second wave on the next frame. With animations off or immediate `-1` overlay mode,
+ * [all] parts are built immediately.
  */
 @Stable
-private class PartsInTurn(all: Boolean) {
-    var built by mutableIntStateOf(if (all) Int.MAX_VALUE else 1)
+internal class PartsInTurn(all: Boolean) {
+    var built by mutableIntStateOf(if (all) Int.MAX_VALUE else FIRST_WAVE)
         private set
 
-    suspend fun composeInTurn() {
-        while (built < IN_TURN) {
-            withFrameNanos { }
-            built++
-        }
+    /** Number of deferred composition waves executed by [composeInTurn] (0 when [all] is true, 1 when batched). */
+    internal var wavesRun: Int = 0
+        private set
+
+    fun revealAll() {
         built = Int.MAX_VALUE
     }
 
-    private companion object {
-        /** Frames after which any parts left are built together; the page has 13 parts at most. */
-        const val IN_TURN = 14
+    suspend fun composeInTurn() {
+        if (built == Int.MAX_VALUE) return
+        withFrameNanos { }
+        wavesRun++
+        built = Int.MAX_VALUE
+    }
+
+    internal companion object {
+        /** Above-the-fold batch composed together on frame 0 (greeting + access card + initial visible cards). */
+        const val FIRST_WAVE = 6
     }
 }
 
 /**
- * Each part springs up into place as it comes into view: those on screen as the page opens one after another, 70 ms
- * apart, the rest as the user scrolls to them (at once with animations off). Its content is built on its turn in
- * [parts]; until then it takes no space.
+ * Each part springs up into place as it comes into view (at once with animations off or in [immediate] `-1` overlay
+ * entrance mode so the user never slides in a blank page).
  */
 @Composable
-private fun Enter(index: Int, parts: PartsInTurn, content: @Composable () -> Unit) {
+private fun Enter(index: Int, parts: PartsInTurn, immediate: Boolean = false, content: @Composable () -> Unit) {
     val animate by rememberAnimationsEnabled()
-    val shown = remember { Animatable(if (animate) 0f else 1f) }
+    val instant = !animate || immediate
+    val shown = remember(instant) { Animatable(if (instant) 1f else 0f) }
     var seenAt by remember { mutableLongStateOf(0L) }
     val opened = remember { System.currentTimeMillis() }
-    val built by remember(index) { derivedStateOf { index < parts.built } }
-    // How long after the page opened this part was built, which its turn below doesn't wait again.
+    val built by remember(index, parts) { derivedStateOf { index < parts.built } }
     val late = remember(built) { if (built) System.currentTimeMillis() - opened else 0L }
-    LaunchedEffect(seenAt, animate) {
-        if (!animate) {
+    LaunchedEffect(seenAt, instant) {
+        if (instant) {
             shown.snapTo(1f)
             return@LaunchedEffect
         }
         if (seenAt == 0L) return@LaunchedEffect
-        // On screen from the start: in turn. Scrolled to later: at once.
         if (seenAt - opened - late < 400) delay((80L + index * 70L - late).coerceAtLeast(0L))
         shown.animateTo(1f, arriveSpring())
     }
     if (!built) return
-    val density = LocalDensity.current
+    val liftPx = with(LocalDensity.current) { 26.dp.toPx() }
     Box(
         propagateMinConstraints = true,
         modifier = Modifier
@@ -1105,7 +1750,7 @@ private fun Enter(index: Int, parts: PartsInTurn, content: @Composable () -> Uni
             .graphicsLayer {
                 val p = shown.value
                 alpha = (p * 3.3f).coerceIn(0f, 1f)
-                translationY = (1f - p) * with(density) { 26.dp.toPx() }
+                translationY = (1f - p) * liftPx
                 val s = 0.96f + 0.04f * p
                 scaleX = s
                 scaleY = s
@@ -1120,7 +1765,7 @@ internal fun dayGreeting(hour: Int): String = when (hour) {
     else -> "Good evening"
 }
 
-/** The date, a greeting for the time of day, and a chip for each birthday today. */
+/** The date, a greeting for the time of day, weather chip (showing both High & Low), sunset, and birthday chips. */
 @Composable
 private fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, birthdays: List<GlanceBirthday>, warm: Color, active: Boolean) {
     val scheme = MaterialTheme.colorScheme
@@ -1138,7 +1783,7 @@ private fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, bi
         derivedStateOf { dayGreeting(Instant.ofEpochMilli(now()).atZone(zone).hour) }
     }
     val animate by rememberAnimationsEnabled()
-    val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
+    val themeMode = LocalThemeMode.current
     val confetti = LocalConfetti.current
     val view = LocalView.current
     val topHeaderPad = when {
@@ -1147,55 +1792,53 @@ private fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, bi
         else -> 10.dp
     }
     Column(Modifier.padding(start = 4.dp, end = 4.dp, top = topHeaderPad, bottom = 2.dp)) {
-      Row(verticalAlignment = Alignment.Bottom) {
-       Column(Modifier.weight(1f)) {
-        Text(date, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, color = scheme.onPage)
-        SettleText(
-            greeting,
-            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Normal),
-            color = scheme.onSurface,
-            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp).semantics { heading() }
-        )
-       }
-        if (themeMode.isFestive) {
-            com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
-                size = if (themeMode.isFullChristmas) 46.dp else 42.dp,
-                ornate = themeMode.isFullChristmas,
-                isPaused = !active,
-                onTap = { pos -> confetti.burst(pos) },
-                modifier = Modifier.padding(bottom = 12.dp, end = 4.dp)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                Text(date, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, color = scheme.onPage)
+                SettleText(
+                    greeting,
+                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Normal),
+                    color = scheme.onSurface,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp).semantics { heading() }
+                )
+            }
+            if (themeMode.isFestive) {
+                FestiveChristmasTree(
+                    size = if (themeMode.isFullChristmas) 46.dp else 42.dp,
+                    ornate = themeMode.isFullChristmas,
+                    isPaused = !active,
+                    onTap = { pos -> confetti.burst(pos) },
+                    modifier = Modifier.padding(bottom = 12.dp, end = 4.dp)
+                )
+            }
+            GreetingSun(
+                now = now,
+                zone = zone,
+                color = scheme.onSurfaceVariant,
+                sunColor = warm,
+                rise = animate,
+                pulse = animate,
+                modifier = Modifier.padding(bottom = 6.dp).size(88.dp)
             )
         }
-        // The Discover Overlay's own sun, large, rising to now as the page opens, its glow breathing.
-        GreetingSun(
-            now = now,
-            zone = zone,
-            color = scheme.onSurfaceVariant,
-            sunColor = warm,
-            rise = animate,
-            pulse = animate,
-            modifier = Modifier.padding(bottom = 6.dp).size(88.dp)
-        )
-      }
         if (birthdays.isNotEmpty() || weather != null || sunset != null || themeMode.isFullChristmas) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                // The weather pill is taller, with the moon under it; the pills beside it center on it.
                 itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 if (themeMode.isFullChristmas) {
                     val countdownLabel = remember(today, locale) {
-                        com.pixel.intelligentsearch.core.ui.christmasCountdownText(
+                        christmasCountdownText(
                             today = today,
-                            region = locale.country.uppercase(java.util.Locale.ROOT)
+                            region = locale.country.uppercase(Locale.ROOT)
                         )
                     }
                     var countdownCenter by remember { mutableStateOf(Offset.Unspecified) }
                     Box(Modifier.onGloballyPositioned { countdownCenter = it.boundsInWindow().center }) {
                         TodayChip(
                             icon = null,
-                            leading = { com.pixel.intelligentsearch.core.ui.FestiveHollySprig(size = 18.dp) },
+                            leading = { FestiveHollySprig(size = 18.dp) },
                             text = countdownLabel,
                             detail = null,
                             onClick = {
@@ -1209,10 +1852,9 @@ private fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, bi
                     TodayChip(
                         icon = weatherIcon(weather.code, weather.isDay),
                         text = "${weather.temperature.roundToInt()}° ${WeatherCodes.describe(weather.code)}",
-                        detail = HighLow.drawn(weather.high),
-                        spokenDetail = HighLow.spoken(weather.high),
+                        detail = HighLow.drawn(weather.high, weather.low),
+                        spokenDetail = HighLow.spoken(weather.high, weather.low),
                         spin = WeatherCodes.kind(weather.code) == WeatherCodes.Kind.CLEAR && weather.isDay,
-                        // Tonight's moon under the weather, as an almanac words the day.
                         below = {
                             val moon = remember(today, zone) { moonPhase(today, zone) }
                             val color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1228,7 +1870,7 @@ private fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, bi
                 if (sunset != null) {
                     val is24 = rememberIs24HourFormat()
                     val time = remember(sunset, config, is24) {
-                        android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(sunset))
+                        android.text.format.DateFormat.getTimeFormat(context).format(Date(sunset))
                     }
                     TodayChip(
                         icon = null,
@@ -1241,7 +1883,7 @@ private fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, bi
                 for (birthday in birthdays) {
                     val first = birthday.name.substringBefore(' ')
                     TodayChip(
-                        icon = Icons.Outlined.Cake,
+                        icon = Symbols.Outlined.Cake,
                         text = birthday.turning?.let { "$first turns $it" } ?: "$first's birthday",
                         detail = "Say hi",
                         onClick = { openGlanceItem(context, GlanceItem.Birthday(birthday)) }

@@ -1,15 +1,22 @@
 package com.pixel.intelligentsearch.feature.search.today
 
+import android.app.NotificationManager
 import android.app.UiModeManager
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.location.LocationManager
 import android.net.wifi.WifiManager
 import android.nfc.NfcAdapter
+import android.os.Handler
+import android.os.Looper
 import android.provider.AlarmClock
-import android.app.NotificationManager
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.runtime.key
@@ -43,7 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import com.pixel.intelligentsearch.core.ui.icons.Icons
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,7 +74,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -79,27 +85,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.VolumeUp
-import com.pixel.intelligentsearch.core.ui.icons.filled.Alarm
-import com.pixel.intelligentsearch.core.ui.icons.outlined.AirplanemodeActive
-import com.pixel.intelligentsearch.core.ui.icons.outlined.BatterySaver
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Bluetooth
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Cast
-import com.pixel.intelligentsearch.core.ui.icons.outlined.DarkMode
-import com.pixel.intelligentsearch.core.ui.icons.outlined.DoNotDisturbOn
-import com.pixel.intelligentsearch.core.ui.icons.outlined.FlashlightOn
-import com.pixel.intelligentsearch.core.ui.icons.outlined.LocationOn
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Nfc
-import com.pixel.intelligentsearch.core.ui.icons.outlined.ScreenRotation
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Timer
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Tune
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Wifi
-import com.pixel.intelligentsearch.core.ui.icons.outlined.WifiTethering
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.EditIcons
 import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /*
@@ -247,45 +240,114 @@ private fun panel(control: QuickControl): Intent? = when (control) {
 }
 
 private fun icon(control: QuickControl): ImageVector = when (control) {
-    QuickControl.DND -> Icons.Outlined.DoNotDisturbOn
-    QuickControl.FLASHLIGHT -> Icons.Outlined.FlashlightOn
-    QuickControl.WIFI -> Icons.Outlined.Wifi
-    QuickControl.BLUETOOTH -> Icons.Outlined.Bluetooth
-    QuickControl.HOTSPOT -> Icons.Outlined.WifiTethering
-    QuickControl.SAVER -> Icons.Outlined.BatterySaver
-    QuickControl.AIRPLANE -> Icons.Outlined.AirplanemodeActive
-    QuickControl.LOCATION -> Icons.Outlined.LocationOn
-    QuickControl.ROTATION -> Icons.Outlined.ScreenRotation
-    QuickControl.DARK -> Icons.Outlined.DarkMode
-    QuickControl.NFC -> Icons.Outlined.Nfc
-    QuickControl.CAST -> Icons.Outlined.Cast
-    QuickControl.VOLUME -> Icons.AutoMirrored.Outlined.VolumeUp
-    QuickControl.ALARM -> Icons.Filled.Alarm
-    QuickControl.TIMER -> Icons.Outlined.Timer
+    QuickControl.DND -> Symbols.Outlined.DoNotDisturbOn
+    QuickControl.FLASHLIGHT -> Symbols.Outlined.FlashlightOn
+    QuickControl.WIFI -> Symbols.Outlined.Wifi
+    QuickControl.BLUETOOTH -> Symbols.Outlined.Bluetooth
+    QuickControl.HOTSPOT -> Symbols.Outlined.WifiTethering
+    QuickControl.SAVER -> Symbols.Outlined.BatterySaver
+    QuickControl.AIRPLANE -> Symbols.Outlined.AirplanemodeActive
+    QuickControl.LOCATION -> Symbols.Outlined.LocationOn
+    QuickControl.ROTATION -> Symbols.Outlined.ScreenRotation
+    QuickControl.DARK -> Symbols.Outlined.DarkMode
+    QuickControl.NFC -> Symbols.Outlined.Nfc
+    QuickControl.CAST -> Symbols.Outlined.Cast
+    QuickControl.VOLUME -> Symbols.AutoMirrored.Outlined.VolumeUp
+    QuickControl.ALARM -> Symbols.Filled.Alarm
+    QuickControl.TIMER -> Symbols.Outlined.Timer
+}
+
+/** System broadcasts observed live by [QuickControls] while active and started. */
+internal val LIVE_CONTROL_BROADCAST_ACTIONS = listOf(
+    WifiManager.WIFI_STATE_CHANGED_ACTION,
+    BluetoothAdapter.ACTION_STATE_CHANGED,
+    Intent.ACTION_AIRPLANE_MODE_CHANGED,
+    LocationManager.MODE_CHANGED_ACTION,
+    LocationManager.PROVIDERS_CHANGED_ACTION,
+    NfcAdapter.ACTION_ADAPTER_STATE_CHANGED
+)
+
+/**
+ * Collects a live control state [flow] only while [active] and the host lifecycle is at least [Lifecycle.State.STARTED],
+ * ensuring underlying broadcast receivers and camera torch callbacks unregister immediately when paused or inactive.
+ */
+@Composable
+private fun rememberControlState(active: Boolean, flow: Flow<Boolean>?): Boolean? {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var value by remember(flow) { mutableStateOf(false) }
+    LaunchedEffect(active, flow, lifecycle) {
+        if (!active || flow == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            flow.collect { value = it }
+        }
+    }
+    return if (flow != null) value else null
 }
 
 /**
  * The user's quick controls, one to four to a row as the card's width and the text size allow, and a last tile to add,
- * remove or move them. Live, so a switch flipped in the
- * notification shade while the page is open shows here too; Android's own pages come back here.
+ * remove or move them. Live while [active] and started, so a switch flipped in the notification shade while the page is
+ * open shows here too, without holding receivers or torch callbacks while backgrounded; Android's own pages come back here.
  */
 @Composable
-internal fun QuickControls(controls: TodayControls) {
+internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
     val context = LocalContext.current
     val (chosen, _) = rememberChosenControls(context)
     var picking by remember { mutableStateOf(false) }
-    val dnd by remember(controls) { controls.doNotDisturb() }.collectAsState(initial = false)
+    val dndFlow = remember(controls) { controls.doNotDisturb() }
     val flashlight = remember(controls) { controls.flashlight() }
-    val torch = flashlight?.collectAsState(initial = false)?.value
-    val saver by remember(controls) { controls.batterySaver() }.collectAsState(initial = false)
+    val saverFlow = remember(controls) { controls.batterySaver() }
+    val dnd = rememberControlState(active, dndFlow) == true
+    val torch = rememberControlState(active, flashlight)
+    val saver = rememberControlState(active, saverFlow) == true
     val resumes = rememberResumes()
     var flips by remember { mutableIntStateOf(0) }
     val shown = chosen.filter { available(context, it, flashlight != null) }
-    // Read off the main thread (each is a call to Android), and again when the page comes back or its window is looked
-    // at again: the notification shade covers the page without pausing it.
+    // Observe Wi-Fi, Bluetooth, Airplane, Location, NFC broadcasts and Auto-Rotate setting changes live while active and
+    // started, unregistering immediately on !active or ON_STOP so tiles stay fresh without leaking background receivers.
     val focused = LocalWindowInfo.current.isWindowFocused
-    val states by produceState(emptyMap<QuickControl, Boolean?>(), shown, resumes, flips, focused) {
-        value = withContext(Dispatchers.IO) { shown.associateWith { readState(context, it) } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val currentShown by rememberUpdatedState(shown)
+    val states by produceState(emptyMap<QuickControl, Boolean?>(), shown, resumes, flips, focused, active, lifecycle, appContext) {
+        if (!active) return@produceState
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            suspend fun refreshStates() {
+                value = withContext(Dispatchers.IO) { currentShown.associateWith { readState(appContext, it) } }
+            }
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, intent: Intent) {
+                    launch { refreshStates() }
+                }
+            }
+            val filter = IntentFilter().apply {
+                for (action in LIVE_CONTROL_BROADCAST_ACTIONS) addAction(action)
+            }
+            val receiverRegistered = runCatching {
+                ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+                true
+            }.getOrDefault(false)
+            val rotationObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    launch { refreshStates() }
+                }
+            }
+            val observerRegistered = runCatching {
+                appContext.contentResolver.registerContentObserver(
+                    Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
+                    false,
+                    rotationObserver
+                )
+                true
+            }.getOrDefault(false)
+            try {
+                refreshStates()
+                awaitCancellation()
+            } finally {
+                if (receiverRegistered) runCatching { appContext.unregisterReceiver(receiver) }
+                if (observerRegistered) runCatching { appContext.contentResolver.unregisterContentObserver(rotationObserver) }
+            }
+        }
     }
 
     fun state(control: QuickControl): Boolean? = when (control) {
@@ -297,12 +359,15 @@ internal fun QuickControls(controls: TodayControls) {
 
     // Which of the controls an app may switch it can switch now, read with the states: Do Not Disturb once the app has
     // Do Not Disturb access, Auto-rotate once it may change system settings. Until then a tap opens Android's page.
-    val switchable by produceState<Set<QuickControl>?>(null, resumes, flips, focused) {
-        value = withContext(Dispatchers.IO) {
-            buildSet {
-                val dndAccess = runCatching { context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted }
-                if (dndAccess.getOrNull() == true) add(QuickControl.DND)
-                if (runCatching { Settings.System.canWrite(context) }.getOrDefault(false)) add(QuickControl.ROTATION)
+    val switchable by produceState<Set<QuickControl>?>(null, resumes, flips, focused, active, lifecycle) {
+        if (!active) return@produceState
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            value = withContext(Dispatchers.IO) {
+                buildSet {
+                    val dndAccess = runCatching { context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted }
+                    if (dndAccess.getOrNull() == true) add(QuickControl.DND)
+                    if (runCatching { Settings.System.canWrite(context) }.getOrDefault(false)) add(QuickControl.ROTATION)
+                }
             }
         }
     }
@@ -337,7 +402,7 @@ internal fun QuickControls(controls: TodayControls) {
             .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = CARD_ALPHA))
             .padding(14.dp)
     ) {
-        CardLabel(Icons.Outlined.Tune, "Quick controls", modifier = Modifier.padding(bottom = 12.dp))
+        CardLabel(Symbols.Outlined.Tune, "Quick controls", modifier = Modifier.padding(bottom = 12.dp))
         val tiles: List<QuickControl?> = shown + listOf(null)
         // As many to a row as fit at a readable size, up to four, so a narrow card keeps its controls full size.
         val fontScale = LocalDensity.current.fontScale

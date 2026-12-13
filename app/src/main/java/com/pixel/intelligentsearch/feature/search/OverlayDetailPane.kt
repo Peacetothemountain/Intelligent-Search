@@ -2,15 +2,20 @@ package com.pixel.intelligentsearch.feature.search
 
 import com.pixel.intelligentsearch.core.ui.fileTypeIcon
 import com.pixel.intelligentsearch.core.theme.raisedContainer
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Notifications
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import com.pixel.intelligentsearch.core.ui.rememberAppIcon
 import com.pixel.intelligentsearch.core.ui.AppIconImage
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import android.content.Context
 import android.content.Intent
+import android.provider.OpenableColumns
+import android.text.format.DateFormat
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,21 +33,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.ArrowForward
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.InsertDriveFile
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.ManageSearch
-import com.pixel.intelligentsearch.core.ui.icons.outlined.AutoAwesome
-import com.pixel.intelligentsearch.core.ui.icons.outlined.ContentCopy
-import com.pixel.intelligentsearch.core.ui.icons.outlined.FilterListOff
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Info
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Person
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Search
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Settings
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Share
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Spellcheck
-import com.pixel.intelligentsearch.core.ui.icons.outlined.VerticalSplit
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
@@ -52,7 +44,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -72,29 +67,31 @@ import com.pixel.intelligentsearch.core.data.AppItem
 import com.pixel.intelligentsearch.core.data.ContactItem
 import com.pixel.intelligentsearch.core.data.FileItem
 import com.pixel.intelligentsearch.core.search.AndroidSettingResult
+import com.pixel.intelligentsearch.core.search.ResultKeys
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens
 import com.pixel.intelligentsearch.core.ui.expressive.MatteShell
 import com.pixel.intelligentsearch.core.util.findActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Date
 
 /** The test tag of the detail pane beside the results on large screens. */
 internal const val DETAIL_PANE_TAG = "overlay_detail_pane"
 
 /**
- * The window widths at which the overlay shows the results beside a detail pane: Material's expanded width class
- * (840 dp and wider: an unfolded Pixel Fold or a tablet in landscape) with at least a medium height, so a phone on
- * its side, wide but short with the keyboard up, keeps its one column. Narrower windows (an unfolded foldable held
- * upright, a tablet in portrait, either half of a split screen) keep the single pane.
+ * The window dimensions at which the overlay shows the results beside a detail pane: Material's expanded width class
+ * (840 dp and wider: an unfolded Pixel Fold or a tablet in landscape) with at least a medium height remaining above
+ * the soft keyboard ([imeHeightDp]), so a landscape soft keyboard never squashes the detail pane.
  */
-internal fun useListDetailLayout(windowWidthDp: Float, windowHeightDp: Float): Boolean =
-    windowWidthDp >= EXPANDED_WIDTH_DP && windowHeightDp >= MEDIUM_HEIGHT_DP
+internal fun useListDetailLayout(windowWidthDp: Float, windowHeightDp: Float, imeHeightDp: Float = 0f): Boolean =
+    windowWidthDp >= EXPANDED_WIDTH_DP && (windowHeightDp - imeHeightDp.coerceAtLeast(0f)) >= MEDIUM_HEIGHT_DP
 
 private const val EXPANDED_WIDTH_DP = 840f
 private const val MEDIUM_HEIGHT_DP = 480f
 
 /**
- * The result the detail pane shows: the one the keyboard highlights, else (with something typed) the top result, as
- * Enter would open it. Stops for which [shownInFull] is true are skipped: their whole card is already in the list, so
- * the pane shows the next result instead of the same card a second time.
+ * The result the detail pane shows: the one the keyboard highlights (or touch-previewed), else (with something typed)
+ * the top result, as Enter would open it. Stops for which [shownInFull] is true are skipped.
  */
 internal fun detailStop(
     rows: List<List<NavStop>>,
@@ -108,21 +105,20 @@ internal fun detailStop(
             ?.firstOrNull()?.takeIf { query.isNotEmpty() }
 
 /**
- * Whether the list already shows all of [stop]: an answer's card (weather, a definition, a conversion, a live or AI
- * answer) and an At a Glance item are drawn whole in the list. A calculation is the exception while it has other forms
- * to show ([numberForms]), which its card doesn't.
+ * Whether [stop] is omitted from the detail pane: At a Glance items render directly in zero-state, and calculations
+ * without alternate number forms keep their compact card in the list. Rich answers (AI, Weather, Definitions,
+ * Conversions, Wikipedia, Translations) are promoted into the spacious detail pane on expanded screens.
  */
 private fun shownInFullInList(stop: NavStop, mathHasOtherForms: Boolean): Boolean = when (stop.target) {
-    is NavTarget.Answer -> !(stop.listKey == ResultListKeys.MATH && mathHasOtherForms)
+    is NavTarget.Answer -> stop.listKey == ResultListKeys.MATH && !mathHasOtherForms
     is NavTarget.Glance -> true
     else -> false
 }
 
 /**
- * The detail pane beside the results on an expanded screen, for the highlighted or top result ([detailStop]): an app
- * with its actions, a contact's card with photo and actions, a file's preview with Open and Share, a settings page, a
- * web suggestion with its picture, or an answer's card at full size. With nothing typed it says what will show here.
- * It reads the highlight itself, so moving it recomposes only this pane and the rows.
+ * The detail pane beside the results on an expanded screen: in zero-state it hosts full-width At a Glance + Pinned;
+ * during search it promotes rich answers (AI, Weather, Definitions, Conversions), rich rectangular File previews with
+ * metadata, full App actions (shortcuts, Pin, Hide, Uninstall), and touch-previewed or keyboard-highlighted items.
  */
 @Composable
 internal fun OverlayDetailPane(s: OverlayScope, modifier: Modifier = Modifier) {
@@ -130,8 +126,11 @@ internal fun OverlayDetailPane(s: OverlayScope, modifier: Modifier = Modifier) {
     val mathResult = resultsState.mathResult.orEmpty()
     val query = resultsState.query
     val forms = remember(mathResult, query) { if (mathResult.isEmpty()) emptyList() else numberForms(mathResult, value = mathValue(query, mathResult)) }
-    val stop = detailStop(s.navRows, s.ui.highlightedKey, query) { shownInFullInList(it, forms.isNotEmpty()) }
+    val activeKey = s.ui.highlightedKey ?: s.ui.previewedKey
+    val stop = detailStop(s.navRows, activeKey, query) { shownInFullInList(it, forms.isNotEmpty()) }
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scroll = rememberScrollState()
     BoxWithConstraints(
         modifier = modifier
@@ -149,15 +148,94 @@ internal fun OverlayDetailPane(s: OverlayScope, modifier: Modifier = Modifier) {
             verticalArrangement = if (s.settingsState.bottomSearch) Arrangement.Bottom else Arrangement.Top
         ) {
             when {
-                // With something typed and only answers to show, the list holds all of it and the pane stays empty.
-                stop == null -> if (query.isEmpty()) DetailEmpty()
-                // The list already shows the answers' cards whole (shownInFullInList), so the only answer the pane
-                // gets is a calculation's: what its card can't show, the number written the other ways (bases,
-                // grouping, fraction), each copied with a tap.
-                stop.target is NavTarget.Answer -> NumberFormsCard(forms)
+                stop == null -> if (query.isEmpty()) DetailZeroState(s)
+                stop.target is NavTarget.Answer -> when (stop.listKey) {
+                    ResultListKeys.MATH -> NumberFormsCard(forms)
+                    ResultListKeys.AI_ANSWER -> AiAnswerSlot(
+                        s = s,
+                        expandedByDefault = true,
+                        onOpenSettings = { page ->
+                            s.ui.hasStartedTyping = false
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            s.onOpenSettings(page)
+                        },
+                        onOpenAssistant = { answer ->
+                            s.ui.hasStartedTyping = false
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            launchSafeIntent(context, com.pixel.intelligentsearch.core.bangs.AiAssistants.launchIntent(context, answer.provider.assistant, answer.question))
+                        }
+                    )
+                    ResultListKeys.LIVE_ANSWER -> {
+                        val live = resultsState.liveAnswer?.takeIf { it.query == query }
+                        if (live != null) OverlayLiveAnswer(s, live)
+                    }
+                    ResultListKeys.INSTANT_ANSWER -> {
+                        val instant = resultsState.instantAnswer
+                        if (instant != null) OverlayInstantAnswer(s, instant)
+                    }
+                    else -> NumberFormsCard(forms)
+                }
                 else -> DetailCard(s, stop.target)
             }
         }
+    }
+}
+
+/** Zero-state Detail Pane: full-width At a Glance + Pinned, or a concise touch- and keyboard-friendly prompt when empty. */
+@Composable
+private fun DetailZeroState(s: OverlayScope) {
+    val glanceItems = s.glanceItems
+    val pinned = s.resultsUiState.pinned
+    if (glanceItems.isEmpty() && pinned.isEmpty()) {
+        DetailEmpty()
+        return
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (glanceItems.isNotEmpty()) {
+            GlanceCard(
+                items = glanceItems,
+                onOpened = { s.ui.hasStartedTyping = false },
+                horizontalPadding = 8.dp,
+                highlight = { key -> Modifier.keyboardHighlight(s, key, GlanceRowShape) }
+            )
+        }
+        if (pinned.isNotEmpty()) {
+            MatteShell(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                shape = ExpressiveCornerTokens.ShapeExtraLarge,
+                containerColor = MaterialTheme.colorScheme.raisedContainer
+            ) {
+                OverlayPinnedRow(s, modifier = Modifier.padding(vertical = 8.dp))
+            }
+        }
+    }
+}
+
+/** Shown in the zero-state Detail Pane only when neither At a Glance nor Pinned has items. */
+@Composable
+private fun DetailEmpty() {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = Symbols.AutoMirrored.Outlined.ManageSearch,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(40.dp)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Start searching to preview top results, answers, and files here.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -180,29 +258,6 @@ private fun DetailCard(s: OverlayScope, target: NavTarget) {
         ) {
             DetailContent(s, target)
         }
-    }
-}
-
-/** What the pane says before anything is typed. */
-@Composable
-private fun DetailEmpty() {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Outlined.ManageSearch,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(40.dp)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "Type to See the Top Result Here. Use the Arrow Keys to Move Through the Results.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
     }
 }
 
@@ -230,18 +285,43 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                 DetailTitle(item.name, item.profileKindLabel())
                 val configuration = LocalConfiguration.current
                 val splitScreen = splitScreenOffered(isInMultiWindow(context), configuration.smallestScreenWidthDp, otherProfile)
+                val pinKey = if (item.inPrivateSpace) null else ResultKeys.app(item)
+                val isPinned = pinKey != null && s.resultsUiState.shortcuts.isPinned(pinKey)
+                val uninstallable by produceState(false, item) {
+                    value = withContext(Dispatchers.IO) { canUninstall(context, item) }
+                }
                 DetailActions {
                     // A tap, so the app grows out of the big icon above it.
-                    DetailAction("Open", Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
+                    DetailAction("Open", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
                         s.ui.highlightedKey = null
                         openResult(context, s, item, LaunchSource.tap(LaunchIconKeys.DETAIL))
                     }
-                    DetailAction("App Info", Icons.Outlined.Info) {
-                        s.ui.hasStartedTyping = false
-                        hideKeyboard()
-                        openAppInfo(context, item)
+                    if (!otherProfile) {
+                        item.actions.forEach { action ->
+                            DetailAction(action.title, Symbols.Outlined.AutoAwesome) {
+                                val intent = Intent(action.action)
+                                if (action.dataUri != null) intent.data = action.dataUri.toUri()
+                                intent.setPackage(item.packageName)
+                                s.openApp(item.packageName, null, null, LaunchSource.tap(LaunchIconKeys.DETAIL)) { launch ->
+                                    intent.sourceBounds = launch.sourceBounds
+                                    intent.addFlags(launch.intentFlags)
+                                    launchSafeIntent(context, intent, launch.options) || run {
+                                        intent.setPackage(null)
+                                        launchSafeIntent(context, intent, launch.options)
+                                    }
+                                }
+                            }
+                        }
                     }
-                    if (splitScreen) DetailAction("Open in Split Screen", Icons.Outlined.VerticalSplit) {
+                    if (pinKey != null) {
+                        DetailAction(
+                            label = if (isPinned) "Unpin" else "Pin to Top",
+                            icon = if (isPinned) Symbols.Filled.PushPin else Symbols.Outlined.PushPin
+                        ) {
+                            s.viewModel.setPinned(pinKey, item.name, !isPinned)
+                        }
+                    }
+                    if (splitScreen) DetailAction("Open in Split Screen", Symbols.Outlined.VerticalSplit) {
                         val intent = splitScreenIntent(context, item)
                         if (intent == null || !launchSafeIntent(context, intent)) {
                             Toast.makeText(context, "Couldn't open ${item.name} in split screen.", Toast.LENGTH_SHORT).show()
@@ -251,16 +331,33 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                             s.viewModel.recordOpened(item)
                         }
                     }
+                    DetailAction("App Info", Symbols.Outlined.Info) {
+                        s.ui.hasStartedTyping = false
+                        hideKeyboard()
+                        openAppInfo(context, item)
+                    }
+                    if (!item.inPrivateSpace) {
+                        DetailAction("Hide", Symbols.Outlined.VisibilityOff) {
+                            s.ui.takeRowAway { s.viewModel.hideApp(item.packageName) }
+                        }
+                    }
+                    if (uninstallable) {
+                        DetailAction("Uninstall", Symbols.Outlined.Delete) {
+                            s.ui.hasStartedTyping = false
+                            hideKeyboard()
+                            openAppInfo(context, item)
+                        }
+                    }
                 }
             }
             is ContactItem -> {
-                ContactAvatar(item, DETAIL_PICTURE_SIZE) { DetailSymbol(Icons.Outlined.Person) }
+                ContactAvatar(item, DETAIL_PICTURE_SIZE) { DetailSymbol(Symbols.Outlined.Person) }
                 DetailTitle(item.name.ifBlank { item.phoneNumber }, listOf(item.phoneNumber, item.email).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null })
                 val actions = remember(item, s.contactActionTargets) {
                     ContactActions.forContact(item, s.contactActionTargets)
                 }
                 DetailActions {
-                    DetailAction("Open Contact", Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
+                    DetailAction("Open Contact", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
                         s.ui.hasStartedTyping = false
                         hideKeyboard()
                         s.viewModel.recordOpened(item)
@@ -279,17 +376,40 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                 }
             }
             is FileItem -> {
-                FileResultPicture(s, item, size = DETAIL_PICTURE_SIZE) { DetailSymbol(Icons.AutoMirrored.Outlined.InsertDriveFile) }
-                DetailTitle(item.name, fileLocationLabel(item))
+                val mediaSource = fileThumbnailSource(item.uri, item.mimeType).takeIf { s.settingsState.filesThumbnails }
+                if (mediaSource != null) {
+                    DetailMediaPreview(mediaSource) { DetailSymbol(Symbols.AutoMirrored.Outlined.InsertDriveFile) }
+                } else {
+                    DetailSymbol(Symbols.AutoMirrored.Outlined.InsertDriveFile)
+                }
+                val fileMeta by produceState<FileDetailMeta?>(null, item.uri, item.lastModifiedMs) {
+                    value = withContext(Dispatchers.IO) { readFileDetailMeta(context, item) }
+                }
+                val subtitle = buildList {
+                    fileLocationLabel(item).takeIf { it.isNotBlank() }?.let(::add)
+                    formatFileMimeLabel(item.mimeType)?.let(::add)
+                    fileMeta?.sizeBytes?.let { Formatter.formatShortFileSize(context, it) }?.let(::add)
+                    val modified = fileMeta?.modifiedMs?.takeIf { it > 0L } ?: item.lastModifiedMs.takeIf { it > 0L }
+                    modified?.let { DateFormat.getMediumDateFormat(context).format(Date(it)) }?.let { add("Modified $it") }
+                }.joinToString(" · ")
+                DetailTitle(item.name, subtitle.ifBlank { null })
+                val fileKey = ResultKeys.file(item)
+                val isPinned = s.resultsUiState.shortcuts.isPinned(fileKey)
                 DetailActions {
-                    DetailAction("Open", Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open)
-                    DetailAction("Share", Icons.Outlined.Share) {
+                    DetailAction("Open", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open)
+                    DetailAction("Share", Symbols.Outlined.Share) {
                         s.ui.hasStartedTyping = false
                         hideKeyboard()
                         s.viewModel.recordOpened(item)
                         if (!launchSafeIntent(context, shareFileIntent(item))) {
                             Toast.makeText(context, "Couldn't share ${item.name}.", Toast.LENGTH_SHORT).show()
                         }
+                    }
+                    DetailAction(
+                        label = if (isPinned) "Unpin" else "Pin to Top",
+                        icon = if (isPinned) Symbols.Filled.PushPin else Symbols.Outlined.PushPin
+                    ) {
+                        s.viewModel.setPinned(fileKey, item.name, !isPinned)
                     }
                 }
             }
@@ -298,60 +418,60 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                 if (app != null) DetailAppIcon(app, s.settingsState.activeIconPack, otherProfile = app.isOtherProfile())
                 else DetailSymbol(androidSettingIcon(item.iconType))
                 DetailTitle(item.title, item.subtitle.ifBlank { null })
-                DetailActions { DetailAction("Open Settings", Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
+                DetailActions { DetailAction("Open Settings", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
             }
         }
         is NavTarget.WebQuery -> {
             val suggestion = target.suggestion
             // The suggestion's picture shows whatever File Search's Show Thumbnails says: that switch is for files.
             val imageUrl = suggestion?.imageUrl?.takeIf { !target.isRecent }
-            val symbol = @Composable { DetailSymbol(Icons.Outlined.Search) }
+            val symbol = @Composable { DetailSymbol(Symbols.Outlined.Search) }
             if (imageUrl != null) ResultThumbnail(ThumbnailSource.Web(imageUrl), DETAIL_PICTURE_SIZE, fallback = symbol) else symbol()
             DetailTitle(
                 suggestion?.title?.takeIf { it.isNotBlank() } ?: target.query,
                 suggestion?.subtitle?.takeIf { it.isNotBlank() && !target.isRecent } ?: if (target.isRecent) "Recent Search" else null
             )
             DetailActions {
-                DetailAction("Search ${s.searchProviderName}", Icons.Outlined.Search, emphasized = true, onClick = open)
+                DetailAction("Search ${s.searchProviderName}", Symbols.Outlined.Search, emphasized = true, onClick = open)
             }
         }
         is NavTarget.Correction -> {
-            DetailSymbol(Icons.Outlined.Spellcheck)
+            DetailSymbol(Symbols.Outlined.Spellcheck)
             DetailTitle(target.corrected, "Did You Mean?")
-            DetailActions { DetailAction("Search for ${target.corrected}", Icons.Outlined.Search, emphasized = true, onClick = open) }
+            DetailActions { DetailAction("Search for ${target.corrected}", Symbols.Outlined.Search, emphasized = true, onClick = open) }
         }
         is NavTarget.Action -> {
             DetailSymbol(directActionIcon(target.action.iconType))
             DetailTitle(target.action.title, target.action.subtitle.ifBlank { null })
-            DetailActions { DetailAction(target.action.title, Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
+            DetailActions { DetailAction(target.action.title, Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
         }
         is NavTarget.AskAi -> {
-            DetailSymbol(Icons.Outlined.AutoAwesome)
+            DetailSymbol(Symbols.Outlined.AutoAwesome)
             DetailTitle(target.question, "Ask ${target.provider.displayName}")
-            DetailActions { DetailAction("Ask ${target.provider.displayName}", Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
+            DetailActions { DetailAction("Ask ${target.provider.displayName}", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
         }
         is NavTarget.RemoveFileTypeFilter -> {
             DetailSymbol(fileTypeIcon(target.group))
             DetailTitle("${target.group.label} Only", "Only Files of This Type Are Shown.")
-            DetailActions { DetailAction("Show All Files", Icons.Outlined.FilterListOff, emphasized = true, onClick = open) }
+            DetailActions { DetailAction("Show All Files", Symbols.Outlined.FilterListOff, emphasized = true, onClick = open) }
         }
         is NavTarget.RemoveScope -> {
             DetailSymbol(searchScopeIcon(target.scope))
             DetailTitle(target.scope.chipLabel, "Nothing Else Is Searched.")
-            DetailActions { DetailAction("Search Everything", Icons.Outlined.FilterListOff, emphasized = true, onClick = open) }
+            DetailActions { DetailAction("Search Everything", Symbols.Outlined.FilterListOff, emphasized = true, onClick = open) }
         }
         NavTarget.OpenSearchSources -> {
-            DetailSymbol(Icons.Outlined.Settings)
+            DetailSymbol(Symbols.Outlined.Settings)
             DetailTitle("Search Sources", "Choose What Is Searched.")
-            DetailActions { DetailAction("Open Search Sources", Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
+            DetailActions { DetailAction("Open Search Sources", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
         }
         is NavTarget.Notification -> {
             val entry = target.entry
             AppIconImage(rememberAppIcon(entry.packageName, s.settingsState.activeIconPack), Modifier.size(DETAIL_PICTURE_SIZE)) {
-                DetailSymbol(Icons.Outlined.Notifications)
+                DetailSymbol(Symbols.Outlined.Notifications)
             }
             DetailTitle(entry.title.ifBlank { entry.appLabel }, notificationDetail(entry, System.currentTimeMillis()))
-            DetailActions { DetailAction("Open", Icons.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
+            DetailActions { DetailAction("Open", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
         }
         is NavTarget.Answer, is NavTarget.Glance -> Unit // shown whole in the list, or as their other forms (OverlayDetailPane)
     }
@@ -359,6 +479,64 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
 
 /** The size of the pane's picture: an app icon, a contact photo, a file preview or a suggestion's image. */
 private val DETAIL_PICTURE_SIZE = 96.dp
+
+/** Rectangular media preview size in the expanded Detail Pane for images and videos. */
+private val DETAIL_MEDIA_PREVIEW_HEIGHT = 200.dp
+
+private data class FileDetailMeta(val sizeBytes: Long?, val modifiedMs: Long?)
+
+private fun readFileDetailMeta(context: Context, item: FileItem): FileDetailMeta? = runCatching {
+    val uri = item.uri.toUri()
+    var sizeBytes: Long? = null
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                sizeBytes = cursor.getLong(sizeIdx).takeIf { it >= 0L }
+            }
+        }
+    }
+    FileDetailMeta(sizeBytes = sizeBytes, modifiedMs = item.lastModifiedMs.takeIf { it > 0L })
+}.getOrNull()
+
+internal fun formatFileMimeLabel(mimeType: String): String? {
+    val clean = mimeType.trim().lowercase(java.util.Locale.ROOT)
+    if (clean.isEmpty() || clean == "*/*" || clean == "application/octet-stream") return null
+    val subtype = clean.substringAfter('/', "").uppercase(java.util.Locale.ROOT)
+    return when {
+        clean.startsWith("image/") -> if (subtype.isNotEmpty()) "$subtype image" else "Image"
+        clean.startsWith("video/") -> if (subtype.isNotEmpty()) "$subtype video" else "Video"
+        clean.startsWith("audio/") -> if (subtype.isNotEmpty()) "$subtype audio" else "Audio"
+        clean == "application/pdf" -> "PDF document"
+        clean.startsWith("text/") -> if (subtype == "PLAIN") "Text file" else "$subtype file"
+        else -> clean
+    }
+}
+
+@Composable
+private fun DetailMediaPreview(source: ThumbnailSource, fallback: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val px = with(LocalDensity.current) { 360.dp.roundToPx() }.coerceAtLeast(1)
+    val image by produceState<ImageBitmap?>(ResultThumbnails.peek(source, px), source.key, px) {
+        if (value == null) value = ResultThumbnails.load(context, source, px)
+    }
+    val loaded = image
+    if (loaded == null) {
+        fallback()
+    } else {
+        Image(
+            bitmap = loaded,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(DETAIL_MEDIA_PREVIEW_HEIGHT)
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(20.dp))
+                .testTag(RESULT_THUMBNAIL_TAG)
+        )
+    }
+}
 
 /** The result's name and what it is, centred under its picture. */
 @Composable
@@ -409,7 +587,7 @@ private fun DetailAppIcon(app: AppItem, iconPack: String, otherProfile: Boolean,
         userHandle = app.userHandle,
         activityName = app.activityName
     )
-    AppIconImage(icon, modifier.size(DETAIL_PICTURE_SIZE)) { DetailSymbol(Icons.AutoMirrored.Outlined.ArrowForward) }
+    AppIconImage(icon, modifier.size(DETAIL_PICTURE_SIZE)) { DetailSymbol(Symbols.AutoMirrored.Outlined.ArrowForward) }
 }
 
 /** The pane's actions, flowing onto more lines at large text sizes. */
@@ -510,7 +688,7 @@ private fun NumberFormsCard(forms: List<NumberForm>) {
                     )
                     Spacer(modifier = Modifier.size(12.dp))
                     Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
+                        imageVector = Symbols.Outlined.ContentCopy,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)

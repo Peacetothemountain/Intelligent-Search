@@ -43,6 +43,7 @@ internal class MicFeed private constructor(
     private val onLevel: (Float) -> Unit,
     private val onSpeechFrame: ((active: Boolean, level: Float) -> Unit)? = null,
     private val speechHint: (() -> Boolean)? = null,
+    private val onSignalLost: (() -> Unit)? = null,
 ) {
     private val recordLock = Any()
     @Volatile private var running = true
@@ -68,6 +69,7 @@ internal class MicFeed private constructor(
     }
     private val stopped = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
+    private val signalLostNotified = AtomicBoolean(false)
     private val sourceLock = Any()
     private val handedOff = AtomicBoolean(false)
     private val sourceClosed = AtomicBoolean(false)
@@ -96,6 +98,18 @@ internal class MicFeed private constructor(
     private val deliverSilenceRunnable = Runnable {
         if (running) {
             onSpeechFrame?.invoke(false, 0f)
+        }
+    }
+
+    private val deliverSignalLostRunnable = Runnable {
+        if (!stopped.get()) {
+            onSignalLost?.invoke()
+        }
+    }
+
+    private fun notifySignalLostOnce() {
+        if (onSignalLost != null && !stopped.get() && signalLostNotified.compareAndSet(false, true)) {
+            main.post(deliverSignalLostRunnable)
         }
     }
 
@@ -141,6 +155,7 @@ internal class MicFeed private constructor(
     fun stop() {
         main.removeCallbacks(deliverFrameRunnable)
         main.removeCallbacks(deliverSilenceRunnable)
+        main.removeCallbacks(deliverSignalLostRunnable)
         uiDispatchQueued.set(false)
         if (!stopped.compareAndSet(false, true)) return
         running = false
@@ -161,6 +176,7 @@ internal class MicFeed private constructor(
 
     /** Closing the write end tells the engine the audio is over. */
     private fun finish(fallbackRecord: AudioRecord?) {
+        val unexpectedStop = !stopped.get()
         running = false
         isDeliveringSignal = false
         if (!finished.compareAndSet(false, true)) return
@@ -183,6 +199,9 @@ internal class MicFeed private constructor(
         }
         if (shouldCloseSource) {
             runCatching { source.close() }
+        }
+        if (unexpectedStop) {
+            notifySignalLostOnce()
         }
     }
 
@@ -326,6 +345,7 @@ internal class MicFeed private constructor(
                     if (onSpeechFrame != null) {
                         main.post(deliverSilenceRunnable)
                     }
+                    notifySignalLostOnce()
                 }
                 var off = 0
                 val length = read * 2
@@ -369,6 +389,7 @@ internal class MicFeed private constructor(
             main: Handler,
             onSpeechFrame: ((active: Boolean, level: Float) -> Unit)? = null,
             speechHint: (() -> Boolean)? = null,
+            onSignalLost: (() -> Unit)? = null,
             onLevel: (Float) -> Unit
         ): MicFeed? {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
@@ -377,7 +398,7 @@ internal class MicFeed private constructor(
                 pipe = ParcelFileDescriptor.createPipe()
                 // The engine reads at its own pace and stops reading once it has the words; writing never waits.
                 Os.fcntlInt(pipe[1].fileDescriptor, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
-                MicFeed(pipe[0], pipe[1], main, onLevel, onSpeechFrame, speechHint).also { it.startThread() }
+                MicFeed(pipe[0], pipe[1], main, onLevel, onSpeechFrame, speechHint, onSignalLost).also { it.startThread() }
             } catch (e: Exception) {
                 Log.w(TAG, "Could not record for the speech engine", e)
                 pipe?.forEach { runCatching { it.close() } }

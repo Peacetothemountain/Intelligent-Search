@@ -12,6 +12,15 @@ import dagger.hilt.android.AndroidEntryPoint
 @AndroidEntryPoint
 class WidgetActivity : MainActivity() {
 
+    companion object {
+        /**
+         * Disables MainActivity's translucent wallpaper-hold handoff when launched from non-home-screen
+         * launch portals (Quick Settings tile, Notification Shortcut, floating button) over arbitrary
+         * foreground apps, preventing a mid-entrance pop from the blurred app to the home wallpaper.
+         */
+        const val EXTRA_DISABLE_WALLPAPER_HOLD = "com.pixel.intelligentsearch.extra.DISABLE_WALLPAPER_HOLD"
+    }
+
     override val translucentLaunch: Boolean get() = true
 
     override fun finish() {

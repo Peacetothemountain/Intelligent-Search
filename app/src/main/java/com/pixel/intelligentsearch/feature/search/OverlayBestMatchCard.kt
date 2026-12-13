@@ -10,35 +10,37 @@ import com.pixel.intelligentsearch.core.data.FileItem
 import com.pixel.intelligentsearch.core.data.ContactItem
 import com.pixel.intelligentsearch.core.data.AppItem
 import android.content.Intent
+import android.content.res.Configuration
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.rounded.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pixel.intelligentsearch.core.data.*
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
 import com.pixel.intelligentsearch.core.search.ResultKeys
-import androidx.compose.runtime.Composable
+
+/** Action verb matching what tapping or pressing Enter on [bestMatch] actually does. */
+internal fun bestMatchActionLabel(bestMatch: Any, contactDirectCall: Boolean): String = when {
+    bestMatch is ContactItem && contactDirectCall && bestMatch.phoneNumber.isNotBlank() -> "Call"
+    else -> "Open"
+}
 
 /** The Best Match card at the top of the results: the most likely app, contact or file, with its quick actions. */
 @Composable
@@ -48,6 +50,9 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
     val launchIcons = s.launchIcons
     var hasStartedTyping by s.ui::hasStartedTyping
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val hasHardwareKeyboard = configuration.keyboard != Configuration.KEYBOARD_NOKEYS
+    val actionLabel = bestMatchActionLabel(bestMatch, settingsState.contactDirectCall)
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     Card(
@@ -61,15 +66,13 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
         ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            // Header: Expressive "BEST MATCH" Pill & "Press Enter to Open" Action Hint
-            // Side by side where both fit; at the largest text on a narrow screen the hint goes under the badge
-            // whole, where squeezed beside it it broke a letter to a line.
-            FlowRow(
+        Column(modifier = Modifier.padding(14.dp)) {
+            // Compact header: show the Enter cue only when a hardware keyboard is attached (never on touch-only phones),
+            // and keep it out of TalkBack so screen readers don't announce verbose keyboard boilerplate.
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                itemVerticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -78,45 +81,48 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                             color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(8.dp)
                         )
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.AutoAwesome,
+                        imageVector = Symbols.Filled.AutoAwesome,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(12.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "BEST MATCH",
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = GoogleSansFlex,
                         letterSpacing = 0.5.sp
                     )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .background(
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.70f),
-                            shape = RoundedCornerShape(8.dp)
+                if (hasHardwareKeyboard) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clearAndSetSemantics {}
+                            .background(
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.70f),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "↵ $actionLabel",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = GoogleSansFlex
                         )
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "Press Enter to Open",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = GoogleSansFlex
-                    )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             when (val match = bestMatch) {
                 is ContactItem -> Column {
@@ -143,36 +149,39 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Person,
+                                        imageVector = Symbols.Filled.Person,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(16.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     match.name,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontFamily = GoogleSansFlex
+                                    fontFamily = GoogleSansFlex,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     match.detail,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 13.sp,
-                                    fontFamily = GoogleSansFlex
+                                    fontFamily = GoogleSansFlex,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
                             // A contact with only an email address opens its card, Direct Call or not.
                             val isDirectCall = settingsState.contactDirectCall && match.phoneNumber.isNotBlank()
-                            Icon(
-                                imageVector = if (isDirectCall) Icons.Default.Call else Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = if (isDirectCall) "Call ${match.name}" else "Open ${match.name}",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                            BestMatchActionPill(
+                                label = if (isDirectCall) "Call" else "Open",
+                                icon = if (isDirectCall) Symbols.Filled.Call else Symbols.AutoMirrored.Filled.ArrowForward
                             )
                         }
                     }
@@ -180,7 +189,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                         ContactActions.forContact(match, s.contactActionTargets)
                     }
                     if (contactActions.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         ContactActionChips(contactActions, settingsState.activeIconPack) {
                             hasStartedTyping = false
                             focusManager.clearFocus(force = true)
@@ -215,14 +224,16 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 AppIconImage(appIcon, Modifier.size(52.dp).launchIcon(launchIcons, LaunchIconKeys.BEST_MATCH))
-                                Spacer(modifier = Modifier.width(16.dp))
+                                Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         match.name,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 20.sp,
+                                        fontSize = 19.sp,
                                         fontFamily = GoogleSansFlex,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         match.profileKindLabel(),
@@ -231,16 +242,12 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                         fontFamily = GoogleSansFlex
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                BestMatchActionPill(label = "Open", icon = Symbols.AutoMirrored.Filled.ArrowForward)
                             }
                         }
                         if (match.actions.isNotEmpty() && !otherProfile) {
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -294,13 +301,13 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
+                                    imageVector = Symbols.AutoMirrored.Filled.InsertDriveFile,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(16.dp))
+                        Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 match.name,
@@ -315,18 +322,45 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                 fileLocationLabel(match),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp,
-                                fontFamily = GoogleSansFlex
+                                fontFamily = GoogleSansFlex,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        BestMatchActionPill(label = "Open", icon = Symbols.AutoMirrored.Filled.ArrowForward)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BestMatchActionPill(label: String, icon: ImageVector) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .clearAndSetSemantics {}
+            .background(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = GoogleSansFlex
+        )
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(15.dp)
+        )
     }
 }

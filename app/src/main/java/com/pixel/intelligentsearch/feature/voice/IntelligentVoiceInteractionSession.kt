@@ -15,12 +15,18 @@ import com.pixel.intelligentsearch.feature.widget.WidgetActivity
  * The session Android shows for the assistant gesture (corner swipe, power button hold) when Intelligent Search is
  * the digital assistant. It draws nothing of its own, so nothing can flash between the gesture and the search screen:
  * it plays the open haptic, hands off to the search screen (asking it to start listening when Start Assistant with
- * Voice is on) and hides.
+ * Voice is on) and finishes.
  */
-class IntelligentVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
+open class IntelligentVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
 
     /** Set while handing off to search, so the hide that follows doesn't play the dismiss haptic. */
     private var handingOffToSearch = false
+
+    override fun onPrepareShow(args: Bundle?, showFlags: Int) {
+        super.onPrepareShow(args, showFlags)
+        // Draw no session window of our own; this session only hands off to the search activity.
+        setUiEnabled(false)
+    }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
@@ -64,7 +70,7 @@ class IntelligentVoiceInteractionSession(context: Context) : VoiceInteractionSes
             Log.w(TAG, "Could not open full search from the assistant session", e)
         }
         handingOffToSearch = true
-        hide()
+        finish()
     }
 
     companion object {

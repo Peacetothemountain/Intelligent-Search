@@ -25,11 +25,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
-import com.pixel.intelligentsearch.core.ui.icons.filled.Lock
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Delete
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Interests
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Tune
-import com.pixel.intelligentsearch.core.ui.icons.outlined.VisibilityOff
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
 import com.pixel.intelligentsearch.feature.search.today.cards.CardFrame
@@ -37,7 +33,7 @@ import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.CardMode
 import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayout
-import com.pixel.intelligentsearch.core.ui.icons.Icons
+import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayoutPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -91,7 +87,27 @@ internal class PartStatus(
     val fix: (() -> Unit)? = null,
     /** What the part waits for the user to allow, when that is what it waits for. */
     val access: CardAccess? = null
-)
+) {
+    /** Value equality on display/action state (ignoring lambda identity) so status maps don't churn recomposition. */
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PartStatus) return false
+        return note == other.note &&
+            action == other.action &&
+            button == other.button &&
+            access == other.access &&
+            (fix != null) == (other.fix != null)
+    }
+
+    override fun hashCode(): Int {
+        var result = note.hashCode()
+        result = 31 * result + (action?.hashCode() ?: 0)
+        result = 31 * result + (button?.hashCode() ?: 0)
+        result = 31 * result + (access?.hashCode() ?: 0)
+        result = 31 * result + (if (fix != null) 1 else 0)
+        return result
+    }
+}
 
 /** What one of the page's own parts can wait for the user to allow, and what allowing it [shows] on the page. */
 internal enum class CardAccess(val shows: String) {
@@ -190,10 +206,21 @@ internal class DiscoverEditState(
     internal var shown: (CardSpec) -> Boolean = { true }
 
     /**
-     * Where one of the app's own parts stands when it is switched off or has nothing to show, and what a tap can do
-     * about it; the page keeps it current, so the open sheet follows a grant or a switch at once.
+     * State-backed map of where each built-in part stands when switched off or empty. Updating this map only notifies
+     * readers when an actual status value changes (rather than assigning a new function reference every recomposition).
      */
-    internal var partStatus by mutableStateOf<(CardKind) -> PartStatus>({ PartStatus("Has nothing to show right now") })
+    internal var partStatuses by mutableStateOf<Map<CardKind, PartStatus>>(emptyMap())
+        private set
+
+    internal fun updatePartStatuses(statuses: Map<CardKind, PartStatus>) {
+        if (partStatuses != statuses) {
+            partStatuses = statuses
+        }
+    }
+
+    /** Stable lookup for [kind]'s status, reading from [partStatuses] so AddSheet follows grants/toggles without churn. */
+    internal fun partStatusFor(kind: CardKind): PartStatus =
+        partStatuses[kind] ?: DEFAULT_PART_STATUS
     internal var label: (CardSpec) -> String = { it.kind.label }
 
     /** The least side (dp) a card's shape reads at. */
@@ -339,7 +366,7 @@ internal class DiscoverEditState(
     /** The narrowest [spec]'s place can be in [mode], in pixels: its design's least width, plus the gap. */
     internal fun leastWidth(spec: CardSpec, mode: CardMode = spec.mode): Float = gap + px(
         when (mode) {
-            CardMode.NATURAL -> maxOf(NARROWEST_CARD_DP, spec.kind.minCardDp * SMALLEST_DESIGN_SCALE)
+            CardMode.NATURAL -> if (spec.kind.shaped) minShape(spec) else spec.kind.minCardDp.toFloat()
             CardMode.SHAPED -> minShape(spec)
             CardMode.BOX -> maxOf(spec.kind.minCardDp.toFloat(), widgetLeastDp(spec)?.first ?: 0f)
         }
@@ -622,24 +649,33 @@ internal class DiscoverEditState(
         val rect = arranged?.rects?.get(card.id)
         if (arranged == null || spec == null || rect == null || page <= 0) return
         landed = card.id to card.rect.topLeft
+        val drawnDp = dp((rect.width - gap).toFloat())
+        val autoShape = spec.mode == CardMode.NATURAL && spec.kind.shaped && drawnDp < spec.kind.minCardDp
+        if (autoShape) {
+            fullFrames[spec.id] = spec.frame
+        }
         val frame = CardFrame(
             x = rect.left.toFloat() / page,
             width = rect.width.toFloat() / page,
-            height = when (spec.mode) {
-                CardMode.BOX -> dp((rect.height - gap).toFloat())
-                CardMode.NATURAL -> if (card.autoHeight) 0f else dp((rect.height - gap).toFloat())
-                CardMode.SHAPED -> spec.frame.height
+            height = when {
+                autoShape -> spec.frame.height
+                spec.mode == CardMode.BOX -> dp((rect.height - gap).toFloat())
+                spec.mode == CardMode.NATURAL -> if (card.autoHeight) 0f else dp((rect.height - gap).toFloat())
+                else -> spec.frame.height
             },
             gap = dp(arranged.activeGap.toFloat())
         )
-        val moved = spec.copy(frame = frame)
+        val moved = if (autoShape) spec.copy(frame = frame, form = CardForm.SHAPE) else spec.copy(frame = frame)
         val rest = layout.cards.filter { it.id != card.id }
         val after = arranged.order.indexOf(card.id).let { arranged.order.getOrNull(it + 1) }
         val at = after?.let { id -> rest.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: rest.size
         val cards = ArrayList(rest).apply { add(at, moved) }
         commit(layout.copy(cards = sortedDown(cards) { arranged.rects[it.id]?.top }))
         haptic(EditHaptic.TICK)
-        announce("${label(spec)}, ${(frame.width * 100).roundToInt()} percent wide")
+        announce(
+            if (autoShape) "${label(spec)}, ${shapeName(moved.shape)} shape"
+            else "${label(spec)}, ${(frame.width * 100).roundToInt()} percent wide"
+        )
     }
 
     /** Lets the card being moved go back where it was. */
@@ -685,6 +721,78 @@ internal class DiscoverEditState(
             turned.copy(frame = card.frame.copy(x = card.frame.x.coerceIn(0f, 1f - width), width = width, height = was?.height ?: card.frame.height))
         }
         announce(if (form == CardForm.SHAPE) "${shapeName(shape ?: spec.shape)} shape" else "Full card")
+    }
+
+    /** Toggles [id] between [CardForm.SHAPE] and [CardForm.CARD]. */
+    internal fun toggleForm(id: String) {
+        val spec = spec(id) ?: return
+        if (!spec.kind.shaped) return
+        setForm(id, if (spec.form == CardForm.SHAPE) CardForm.CARD else CardForm.SHAPE)
+    }
+
+    /** Quickly toggles [id] between half-width (50%) and full-width (100%). */
+    internal fun toggleHalfFull(id: String) {
+        val spec = spec(id) ?: return
+        val pagePx = page.toFloat().takeIf { it > 0f }
+        val currentlyWide = spec.frame.width >= 0.75f
+        if (currentlyWide) {
+            val halfWidth = 0.5f
+            val halfDp = pagePx?.let { dp(it * halfWidth - gap) } ?: 180f
+            val switchToShape = spec.mode == CardMode.NATURAL && spec.kind.shaped && halfDp < spec.kind.minCardDp
+            if (switchToShape) {
+                fullFrames[id] = spec.frame
+            }
+            val minFraction = pagePx?.let { leastWidth(spec, if (switchToShape) CardMode.SHAPED else spec.mode) / it } ?: 0.5f
+            val targetWidth = max(halfWidth, minFraction).coerceAtMost(1f)
+            reframe(id) { card ->
+                card.copy(
+                    form = if (switchToShape) CardForm.SHAPE else card.form,
+                    frame = card.frame.copy(x = card.frame.x.coerceIn(0f, 1f - targetWidth), width = targetWidth)
+                )
+            }
+            haptic(EditHaptic.TICK)
+            announce("Half width")
+        } else {
+            val restoredHeight = if (spec.form == CardForm.SHAPE) fullFrames.remove(id)?.height ?: spec.frame.height else spec.frame.height
+            reframe(id) { card ->
+                card.copy(
+                    frame = card.frame.copy(x = 0f, width = 1f, height = restoredHeight)
+                )
+            }
+            haptic(EditHaptic.TICK)
+            announce("Full width")
+        }
+    }
+
+    /** Applies a 1-tap [preset] layout while preserving custom app/website cards, with Undo. */
+    internal fun applyPreset(preset: DiscoverLayoutPreset) {
+        val previous = layout
+        val next = DiscoverLayout.applyPreset(previous, preset)
+        if (next == previous) return
+        select(null)
+        commit(next)
+        haptic(EditHaptic.TICK)
+        say("${preset.label} layout applied") {
+            commit(previous)
+            announce("Previous layout restored")
+        }
+    }
+
+    /** Resets Discover back to the curated default Bento layout while preserving custom cards, with Undo. */
+    internal fun resetLayout() {
+        val previous = layout
+        val next = DiscoverLayout.applyPreset(previous, DiscoverLayoutPreset.BENTO)
+        if (next == previous) {
+            say("Already using default layout")
+            return
+        }
+        select(null)
+        commit(next)
+        haptic(EditHaptic.TICK)
+        say("Layout reset to default") {
+            commit(previous)
+            announce("Previous layout restored")
+        }
     }
 
     /** Makes [id] a tenth of the page wider ([delta] 1) or narrower (-1), within what it reads at. */
@@ -862,33 +970,31 @@ internal class DiscoverEditState(
             out += CardAction("Make shorter", EditIcons.Compress, stretched(spec, -1) != null) { stretch(id, -1) }
         }
         if (hasOwnHeight(spec)) out += CardAction("Fit height to content", EditIcons.FitHeight, true) { fitHeight(id) }
-        if (spec.kind == CardKind.CONTROLS) out += CardAction("Choose controls", Icons.Outlined.Tune, true) { open(EditSheet.CONTROLS) }
+        if (spec.kind == CardKind.CONTROLS) out += CardAction("Choose controls", Symbols.Outlined.Tune, true) { open(EditSheet.CONTROLS) }
         if (spec.kind.shaped) {
             out += if (spec.form == CardForm.SHAPE) {
                 CardAction("Make a full card", EditIcons.CropSquare, true) { setForm(id, CardForm.CARD) }
             } else {
-                CardAction("Make a shape", Icons.Outlined.Interests, true) { setForm(id, CardForm.SHAPE) }
+                CardAction("Make a shape", Symbols.Outlined.Interests, true) { setForm(id, CardForm.SHAPE) }
             }
         }
-        out += CardAction(if (spec.private) "Turn off Private" else "Make private", Icons.Filled.Lock, true) { togglePrivate(id) }
+        out += CardAction(if (spec.private) "Turn off Private" else "Make private", Symbols.Filled.Lock, true) { togglePrivate(id) }
         out += if (spec.kind.builtIn) {
-            CardAction("Hide card", Icons.Outlined.VisibilityOff, true) { removeCard(id) }
+            CardAction("Hide card", Symbols.Outlined.VisibilityOff, true) { removeCard(id) }
         } else {
-            CardAction("Remove card", Icons.Outlined.Delete, true) { removeCard(id) }
+            CardAction("Remove card", Symbols.Outlined.Delete, true) { removeCard(id) }
         }
         return out
     }
 
     internal companion object {
+        private val DEFAULT_PART_STATUS = PartStatus("Has nothing to show right now")
+
         /** How long a message with Undo stays. */
         const val UNDO_MS = 8_000L
 
         /** How near (dp) a card's edge comes to a line before it lines up with it. */
         const val SNAP_DP = 10f
-
-        /** The narrowest a full card goes (dp), and the least its design is shrunk to get there. */
-        const val NARROWEST_CARD_DP = 120f
-        const val SMALLEST_DESIGN_SCALE = 0.42f
 
         /** A full card's least and most height (dp), and how near its content's height it snaps back to fitting it. */
         const val MIN_HEIGHT_DP = 64f

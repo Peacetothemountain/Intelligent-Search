@@ -15,6 +15,8 @@ import com.pixel.intelligentsearch.core.theme.SearchIconColors
 import com.pixel.intelligentsearch.feature.search.SearchIconPaths
 
 private const val TAG = "SearchWidgetProvider"
+/** Upper bound on rendered 24dp widget icon bitmaps so responsive Day/Night RemoteViews stay well below Binder limits. */
+internal const val MAX_WIDGET_ICON_BITMAP_PX = 64
 
 // Memory-bounded LRU cache for generated vector bitmaps with density awareness.
 // Size bounded by total bitmap memory (max 4MB) to prevent OOM across rapid theme/hue cycles.
@@ -63,6 +65,29 @@ internal val PATH_GEMINI_1 by lazy { PathParser.createPathFromPathData("M11.5,9.
 internal val PATH_GEMINI_2 by lazy { PathParser.createPathFromPathData("M19.0,9.0 l1.25,-2.75 L23.0,5.0 l-2.75,-1.25 L19.0,1.0 l-1.25,2.75 L15.0,5.0 l2.75,1.25 L19.0,9.0 Z") }
 internal val PATH_GEMINI_3 by lazy { PathParser.createPathFromPathData("M19.0,15.0 l-1.25,2.75 L15.0,19.0 l2.75,1.25 L19.0,23.0 l1.25,-2.75 L23.0,19.0 l-2.75,-1.25 L19.0,15.0 Z") }
 
+internal const val DISCOVER_STROKE_WIDTH = 1.8f
+internal const val PATH_DATA_DISCOVER_HORIZON = "M2.4,16.8 L21.6,16.8"
+internal const val PATH_DATA_DISCOVER_ARC = "M3.6,16.8 A8.4,8.4 0 0,1 10.69,8.50"
+internal const val PATH_DATA_DISCOVER_SUN = "M15.21,9.04 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0"
+internal const val PATH_DATA_DISCOVER_DOT_1 = "M18.88,11.98 m-0.95,0 a0.95,0.95 0 1,0 1.9,0 a0.95,0.95 0 1,0 -1.9,0"
+internal const val PATH_DATA_DISCOVER_DOT_2 = "M20.03,14.34 m-0.95,0 a0.95,0.95 0 1,0 1.9,0 a0.95,0.95 0 1,0 -1.9,0"
+
+internal val PATH_DISCOVER_HORIZON by lazy { PathParser.createPathFromPathData(PATH_DATA_DISCOVER_HORIZON) }
+internal val PATH_DISCOVER_ARC by lazy { PathParser.createPathFromPathData(PATH_DATA_DISCOVER_ARC) }
+internal val PATH_DISCOVER_SUN by lazy { PathParser.createPathFromPathData(PATH_DATA_DISCOVER_SUN) }
+internal val PATH_DISCOVER_DOT_1 by lazy { PathParser.createPathFromPathData(PATH_DATA_DISCOVER_DOT_1) }
+internal val PATH_DISCOVER_DOT_2 by lazy { PathParser.createPathFromPathData(PATH_DATA_DISCOVER_DOT_2) }
+
+internal const val PATH_DATA_VOICE_NEBULA_LEFT = "M6.8,7.8 a1.8,1.8 0 0 1 1.8,1.8 v6.4 a1.8,1.8 0 0 1 -3.6,0 v-6.4 a1.8,1.8 0 0 1 1.8,-1.8 Z"
+internal const val PATH_DATA_VOICE_NEBULA_CENTER = "M12,4.3 a1.8,1.8 0 0 1 1.8,1.8 v13.4 a1.8,1.8 0 0 1 -3.6,0 v-13.4 a1.8,1.8 0 0 1 1.8,-1.8 Z"
+internal const val PATH_DATA_VOICE_NEBULA_RIGHT = "M17.2,9.8 a1.8,1.8 0 0 1 1.8,1.8 v2.4 a1.8,1.8 0 0 1 -3.6,0 v-2.4 a1.8,1.8 0 0 1 1.8,-1.8 Z"
+internal const val PATH_DATA_VOICE_NEBULA_SPARKLE = "M19,1.8 C19.34,3.91 20.09,4.66 22.2,5 C20.09,5.34 19.34,6.09 19,8.2 C18.66,6.09 17.91,5.34 15.8,5 C17.91,4.66 18.66,3.91 19,1.8 Z"
+
+internal val PATH_VOICE_NEBULA_LEFT by lazy { PathParser.createPathFromPathData(PATH_DATA_VOICE_NEBULA_LEFT) }
+internal val PATH_VOICE_NEBULA_CENTER by lazy { PathParser.createPathFromPathData(PATH_DATA_VOICE_NEBULA_CENTER) }
+internal val PATH_VOICE_NEBULA_RIGHT by lazy { PathParser.createPathFromPathData(PATH_DATA_VOICE_NEBULA_RIGHT) }
+internal val PATH_VOICE_NEBULA_SPARKLE by lazy { PathParser.createPathFromPathData(PATH_DATA_VOICE_NEBULA_SPARKLE) }
+
 /**
  * The Material G in the four colours the search overlay draws its lens in ([SearchIconColors]), worked out from the
  * accents [pColor], [sColor] and [tColor] for a light ([isPillLight]) or dark pill.
@@ -77,7 +102,7 @@ internal fun createCustomMaterialGBitmap(
     val metrics = context.resources.displayMetrics
     val density = metrics.density
     val densityDpi = metrics.densityDpi
-    val sizePx = (24 * density).toInt().coerceAtLeast(48)
+    val sizePx = (24 * density).toInt().coerceIn(48, MAX_WIDGET_ICON_BITMAP_PX)
     val palette = SearchIconColors.of(SearchIconColors.Accents(pColor, sColor, tColor), isPillLight).g
     val cacheKey = "material_g_v2_${palette.rightArcAndBar}_${palette.bottomArc}_${palette.leftArc}_${palette.topArc}_${isPillLight}_${sizePx}_${densityDpi}"
     bitmapCache.get(cacheKey)?.let { return it }
@@ -172,12 +197,17 @@ private fun renderThemedIcon(
     // The size of the square the icon's paths are drawn on: Lens's is 100 units, the others' 24.
     val viewport = when (resId) {
         R.drawable.ic_camera -> 100f
-        R.drawable.ic_mic, R.drawable.ic_lens_action, R.drawable.ic_search_lens_expressive, R.drawable.ic_music -> 24f
+        R.drawable.ic_mic,
+        R.drawable.ic_lens_action,
+        R.drawable.ic_search_lens_expressive,
+        R.drawable.ic_music,
+        R.drawable.ic_discover_page,
+        R.drawable.ic_voice_nebula -> 24f
         else -> return null
     }
     val metrics = context.resources.displayMetrics
     val densityDpi = metrics.densityDpi
-    val sizePx = (24 * metrics.density).toInt().coerceAtLeast(48)
+    val sizePx = (24 * metrics.density).toInt().coerceIn(48, MAX_WIDGET_ICON_BITMAP_PX)
     val strokeKey = if (resId == R.drawable.ic_music) musicStroke else 0f
     val cacheKey = "icon_${resId}_${accents}_${isPillLight}_${strokeKey}_${sizePx}_${densityDpi}"
     bitmapCache.get(cacheKey)?.let { return it }
@@ -239,6 +269,19 @@ private fun renderThemedIcon(
                 stroke(PATH_MUSIC_2, palette.secondLighter, musicStroke)
                 stroke(PATH_MUSIC_3, palette.primaryDarker, musicStroke)
                 fill(PATH_MUSIC_4, palette.thirdLighter) // note head
+            }
+            R.drawable.ic_discover_page -> {
+                stroke(PATH_DISCOVER_HORIZON, palette.thirdLighter, DISCOVER_STROKE_WIDTH)
+                stroke(PATH_DISCOVER_ARC, palette.secondLighter, DISCOVER_STROKE_WIDTH)
+                fill(PATH_DISCOVER_SUN, palette.primaryDarker)
+                fill(PATH_DISCOVER_DOT_1, palette.thirdLighter)
+                fill(PATH_DISCOVER_DOT_2, palette.secondLighter)
+            }
+            R.drawable.ic_voice_nebula -> {
+                fill(PATH_VOICE_NEBULA_LEFT, palette.secondLighter)
+                fill(PATH_VOICE_NEBULA_CENTER, palette.thirdLighter)
+                fill(PATH_VOICE_NEBULA_RIGHT, palette.secondLighter)
+                fill(PATH_VOICE_NEBULA_SPARKLE, palette.primaryDarker)
             }
         }
 

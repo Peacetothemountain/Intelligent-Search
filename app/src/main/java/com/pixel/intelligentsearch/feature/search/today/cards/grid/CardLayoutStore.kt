@@ -3,12 +3,15 @@ package com.pixel.intelligentsearch.feature.search.today.cards.grid
 import android.annotation.SuppressLint
 import android.content.Context
 import androidx.core.content.edit
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.feature.search.today.cards.CARD_SHAPES
 import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
 import com.pixel.intelligentsearch.feature.search.today.cards.CardFrame
 import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayout
+import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayoutPreset
 import com.pixel.intelligentsearch.feature.search.today.cards.site.AndroidSiteCards
 import com.pixel.intelligentsearch.feature.search.today.cards.site.SiteAddressResult
 import com.pixel.intelligentsearch.feature.search.today.cards.site.normalizeSiteAddress
@@ -98,6 +101,16 @@ internal class CardLayoutStore(context: Context) {
         save()
     }
 
+    /** Applies [preset] to the saved layout while keeping custom app and website cards intact. */
+    fun applyPreset(preset: DiscoverLayoutPreset) {
+        edit { DiscoverLayout.applyPreset(it, preset) }
+    }
+
+    /** Resets Discover back to the curated default Bento layout while keeping custom cards intact. */
+    fun resetLayout() {
+        applyPreset(DiscoverLayoutPreset.BENTO)
+    }
+
     /** Writes run one at a time, in order, each saving the newest layout. */
     private fun save() {
         scope.launch { prefs().edit { putString(KEY, encodeLayout(state.value)) } }
@@ -134,27 +147,62 @@ internal fun layoutForBackup(context: Context): String? {
 
 /**
  * Makes a backup's [json] ([layoutForBackup]) Discover's layout: its cards, places, shapes and hidden parts, checked as
- * any saved layout is ([decodeLayout]). Website cards keep only addresses the reader may open, and app cards in the
- * file are left out; this phone's own app cards stay, after the restored ones, and website cards the backup doesn't
- * have are forgotten. False, and nothing changed, when [json] isn't a layout or is one a newer version made.
+ * any saved layout is ([decodeLayout]). App cards in the file are left out and this phone's own app cards stay, after
+ * the restored ones.
+ *
+ * Website cards ([CardKind.SITE]) are stripped whenever [allowLocalSiteCards] is false (Tor is selected or Web search
+ * is off). Even when [allowLocalSiteCards] is true, unconsented external website URLs from a backup are never silently
+ * planted onto this phone: a [CardKind.SITE] entry is restored only if its normalized URL was already present on this
+ * phone, preserving the user's own already-added sites while blocking third-party background HTTPS beacon injection.
+ * Website cards that do not remain after restore are forgotten from the local site cache.
+ *
+ * Returns false, and nothing changed, when [json] isn't a layout or is one a newer version made.
  */
-internal fun restoreLayout(context: Context, json: String): Boolean {
+internal fun restoreLayout(
+    context: Context,
+    json: String,
+    allowLocalSiteCards: Boolean = NetworkPolicy.siteBlock(SettingsManager.storedPrefs(context)) == null
+): Boolean {
     if (json.isBlank() || json.length > MAX_BACKUP_LAYOUT) return false
-    if (runCatching { JSONObject(json).optJSONArray("cards") }.getOrNull() == null) return false
+    val root = runCatching { JSONObject(json) }.getOrNull() ?: return false
+    if (root.optJSONArray("cards") == null) return false
     // A newer version's layout would read as the default and wipe this phone's website cards: it changes nothing.
-    if (JSONObject(json).optInt("version", 0) > VERSION) return false
+    if (root.optInt("version", 0) > VERSION) return false
     val restored = decodeLayout(json)
-    val cards = restored.cards.mapNotNull { card ->
+    val candidateCards = restored.cards.mapNotNull { card ->
         when (card.kind) {
             CardKind.APP -> null
-            CardKind.SITE -> (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)?.let { card.copy(url = it.address.url) }
+            CardKind.SITE -> if (allowLocalSiteCards) {
+                (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)?.let { card.copy(url = it.address.url) }
+            } else {
+                null
+            }
             else -> card
         }
     }
-    val urls = cards.mapNotNullTo(HashSet()) { it.url }
     val sites = AndroidSiteCards.get(context)
     cardLayoutStore(context).edit { current ->
-        for (card in current.cards) if (card.kind == CardKind.SITE && card.url != null && card.url !in urls) sites.remove(card.url)
+        val localSiteUrls = if (allowLocalSiteCards) {
+            current.cards.mapNotNullTo(HashSet()) { card ->
+                if (card.kind == CardKind.SITE) {
+                    (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)?.address?.url ?: card.url
+                } else {
+                    null
+                }
+            }
+        } else {
+            emptySet()
+        }
+        val cards = candidateCards.filter { card ->
+            card.kind != CardKind.SITE || (card.url != null && card.url in localSiteUrls)
+        }
+        val acceptedUrls = cards.mapNotNullTo(HashSet()) { if (it.kind == CardKind.SITE) it.url else null }
+        for (card in current.cards) {
+            if (card.kind == CardKind.SITE && card.url != null) {
+                val normalized = (normalizeSiteAddress(card.url) as? SiteAddressResult.Ok)?.address?.url ?: card.url
+                if (normalized !in acceptedUrls) sites.remove(card.url)
+            }
+        }
         DiscoverLayout(cards + current.cards.filter { it.kind == CardKind.APP }, restored.hidden)
     }
     return true

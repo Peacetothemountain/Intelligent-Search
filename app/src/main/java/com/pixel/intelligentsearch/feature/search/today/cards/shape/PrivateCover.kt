@@ -2,7 +2,7 @@ package com.pixel.intelligentsearch.feature.search.today.cards.shape
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import com.pixel.intelligentsearch.core.ui.icons.Icons
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,7 +21,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pixel.intelligentsearch.core.ui.icons.filled.Lock
 import kotlin.math.hypot
 
 /*
@@ -74,7 +73,7 @@ internal fun PrivateCover(shape: Shape, modifier: Modifier) {
     ) {
         Layout(
             content = {
-                Icon(Icons.Filled.Lock, contentDescription = null, tint = colors.on, modifier = Modifier.size(22.dp))
+                Icon(Symbols.Filled.Lock, contentDescription = null, tint = colors.on, modifier = Modifier.size(22.dp))
                 Text("Private", style = typography.bodyMedium.copy(fontSize = 13.sp), color = colors.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("Tap to show", style = typography.labelSmall, color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

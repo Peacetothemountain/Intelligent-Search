@@ -201,14 +201,14 @@ internal fun LiveWidget(
     val liveActive = active && started
     val boundClearGen = remember(widgetId, cards) { intArrayOf(cards.clearGeneration) }
     var viewEpoch by remember(widgetId, cards) { mutableIntStateOf(0) }
-    DisposableEffect(cards, liveActive) {
+    DisposableEffect(cards, liveActive, widgetId) {
         if (!liveActive) return@DisposableEffect onDispose {}
         if (boundClearGen[0] != cards.clearGeneration) {
             boundClearGen[0] = cards.clearGeneration
             viewEpoch++
         }
-        cards.startLive()
-        onDispose { cards.stopLive() }
+        cards.startLive(widgetId)
+        onDispose { cards.stopLive(widgetId) }
     }
     val density = LocalDensity.current
     val placeholderColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = CARD_ALPHA).toArgb()

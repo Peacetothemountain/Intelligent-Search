@@ -2,10 +2,12 @@ package com.pixel.intelligentsearch.feature.widget
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.core.content.IntentCompat
@@ -48,6 +50,7 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
         }
         val overlay = target.component?.className.let { it != null && it in OVERLAY_ENTRIES }
         if (overlay) closeLeftoverOverlays(context)
+        val launchOptions = backgroundLaunchOptions()
         try {
             // The overlay brings its own entrance; Lens, voice and shortcuts open with Android's usual motion.
             target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -55,32 +58,63 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
                 target.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 target.putExtra(EXTRA_LAUNCH_UPTIME_MS, android.os.SystemClock.uptimeMillis())
             }
-            context.startActivity(target)
+            if (launchOptions != null) {
+                context.startActivity(target, launchOptions)
+            } else {
+                context.startActivity(target)
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Background activity launch denied for widget tap; refreshing widgets", e)
+            // Default home likely switched away from Pixel Launcher before widgets redrew; clear the
+            // cached home state and switch widgets back to direct Activity PendingIntents.
+            clearHomeCache()
+            refreshWidgets(context)
+            return
         } catch (e: Exception) {
             Log.w(TAG, "The search bar's tap couldn't open its target", e)
             // Its app was removed or disabled after the bar was drawn and before this process could hear of it: drawn
             // again, the slot points at what it falls back to, and no launch animation is owed for this tap.
+            clearHomeCache()
             refreshWidgets(context)
             return
         }
-        try {
-            context.startActivity(
-                Intent(context, LaunchAnimationSink::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "The launch animation sink couldn't start", e)
+        val knownIsPixel = if (IS_ROBOLECTRIC) {
+            homeIsPixelLauncher(context)
+        } else {
+            cachedHomeIsPixelLauncher(context)
+        }
+        // Only Pixel Launcher attaches a remote widget launch animation to a broadcast tap; skip the sink
+        // once we already know the default home app is another launcher.
+        val shouldLaunchSink = knownIsPixel != false &&
+            target.component?.className != LaunchAnimationSink::class.java.name
+        if (shouldLaunchSink) {
+            try {
+                val sinkIntent = Intent(context, LaunchAnimationSink::class.java)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                            Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                    )
+                if (launchOptions != null) {
+                    context.startActivity(sinkIntent, launchOptions)
+                } else {
+                    context.startActivity(sinkIntent)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "The launch animation sink couldn't start", e)
+            }
         }
         // Check after launching so the tap never stalls on a PackageManager IPC before startActivity
-        // or during the overlay's first frame on Main.
-        val cachedIsPixel = cachedHomeIsPixelLauncher(context)
-        if (cachedIsPixel == false) {
+        // or during the overlay's first frame on Main. Re-verify off the cache on IO so a recent
+        // launcher switch heals widgets back to direct Activity PendingIntents right away.
+        if (knownIsPixel == false) {
+            clearHomeCache()
             refreshWidgets(context)
-        } else if (cachedIsPixel == null) {
+        } else {
             val appContext = context.applicationContext ?: context
             val dispatched = runCatching {
                 appContext.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
-                    if (!homeIsPixelLauncher(appContext)) refreshWidgets(appContext)
+                    if (!refreshHomeIsPixelLauncher(appContext)) refreshWidgets(appContext)
                 }
             }.isSuccess
             if (!dispatched && IS_ROBOLECTRIC) {
@@ -90,24 +124,20 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
     }
 
     /**
-     * An overlay left in the background (Settings opened from it, then Home) would be brought back, and Android shows a
-     * placeholder of it first: drawn from the theme, as the overlay keeps itself out of Recents screenshots, a black
-     * screen under a lavender status bar. Closed here, the bar always opens a fresh one.
+     * An overlay left in the background would be brought back with a theme placeholder first. Closed here so the bar
+     * opens a fresh one, but only when the top activity is still an overlay — if the user opened Settings (or another
+     * screen) on top of the overlay, leave that task intact.
      */
     private fun closeLeftoverOverlays(context: Context) {
         if (App.activeOverlayCount == 0) return
-        runCatching {
-            val am = context.getSystemService(ActivityManager::class.java) ?: return
-            for (task in am.appTasks) {
-                val base = task.taskInfo?.baseActivity?.className
-                if (base != null && base in OVERLAY_ENTRIES) {
-                    task.finishAndRemoveTask()
-                }
-            }
-        }
+        closeLeftoverOverlayTasks(context)
     }
 
     private fun refreshWidgets(context: Context) {
+        onRefreshWidgetsForTest?.let { hook ->
+            hook(context)
+            return
+        }
         runCatching {
             SearchWidgetProvider.updateAllWidgets(context)
         }.onFailure { Log.w(TAG, "Couldn't redraw the widgets for the new home app", it) }
@@ -119,7 +149,10 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
         internal const val EXTRA_LAUNCH_UPTIME_MS = "com.pixel.intelligentsearch.extra.LAUNCH_UPTIME_MS"
         private const val PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
         private const val HOME_CACHE_TTL_MS = 30_000L
-        private val IS_ROBOLECTRIC = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        private val IS_ROBOLECTRIC = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+        @Volatile
+        internal var onRefreshWidgetsForTest: ((Context) -> Unit)? = null
 
         private class HomeCacheEntry(
             val appContextRef: java.lang.ref.WeakReference<Context>,
@@ -138,10 +171,50 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
         private val OVERLAY_ENTRIES = setOf(
             MainActivity::class.java.name,
             SearchActivity::class.java.name,
+            com.pixel.intelligentsearch.feature.search.DiscoverActivity::class.java.name,
             WidgetActivity::class.java.name,
             VoiceNebulaActivity::class.java.name,
             com.pixel.intelligentsearch.feature.gemini.GeminiOverlayActivity::class.java.name
         )
+
+        internal fun isPureOverlayTask(taskInfo: ActivityManager.RecentTaskInfo?): Boolean {
+            val base = taskInfo?.baseActivity?.className ?: return false
+            if (base !in OVERLAY_ENTRIES) return false
+            val top = taskInfo.topActivity?.className
+            return top == null || top in OVERLAY_ENTRIES
+        }
+
+        internal fun closeLeftoverOverlayTasks(context: Context) {
+            runCatching {
+                val am = context.getSystemService(ActivityManager::class.java) ?: return
+                for (task in am.appTasks) {
+                    runCatching {
+                        if (isPureOverlayTask(task.taskInfo)) {
+                            task.finishAndRemoveTask()
+                        }
+                    }
+                }
+            }
+        }
+
+        internal fun backgroundLaunchOptions(): Bundle? =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                try {
+                    @Suppress("DEPRECATION")
+                    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+                    } else {
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    }
+                    ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(mode)
+                        .toBundle()
+                } catch (_: Throwable) {
+                    null
+                }
+            } else {
+                null
+            }
 
         private fun cachedHomeIsPixelLauncher(context: Context): Boolean? {
             if (IS_ROBOLECTRIC) return null
@@ -155,12 +228,7 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
             }
         }
 
-        /**
-         * Whether the home screen is Pixel Launcher, which lets a broadcast tap start an activity (it sends widget taps
-         * with background activity starts allowed). Other launchers keep activity taps, which always open.
-         */
-        fun homeIsPixelLauncher(context: Context): Boolean {
-            cachedHomeIsPixelLauncher(context)?.let { return it }
+        private fun refreshHomeIsPixelLauncher(context: Context): Boolean {
             val appCtx = context.applicationContext ?: context
             val isPixel = runCatching {
                 context.packageManager.resolveActivityCompat(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
@@ -174,6 +242,15 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
                 )
             }
             return isPixel
+        }
+
+        /**
+         * Whether the home screen is Pixel Launcher, which lets a broadcast tap start an activity (it sends widget taps
+         * with background activity starts allowed). Other launchers keep activity taps, which always open.
+         */
+        fun homeIsPixelLauncher(context: Context): Boolean {
+            cachedHomeIsPixelLauncher(context)?.let { return it }
+            return refreshHomeIsPixelLauncher(context)
         }
 
         /** A widget tap that opens [target] through this receiver; [requestCode] keeps each tap's own. */

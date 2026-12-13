@@ -94,10 +94,10 @@ internal fun shapedAlarm(context: Context, alarm: GlanceAlarm, now: Long): Shape
 }
 
 /** What is playing, with how far through the track it is now. */
-internal fun shapedMedia(media: GlanceMedia): ShapedContent.Media {
+internal fun shapedMedia(media: GlanceMedia, elapsedMs: Long = SystemClock.elapsedRealtime()): ShapedContent.Media {
     val progress = media.progress?.let { p ->
         if (p.durationMs <= 0L) null else {
-            val moved = ((SystemClock.elapsedRealtime() - p.updatedAtElapsed) * p.speed).toLong()
+            val moved = ((elapsedMs - p.updatedAtElapsed) * p.speed).toLong()
             ((p.positionMs + moved).toFloat() / p.durationMs).coerceIn(0f, 1f)
         }
     }

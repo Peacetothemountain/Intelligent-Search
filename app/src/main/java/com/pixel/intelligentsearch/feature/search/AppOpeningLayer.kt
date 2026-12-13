@@ -43,6 +43,7 @@ import androidx.compose.ui.util.lerp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -95,10 +96,41 @@ internal class AppOpenings {
 }
 
 /** How far the motion has come (0 at the icon, 1 filling the screen) when the app itself is started. */
-internal const val APP_OPENING_START_AT = 0.995f
+internal const val APP_OPENING_START_AT = 0.95f
 
 /** How long the drawn splash waits for the app to take over before it gives the overlay back. */
 internal const val APP_OPENING_HANDOFF_TIMEOUT_MS = 1500L
+
+/**
+ * Idempotent launch handoff gate for [AppOpeningLayer]: invokes [start] at most once as soon as
+ * the opening spring reaches [threshold] ([APP_OPENING_START_AT]), or via [ensureLaunched] if the
+ * animation is cancelled or snapped early before crossing the threshold.
+ */
+internal class AppOpeningHandoff(
+    private val start: () -> Boolean,
+    private val threshold: Float = APP_OPENING_START_AT
+) {
+    var launched: Boolean = false
+        private set
+    var opened: Boolean = false
+        private set
+
+    fun onProgress(progress: Float): Boolean {
+        if (launched || progress < threshold) return false
+        return trigger()
+    }
+
+    fun ensureLaunched(): Boolean {
+        if (launched) return false
+        return trigger()
+    }
+
+    private fun trigger(): Boolean {
+        launched = true
+        opened = start()
+        return true
+    }
+}
 
 /**
  * The opening of Android 17's launcher, drawn in the overlay's own window (Android lets only the launcher move another
@@ -135,18 +167,36 @@ private fun AppOpeningSurface(opening: AppOpening, onProgress: (Float) -> Unit, 
     }
 
     LaunchedEffect(opening) {
-        launch { snapshotFlow { progress.value.coerceIn(0f, 1f) * fade.value }.collect(onProgress) }
+        val handoff = AppOpeningHandoff(opening.start, APP_OPENING_START_AT)
+        val progressJob = launch {
+            snapshotFlow { progress.value.coerceIn(0f, 1f) * fade.value }.collect(onProgress)
+        }
+        val launchReady = CompletableDeferred<Boolean>()
         // Critically damped: it comes to rest without overshooting, so it is still when the real splash takes over.
-        launch { progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = 500f)) }
-        snapshotFlow { progress.value }.first { it >= APP_OPENING_START_AT }
-        val opened = opening.start()
+        // Hand off at 0.95f to overlap activity startup with the final imperceptible ~120ms spring settling tail.
+        val animJob = launch {
+            try {
+                progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = 500f)) {
+                    if (handoff.onProgress(value)) {
+                        launchReady.complete(handoff.opened)
+                    }
+                }
+            } finally {
+                if (handoff.ensureLaunched()) {
+                    launchReady.complete(handoff.opened)
+                }
+            }
+        }
+        val opened = launchReady.await()
         // The app covers the overlay (which then stops) or it never came up: then the overlay comes back. One that
         // didn't open at all (turned off or removed) has nothing to wait for.
         val left = if (!opened) null else withTimeoutOrNull(APP_OPENING_HANDOFF_TIMEOUT_MS) {
             lifecycleOwner.lifecycle.currentStateFlow.first { !it.isAtLeast(Lifecycle.State.RESUMED) }
         }
         if (left == null) {
+            animJob.cancel()
             fade.animateTo(0f, tween(200))
+            progressJob.cancel()
             onDone()
         }
     }

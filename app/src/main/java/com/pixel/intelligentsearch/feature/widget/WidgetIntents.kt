@@ -152,6 +152,7 @@ fun getShortcutIconRes(shortcut: String, isMaterialYou: Boolean = true): Int {
         "News" -> R.drawable.ic_news
         "Calculator" -> R.drawable.ic_calculator
         "Discover" -> R.drawable.ic_discover
+        "Discover Page" -> R.drawable.ic_discover_page
         "Voice Nebula" -> R.drawable.ic_voice_nebula
         else -> R.drawable.ic_camera
     }
@@ -321,14 +322,39 @@ fun getVoiceActionIntent(context: Context): Intent {
     }
 }
 
-/** Opens Google's official floating Gemini Live overlay (`Floaty$ConversationMode`). */
+/**
+ * Opens Google's official floating Gemini Live overlay (`Floaty$ConversationMode`) when available,
+ * or falls back cleanly to the Gemini app (or Intelligent Search's own Gemini Voice overlay) when
+ * Intelligent Search holds `ROLE_ASSISTANT`, no assistant is chosen, or `SearchManager.launchAssist`
+ * is unavailable.
+ */
 fun getGeminiLiveActionIntent(context: Context): Intent {
+    if (!com.pixel.intelligentsearch.feature.gemini.GeminiOverlayHandoff.canLaunchFloatingLive(context)) {
+        return geminiLiveFallbackIntent(context)
+    }
     return Intent(context, WidgetActivity::class.java).apply {
         action = "com.pixel.intelligentsearch.LAUNCH_GEMINI_OVERLAY"
         putExtra("launch_gemini_overlay", true)
         putExtra(EXTRA_LAUNCH_GEMINI_LIVE, true)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
     }
+}
+
+private fun geminiLiveFallbackIntent(context: Context): Intent {
+    val prefs = com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+    if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)) {
+        return torUrlIntent(context, "https://gemini.google.com/app") ?: getGeminiSearchIntent(context)
+    }
+    val geminiApp = runCatching {
+        context.packageManager.getLaunchIntentForPackage(GoogleApps.GEMINI_APP)
+    }.getOrNull()
+    if (geminiApp != null) {
+        return geminiApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return getGeminiSearchIntent(context).putExtra(
+        com.pixel.intelligentsearch.feature.gemini.GeminiOverlayActivity.EXTRA_START_VOICE,
+        true
+    )
 }
 
 /** Opens the new Material You floating Gemini pill overlay anchored at the bottom of the screen. */
@@ -412,6 +438,7 @@ fun getShortcutIntent(context: Context, shortcut: String): Intent {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         "Calculator" -> getCalculatorIntent(context)
         "Discover" -> getDiscoverIntent(context)
+        "Discover Page" -> getDiscoverPageIntent(context)
         "Voice Nebula" -> Intent(context, VoiceNebulaActivity::class.java)
         else -> getLensSearchIntent(context)
     }
@@ -508,6 +535,16 @@ fun getDiscoverIntent(context: Context): Intent =
     torTopicSearch(context, "News")
         ?: resolveGoogleAppLaunchIntent(context)
         ?: playStorePage(context, GoogleApps.GOOGLE_APP)
+
+/**
+ * Intelligent Search's own Discover page shortcut: opens [DiscoverActivity] directly without raising the keyboard,
+ * working regardless of whether the Google app is installed or Tor is chosen as the search engine.
+ */
+fun getDiscoverPageIntent(context: Context): Intent =
+    Intent(context, com.pixel.intelligentsearch.feature.search.DiscoverActivity::class.java).apply {
+        action = com.pixel.intelligentsearch.feature.search.DiscoverActivity.ACTION_OPEN_DISCOVER
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+    }
 
 /** The Play Store page of [packageName], for a shortcut whose app isn't installed. */
 private fun playStorePage(context: Context, packageName: String): Intent {

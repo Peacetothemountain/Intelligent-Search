@@ -233,7 +233,8 @@ internal fun GeminiOverlayScreen(
     autoFocusAskBar: Boolean = true,
     previewBurst: Pair<Float, Float>? = null,
     holdOpening: Boolean = false,
-    onOpeningSqueeze: () -> Unit = {}
+    onOpeningSqueeze: () -> Unit = {},
+    floatingLiveAvailable: Boolean = true
 ) {
     val modeState = rememberUpdatedState(mode)
     val baseModeState = rememberUpdatedState(baseMode)
@@ -248,6 +249,7 @@ internal fun GeminiOverlayScreen(
     val rippleTriggerState = rememberUpdatedState(rippleTrigger)
     val isAskBarExpandedState = rememberUpdatedState(isAskBarExpanded)
     val autoFocusAskBarState = rememberUpdatedState(autoFocusAskBar)
+    val floatingLiveAvailableState = rememberUpdatedState(floatingLiveAvailable)
 
     GeminiOverlayScreen(
         modeProvider = remember { { modeState.value } },
@@ -286,7 +288,8 @@ internal fun GeminiOverlayScreen(
         autoFocusAskBarProvider = remember { { autoFocusAskBarState.value } },
         previewBurst = previewBurst,
         holdOpening = holdOpening,
-        onOpeningSqueeze = onOpeningSqueeze
+        onOpeningSqueeze = onOpeningSqueeze,
+        floatingLiveAvailableProvider = remember { { floatingLiveAvailableState.value } }
     )
 }
 
@@ -334,7 +337,8 @@ internal fun GeminiOverlayScreen(
     autoFocusAskBarProvider: () -> Boolean = { true },
     previewBurst: Pair<Float, Float>? = null,
     holdOpening: Boolean = false,
-    onOpeningSqueeze: () -> Unit = {}
+    onOpeningSqueeze: () -> Unit = {},
+    floatingLiveAvailableProvider: () -> Boolean = { true }
 ) {
     val mode = modeProvider()
     val baseMode = baseModeProvider()
@@ -580,23 +584,19 @@ internal fun GeminiOverlayScreen(
             )
         }
 
-        // Full-size overlay container without a redundant outer alpha layer: Layer A combines
-        // scrimAppear * layerAAlphaState into a single graphicsLayer so at most 1 offscreen buffer is allocated.
+        // Full-size overlay container without any full-screen alpha graphicsLayer: alpha lives strictly
+        // on the bottom-anchored content boxes so open/close/sheet fades never allocate a full-screen GPU FBO.
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.BottomCenter
         ) {
             // Layer A: Floating Pill <-> Unified Morphing Voice/Ask Bar.
-            // Kept fillMaxSize so its single combined alpha layer never clips the overflowing star halo!
+            // Outer fillMaxSize Box handles sheet-open touch/focus/semantics interception without a graphicsLayer.
             val latestOnCloseSheet by rememberUpdatedState(onCloseAttachSheet)
             Box(
                 contentAlignment = Alignment.BottomCenter,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = (scrimAppear.value * layerAAlphaState.value).coerceIn(0f, 1f)
-                        clip = false
-                    }
                     .then(
                         if (sheetOpen) {
                             Modifier
@@ -663,7 +663,13 @@ internal fun GeminiOverlayScreen(
                     { autoFocusAskBarProvider() && barReadyForImeState.value }
                 }
 
-                Box(contentAlignment = Alignment.BottomCenter) {
+                Box(
+                    contentAlignment = Alignment.BottomCenter,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = (scrimAppear.value * layerAAlphaState.value).coerceIn(0f, 1f)
+                        clip = false
+                    }
+                ) {
                     if (pillMounted) {
                         Box(modifier = if (!isPillBase) Modifier.clearAndSetSemantics {} else Modifier) {
                             GeminiFloatingPill(
@@ -714,7 +720,9 @@ internal fun GeminiOverlayScreen(
                                 onSwipeDown = {
                                     playCancelHaptic()
                                     onDismiss()
-                                }
+                                },
+                                floatingLiveAvailable = floatingLiveAvailableProvider(),
+                                onOpenCamera = onOpenCamera
                             )
                         }
                     }
@@ -763,7 +771,8 @@ internal fun GeminiOverlayScreen(
                                 onSwipeDown = {
                                     playCancelHaptic()
                                     onDismiss()
-                                }
+                                },
+                                floatingLiveAvailableProvider = floatingLiveAvailableProvider
                             )
                         }
                     }
@@ -806,7 +815,8 @@ internal fun GeminiOverlayScreen(
                     onSwipeDown = {
                         playCancelHaptic()
                         onCloseAttachSheet()
-                    }
+                    },
+                    floatingLiveAvailable = floatingLiveAvailableProvider()
                 )
             }
         }

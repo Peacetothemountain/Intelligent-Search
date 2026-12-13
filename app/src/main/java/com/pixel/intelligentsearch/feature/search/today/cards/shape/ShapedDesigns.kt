@@ -1,7 +1,7 @@
 package com.pixel.intelligentsearch.feature.search.today.cards.shape
 
 import android.graphics.Paint
-import com.pixel.intelligentsearch.core.ui.icons.Icons
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -11,10 +11,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import com.pixel.intelligentsearch.core.ui.icons.filled.Alarm
-import com.pixel.intelligentsearch.core.ui.icons.filled.LocalShipping
-import com.pixel.intelligentsearch.core.ui.icons.filled.Lock
-import com.pixel.intelligentsearch.core.ui.icons.filled.Timer
 import com.pixel.intelligentsearch.feature.search.today.cards.ShapedContent
 import kotlin.math.max
 import kotlin.math.min
@@ -193,7 +189,7 @@ internal fun Stage.timer(c: ShapedContent.Timer) {
     fill(colors.card)
     gauge(0.86f, colors.acc, 6f, c.sweep.coerceIn(0f, 1f) * p(150f, 900f))
     content {
-        icon(Icons.Filled.Timer, MID, MID - 28f, 18f, colors.acc)
+        icon(Symbols.Filled.Timer, MID, MID - 28f, 18f, colors.acc)
         text(c.reading, MID, MID + 12f, 36f, colors.on, maxWidth = 130f, main = true)
         text(c.label, MID, MID + 30f, 11f, colors.sub, maxWidth = 110f)
     }
@@ -240,7 +236,7 @@ internal fun Stage.alarm(c: ShapedContent.Alarm, nowDegrees: Float) {
     if (v >= 1f) {
         val bell = dialPoint(a1, r)
         scope.drawCircle(dim(colors.acc), 9.5f, bell)
-        icon(Icons.Filled.Alarm, bell.x, bell.y, 12f, colors.ink, keep = true)
+        icon(Symbols.Filled.Alarm, bell.x, bell.y, 12f, colors.ink, keep = true)
     }
     content {
         text(c.day, MID, MID - 20f, 11f, colors.sub, maxWidth = 110f)
@@ -254,7 +250,7 @@ internal fun Stage.delivery(c: ShapedContent.Delivery) {
     fill(colors.card)
     clipped { glow(colors.acc, 0.14f, 0.5f, 0.3f, 0.7f) }
     content {
-        icon(Icons.Filled.LocalShipping, MID, MID - 26f, 26f, colors.acc)
+        icon(Symbols.Filled.LocalShipping, MID, MID - 26f, 26f, colors.acc)
         val lines = lines(c.headline, 15f, 124f, 2, W_MEDIUM)
         lines.forEachIndexed { i, line ->
             val y = if (lines.size == 1) MID + 10f else MID + 4f + i * 17f
@@ -353,7 +349,7 @@ internal fun Stage.privateCover(opacity: Float) {
     val before = alpha
     alpha = opacity
     clipped { stripes(colors.cover.copy(alpha = opacity), colors.on.copy(alpha = 0.07f * opacity)) }
-    icon(Icons.Filled.Lock, MID, MID - 12f, 22f, colors.on)
+    icon(Symbols.Filled.Lock, MID, MID - 12f, 22f, colors.on)
     text("Private", MID, MID + 15f, 13f, colors.on, maxWidth = 130f, main = true)
     text("Tap to show", MID, MID + 31f, 10f, colors.sub, maxWidth = 130f)
     alpha = before

@@ -7,16 +7,12 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.os.Bundle
 import android.os.Handler
-import android.os.HandlerThread
-import android.os.Process
+import android.os.Looper
+import android.os.SystemClock
 import android.util.SizeF
 import android.view.View
-import android.widget.AdapterView
-import android.widget.FrameLayout
 import android.widget.RemoteViews
-import android.widget.TextView
 import com.pixel.intelligentsearch.feature.search.today.cards.SnapLayout
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -25,28 +21,30 @@ import kotlin.math.roundToInt
  */
 
 /**
- * The widget reader, in the reader process only. It listens on Discover's widget host, which nothing ever shows, and
- * catches each widget's update before it is drawn. The update is applied on a background thread in the plain
- * application context (a themed context made every widget fail to apply), laid out at [READ_SIZE_DP], and read into a
- * [SnapCandidate] for [sink]. Lists are applied with the widget's own host view as their parent, which their adapter
- * needs to find the widget, and their rows are read once loaded, waiting up to about two seconds. Whether a read can
- * be trusted is decided in the app, which knows the last good one.
+ * The widget reader, in the reader process only. It listens on Discover's widget host when no live widget is showing
+ * ([read]), or inflates raw [RemoteViews] forwarded from the app's live host ([readRemoteViews]) without contending on
+ * [WIDGET_HOST_ID]. Every [RemoteViews.apply], layout pass, view-tree walk, and [android.widget.AdapterView] poll runs
+ * on the reader process's main looper so Android view and adapter contracts are upheld, bounded by attempt and timeout
+ * caps. Lists are applied with an [AppWidgetHostView] carrying the widget's id as their parent, which their adapter
+ * needs to bind, and their rows are read once loaded, waiting up to about two seconds.
  */
 internal class WidgetReaderCore(context: Context, private val sink: (widgetId: Int, read: SnapCandidate) -> Unit) {
     private val app = context.applicationContext
     private val density = app.resources.displayMetrics.density
     private val scaled = density * app.resources.configuration.fontScale
     private val sizePx = (READ_SIZE_DP * density).roundToInt()
-    private val thread = HandlerThread("widget-reader", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
-    private val bg = Handler(thread.looper)
-    private val cards = ConcurrentHashMap<Int, Card>()
+    private val main = Handler(Looper.getMainLooper())
+    private val cards = HashMap<Int, Card>()
     private var listening = false
+    @Volatile
+    private var stopped = false
 
     /** One widget being read: its info, which update is newest ([gen]), its placeholder text, and its last read. */
     private class Card(val id: Int, val info: AppWidgetProviderInfo) {
-        @Volatile var gen = 0
+        var gen = 0
         var initialTexts: Set<String>? = null
-        @Volatile var last: SnapCandidate? = null
+        var last: SnapCandidate? = null
+        var parent: AppWidgetHostView? = null
     }
 
     private val host = object : AppWidgetHost(app, WIDGET_HOST_ID) {
@@ -54,55 +52,98 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
             CaptureView(context)
     }
 
-    /** Starts reading [ids]; a widget already being read reports its last read again. Call on the main thread. */
+    /** Starts reading [ids] via this reader's own host; a widget already being read reports its last read again. */
     fun read(ids: IntArray) {
-        if (!listening) {
-            listening = runCatching { host.startListening() }.isSuccess
+        runOnMain {
             if (!listening) {
-                ids.forEach { sink(it, SnapCandidate(ReadVerdict.WAITING)) }
-                return
+                listening = runCatching { host.startListening() }.isSuccess
+                if (!listening) {
+                    ids.forEach { sink(it, SnapCandidate(ReadVerdict.WAITING)) }
+                    return@runOnMain
+                }
             }
-        }
-        val manager = AppWidgetManager.getInstance(app)
-        for (id in ids) {
-            val known = cards[id]
-            if (known != null) {
-                known.last?.let { sink(id, it) }
-                continue
-            }
-            val info = runCatching { manager.getAppWidgetInfo(id) }.getOrNull()
-            if (info == null) {
-                sink(id, SnapCandidate(ReadVerdict.REMOVED))
-                continue
-            }
-            val card = Card(id, info)
-            cards[id] = card
-            try {
-                val view = host.createView(app, id, info)
-                view.updateAppWidgetSize(Bundle(), listOf(SizeF(READ_SIZE_DP.toFloat(), READ_SIZE_DP.toFloat())))
-            } catch (_: RuntimeException) {
-                emit(card, SnapCandidate(ReadVerdict.WAITING))
+            val manager = AppWidgetManager.getInstance(app)
+            for (id in ids) {
+                val known = cards[id]
+                if (known != null) {
+                    known.last?.let { sink(id, it) }
+                    continue
+                }
+                val info = runCatching { manager.getAppWidgetInfo(id) }.getOrNull()
+                if (info == null) {
+                    sink(id, SnapCandidate(ReadVerdict.REMOVED))
+                    continue
+                }
+                val card = Card(id, info)
+                cards[id] = card
+                try {
+                    val view = host.createView(app, id, info)
+                    view.updateAppWidgetSize(Bundle(), listOf(SizeF(READ_SIZE_DP.toFloat(), READ_SIZE_DP.toFloat())))
+                } catch (_: RuntimeException) {
+                    emit(card, SnapCandidate(ReadVerdict.WAITING))
+                }
             }
         }
     }
 
-    /** Stops listening and ends the background thread. */
+    /**
+     * Reads [remoteViews] captured by the app's live [AppWidgetHost] for widget [id] without starting this reader's
+     * host listener, avoiding [WIDGET_HOST_ID] contention while live widgets are visible.
+     */
+    fun readRemoteViews(id: Int, remoteViews: RemoteViews?) {
+        runOnMain {
+            val manager = AppWidgetManager.getInstance(app)
+            val card = cards[id] ?: run {
+                val info = runCatching { manager.getAppWidgetInfo(id) }.getOrNull()
+                if (info == null) {
+                    sink(id, SnapCandidate(ReadVerdict.REMOVED))
+                    return@runOnMain
+                }
+                Card(id, info).also { cards[id] = it }
+            }
+            val parent = card.parent ?: AppWidgetHostView(app).apply {
+                setAppWidget(id, card.info)
+            }.also { card.parent = it }
+            main.post { if (!stopped) read(id, remoteViews, parent) }
+        }
+    }
+
+    /** Stops listening and cancels any pending main-looper reads or adapter polls. */
     fun stop() {
-        if (listening) runCatching { host.stopListening() }
-        listening = false
-        thread.quitSafely()
+        stopped = true
+        main.removeCallbacksAndMessages(null)
+        val teardown = Runnable {
+            if (listening) runCatching { host.stopListening() }
+            listening = false
+            cards.clear()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) teardown.run() else main.post(teardown)
     }
 
-    /** The host view of a card: never shown, and never builds the widget's views on the main thread. */
+    private fun runOnMain(action: () -> Unit) {
+        if (stopped) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            main.post { if (!stopped) action() }
+        }
+    }
+
+    /** The host view of a card: never shown; defers inflation onto the main looper queue so host setup completes first. */
     private inner class CaptureView(context: Context) : AppWidgetHostView(context) {
         override fun updateAppWidget(remoteViews: RemoteViews?) {
             val id = appWidgetId
             val parent = this
-            bg.post { read(id, remoteViews, parent) }
+            main.post { if (!stopped) read(id, remoteViews, parent) }
         }
     }
 
     private fun read(id: Int, rv: RemoteViews?, parent: AppWidgetHostView) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { if (!stopped) read(id, rv, parent) }
+            return
+        }
+        if (stopped) return
         val card = cards[id] ?: return
         val gen = ++card.gen
         try {
@@ -115,7 +156,8 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
             layout(v, sizePx, sizePx)
             val r = readSnap(v, scaled)
             if (r.adapters.isNotEmpty()) {
-                bg.postDelayed({ items(card, gen, r, 0) }, 60)
+                val deadlineMs = SystemClock.uptimeMillis() + ADAPTER_TIMEOUT_MS
+                main.postDelayed({ items(card, gen, r, 0, 0, deadlineMs) }, INITIAL_ITEMS_DELAY_MS)
                 return
             }
             finish(card, r)
@@ -136,9 +178,9 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
         }
     }
 
-    /** Reads up to [MAX_ROWS] rows of a widget's lists once their adapters have them, giving up after about two seconds. */
-    private fun items(card: Card, gen: Int, r: SnapRead, attempt: Int, emptyPolls: Int = 0) {
-        if (gen != card.gen) return // a newer update replaced this one
+    /** Reads up to [MAX_ROWS] rows of a widget's lists once their adapters have them, bounded by attempts and timeout. */
+    private fun items(card: Card, gen: Int, r: SnapRead, attempt: Int, emptyPolls: Int, deadlineMs: Long) {
+        if (stopped || gen != card.gen) return // stopped or a newer update replaced this one
         try {
             val items = ArrayList<List<String>>()
             var done = true
@@ -169,8 +211,8 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
             if (done && count == 0 && nextEmpty < EMPTY_SETTLE_POLLS) {
                 done = false
             }
-            if (!done && attempt < 30) {
-                bg.postDelayed({ items(card, gen, r, attempt + 1, nextEmpty) }, 70)
+            if (!done && attempt < MAX_ITEM_ATTEMPTS && SystemClock.uptimeMillis() < deadlineMs) {
+                main.postDelayed({ items(card, gen, r, attempt + 1, nextEmpty, deadlineMs) }, ITEMS_POLL_DELAY_MS)
                 return
             }
             r.items = items
@@ -216,6 +258,12 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
     private companion object {
         /** Consecutive 0-count polls (~0.9 s) required before resolving an async list widget as empty. */
         const val EMPTY_SETTLE_POLLS = 12
+
+        /** Upper bound on adapter polling iterations and total elapsed uptime before resolving. */
+        const val MAX_ITEM_ATTEMPTS = 30
+        const val INITIAL_ITEMS_DELAY_MS = 60L
+        const val ITEMS_POLL_DELAY_MS = 70L
+        const val ADAPTER_TIMEOUT_MS = 2_500L
 
         fun layout(v: View, w: Int, h: Int) {
             v.measure(

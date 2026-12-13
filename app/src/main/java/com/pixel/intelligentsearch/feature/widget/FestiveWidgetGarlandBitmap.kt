@@ -10,36 +10,63 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.util.LruCache
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withScale
 import androidx.core.graphics.withTranslation
+import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.roundToInt
 
 /**
  * Pixel-exact, width-aware bitmap renderer for the home-screen widget pine garland & C9 teardrop fairy
  * lights in [com.pixel.intelligentsearch.core.theme.ThemeMode.FESTIVE] and
  * [com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON].
  *
- * Drawing per responsive width bucket avoids `scaleType="fitXY"` oval distortion across narrow (2-cell)
- * and wide (5-cell / Pixel dock / foldable) widgets, and insets the garland endpoints safely inside the
- * rounded capsule corners so `clipToOutline="true"` never clips the holly sprig, ribbon bow, or bulbs.
+ * Renders at the bar's true aspect geometry (capped at [MAX_BITMAP_WIDTH_PX] for Binder budget) so
+ * `scaleType="fitXY"` never stretches round holly berries or teardrop C9 bulbs into ovals across narrow
+ * (2-cell), wide (5-cell), or unfolded tablet/foldable widgets. Insets garland endpoints safely inside
+ * rounded capsule corners and adapts bulb, pine, and snow-frost contrast to dark vs light bar fills.
  */
 internal object FestiveWidgetGarlandBitmap {
 
-    private const val HEIGHT_DP = 22f
-    private const val RENDER_SCALE = 2f
+    internal const val HEIGHT_DP = 22f
+    private const val RENDER_SCALE = 1.5f
+    internal const val MAX_BITMAP_WIDTH_PX = 420
+    private const val MIN_WIDTH_DP = 110f
+    private const val MAX_WIDTH_DP = 1024f
 
-    private val BULB_COLORS = intArrayOf(
+    // Luminous glowing jewel bulbs for dark bars/rims.
+    internal val BULB_COLORS_DARK = intArrayOf(
         0xFFFFC947.toInt(), // Champagne amber
-        0xFFFF3B4E.toInt(), // Classic ruby crimson
+        0xFFFF4D5E.toInt(), // Classic ruby crimson (>= 4.5:1 on dark pine)
         0xFF28DB82.toInt(), // Jewel holly emerald
         0xFF5BC2FF.toInt(), // Winter ice sapphire
         0xFFFFF1BA.toInt()  // Candlelight warm white
     )
 
-    private const val PINE_SHADOW = 0xFF0B3821.toInt()
-    private const val PINE_MID = 0xFF1D7447.toInt()
-    private const val PINE_LIGHT = 0xFF3CB574.toInt()
-    private const val PINE_FROST = 0xFF6DD49C.toInt()
+    // Deep saturated jewel bulbs for light bars/rims (>= 4:1 contrast on light fills).
+    internal val BULB_COLORS_LIGHT = intArrayOf(
+        0xFFB86B00.toInt(), // Burnished amber gold
+        0xFFC91C32.toInt(), // Deep ruby crimson
+        0xFF0E7C47.toInt(), // Jewel holly emerald
+        0xFF1467B3.toInt(), // Deep winter sapphire
+        0xFF8A3FA0.toInt()  // Heirloom plum amethyst
+    )
+
+    private const val PINE_SHADOW_DARK = 0xFF0F4A2B.toInt()
+    private const val PINE_MID_DARK = 0xFF228853.toInt()
+    private const val PINE_LIGHT_DARK = 0xFF47C782.toInt()
+    private const val PINE_FROST_DARK = 0xFF9AF0C0.toInt()
+
+    private const val PINE_SHADOW_LIGHT = 0xFF0A321D.toInt()
+    private const val PINE_MID_LIGHT = 0xFF18683F.toInt()
+    private const val PINE_LIGHT_LIGHT = 0xFF2E9C60.toInt()
+    private const val PINE_FROST_LIGHT = 0xFF5FC48C.toInt()
+
+    private const val SNOW_GLINT_DARK = 0xD9F0FAFF.toInt()
+    private const val SNOW_GLINT_LIGHT = 0xD93C647A.toInt()
+    private const val BULB_RIM_LIGHT = 0x4D000000
+
     private const val BRASS_SOCKET = 0xFF544329.toInt()
     private const val BRASS_RIM = 0xFFB89962.toInt()
     private const val RIBBON_DARK = 0xFF8C111E.toInt()
@@ -50,41 +77,71 @@ internal object FestiveWidgetGarlandBitmap {
 
     private data class GarlandCacheKey(
         val widthDp: Int,
-        val insetPx: Int,
+        val insetDp10: Int,
         val isDark: Boolean
     )
 
     private val cache = LruCache<GarlandCacheKey, Bitmap>(16)
 
     internal fun clearCache() {
-        cache.evictAll()
+        synchronized(cache) {
+            cache.evictAll()
+        }
     }
 
+    /** Returns true when a bar/rim fill color is dark enough to need the bright dark-mode bulb & frost palette. */
+    fun isDarkBackground(backgroundColorArgb: Int): Boolean =
+        MaterialYouPaletteHelper.calculateLuminance(backgroundColorArgb) < 0.35
+
+    /** Renders the garland using contrast adapted to the given opaque bar or rim background color. */
+    fun renderForBackground(widthDp: Float, cornerRadiusDp: Float, backgroundColorArgb: Int): Bitmap =
+        render(widthDp = widthDp, cornerRadiusDp = cornerRadiusDp, isDark = isDarkBackground(backgroundColorArgb))
+
     fun render(widthDp: Float, cornerRadiusDp: Float, isDark: Boolean): Bitmap {
-        val safeW = widthDp.coerceIn(110f, 440f)
-        val s = RENDER_SCALE
+        val targetW = widthDp.coerceIn(MIN_WIDTH_DP, MAX_WIDTH_DP)
         // Keep garland, holly, and bow comfortably inside the capsule's top corner curve so clipToOutline
         // never clips their upper edges (a 32dp capsule corner curves downward across ~18dp horizontally).
-        val inset = (cornerRadiusDp * 0.52f).coerceIn(10f, 22f) * s
-        val cacheKey = GarlandCacheKey(safeW.toInt(), inset.toInt(), isDark)
-        cache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { return it }
+        val insetDp = (cornerRadiusDp * 0.52f).coerceIn(10f, 22f)
+        val cacheKey = GarlandCacheKey(targetW.roundToInt(), (insetDp * 10f).roundToInt(), isDark)
+        synchronized(cache) {
+            cache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { return it }
+        }
 
-        val w = (safeW * s).toInt().coerceAtLeast(1)
-        val h = (HEIGHT_DP * s).toInt().coerceAtLeast(1)
+        val scale = minOf(RENDER_SCALE, MAX_BITMAP_WIDTH_PX / targetW)
+        val w = (targetW * scale).roundToInt().coerceIn(1, MAX_BITMAP_WIDTH_PX)
+        val h = (HEIGHT_DP * scale).roundToInt().coerceAtLeast(1)
         val bmp = createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        val leftX = inset
-        val rightX = w - inset
-        val span = (rightX - leftX).coerceAtLeast(24f * s)
+        // Draw in true dp coordinates scaled to (w / targetW, h / HEIGHT_DP) so fitXY in the host widget
+        // reconstructs exact 1:1 circular berries, bows, and teardrop bulbs across every width bucket.
+        val sx = w / targetW
+        val sy = h / HEIGHT_DP
+        canvas.withScale(sx, sy) {
+            drawGarlandInDp(this, targetW, insetDp, isDark)
+        }
+
+        synchronized(cache) {
+            cache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { return it }
+            cache.put(cacheKey, bmp)
+        }
+        return bmp
+    }
+
+    private fun drawGarlandInDp(canvas: Canvas, targetW: Float, insetDp: Float, isDark: Boolean) {
+        val leftX = insetDp
+        val rightX = targetW - insetDp
+        val span = (rightX - leftX).coerceAtLeast(24f)
 
         val swags = when {
-            safeW < 165f -> 1
-            safeW < 250f -> 2
-            else -> 3
+            targetW < 165f -> 1
+            targetW < 250f -> 2
+            targetW < 420f -> 3
+            targetW < 600f -> 4
+            else -> 5
         }
-        val topY = 3.2f * s
-        val sag = 4.6f * s
+        val topY = 3.2f
+        val sag = 4.6f
         val swagW = span / swags
 
         fun swagY(frac: Float): Float {
@@ -108,48 +165,67 @@ internal object FestiveWidgetGarlandBitmap {
             }
         }
 
+        val pineShadow = if (isDark) PINE_SHADOW_DARK else PINE_SHADOW_LIGHT
+        val pineMid = if (isDark) PINE_MID_DARK else PINE_MID_LIGHT
+        val pineLight = if (isDark) PINE_LIGHT_DARK else PINE_LIGHT_LIGHT
+        val pineFrost = if (isDark) PINE_FROST_DARK else PINE_FROST_LIGHT
+        val snowGlint = if (isDark) SNOW_GLINT_DARK else SNOW_GLINT_LIGHT
+        val bulbColors = if (isDark) BULB_COLORS_DARK else BULB_COLORS_LIGHT
+
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        // 1. Dark spruce pine spine
+        // 1. Evergreen pine spine (lifted slightly on dark fills so it separates cleanly from black bars)
         paint.style = Paint.Style.STROKE
         paint.strokeCap = Paint.Cap.ROUND
-        paint.color = PINE_SHADOW
-        paint.strokeWidth = 3.4f * s
+        paint.color = pineShadow
+        paint.strokeWidth = 3.4f
         canvas.drawPath(cordPath, paint)
 
         // 2. Layered organic pine needle fronds fanning along the swags
-        val frondCount = (safeW / 8.5f).toInt().coerceIn(12, 42)
-        paint.strokeWidth = 1.45f * s
+        val frondCount = (targetW / 8.5f).toInt().coerceIn(12, 64)
+        paint.strokeWidth = 1.45f
         for (i in 0 until frondCount) {
             val frac = (i + 0.5f) / frondCount
             val fx = leftX + span * frac
             val fy = swagY(frac)
             val dir = if (i % 2 == 0) 1f else -1f
-            val len = (4.2f + (i % 3) * 0.7f) * s
+            val len = 4.2f + (i % 3) * 0.7f
             paint.color = when (i % 3) {
-                0 -> PINE_SHADOW
-                1 -> PINE_MID
-                else -> PINE_LIGHT
+                0 -> pineShadow
+                1 -> pineMid
+                else -> pineLight
             }
             canvas.drawLine(fx, fy, fx + dir * len * 0.65f, fy + len * 0.85f, paint)
         }
 
-        // 3. Bright sunlit pine highlight ridge
-        paint.color = PINE_MID
-        paint.strokeWidth = 1.8f * s
+        // 3. Sunlit pine highlight ridge + frosted snow glints along swag troughs
+        paint.color = pineMid
+        paint.strokeWidth = 1.8f
         canvas.drawPath(cordPath, paint)
-        paint.color = PINE_FROST
-        paint.strokeWidth = 0.85f * s
+        paint.color = pineFrost
+        paint.strokeWidth = 0.85f
         canvas.drawPath(cordPath, paint)
 
-        // 4. Perfectly proportional teardrop C9 glass bulbs with smooth radial bokeh halos
-        val bulbCount = when {
-            safeW < 165f -> 3
-            safeW < 230f -> 5
-            safeW < 320f -> 7
-            else -> 9
+        paint.style = Paint.Style.FILL
+        paint.color = snowGlint
+        val snowDotCount = swags * 2 + 1
+        for (i in 0 until snowDotCount) {
+            val frac = (i + 0.5f) / snowDotCount
+            val sxPos = leftX + span * frac
+            val syPos = swagY(frac) - 0.6f
+            canvas.drawCircle(sxPos, syPos, 0.75f, paint)
         }
-        val bulbR = 3.2f * s
+
+        // 4. Proportionally scaled teardrop C9 glass bulbs with radial bokeh halos
+        val bulbCount = when {
+            targetW < 165f -> 3
+            targetW < 230f -> 5
+            targetW < 320f -> 7
+            targetW < 440f -> 9
+            targetW < 600f -> 11
+            else -> 13
+        }
+        val bulbR = 3.2f
         val haloR = bulbR * 3.1f
         val bulbPath = Path().apply {
             moveTo(-bulbR * 0.36f, bulbR * 0.30f)
@@ -165,14 +241,15 @@ internal object FestiveWidgetGarlandBitmap {
             close()
         }
         val socketRect = RectF(-bulbR * 0.44f, -bulbR * 0.16f, bulbR * 0.44f, bulbR * 0.46f)
-        val haloAlphaMul = if (isDark) 1f else 0.72f
+        val haloAlphaMul = if (isDark) 1f else 0.50f
+        val filamentColor = if (isDark) 0xAAFFFCE6.toInt() else 0x59FFFCE6
 
         for (i in 0 until bulbCount) {
             // Keep bulbs safely inset from left holly sprig & right velvet bow
             val frac = 0.08f + (if (bulbCount > 1) i.toFloat() / (bulbCount - 1) else 0.5f) * 0.84f
             val bx = leftX + span * frac
             val by = swagY(frac)
-            val c = BULB_COLORS[i % BULB_COLORS.size]
+            val c = bulbColors[i % bulbColors.size]
 
             canvas.withTranslation(bx, by) {
                 rotate(swagTiltDeg(frac))
@@ -195,14 +272,21 @@ internal object FestiveWidgetGarlandBitmap {
                 drawRoundRect(socketRect, bulbR * 0.15f, bulbR * 0.15f, paint)
                 paint.style = Paint.Style.STROKE
                 paint.color = BRASS_RIM
-                paint.strokeWidth = 0.75f * s
+                paint.strokeWidth = 0.75f
                 drawLine(-bulbR * 0.34f, bulbR * 0.30f, bulbR * 0.34f, bulbR * 0.30f, paint)
 
                 // C9 teardrop glass body + incandescent filament + white glass glint
                 paint.style = Paint.Style.FILL
                 paint.color = c
                 drawPath(bulbPath, paint)
-                paint.color = 0xAAFFFCE6.toInt()
+                if (!isDark) {
+                    paint.style = Paint.Style.STROKE
+                    paint.color = BULB_RIM_LIGHT
+                    paint.strokeWidth = 0.45f
+                    drawPath(bulbPath, paint)
+                    paint.style = Paint.Style.FILL
+                }
+                paint.color = filamentColor
                 drawPath(filamentPath, paint)
                 paint.color = 0xE6FFFFFF.toInt()
                 drawCircle(-bulbR * 0.28f, bulbR * 0.94f, bulbR * 0.24f, paint)
@@ -210,19 +294,21 @@ internal object FestiveWidgetGarlandBitmap {
         }
 
         // 5. Left shoulder: holly leaves + 3 glossy berries safely inside the rounded rim
-        drawHollySprig(canvas, paint, leftX + 6f * s, topY + 2.6f * s, 0.72f * s)
+        drawHollySprig(canvas, paint, leftX + 6f, topY + 2.6f, 0.72f, pineShadow, pineMid)
 
         // 6. Right shoulder: crimson velvet bow safely inside the rounded rim
-        drawVelvetBow(canvas, paint, rightX - 6f * s, topY + 2.6f * s, 0.70f * s)
-
-        synchronized(cache) {
-            cache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { return it }
-            cache.put(cacheKey, bmp)
-        }
-        return bmp
+        drawVelvetBow(canvas, paint, rightX - 6f, topY + 2.6f, 0.70f)
     }
 
-    private fun drawHollySprig(canvas: Canvas, paint: Paint, cx: Float, cy: Float, sc: Float) {
+    private fun drawHollySprig(
+        canvas: Canvas,
+        paint: Paint,
+        cx: Float,
+        cy: Float,
+        sc: Float,
+        leafDark: Int,
+        leafMid: Int
+    ) {
         canvas.withTranslation(cx, cy) {
             scale(sc, sc)
             paint.style = Paint.Style.FILL
@@ -239,9 +325,9 @@ internal object FestiveWidgetGarlandBitmap {
                 cubicTo(7f, 4.5f, 3f, 3f, 0f, 0f)
                 close()
             }
-            paint.color = PINE_SHADOW
+            paint.color = leafDark
             drawPath(leftLeaf, paint)
-            paint.color = PINE_MID
+            paint.color = leafMid
             drawPath(rightLeaf, paint)
 
             paint.color = HOLLY_RED

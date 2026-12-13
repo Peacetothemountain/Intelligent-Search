@@ -1,6 +1,26 @@
 package com.pixel.intelligentsearch.feature.gemini
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import com.pixel.intelligentsearch.core.ai.AiProvider
+import com.pixel.intelligentsearch.core.ui.decodeSampledBitmap
+import com.pixel.intelligentsearch.feature.search.MarkdownBlock
+import com.pixel.intelligentsearch.feature.search.parseMarkdownBlocks
+import com.pixel.intelligentsearch.feature.search.renderMarkdownTextBlock
+import com.pixel.intelligentsearch.feature.settings.IconButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -151,6 +171,16 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+
+internal const val GEMINI_ANSWER_EXPAND_TAG = "gemini_answer_expand_toggle"
+internal const val GEMINI_ANSWER_CODE_BLOCK_TAG = "gemini_answer_code_block"
+internal const val GEMINI_ATTACHMENT_THUMBNAIL_TAG = "gemini_attachment_thumbnail"
+
+private const val MAX_ATTACHMENT_THUMBNAIL_BYTES = 16 * 1024 * 1024
+private const val ANSWER_EXPAND_CHAR_THRESHOLD = 280
+private const val ANSWER_EXPAND_NEWLINE_THRESHOLD = 5
+private const val ANSWER_COLLAPSED_MAX_HEIGHT_DP = 220
+private const val ANSWER_EXPANDED_MAX_HEIGHT_DP = 460
 
 /**
  * Floating second pill (`[↑] Share screen with Live`) docked 12dp above the left edge of the
@@ -342,7 +372,8 @@ internal fun UnifiedGeminiInputBar(
     onClearAttachment: () -> Unit,
     onCopyAnswer: (String) -> Unit,
     onContinueInGemini: (String) -> Unit,
-    onSwipeDown: () -> Unit
+    onSwipeDown: () -> Unit,
+    floatingLiveAvailableProvider: () -> Boolean = { true }
 ) {
     val scheme = MaterialTheme.colorScheme
     val animationsEnabled by rememberAnimationsEnabled()
@@ -434,6 +465,7 @@ internal fun UnifiedGeminiInputBar(
         // clip = false keeps the pill's drop shadow and bottom bevel unclipped during enter/exit.
         ShareScreenChipHost(
             isVoiceMode = isVoiceMode,
+            floatingLiveAvailableProvider = floatingLiveAvailableProvider,
             answerStateProvider = answerStateProvider,
             attachmentProvider = attachmentProvider,
             liveTranscriptProvider = liveTranscriptProvider,
@@ -580,6 +612,7 @@ internal fun UnifiedGeminiInputBar(
                             animationsEnabled = animationsEnabled,
                             palette = palette,
                             rightDockWidthState = rightDockWidthState,
+                            floatingLiveAvailableProvider = floatingLiveAvailableProvider,
                             isListeningProvider = isListeningProvider,
                             promptTextProvider = promptTextProvider,
                             attachmentProvider = attachmentProvider,
@@ -681,6 +714,7 @@ private fun ColumnScope.VoiceStatusPillHost(
 @Composable
 private fun ColumnScope.ShareScreenChipHost(
     isVoiceMode: Boolean,
+    floatingLiveAvailableProvider: () -> Boolean,
     answerStateProvider: () -> AiAnswerState?,
     attachmentProvider: () -> GeminiAttachment?,
     liveTranscriptProvider: () -> String,
@@ -688,9 +722,16 @@ private fun ColumnScope.ShareScreenChipHost(
     animationsEnabled: Boolean,
     onShareScreenClick: () -> Unit
 ) {
-    val showShareChip by remember(isVoiceMode, answerStateProvider, attachmentProvider, liveTranscriptProvider) {
+    val showShareChip by remember(
+        isVoiceMode,
+        floatingLiveAvailableProvider,
+        answerStateProvider,
+        attachmentProvider,
+        liveTranscriptProvider
+    ) {
         derivedStateOf {
-            answerStateProvider() == null &&
+            floatingLiveAvailableProvider() &&
+                answerStateProvider() == null &&
                 attachmentProvider() == null &&
                 !(isVoiceMode && liveTranscriptProvider().isNotBlank())
         }
@@ -853,6 +894,7 @@ private fun RightActionDock(
     animationsEnabled: Boolean,
     palette: GeminiOverlayPalette,
     rightDockWidthState: State<Dp>,
+    floatingLiveAvailableProvider: () -> Boolean,
     isListeningProvider: () -> Boolean,
     promptTextProvider: () -> String,
     attachmentProvider: () -> GeminiAttachment?,
@@ -918,6 +960,7 @@ private fun RightActionDock(
             isSheetOpen = isSheetOpen,
             animationsEnabled = animationsEnabled,
             palette = palette,
+            floatingLiveAvailableProvider = floatingLiveAvailableProvider,
             isListeningProvider = isListeningProvider,
             promptTextProvider = promptTextProvider,
             attachmentProvider = attachmentProvider,
@@ -934,6 +977,7 @@ private fun RightEndCapAction(
     isSheetOpen: Boolean,
     animationsEnabled: Boolean,
     palette: GeminiOverlayPalette,
+    floatingLiveAvailableProvider: () -> Boolean,
     isListeningProvider: () -> Boolean,
     promptTextProvider: () -> String,
     attachmentProvider: () -> GeminiAttachment?,
@@ -943,6 +987,7 @@ private fun RightEndCapAction(
 ) {
     val scheme = MaterialTheme.colorScheme
     val isListening = isListeningProvider()
+    val floatingLiveAvailable = floatingLiveAvailableProvider()
     val showSendAction by remember(isVoiceMode, promptTextProvider, attachmentProvider) {
         derivedStateOf {
             !isVoiceMode && (promptTextProvider().isNotBlank() || attachmentProvider() != null)
@@ -1020,7 +1065,7 @@ private fun RightEndCapAction(
                     .size(48.dp)
                     .testTag(GEMINI_OVERLAY_LIVE_TAG)
                     .semantics {
-                        contentDescription = "Open Gemini Live"
+                        contentDescription = if (floatingLiveAvailable) "Open Gemini Live" else "Open Gemini"
                         role = Role.Button
                     }
                     .bouncyClickable(
@@ -1029,9 +1074,9 @@ private fun RightEndCapAction(
                         onClick = onLiveClick
                     )
             ) {
-                // Bare speaking-mouth icon ONLY — zero circle fill, zero border, zero sparkles!
+                // Bare speaking-mouth icon when floating Live is available, or Gemini sparkle fallback.
                 Icon(
-                    imageVector = GeminiLiveIcon,
+                    imageVector = if (floatingLiveAvailable) GeminiLiveIcon else Symbols.Outlined.AutoAwesome,
                     contentDescription = null,
                     tint = endCapIconTint,
                     modifier = Modifier
@@ -1159,23 +1204,53 @@ private fun AskBarAttachmentSlot(
 ) {
     val attachment = attachmentProvider() ?: return
     val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val isImage = attachment.mimeType?.startsWith("image/") == true
+    val targetPx = with(LocalDensity.current) { 36.dp.roundToPx().coerceAtLeast(1) }
+    val thumbnail by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = attachment.uri,
+        key2 = isImage,
+        key3 = targetPx
+    ) {
+        value = if (isImage) {
+            withContext(Dispatchers.IO) {
+                decodeAttachmentThumbnail(context, attachment.uri, targetPx)?.asImageBitmap()
+            }
+        } else {
+            null
+        }
+    }
+    val bitmap = thumbnail
     Box(modifier = Modifier.padding(horizontal = 20.dp)) {
         Surface(
-            shape = CircleShape,
+            shape = if (bitmap != null) RoundedCornerShape(16.dp) else CircleShape,
             color = scheme.secondaryContainer.copy(alpha = 0.85f),
             border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f))
         ) {
             Row(
-                modifier = Modifier.padding(start = 14.dp, end = 2.dp),
+                modifier = Modifier.padding(start = if (bitmap != null) 8.dp else 14.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = if (attachment.mimeType?.startsWith("image/") == true) Symbols.Outlined.Image else Symbols.Outlined.Description,
-                    contentDescription = null,
-                    tint = scheme.onSecondaryContainer,
-                    modifier = Modifier.size(16.dp)
-                )
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .testTag(GEMINI_ATTACHMENT_THUMBNAIL_TAG)
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isImage) Symbols.Outlined.Image else Symbols.Outlined.Description,
+                        contentDescription = null,
+                        tint = scheme.onSecondaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
                 Text(
                     text = attachment.label,
                     style = MaterialTheme.typography.labelMedium,
@@ -1206,6 +1281,48 @@ private fun AskBarAttachmentSlot(
         }
     }
     Spacer(modifier = Modifier.height(6.dp))
+}
+
+internal fun decodeAttachmentThumbnail(context: Context, uri: Uri, targetPx: Int): Bitmap? {
+    val safeTargetPx = targetPx.coerceAtLeast(1)
+    val bytes = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            readBoundedBytes(stream, MAX_ATTACHMENT_THUMBNAIL_BYTES)
+        }
+    }.getOrNull()
+    if (bytes != null) {
+        decodeSampledBitmap(bytes, safeTargetPx)?.let { return it }
+    }
+    return runCatching {
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val size = info.size
+            if (size.width > 0 && size.height > 0 && (size.width > safeTargetPx || size.height > safeTargetPx)) {
+                val scale = maxOf(safeTargetPx.toFloat() / size.width, safeTargetPx.toFloat() / size.height)
+                if (scale < 1f) {
+                    decoder.setTargetSize(
+                        (size.width * scale).toInt().coerceAtLeast(1),
+                        (size.height * scale).toInt().coerceAtLeast(1)
+                    )
+                }
+            }
+        }
+    }.getOrNull()
+}
+
+private fun readBoundedBytes(stream: InputStream, maxBytes: Int): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0
+    while (true) {
+        val read = stream.read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) return null
+        out.write(buffer, 0, read)
+    }
+    return out.toByteArray()
 }
 
 @Composable
@@ -1376,11 +1493,34 @@ private fun GeminiAnswerContent(
     onContinueInGemini: (String) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val animationsEnabled by rememberAnimationsEnabled()
+    var isExpanded by remember(answerState.provider, answerState.question) { mutableStateOf(false) }
+    val blocks = remember(answerState) {
+        if (answerState is AiAnswerState.Answer) parseMarkdownBlocks(answerState.text) else emptyList()
+    }
+    val isExpandable = answerState is AiAnswerState.Answer && (
+        answerState.text.length >= ANSWER_EXPAND_CHAR_THRESHOLD ||
+            blocks.size > 1 ||
+            answerState.text.count { it == '\n' } >= ANSWER_EXPAND_NEWLINE_THRESHOLD
+        )
+    val maxBodyHeight by animateDpAsState(
+        targetValue = if (isExpanded) ANSWER_EXPANDED_MAX_HEIGHT_DP.dp else ANSWER_COLLAPSED_MAX_HEIGHT_DP.dp,
+        animationSpec = tween(
+            durationMillis = if (animationsEnabled) 220 else 0,
+            easing = EmphasizedDecelerate
+        ),
+        label = "gemini_answer_max_height"
+    )
+    val openLink = remember(context) {
+        { url: String ->
+            GeminiOverlayHandoff.openSafeWebUrl(context, url)
+            Unit
+        }
+    }
+
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 220.dp)
-            .verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         when (answerState) {
@@ -1392,47 +1532,118 @@ private fun GeminiAnswerContent(
                 ) {
                     ExpressiveLoadingIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
                     Text(
-                        text = "Asking Gemini…",
+                        text = "Asking ${answerState.provider.displayName}…",
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant
                     )
                 }
             }
             is AiAnswerState.Answer -> {
-                Text(
-                    text = answerState.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurface,
-                    modifier = if (answerState.done) {
-                        Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                    } else {
-                        Modifier
-                    }
-                )
-                if (answerState.done && answerState.truncated) {
+                if (answerState.provider != AiProvider.GEMINI) {
                     Text(
-                        text = "Answer was cut short.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant
+                        text = answerState.provider.displayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.primary
                     )
                 }
-                if (answerState.done) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = { onCopyAnswer(answerState.text) },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxBodyHeight)
+                        .verticalScroll(rememberScrollState())
+                        .then(
+                            if (answerState.done) {
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                            } else {
+                                Modifier
+                            }
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SelectionContainer {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Symbols.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Copy")
+                            blocks.forEach { block ->
+                                when (block) {
+                                    is MarkdownBlock.CodeBlock -> GeminiCodeBlockCard(
+                                        block = block,
+                                        onCopy = { onCopyAnswer(block.code) }
+                                    )
+                                    is MarkdownBlock.TextBlock -> {
+                                        val styled = remember(
+                                            block,
+                                            scheme.surfaceContainerHighest,
+                                            scheme.primary,
+                                            openLink
+                                        ) {
+                                            renderMarkdownTextBlock(
+                                                block = block,
+                                                codeBackground = scheme.surfaceContainerHighest,
+                                                linkColor = scheme.primary,
+                                                onOpenUrl = openLink
+                                            )
+                                        }
+                                        Text(
+                                            text = styled,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = scheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        TextButton(
-                            onClick = { onContinueInGemini(answerState.question) },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                        ) {
-                            Icon(Symbols.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Open in Gemini")
+                    }
+                    if (answerState.done && answerState.truncated) {
+                        Text(
+                            text = "Answer was cut short.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (isExpandable || answerState.done) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isExpandable) {
+                            TextButton(
+                                onClick = { isExpanded = !isExpanded },
+                                modifier = Modifier.testTag(GEMINI_ANSWER_EXPAND_TAG),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isExpanded) Symbols.Filled.ExpandLess else Symbols.Filled.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isExpanded) "Collapse" else "Expand")
+                            }
+                        }
+                        if (answerState.done) {
+                            TextButton(
+                                onClick = { onCopyAnswer(answerState.text) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Symbols.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Copy")
+                            }
+                            TextButton(
+                                onClick = { onContinueInGemini(answerState.question) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Symbols.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open in ${answerState.provider.displayName}")
+                            }
                         }
                     }
                 }
@@ -1448,9 +1659,66 @@ private fun GeminiAnswerContent(
                     onClick = { onContinueInGemini(answerState.question) },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) {
-                    Text("Open in Gemini App")
+                    Text(
+                        if (answerState.provider == AiProvider.GEMINI) "Open in Gemini App"
+                        else "Open in ${answerState.provider.displayName}"
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GeminiCodeBlockCard(
+    block: MarkdownBlock.CodeBlock,
+    onCopy: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(GEMINI_ANSWER_CODE_BLOCK_TAG),
+        shape = RoundedCornerShape(12.dp),
+        color = scheme.surfaceContainerHighest,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.7f))
+                    .padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = block.language?.takeIf { it.isNotBlank() } ?: "Code",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace
+                )
+                IconButton(onClick = onCopy) {
+                    Icon(
+                        imageVector = Symbols.Outlined.ContentCopy,
+                        contentDescription = "Copy code",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Text(
+                text = block.code,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = scheme.onSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(12.dp)
+            )
         }
     }
 }

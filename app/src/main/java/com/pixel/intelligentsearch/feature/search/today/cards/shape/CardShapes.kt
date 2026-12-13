@@ -233,8 +233,35 @@ internal object CardShapes {
 
     private const val SAMPLES_PER_CUBIC = 48
 
+    private data class OutlineCacheKey(val name: String, val widthBits: Int, val heightBits: Int)
+    private const val MAX_COMPOSE_OUTLINE_CACHE = 32
+
     private val outlines = ConcurrentHashMap<String, CardOutline>()
     private val lobeAngles = ConcurrentHashMap<String, FloatArray>()
+    private val composeOutlines = object : LinkedHashMap<OutlineCacheKey, Outline>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<OutlineCacheKey, Outline>?): Boolean =
+            size > MAX_COMPOSE_OUTLINE_CACHE
+    }
+
+    /**
+     * Returns a cached Compose [Outline] for [name] centered inside [width] x [height], avoiding repeated [Path]
+     * allocations and 360-point outline loops across clip and layout passes.
+     */
+    fun cachedComposeOutline(name: String, width: Float, height: Float): Outline {
+        val key = OutlineCacheKey(name, width.toBits(), height.toBits())
+        synchronized(composeOutlines) {
+            composeOutlines[key]?.let { return it }
+        }
+        val side = min(width, height)
+        val path = Path()
+        outline(name).addTo(path, side, (width - side) / 2f, (height - side) / 2f)
+        val created = Outline.Generic(path)
+        synchronized(composeOutlines) {
+            composeOutlines[key]?.let { return it }
+            composeOutlines[key] = created
+        }
+        return created
+    }
 
     /** The circle every unknown name falls back to. */
     private val circle: CardOutline by lazy { CardOutline.of(FloatArray(OUTLINE_POINTS) { 1f }) }
@@ -340,8 +367,6 @@ internal data class CardOutlineShape(val name: String) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val side = min(size.width, size.height)
         if (side <= 0f) return Outline.Rectangle(androidx.compose.ui.geometry.Rect.Zero)
-        val path = Path()
-        CardShapes.outline(name).addTo(path, side, (size.width - side) / 2f, (size.height - side) / 2f)
-        return Outline.Generic(path)
+        return CardShapes.cachedComposeOutline(name, size.width, size.height)
     }
 }

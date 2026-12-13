@@ -4,8 +4,9 @@ import com.pixel.intelligentsearch.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
- * Exported entry point opening Intelligent Search directly to the Discover page, for static app shortcuts
- * and third-party launchers (e.g. Nova Launcher gestures, app shortcuts, and activities).
+ * Exported opaque entry point opening Intelligent Search directly to the Discover page in its own task, for
+ * home-screen widget shortcuts, static app shortcuts, third-party launchers (e.g. Nova Launcher gestures), and
+ * Activity-only handoffs (permissions, widget bind/configure) from the `-1` Discover overlay service.
  */
 @AndroidEntryPoint
 class DiscoverActivity : MainActivity() {

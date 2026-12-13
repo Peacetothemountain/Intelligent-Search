@@ -14,7 +14,9 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,14 +41,12 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.systemGestureExclusion
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -153,6 +153,10 @@ private val GRIP_INSET = 14.dp
  * selected card moves it at once, and two fingers pinch any card to size. [minShape] is the least side (dp) a card's
  * shape reads at, [label] names a card for TalkBack, and every change goes to [onLayoutChange].
  */
+/** Whether a full [CardMode.NATURAL] card at [widthDp] should smoothly transition to its shaped compact design instead of micro-scaling. */
+internal fun shouldUseCompactForm(spec: CardSpec, widthDp: Float): Boolean =
+    spec.mode == CardMode.NATURAL && spec.kind.shaped && widthDp > 0f && widthDp < spec.kind.minCardDp
+
 @Composable
 internal fun DiscoverGrid(
     state: DiscoverEditState,
@@ -163,6 +167,7 @@ internal fun DiscoverGrid(
     label: (CardSpec) -> String,
     scroll: ScrollState,
     modifier: Modifier = Modifier,
+    compactCard: (@Composable (spec: CardSpec, modifier: Modifier) -> Unit)? = null,
     card: @Composable (spec: CardSpec, modifier: Modifier) -> Unit
 ) {
     // The page's layout wins whenever it changes; between changes, the edits made since (sent but not back yet) stand.
@@ -219,6 +224,7 @@ internal fun DiscoverGrid(
     Layout(
         modifier = modifier
             .fillMaxWidth()
+            .editDotGrid(editing)
             .onGloballyPositioned { state.gridCoords = it }
             .semantics { isTraversalGroup = true }
             .pointerInput(state) { cardGestures(state) },
@@ -230,7 +236,7 @@ internal fun DiscoverGrid(
             // Composed in a fixed order, so moving a card never moves its node (or its content's state) in the tree.
             for (spec in sortedOnPage) {
                 key(spec.id) {
-                    CardHost(state, spec, order.getValue(spec.id), spec.id == selected, editing, active?.id == spec.id, card)
+                    CardHost(state, spec, order.getValue(spec.id), spec.id == selected, editing, active?.id == spec.id, compactCard, card)
                 }
             }
             if (selected != null && active?.id != selected) {
@@ -672,7 +678,8 @@ private suspend fun PointerInputScope.cardGestures(state: DiscoverEditState) {
                 }
             }
         }
-        val immediate = editing && state.selectedId == id
+        // In Edit Mode, dragging any card (selected or unselected) moves it immediately without a 220ms hold barrier.
+        val immediate = editing
         var last = down.position
         val press = withTimeoutOrNull(if (editing) EDIT_HOLD_MS else LONG_PRESS_MS) {
             while (true) {
@@ -798,6 +805,7 @@ private fun CardHost(
     selected: Boolean,
     editing: Boolean,
     lifted: Boolean,
+    compactCard: (@Composable (spec: CardSpec, modifier: Modifier) -> Unit)?,
     card: @Composable (spec: CardSpec, modifier: Modifier) -> Unit
 ) {
     val id = spec.id
@@ -871,6 +879,7 @@ private fun CardHost(
             }
             // Lifted over other cards, it is solid: the page's see-through cards would show what is under it.
             .then(if (showLiftedBg) Modifier.background(page, outline) else Modifier)
+            .then(if (editing && !selected && !lifted) Modifier.unselectedEditOutline(spec) else Modifier)
             .then(
                 if (editing) {
                     Modifier
@@ -887,10 +896,15 @@ private fun CardHost(
         // group that refuses focus, as turning focus off reaches only the first button down, not the ones inside it.
         val quiet = if (editing) Modifier.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup() else Modifier
         if (spec.mode == CardMode.NATURAL) {
-            val least = with(LocalDensity.current) { spec.kind.minCardDp.dp.roundToPx() }
-            // Cut short, a card's content says how tall it would be, so its height can snap back to fitting it.
-            FitHeight({ if (state.active?.id != id) state.naturalHeights[id] = it + state.gap }) {
-                ShrinkToFit(least) { card(spec, Modifier.fillMaxWidth().then(quiet)) }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (compactCard != null && shouldUseCompactForm(spec, maxWidth.value)) {
+                    compactCard(spec, Modifier.fillMaxWidth().aspectRatio(1f).then(quiet))
+                } else {
+                    // Cut short, a card's content says how tall it would be, so its height can snap back to fitting it.
+                    FitHeight({ if (state.active?.id != id) state.naturalHeights[id] = it + state.gap }) {
+                        card(spec, Modifier.fillMaxWidth().then(quiet))
+                    }
+                }
             }
         } else {
             card(spec, Modifier.fillMaxSize().then(quiet))
@@ -955,31 +969,47 @@ private fun FitHeight(onCut: (Int) -> Unit, content: @Composable () -> Unit) {
     }
 }
 
-/**
- * A full card's design at any width: as it is from its own least width ([least], pixels) up, and below that laid out at
- * its least width and shrunk as a whole to fit, as a thumbnail of itself, so a card can be far narrower than its design
- * and still show all of it. Heights asked of it are in the card's own pixels.
- */
+/** Faint alignment dot-grid drawn behind cards in Edit Mode so column fractions and edges read at a glance. */
 @Composable
-private fun ShrinkToFit(least: Int, content: @Composable () -> Unit) {
-    Layout(content = content) { measurables, constraints ->
-        val child = measurables.firstOrNull() ?: return@Layout layout(constraints.minWidth, constraints.minHeight) {}
-        val width = constraints.maxWidth
-        if (!constraints.hasBoundedWidth || width >= least || width <= 0) {
-            val placeable = child.measure(constraints)
-            return@Layout layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-        }
-        val scale = width.toFloat() / least
-        fun inner(h: Int) = if (h == Constraints.Infinity) h else (h / scale).toInt()
-        val placeable = child.measure(
-            Constraints(minWidth = least, maxWidth = least, minHeight = inner(constraints.minHeight), maxHeight = inner(constraints.maxHeight))
-        )
-        layout(width, (placeable.height * scale).roundToInt()) {
-            placeable.placeWithLayer(0, 0) {
-                scaleX = scale
-                scaleY = scale
-                transformOrigin = TransformOrigin(0f, 0f)
+private fun Modifier.editDotGrid(editing: Boolean): Modifier {
+    if (!editing) return this
+    val dotColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+    return drawWithCache {
+        val radius = 1.5.dp.toPx()
+        val stepY = 24.dp.toPx()
+        val columns = floatArrayOf(0.25f, 0.5f, 0.75f)
+        onDrawBehind {
+            var y = stepY * 0.5f
+            while (y < size.height) {
+                for (frac in columns) {
+                    drawCircle(dotColor, radius, Offset(size.width * frac, y))
+                }
+                y += stepY
             }
+        }
+    }
+}
+
+/** Subtle outline drawn around unselected cards in Edit Mode so every card visibly affords dragging and tapping. */
+@Composable
+private fun Modifier.unselectedEditOutline(spec: CardSpec): Modifier {
+    val line = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    val shaped = spec.mode == CardMode.SHAPED
+    val name = spec.shape
+    return drawWithCache {
+        val stroke = 1.dp.toPx()
+        val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+        val style = Stroke(stroke, pathEffect = dash)
+        if (shaped) {
+            val side = min(size.width, size.height) - stroke
+            val path = Path()
+            CardShapes.outline(name).addTo(path, side, (size.width - side) / 2f, (size.height - side) / 2f)
+            onDrawBehind { drawPath(path, line, style = style) }
+        } else {
+            val corner = CornerRadius(24.dp.toPx())
+            val topLeft = Offset(stroke / 2f, stroke / 2f)
+            val rectSize = Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f))
+            onDrawBehind { drawRoundRect(line, topLeft, rectSize, corner, style = style) }
         }
     }
 }

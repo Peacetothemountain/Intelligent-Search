@@ -20,14 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.PushPin
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Delete
-import com.pixel.intelligentsearch.core.ui.icons.outlined.HistoryToggleOff
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Info
-import com.pixel.intelligentsearch.core.ui.icons.outlined.PushPin
-import com.pixel.intelligentsearch.core.ui.icons.outlined.VerticalSplit
-import com.pixel.intelligentsearch.core.ui.icons.outlined.VisibilityOff
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.HorizontalDivider
@@ -109,13 +102,13 @@ internal sealed interface ResultMenuTarget {
 
 /** One thing a long-press menu can do, with its Title Case label and outlined icon. */
 internal enum class ResultCommand(val label: String, val icon: ImageVector) {
-    PIN("Pin to Top", Icons.Outlined.PushPin),
-    UNPIN("Unpin", Icons.Filled.PushPin),
-    SPLIT_SCREEN("Open in Split Screen", Icons.Outlined.VerticalSplit),
-    APP_INFO("App Info", Icons.Outlined.Info),
-    HIDE("Hide from Results", Icons.Outlined.VisibilityOff),
-    UNINSTALL("Uninstall", Icons.Outlined.Delete),
-    REMOVE_FROM_HISTORY("Remove from History", Icons.Outlined.HistoryToggleOff)
+    PIN("Pin to Top", Symbols.Outlined.PushPin),
+    UNPIN("Unpin", Symbols.Filled.PushPin),
+    SPLIT_SCREEN("Open in Split Screen", Symbols.Outlined.VerticalSplit),
+    APP_INFO("App Info", Symbols.Outlined.Info),
+    HIDE("Hide from Results", Symbols.Outlined.VisibilityOff),
+    UNINSTALL("Uninstall", Symbols.Outlined.Delete),
+    REMOVE_FROM_HISTORY("Remove from History", Symbols.Outlined.HistoryToggleOff)
 }
 
 /**

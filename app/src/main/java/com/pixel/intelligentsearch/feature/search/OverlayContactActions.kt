@@ -16,11 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.Message
-import com.pixel.intelligentsearch.core.ui.icons.filled.Call
-import com.pixel.intelligentsearch.core.ui.icons.filled.Email
-import com.pixel.intelligentsearch.core.ui.icons.filled.Forum
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
@@ -137,14 +133,14 @@ internal fun ContactActionIcon(action: ContactAction, activeIconPack: String, ti
     val iconPackage = action.iconPackage
     if (iconPackage == null) {
         val vector = when (action.kind) {
-            ContactActionKind.CALL -> Icons.Default.Call
-            ContactActionKind.EMAIL -> Icons.Default.Email
-            else -> Icons.AutoMirrored.Filled.Message
+            ContactActionKind.CALL -> Symbols.Filled.Call
+            ContactActionKind.EMAIL -> Symbols.Filled.Email
+            else -> Symbols.AutoMirrored.Filled.Message
         }
         Icon(imageVector = vector, contentDescription = null, tint = tint, modifier = Modifier.size(size))
         return
     }
     AppIconImage(rememberAppIcon(iconPackage, activeIconPack), Modifier.size(size), tint = tint) {
-        Icon(imageVector = Icons.Default.Forum, contentDescription = null, tint = tint, modifier = Modifier.size(size))
+        Icon(imageVector = Symbols.Filled.Forum, contentDescription = null, tint = tint, modifier = Modifier.size(size))
     }
 }

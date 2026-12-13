@@ -1,7 +1,7 @@
 package com.pixel.intelligentsearch.feature.search.today.cards.shape
 
 import android.graphics.Paint
-import com.pixel.intelligentsearch.core.ui.icons.Icons
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -10,7 +10,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.luminance
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Tune
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardState
 import com.pixel.intelligentsearch.feature.search.today.cards.ShapedContent
 import com.pixel.intelligentsearch.feature.search.today.cards.SnapLayout
@@ -334,7 +333,7 @@ private fun Stage.appState(c: ShapedContent.App, x: CardExtras, accent: Color) {
     alpha = outer * p(80f, 500f)
     content {
         when (state) {
-            AppCardState.SETUP -> icon(Icons.Outlined.Tune, MID, MID - 18f, 24f, color)
+            AppCardState.SETUP -> icon(Symbols.Outlined.Tune, MID, MID - 18f, 24f, color)
             AppCardState.REMOVED -> icon(CardIcons.HideSource, MID, MID - 18f, 24f, color)
             AppCardState.PAUSED -> icon(CardIcons.Work, MID, MID - 18f, 24f, color)
             else -> appIcon(x.icon, accent, MID, MID - 18f, 24f)

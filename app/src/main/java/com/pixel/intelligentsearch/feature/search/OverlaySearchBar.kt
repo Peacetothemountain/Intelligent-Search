@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.feature.search
 
 import com.pixel.intelligentsearch.feature.settings.IconButton
 import com.pixel.intelligentsearch.core.ui.uniqueItems
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.core.content.edit
@@ -13,29 +14,31 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.haptics.rememberTactileSonicEngine
 import com.pixel.intelligentsearch.core.util.findActivity
 import com.pixel.intelligentsearch.feature.settings.TutorialManager
+import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import com.pixel.intelligentsearch.feature.settings.tutorialTarget
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.rounded.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -43,6 +46,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,19 +91,65 @@ internal fun ghostText(typed: String, bestMatchName: String?, markerLength: Int 
 /** The search pill's alpha for the Search Pill Opacity setting: [opacity] percent, so a higher setting is never more see-through. */
 internal fun pillAlpha(opacity: Int): Float = (opacity / 100f).coerceIn(0f, 1f)
 
-/**
- * The least room the words being typed keep. Where the bar's buttons would leave the field less (a 360 or 412 dp
- * phone, the largest display size, a narrow pane beside results), its Discover button and mic stand aside for them.
- */
-private const val MIN_FIELD_DP = 120
+/** Test tag on the search bar's 123/ABC calculator mode toggle pill. */
+internal const val CALCULATOR_MODE_TOGGLE_TAG = "calculator_mode_toggle"
+
+/** Test tag on the in-app Material 3 calculator keypad container. */
+internal const val CALCULATOR_KEYPAD_TAG = "calculator_keypad"
+
+/** Test tag on the docked math operator accessory row. */
+internal const val MATH_ACCESSORY_ROW_TAG = "math_accessory_row"
 
 /**
- * The room the field gets in a bar [barDp] wide with all its buttons out: the bar's margins and padding (68 dp), the
- * Discover button and its gap ([discover], 50 dp), the lens and its gap (44 dp), the clear button while there is a
- * query (48 dp), the mic and its gap ([mic], 54 dp) and the settings button (48 dp).
+ * The least room the words being typed keep. Where the bar's buttons would leave the field less (a very narrow
+ * window or maximum display scaling), only the trailing mic smoothly collapses while typing — the leading slot
+ * stays anchored so the text cursor never jumps horizontally.
+ */
+internal const val MIN_FIELD_DP = 120
+
+/**
+ * The leading chrome width before the text field: Discover (`48dp` + `2dp` gap) + lens (`26dp`) + `8dp` gap when
+ * [discover] is on, else `6dp` lead-in + lens (`28dp`) + `10dp` gap. Independent of [hasQuery] so typing or clearing
+ * never shifts the leading cursor anchor horizontally.
+ */
+internal fun leadingAnchorWidthDp(discover: Boolean, @Suppress("UNUSED_PARAMETER") hasQuery: Boolean = false): Float =
+    if (discover) 84f else 44f
+
+/**
+ * The room the field gets in a bar [barDp] wide with all its buttons out: tightened pill margins and inner padding
+ * (`16dp` outer + `14dp` inner = `30dp`), the fixed leading slot ([leadingAnchorWidthDp]), the clear button while
+ * there is a query (`48dp`), the mic ([mic], `48dp`) and the settings button (`48dp`).
  */
 internal fun fieldRoomDp(barDp: Float, discover: Boolean, mic: Boolean): Float =
-    barDp - 68f - (if (discover) 50f else 0f) - 44f - 48f - (if (mic) 54f else 0f) - 48f
+    barDp - 30f - leadingAnchorWidthDp(discover, hasQuery = true) - 48f - (if (mic) 48f else 0f) - 48f
+
+/** Inserts [token] at the active cursor/selection of [current] and places the cursor immediately after it. */
+internal fun applyCalculatorToken(current: TextFieldValue, token: String): TextFieldValue {
+    val text = current.text
+    val start = current.selection.min.coerceIn(0, text.length)
+    val end = current.selection.max.coerceIn(0, text.length)
+    val next = text.substring(0, start) + token + text.substring(end)
+    val cursor = start + token.length
+    return TextFieldValue(next, TextRange(cursor))
+}
+
+/** Deletes the active selection or the character immediately preceding the cursor in [current]. */
+internal fun applyCalculatorBackspace(current: TextFieldValue): TextFieldValue {
+    val text = current.text
+    val start = current.selection.min.coerceIn(0, text.length)
+    val end = current.selection.max.coerceIn(0, text.length)
+    return when {
+        start != end -> TextFieldValue(text.substring(0, start) + text.substring(end), TextRange(start))
+        start > 0 -> TextFieldValue(text.substring(0, start - 1) + text.substring(start), TextRange(start - 1))
+        else -> current
+    }
+}
+
+/** Commits [mathResult] as the active field expression so the user can chain further calculations cleanly. */
+internal fun applyCalculatorEquals(current: TextFieldValue, mathResult: String?): TextFieldValue {
+    val clean = mathResult?.replace(",", "")?.trim()?.takeIf { it.isNotEmpty() } ?: return current
+    return TextFieldValue(clean, TextRange(clean.length))
+}
 
 /** The overlay's search bar: the text field, its ghost text, the pills around it and the engine chip. */
 @Composable
@@ -173,7 +224,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
         }
 
         val searchBarCornerRadiusState = androidx.compose.animation.core.animateDpAsState(
-            targetValue = if (textFieldValue.text.isNotEmpty()) 20.dp else 100.dp,
+            targetValue = if (s.ui.hasFieldText) 20.dp else 100.dp,
             animationSpec = com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens.morphSpring(),
             label = "search_pill_shape_morph"
         )
@@ -181,22 +232,46 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
         val iconPalette = rememberSearchIconPalette()
         val showMic by rememberSetting(SettingsManager.OVERLAY_SHOW_MIC)
         val todayButton by rememberSetting(SettingsManager.TODAY_BUTTON)
-        // Where the bar's buttons would leave the field room for a few letters only (most phones up to 412 dp, the
-        // largest display size, a narrow pane), while words are typed the Discover button and the mic stand aside
-        // for them. Worked out from the bar's own width (until it is measured, the window less the panel's margins).
+        // Where the bar's buttons would leave the field less than MIN_FIELD_DP (extra-narrow windows or maximum
+        // display scaling), only the trailing mic smoothly collapses while typing — the leading slot never moves.
         val windowWidthPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
         val narrowBar = with(androidx.compose.ui.platform.LocalDensity.current) {
             val barDp = (if (barWidthPx > 0) barWidthPx else windowWidthPx - 8.dp.roundToPx()).toDp().value
             fieldRoomDp(barDp, discover = todayButton, mic = showMic) < MIN_FIELD_DP
         }
-        val typingOnNarrowBar = narrowBar && barSlice.query.isNotEmpty()
+        val hideTrailingMic = narrowBar && barSlice.query.isNotEmpty()
+        val sensoryEngine = rememberTactileSonicEngine()
+        val view = LocalView.current
+        LaunchedEffect(calculatorKeyboard) {
+            if (calculatorKeyboard) {
+                isKeyboardDismissedByUser = true
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+            }
+        }
+        val toggleCalculatorMode: () -> Unit = {
+            sensoryEngine.tick(view)
+            val next = !calculatorKeyboard
+            viewModel.setCalculatorKeyboard(next)
+            if (next) {
+                isKeyboardDismissedByUser = true
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+            } else {
+                isKeyboardDismissedByUser = false
+                try {
+                    focusRequester.requestFocus()
+                } catch (_: Exception) {}
+                keyboardController?.show()
+            }
+        }
         val fullChristmasBar = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current.isFullChristmas
         val barRowContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .tutorialTarget(1, prefs)
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .padding(horizontal = 8.dp, vertical = 8.dp)
                 .graphicsLayer {
                     shape = searchBarShapeCache.shapeFor(searchBarCornerRadiusState.value)
                     clip = true
@@ -209,7 +284,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                 )
                 // While the bar sits idle, that bottom light flows gently.
                 .geminiPlateIdleFlow(
-                    idle = !isPaused && plateFlowsWhileIdle(textFieldValue.text, voice.active),
+                    idle = !isPaused && plateFlowsWhileIdle(if (s.ui.hasFieldText) "1" else "", voice.active),
                     alpha = pillAlpha(settingsState.pillOpacity),
                     motion = com.pixel.intelligentsearch.core.ui.IdleFlowMotion.SearchBar
                 )
@@ -224,6 +299,9 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                 ) {
                     try {
                         if (voice.active) voice.stop()
+                        if (calculatorKeyboard) {
+                            viewModel.setCalculatorKeyboard(false)
+                        }
                         isKeyboardDismissedByUser = false
                         focusRequester.requestFocus()
                         keyboardController?.show()
@@ -234,7 +312,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         }
                     } catch (_: Exception) {}
                 }
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (voice.active) {
@@ -243,7 +321,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     onClick = {
                         voice.stop()
                         viewModel.onQueryChanged("")
-                        textFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
+                        textFieldValue = TextFieldValue("")
                         // Voice is over, so the keyboard follows Show Keyboard When Search Opens.
                         isKeyboardDismissedByUser = !keyboardUpOnOpen(prefs)
                     },
@@ -256,16 +334,17 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Default.Close,
+                            Symbols.Filled.Close,
                             contentDescription = "Cancel voice search",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
+                Spacer(modifier = Modifier.width(8.dp))
             } else {
-                if (todayButton && !typingOnNarrowBar) {
-                    // Today, to the left of the lens: 48dp touch area + 2dp gap keeps the 50dp budget in fieldRoomDp.
+                // Leading slot width is invariant across empty/non-empty queries so typing never jolts the cursor.
+                if (todayButton) {
                     com.pixel.intelligentsearch.feature.search.today.TodayBarButton(
                         onClick = {
                             isKeyboardDismissedByUser = true
@@ -277,24 +356,25 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         modifier = Modifier.onGloballyPositioned { s.ui.todayOrigin = it.boundsInRoot().center }
                     )
                     Spacer(modifier = Modifier.width(2.dp))
+                    SearchOverlayLensIcon(
+                        palette = iconPalette,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                } else {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    SearchOverlayLensIcon(
+                        palette = iconPalette,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
                 }
-                SearchOverlayLensIcon(
-                    palette = iconPalette,
-                    modifier = Modifier.size(28.dp)
-                )
             }
-            Spacer(modifier = Modifier.width(16.dp))
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.Center
             ) {
-                // From the field's own text, so the hidden part lines up with exactly what the field draws.
-                // In a search limited to one kind of result the name goes on from the words after its marker.
                 val scopeMarker = barSlice.scopeMarker
-                val markerLength = if (scopeMarker != null && textFieldValue.text.firstOrNull() == scopeMarker) 1 else 0
-                val ghostTextAnnotated = remember(textFieldValue.text, bestMatchText, markerLength) {
-                    ghostText(textFieldValue.text, bestMatchText, markerLength)
-                }
 
                 // What the user types, as it is typed (the field reports nothing it is given: a clear, a suggestion,
                 // a voice result). The secret words *xy88x* unlock Debug, and leave the field empty.
@@ -319,10 +399,14 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     }
                 }
                 val latestTyped by rememberUpdatedState(typed)
-                val typing = remember {
+                val typing = remember(s.ui, voice) {
                     androidx.compose.foundation.text.input.InputTransformation {
-                        if (latestTyped(asCharSequence().toString())) {
-                            s.ui.fieldSeen = androidx.compose.ui.text.input.TextFieldValue(asCharSequence().toString(), selection)
+                        val newText = asCharSequence().toString()
+                        if (newText == s.ui.fieldSeen.text) {
+                            if (voice.active) voice.stop()
+                            s.ui.fieldSeen = androidx.compose.ui.text.input.TextFieldValue(newText, selection)
+                        } else if (latestTyped(newText)) {
+                            s.ui.fieldSeen = androidx.compose.ui.text.input.TextFieldValue(newText, selection)
                         } else {
                             replace(0, length, "")
                             s.ui.fieldSeen = androidx.compose.ui.text.input.TextFieldValue("")
@@ -366,10 +450,10 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         .fillMaxWidth()
                         .focusRequester(focusRequester)
                         // With Show Keyboard When Search Opens off, a tap on the field itself brings the keyboard
-                        // up; from then on it may come back on its own, as after any open.
+                        // up (unless the in-app calculator keypad is active); from then on it may come back on its own.
                         .onFocusChanged {
                             fieldFocus.focused = it.isFocused
-                            if (it.isFocused && !voice.active) isKeyboardDismissedByUser = false
+                            if (it.isFocused && !voice.active && !calculatorKeyboard) isKeyboardDismissedByUser = false
                         }
                         // A physical keyboard's arrows, Tab, Enter and Escape move through the results first.
                         .onPreviewKeyEvent { s.onResultsKey(it, context, rtl, usedKeyPresses) },
@@ -379,8 +463,9 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
                         autoCorrectEnabled = false,
-                        // The widget's Calculator shortcut asks for the number pad (digits, + - * / and brackets).
-                        keyboardType = if (calculatorKeyboard) androidx.compose.ui.text.input.KeyboardType.Phone else androidx.compose.ui.text.input.KeyboardType.Text,
+                        // Always use standard text IME (never KeyboardType.Phone): calculator mode pairs with
+                        // the in-app Material 3 calculator keypad and 123/ABC switcher so users are never trapped.
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
                         imeAction = androidx.compose.ui.text.input.ImeAction.Search
                     ),
                     onKeyboardAction = {
@@ -407,16 +492,11 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                                         minFontSize = 14.sp, maxFontSize = 20.sp, stepSize = 1.sp
                                     )
                                 )
-                            } else if (ghostTextAnnotated != null) {
-                                // The suggested ending in full onSurfaceVariant, readable at 4.5:1, and set apart
-                                // from the typed text's onSurface by its color, as the "Search…" hint is.
-                                Text(
-                                    text = ghostTextAnnotated,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 20.sp,
-                                    fontFamily = GoogleSansFlex,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            } else {
+                                SearchFieldGhostText(
+                                    ui = s.ui,
+                                    scopeMarker = scopeMarker,
+                                    bestMatchText = bestMatchText
                                 )
                             }
                             innerTextField()
@@ -455,7 +535,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Symbols.Filled.Close,
                         contentDescription = "Clear",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(24.dp)
@@ -479,32 +559,59 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Default.Check,
+                            Symbols.Filled.Check,
                             contentDescription = "Done speaking",
                             tint = MaterialTheme.colorScheme.onSecondary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
                 }
-            } else if (showMic && !typingOnNarrowBar) {
-                // Gboard Rambler's sparkle mic, drawn in the same colours as the lens icon; no container.
-                IconButton(
-                    onClick = {
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                        isKeyboardDismissedByUser = true
-                        voice.start()
-                    },
+            } else if (calculatorKeyboard) {
+                Surface(
+                    onClick = toggleCalculatorMode,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier
-                        .size(48.dp)
-                        .semantics { contentDescription = "Search by voice" }
+                        .heightIn(min = 48.dp)
+                        .padding(vertical = 6.dp)
+                        .testTag(CALCULATOR_MODE_TOGGLE_TAG)
+                        .semantics { contentDescription = "Switch to letters keyboard" }
                 ) {
-                    SearchOverlayMicIcon(palette = iconPalette.mic, modifier = Modifier.size(28.dp))
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "ABC",
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = GoogleSansFlex
+                        )
+                    }
+                }
+            } else {
+                AnimatedVisibility(
+                    visible = showMic && !hideTrailingMic,
+                    enter = fadeIn(ExpressiveMotionTokens.morphSpring()) + expandHorizontally(ExpressiveMotionTokens.morphSpring()),
+                    exit = fadeOut(ExpressiveMotionTokens.morphSpring()) + shrinkHorizontally(ExpressiveMotionTokens.morphSpring())
+                ) {
+                    // Gboard Rambler's sparkle mic, drawn in the same colours as the lens icon; no container.
+                    IconButton(
+                        onClick = {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            isKeyboardDismissedByUser = true
+                            voice.start()
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = "Search by voice" }
+                    ) {
+                        SearchOverlayMicIcon(palette = iconPalette.mic, modifier = Modifier.size(28.dp))
+                    }
                 }
             }
-
-            // A clear gap between the voice button and settings.
-            if (voice.active || (showMic && !typingOnNarrowBar)) Spacer(modifier = Modifier.width(6.dp))
 
             IconButton(
                 onClick = { 
@@ -532,6 +639,67 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             }
         }
 
+        val insertCalcToken: (String) -> Unit = { token ->
+            sensoryEngine.tick(view)
+            val updated = applyCalculatorToken(s.ui.textFieldValue, token)
+            textFieldValue = updated
+            hasStartedTyping = updated.text.isNotEmpty()
+            viewModel.onQueryChanged(updated.text)
+        }
+        val pressCalcBackspace: () -> Unit = {
+            sensoryEngine.tick(view)
+            val updated = applyCalculatorBackspace(s.ui.textFieldValue)
+            textFieldValue = updated
+            hasStartedTyping = updated.text.isNotEmpty()
+            viewModel.onQueryChanged(updated.text)
+        }
+        val pressCalcClear: () -> Unit = {
+            sensoryEngine.tick(view)
+            textFieldValue = TextFieldValue("")
+            hasStartedTyping = false
+            viewModel.onQueryChanged("")
+        }
+        val pressCalcEquals: () -> Unit = {
+            sensoryEngine.click(view)
+            val result = barSlice.mathResult
+            if (result != null) {
+                viewModel.commitMathResult()
+                val updated = applyCalculatorEquals(s.ui.textFieldValue, result)
+                textFieldValue = updated
+                hasStartedTyping = updated.text.isNotEmpty()
+                viewModel.onQueryChanged(updated.text)
+            }
+        }
+
+        val showMathAccessory = !voice.active && settingsState.searchCalculator && (calculatorKeyboard || barSlice.mathResult != null)
+        AnimatedVisibility(
+            visible = showMathAccessory,
+            enter = fadeIn(ExpressiveMotionTokens.morphSpring()) + expandVertically(ExpressiveMotionTokens.morphSpring()),
+            exit = fadeOut(ExpressiveMotionTokens.morphSpring()) + shrinkVertically(ExpressiveMotionTokens.morphSpring())
+        ) {
+            MathOperatorAccessoryRow(
+                calculatorKeypadOpen = calculatorKeyboard,
+                hasMathResult = barSlice.mathResult != null,
+                onToggleMode = toggleCalculatorMode,
+                onInsertToken = insertCalcToken,
+                onEquals = pressCalcEquals
+            )
+        }
+
+        AnimatedVisibility(
+            visible = !voice.active && calculatorKeyboard,
+            enter = fadeIn(ExpressiveMotionTokens.morphSpring()) + expandVertically(ExpressiveMotionTokens.morphSpring()),
+            exit = fadeOut(ExpressiveMotionTokens.morphSpring()) + shrinkVertically(ExpressiveMotionTokens.morphSpring())
+        ) {
+            ExpressiveCalculatorKeypad(
+                hasMathResult = barSlice.mathResult != null,
+                onInsertToken = insertCalcToken,
+                onBackspace = pressCalcBackspace,
+                onClear = pressCalcClear,
+                onEquals = pressCalcEquals
+            )
+        }
+
         AnimatedVisibility(
             visible = barSlice.bangSuggestions.isNotEmpty(),
             enter = fadeIn() + expandVertically(),
@@ -549,9 +717,9 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                             // Only the bang word the chips were found for becomes the chip's (whatever its trigger
                             // symbol); the rest of the query stays.
                             val newQ = replaceBangWord(barSlice.query, barSlice.bangWordStart, bang.prefix)
-                            textFieldValue = androidx.compose.ui.text.input.TextFieldValue(
+                            textFieldValue = TextFieldValue(
                                 text = newQ,
-                                selection = androidx.compose.ui.text.TextRange(newQ.length)
+                                selection = TextRange(newQ.length)
                             )
                             viewModel.onQueryChanged(newQ)
                         },
@@ -574,7 +742,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     isPaused = isPaused,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(horizontal = 10.dp)
+                        .padding(horizontal = 8.dp)
                         .offset(y = 1.dp)
                 )
             }
@@ -582,6 +750,265 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             barRowContent()
         }
     }
+}
+
+private val MATH_ACCESSORY_OPERATORS = listOf(
+    "+" to "+",
+    "−" to "-",
+    "×" to "*",
+    "÷" to "/",
+    "(" to "(",
+    ")" to ")",
+    "%" to "%",
+    "^" to "^",
+    "ans" to "ans"
+)
+
+/** Extra scientific/helper tokens shown when [ExpressiveCalculatorKeypad] already covers digits, +−×÷, (), and =. */
+private val MATH_KEYPAD_EXTRA_OPERATORS = listOf(
+    "%" to "%",
+    "^" to "^",
+    "√" to "sqrt(",
+    "π" to "pi",
+    "ans" to "ans"
+)
+
+/**
+ * Compact docked math operator strip shown above the IME during calculations or above the full calculator keypad,
+ * paired with a 1-tap `123` mode toggle while the system QWERTY keyboard is up (when the calculator keypad is open,
+ * the search bar already displays the `ABC` escape pill and the keypad covers digits/+−×÷/()/=).
+ */
+@Composable
+private fun MathOperatorAccessoryRow(
+    calculatorKeypadOpen: Boolean,
+    hasMathResult: Boolean,
+    onToggleMode: () -> Unit,
+    onInsertToken: (String) -> Unit,
+    onEquals: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val operators = if (calculatorKeypadOpen) MATH_KEYPAD_EXTRA_OPERATORS else MATH_ACCESSORY_OPERATORS
+    LazyRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(MATH_ACCESSORY_ROW_TAG)
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (!calculatorKeypadOpen) {
+            item(key = "calc_mode_toggle") {
+                AssistChip(
+                    onClick = onToggleMode,
+                    label = {
+                        Text(
+                            text = "123",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            fontFamily = GoogleSansFlex
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = scheme.primaryContainer,
+                        labelColor = scheme.onPrimaryContainer
+                    ),
+                    border = null,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.semantics {
+                        contentDescription = "Open calculator keypad"
+                    }
+                )
+            }
+        }
+        items(operators.size, key = { idx -> "op_${operators[idx].first}" }) { idx ->
+            val (label, token) = operators[idx]
+            AssistChip(
+                onClick = { onInsertToken(token) },
+                label = {
+                    Text(
+                        text = label,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        fontFamily = GoogleSansFlex
+                    )
+                },
+                colors = AssistChipDefaults.assistChipColors(
+                    containerColor = scheme.surfaceContainerHigh,
+                    labelColor = scheme.onSurface
+                ),
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
+                shape = RoundedCornerShape(16.dp)
+            )
+        }
+        if (!calculatorKeypadOpen) {
+            item(key = "op_equals") {
+                AssistChip(
+                    onClick = onEquals,
+                    enabled = hasMathResult,
+                    label = {
+                        Text(
+                            text = "=",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            fontFamily = GoogleSansFlex
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = scheme.secondaryContainer,
+                        labelColor = scheme.onSecondaryContainer
+                    ),
+                    border = null,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.semantics { contentDescription = "Commit result" }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * In-app Material 3 Expressive calculator keypad replacing `KeyboardType.Phone`: provides digits, decimal,
+ * clear, backspace, parentheses, arithmetic operators, and equals with 48dp touch targets and zero QWERTY lock-in.
+ */
+@Composable
+private fun ExpressiveCalculatorKeypad(
+    hasMathResult: Boolean,
+    onInsertToken: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onClear: () -> Unit,
+    onEquals: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag(CALCULATOR_KEYPAD_TAG),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.3f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CalcPadKey("7", Modifier.weight(1f)) { onInsertToken("7") }
+                CalcPadKey("8", Modifier.weight(1f)) { onInsertToken("8") }
+                CalcPadKey("9", Modifier.weight(1f)) { onInsertToken("9") }
+                CalcPadKey("÷", Modifier.weight(1f), tone = CalcKeyTone.Operator, spokenLabel = "Divide") { onInsertToken("/") }
+                CalcPadKey("⌫", Modifier.weight(1f), tone = CalcKeyTone.Secondary, spokenLabel = "Backspace", onLongClick = onClear, onClick = onBackspace)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CalcPadKey("4", Modifier.weight(1f)) { onInsertToken("4") }
+                CalcPadKey("5", Modifier.weight(1f)) { onInsertToken("5") }
+                CalcPadKey("6", Modifier.weight(1f)) { onInsertToken("6") }
+                CalcPadKey("×", Modifier.weight(1f), tone = CalcKeyTone.Operator, spokenLabel = "Multiply") { onInsertToken("*") }
+                CalcPadKey("(", Modifier.weight(1f), tone = CalcKeyTone.Secondary, spokenLabel = "Open parenthesis") { onInsertToken("(") }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CalcPadKey("1", Modifier.weight(1f)) { onInsertToken("1") }
+                CalcPadKey("2", Modifier.weight(1f)) { onInsertToken("2") }
+                CalcPadKey("3", Modifier.weight(1f)) { onInsertToken("3") }
+                CalcPadKey("−", Modifier.weight(1f), tone = CalcKeyTone.Operator, spokenLabel = "Subtract") { onInsertToken("-") }
+                CalcPadKey(")", Modifier.weight(1f), tone = CalcKeyTone.Secondary, spokenLabel = "Close parenthesis") { onInsertToken(")") }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CalcPadKey("C", Modifier.weight(1f), tone = CalcKeyTone.Clear, spokenLabel = "Clear expression", onClick = onClear)
+                CalcPadKey("0", Modifier.weight(1f)) { onInsertToken("0") }
+                CalcPadKey(".", Modifier.weight(1f), spokenLabel = "Decimal point") { onInsertToken(".") }
+                CalcPadKey("+", Modifier.weight(1f), tone = CalcKeyTone.Operator, spokenLabel = "Add") { onInsertToken("+") }
+                CalcPadKey(
+                    "=",
+                    Modifier.weight(1f),
+                    tone = if (hasMathResult) CalcKeyTone.Primary else CalcKeyTone.Secondary,
+                    spokenLabel = "Equals",
+                    onClick = onEquals
+                )
+            }
+        }
+    }
+}
+
+private enum class CalcKeyTone { Digit, Operator, Secondary, Clear, Primary }
+
+private val CALC_KEY_SHAPE = RoundedCornerShape(16.dp)
+
+@Composable
+private fun CalcPadKey(
+    label: String,
+    modifier: Modifier = Modifier,
+    tone: CalcKeyTone = CalcKeyTone.Digit,
+    spokenLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val container = when (tone) {
+        CalcKeyTone.Digit -> scheme.surfaceContainerLowest
+        CalcKeyTone.Operator -> scheme.primaryContainer
+        CalcKeyTone.Secondary -> scheme.secondaryContainer
+        CalcKeyTone.Clear -> scheme.tertiaryContainer
+        CalcKeyTone.Primary -> scheme.primary
+    }
+    val content = when (tone) {
+        CalcKeyTone.Digit -> scheme.onSurface
+        CalcKeyTone.Operator -> scheme.onPrimaryContainer
+        CalcKeyTone.Secondary -> scheme.onSecondaryContainer
+        CalcKeyTone.Clear -> scheme.onTertiaryContainer
+        CalcKeyTone.Primary -> scheme.onPrimary
+    }
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(CALC_KEY_SHAPE)
+            .background(container, CALC_KEY_SHAPE)
+            .then(if (spokenLabel != null) Modifier.semantics { contentDescription = spokenLabel } else Modifier)
+            .bouncyClickable(shape = CALC_KEY_SHAPE, onLongClick = onLongClick, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = content,
+            fontSize = 18.sp,
+            fontWeight = if (tone == CalcKeyTone.Digit) FontWeight.Medium else FontWeight.SemiBold,
+            fontFamily = GoogleSansFlex,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * Isolated ghost completion overlay reading [OverlayUiState.fieldText] (derived from text only), so cursor
+ * blinks, selection handles, and composing edits never recompose [OverlaySearchBar] or this text.
+ */
+@Composable
+private fun SearchFieldGhostText(
+    ui: OverlayUiState,
+    scopeMarker: Char?,
+    bestMatchText: String?
+) {
+    val typed = ui.fieldText
+    val markerLength = if (scopeMarker != null && typed.firstOrNull() == scopeMarker) 1 else 0
+    val ghostTextAnnotated = remember(typed, bestMatchText, markerLength) {
+        ghostText(typed, bestMatchText, markerLength)
+    } ?: return
+    // The suggested ending in full onSurfaceVariant, readable at 4.5:1, and set apart
+    // from the typed text's onSurface by its color, as the "Search…" hint is.
+    // Cleared from accessibility semantics so TalkBack never double-reads typed text or speaks un-typed letters.
+    Text(
+        text = ghostTextAnnotated,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 20.sp,
+        fontFamily = GoogleSansFlex,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.clearAndSetSemantics {}
+    )
 }
 
 /** Whether the search field has focus, and the font size it was laid out at: kept across its being made anew. */

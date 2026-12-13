@@ -158,7 +158,8 @@ internal fun OfficialGeminiAttachSheet(
     onCreateVideos: () -> Unit,
     onCreateMusic: () -> Unit,
     onCanvas: () -> Unit,
-    onSwipeDown: () -> Unit
+    onSwipeDown: () -> Unit,
+    floatingLiveAvailable: Boolean = true
 ) {
     val scheme = MaterialTheme.colorScheme
     val animationsEnabled by rememberAnimationsEnabled()
@@ -262,14 +263,25 @@ internal fun OfficialGeminiAttachSheet(
                     },
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                GeminiSheetQuickTile(
-                    icon = GeminiSheetScreenIcon,
-                    label = "Screen",
-                    tileColor = palette.sheetTileContainer,
-                    contentColor = scheme.onSurface,
-                    enabled = enabled,
-                    onClick = onScreen
-                )
+                if (floatingLiveAvailable) {
+                    GeminiSheetQuickTile(
+                        icon = GeminiSheetScreenIcon,
+                        label = "Screen",
+                        tileColor = palette.sheetTileContainer,
+                        contentColor = scheme.onSurface,
+                        enabled = enabled,
+                        onClick = onScreen
+                    )
+                } else {
+                    GeminiSheetQuickTile(
+                        icon = Symbols.Filled.ImageSearch,
+                        label = "Lens",
+                        tileColor = palette.sheetTileContainer,
+                        contentColor = scheme.onSurface,
+                        enabled = enabled,
+                        onClick = onCamera
+                    )
+                }
                 GeminiSheetQuickTile(
                     icon = GeminiAddPhotoIcon,
                     label = "Photos",

@@ -1,12 +1,16 @@
 package com.pixel.intelligentsearch.feature.search.today
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.core.graphics.createBitmap
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.background
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.Event
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -40,8 +44,8 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -51,11 +55,15 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.RuntimeShaderPool
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.rememberPooledRuntimeShader
 import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.PartStatus
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.partIcon
 import com.pixel.intelligentsearch.feature.search.today.cards.shape.CardOutline
+import com.pixel.intelligentsearch.feature.search.today.cards.shape.DESIGN
+import com.pixel.intelligentsearch.feature.search.today.cards.shape.OUTLINE_POINTS
 import com.pixel.intelligentsearch.feature.search.today.cards.shape.rememberMorphingOutline
 import kotlin.math.PI
 import kotlin.math.cos
@@ -83,8 +91,8 @@ private const val IDLE_PERIOD_MS = (IDLE_PERIOD_S * 1000.0).toInt()
 /** The idle light steps at 30 frames a second: its motion is slow, and a faster screen gains nothing from more. */
 private const val IDLE_FRAME_S = 1f / 30f
 
-/** The moment the idle light holds at with animations removed, a pleasing one. */
-private const val IDLE_STILL_S = 37f
+/** The moment the idle light holds at with animations removed or Battery Saver on, a pleasing one. */
+internal const val IDLE_STILL_S = 37f
 
 /** How tall a full card's light is when the card is as tall as its content. */
 private val IDLE_HEIGHT = 112.dp
@@ -95,18 +103,21 @@ private val IdleShape = RoundedCornerShape(IDLE_CORNER)
 
 /**
  * Seconds along the idle light's loop, for all of the page's empty cards at once, stepping at 30 a second. It moves
- * only while [moving] (the page is open), animations are on and the phone isn't badly overheating; otherwise it holds
- * still (at a set moment with animations removed). Read it in drawing.
+ * only while [moving] (the page is open), animations are on, Battery Saver is off, and the phone isn't badly
+ * overheating; otherwise it holds still (at a set moment with animations removed or Battery Saver on, with zero
+ * continuous frame ticks). Read it in drawing.
  */
 @Composable
 internal fun rememberIdleTime(moving: Boolean): LoopReader {
     val animate by rememberAnimationsEnabled()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val thermal = remember(context) { ADPFThermalManager.getInstance(context) }
-    val throttle by thermal.thermalThrottleLevel.collectAsStateWithLifecycle()
+    val powerSave by rememberPowerSaveMode()
+    val throttle by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val hot = throttle >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val held = remember { HeldIdle() }
-    if (!animate) return remember { LoopReader { IDLE_STILL_S } }
+    if (!animate || powerSave) {
+        SideEffect { held.stop() }
+        return remember { LoopReader { IDLE_STILL_S } }
+    }
     // Held where it stopped, so it picks up from there rather than jumping back, even if no card drew while it held.
     if (!moving || hot) {
         SideEffect { held.stop() }
@@ -163,7 +174,7 @@ internal fun IdleCard(kind: CardKind, status: PartStatus, time: LoopReader) {
     Layout(
         content = {
             // The same name and icon the card has with something in it (the countdown's is a calendar day).
-            CardLabel(if (kind == CardKind.YEAR) Icons.Filled.Event else partIcon(kind), kind.label, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 6.dp))
+            CardLabel(if (kind == CardKind.YEAR) Symbols.Filled.Event else partIcon(kind), kind.label, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 6.dp))
             Box(Modifier.clip(IdleShape)) {
                 // What TalkBack hears for the light: what the card is waiting for, or what it needs.
                 IdleLight(time, seed = kind.ordinal * 1.37f, outline = null, modifier = Modifier.fillMaxSize().semantics { contentDescription = status.note })
@@ -225,95 +236,124 @@ internal fun IdleShapedCard(shape: String, kind: CardKind, time: LoopReader, act
 
 /**
  * The idle light itself, over the whole of its bounds, or inside [outline] (a card's shape, in the largest centered
- * square) when given. Drawn by a runtime shader where Android has them (13 and later), and by a lighter drawing of
- * the same field, strands and rim before that.
+ * square) when given. Rendered in a single GPU pass via a pooled AGSL [RuntimeShader] (field, strands, and rotating
+ * perimeter rim combined) on Android 13+, and a streamlined 2-pass rim + gradient fallback on Android 12.
  */
 @Composable
 private fun IdleLight(time: LoopReader, seed: Float, outline: (() -> CardOutline)?, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val colors = remember(scheme) { IdleColors(scheme) }
-    val painter = remember { IdlePainter() }
+    val isShaped = outline != null
+    val painter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val pooled = rememberPooledRuntimeShader(if (isShaped) IdleShaders.shapedPool else IdleShaders.rectPool)
+        remember(pooled, isShaped) { IdlePainter(pooled?.shader, pooled?.brush, isShaped) }
+    } else {
+        remember(isShaped) { IdlePainter(null, null, isShaped) }
+    }
+    val windowInfo = LocalWindowInfo.current
     // Off screen (scrolled away) it keeps its last frame and stops redrawing; the clock is only read while it shows.
     val onScreen = remember { mutableStateOf(true) }
     val last = remember { floatArrayOf(Float.NaN) }
     Spacer(
         modifier
             .onGloballyPositioned {
-                val bounds = it.boundsInWindow()
-                val shows = bounds.width > 0f && bounds.height > 0f
+                val shows = it.isInViewport(windowInfo.containerSize)
                 if (shows != onScreen.value) onScreen.value = shows
             }
             .drawWithCache {
-            painter.prepare(this, colors)
-            val path = Path()
-            var lastOutline: CardOutline? = null
-            var lastVersion = -1
-            if (outline == null) {
-                val corner = IDLE_CORNER.toPx()
-                path.addRoundRect(androidx.compose.ui.geometry.RoundRect(androidx.compose.ui.geometry.Rect(Offset.Zero, size), androidx.compose.ui.geometry.CornerRadius(corner)))
-            }
-            onDrawBehind {
-                val t = if (onScreen.value || last[0].isNaN()) time().also { last[0] = it } else last[0]
+                if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind {}
+                painter.prepare(this, colors, seed)
+                val path = Path()
+                var lastOutline: CardOutline? = null
+                var lastVersion = -1
                 if (outline == null) {
-                    painter.draw(this, path, t, seed, colors)
-                } else {
-                    val side = min(size.width, size.height)
-                    if (side <= 0f) return@onDrawBehind
-                    val current = outline()
-                    if (current !== lastOutline || current.version != lastVersion) {
-                        path.rewind()
-                        current.addTo(path, side, (size.width - side) / 2f, (size.height - side) / 2f)
-                        lastOutline = current
-                        lastVersion = current.version
+                    val corner = IDLE_CORNER.toPx()
+                    path.addRoundRect(
+                        androidx.compose.ui.geometry.RoundRect(
+                            androidx.compose.ui.geometry.Rect(Offset.Zero, size),
+                            androidx.compose.ui.geometry.CornerRadius(corner)
+                        )
+                    )
+                }
+                onDrawBehind {
+                    val t = if (onScreen.value || last[0].isNaN()) time().also { last[0] = it } else last[0]
+                    if (outline == null) {
+                        painter.draw(this, path, t, seed, colors)
+                    } else {
+                        val side = min(size.width, size.height)
+                        if (side <= 0f) return@onDrawBehind
+                        val current = outline()
+                        if (current !== lastOutline || current.version != lastVersion) {
+                            path.rewind()
+                            current.addTo(path, side, (size.width - side) / 2f, (size.height - side) / 2f)
+                            lastOutline = current
+                            lastVersion = current.version
+                            painter.updateShapeLut(current, side, size.width, size.height)
+                        }
+                        painter.draw(this, path, t, seed, colors)
                     }
-                    painter.draw(this, path, t, seed, colors)
                 }
             }
-        }
     )
 }
 
-/** How many strokes make the rim's falloff, and how much each adds (the light at d dp in is about e^(-d/3)). */
-private const val RIM_LAYERS = 10
-private val RIM_ALPHAS = FloatArray(RIM_LAYERS) { k ->
-    // Layers k and wider cover the band k to k + 1 dp in, laid one over another: 1 - (1 - a_k)(1 - a_k+1)... = e^(-k/3).
-    fun light(k: Int) = if (k >= RIM_LAYERS) 0f else kotlin.math.exp(-k / 3f)
-    1f - (1f - light(k)) / (1f - light(k + 1))
+/** Streamlined 2-pass rim constants for the API 31–32 fallback (down from 10 concentric stroke passes). */
+private const val RIM_OUTER_ALPHA = 0.28f
+private const val RIM_INNER_ALPHA = 0.72f
+private val RIM_OUTER_WIDTH = 14.dp
+private val RIM_INNER_WIDTH = 4.dp
+
+/** Pooled AGSL shaders so multiple mounted empty cards never alias uniforms while reusing compiled SkSL. */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object IdleShaders {
+    val rectPool = RuntimeShaderPool(IDLE_LIGHT_AGSL, maxSize = 6)
+    val shapedPool = RuntimeShaderPool(IDLE_SHAPED_LIGHT_AGSL, maxSize = 6)
 }
 
-/**
- * The idle light's shader, made once for every card (making one takes a moment): each card sets its own values just
- * before it draws, and its drawing keeps them. Null before Android 13, or if it can't be made.
- */
-private val idleShader: RuntimeShader? by lazy {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching { RuntimeShader(IDLE_LIGHT_AGSL) }.getOrNull() else null
-}
+/** Draws the idle light. Made once per card; a frame updates only the time uniform (API 33+) and allocates nothing. */
+private class IdlePainter(
+    private val shader: RuntimeShader?,
+    private val brush: ShaderBrush?,
+    private val isShaped: Boolean
+) {
+    // Reusable polar-radius LUT for single-pass shaped-card rim glow on API 33+.
+    private var lutPixels: IntArray? = null
+    private var lutBitmap: Bitmap? = null
 
-/** Draws the idle light. Made once per card; a frame allocates nothing past the first. */
-private class IdlePainter {
-    private val shader: RuntimeShader? = idleShader
-    private val brush: ShaderBrush? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) ShaderBrush(shader) else null
+    // API 31–32 fallback state (never allocated when the API 33+ AGSL shader is active).
     private val rimMatrix = android.graphics.Matrix()
     private var rim: SweepGradient? = null
     private var rimBrush: ShaderBrush? = null
     private var rimFor: IdleColors? = null
     private var rimCenter = Offset.Unspecified
-    // The rim's soft falloff: strokes 1 dp apart in reach, each adding a little, so the light fades smoothly inward.
-    private var rimStrokes: Array<Stroke> = emptyArray()
-
-    // The drawing used without a shader: the field's three glows and the strands.
+    private var rimOuterStroke = Stroke(1f)
+    private var rimInnerStroke = Stroke(1f)
     private var glows: List<Brush> = emptyList()
     private var glowFor: IdleColors? = null
     private val strand = Path()
     private var strandWide = Stroke(1f)
     private var strandThin = Stroke(1f)
 
-    fun prepare(scope: androidx.compose.ui.draw.CacheDrawScope, colors: IdleColors) = with(scope) {
-        val step = 1.dp.toPx()
-        if (rimStrokes.size != RIM_LAYERS || rimStrokes[0].width != 2f * step) {
-            rimStrokes = Array(RIM_LAYERS) { Stroke(2f * step * (it + 1)) }
+    fun prepare(scope: androidx.compose.ui.draw.CacheDrawScope, colors: IdleColors, seed: Float) = with(scope) {
+        val activeShader = shader
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activeShader != null && brush != null) {
+            activeShader.setFloatUniform("res", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+            activeShader.setFloatUniform("seed", seed)
+            activeShader.setFloatUniform("dark", if (colors.dark) 1f else 0f)
+            activeShader.setFloatUniform("densityPx", density.coerceAtLeast(0.5f))
+            if (!isShaped) {
+                activeShader.setFloatUniform("cornerPx", IDLE_CORNER.toPx())
+            }
+            activeShader.setFloatUniform("base", colors.base.red, colors.base.green, colors.base.blue, colors.base.alpha)
+            activeShader.setFloatUniform("c1", colors.field1.red, colors.field1.green, colors.field1.blue, colors.field1.alpha)
+            activeShader.setFloatUniform("c2", colors.field2.red, colors.field2.green, colors.field2.blue, colors.field2.alpha)
+            activeShader.setFloatUniform("c3", colors.field3.red, colors.field3.green, colors.field3.blue, colors.field3.alpha)
+            activeShader.setFloatUniform("hi", colors.light1.red, colors.light1.green, colors.light1.blue, colors.light1.alpha)
+            activeShader.setFloatUniform("hi2", colors.light2.red, colors.light2.green, colors.light2.blue, colors.light2.alpha)
+            return@with
         }
+        rimOuterStroke = Stroke(RIM_OUTER_WIDTH.toPx())
+        rimInnerStroke = Stroke(RIM_INNER_WIDTH.toPx())
         strandWide = Stroke(6.dp.toPx())
         strandThin = Stroke(1.2.dp.toPx())
         val center = Offset(size.width / 2f, size.height / 2f)
@@ -330,7 +370,7 @@ private class IdlePainter {
             rimFor = colors
             rimCenter = center
         }
-        if (brush == null && glowFor !== colors) {
+        if (glowFor !== colors) {
             val a = if (colors.dark) 0.85f else 0.75f
             glows = listOf(colors.field1, colors.field2, colors.field3).map {
                 Brush.radialGradient(listOf(it.copy(alpha = a), it.copy(alpha = a * 0.35f), it.copy(alpha = 0f)), center = Offset.Zero, radius = 1f)
@@ -339,32 +379,46 @@ private class IdlePainter {
         }
     }
 
+    /** Uploads [outline]'s polar radii into the 360x1 linear-alpha LUT whenever the shape changes or morphs. */
+    fun updateShapeLut(outline: CardOutline, side: Float, width: Float, height: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val activeShader = shader ?: return
+        val k = side / DESIGN * outline.scale
+        val radii = outline.r
+        var maxR = 1f
+        for (i in 0 until OUTLINE_POINTS) {
+            val rp = radii[i] * k
+            if (rp > maxR) maxR = rp
+        }
+        val pixels = lutPixels ?: IntArray(OUTLINE_POINTS).also { lutPixels = it }
+        val invMaxR = 255f / maxR
+        for (i in 0 until OUTLINE_POINTS) {
+            val a = (radii[i] * k * invMaxR + 0.5f).toInt().coerceIn(0, 255)
+            pixels[i] = (a shl 24) or (a shl 16) or (a shl 8) or a
+        }
+        val bitmap = lutBitmap ?: createBitmap(OUTLINE_POINTS, 1).also { lutBitmap = it }
+        bitmap.setPixels(pixels, 0, OUTLINE_POINTS, 0, 0, OUTLINE_POINTS, 1)
+        activeShader.setInputShader("shapeLut", BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.CLAMP))
+        activeShader.setFloatUniform("shapeOrigin", width * 0.5f - outline.cx * k, height * 0.5f - outline.cy * k)
+        activeShader.setFloatUniform("maxR", maxR)
+    }
+
     fun draw(scope: DrawScope, path: Path, t: Float, seed: Float, colors: IdleColors) = with(scope) {
         clipPath(path) {
-            val shader = shader
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && brush != null) {
-                shader.setFloatUniform("res", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-                shader.setFloatUniform("t", t)
-                shader.setFloatUniform("seed", seed)
-                shader.setFloatUniform("dark", if (colors.dark) 1f else 0f)
-                shader.setColorUniform("base", colors.base.toArgb())
-                shader.setColorUniform("c1", colors.field1.toArgb())
-                shader.setColorUniform("c2", colors.field2.toArgb())
-                shader.setColorUniform("c3", colors.field3.toArgb())
-                shader.setColorUniform("hi", colors.light1.toArgb())
-                shader.setColorUniform("hi2", colors.light2.toArgb())
+            val activeShader = shader
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activeShader != null && brush != null) {
+                activeShader.setFloatUniform("t", t)
                 drawRect(brush)
             } else {
                 drawField(t, seed, colors)
-            }
-            // The rim, turning slowly: inside the edge only, as the clip keeps the outer half of each stroke off.
-            val rim = rim
-            val rimBrush = rimBrush
-            if (rim != null && rimBrush != null) {
-                rimMatrix.setRotate((t * 0.3f + seed) * (180f / PI.toFloat()), size.width / 2f, size.height / 2f)
-                rim.setLocalMatrix(rimMatrix)
-                // Each stroke reaches 1 dp further in; together they light d dp in at about e^(-d/3).
-                for (i in rimStrokes.indices) drawPath(path, rimBrush, alpha = RIM_ALPHAS[i], style = rimStrokes[i])
+                val rim = rim
+                val rimBrush = rimBrush
+                if (rim != null && rimBrush != null) {
+                    rimMatrix.setRotate((t * 0.3f + seed) * (180f / PI.toFloat()), size.width / 2f, size.height / 2f)
+                    rim.setLocalMatrix(rimMatrix)
+                    drawPath(path, rimBrush, alpha = RIM_OUTER_ALPHA, style = rimOuterStroke)
+                    drawPath(path, rimBrush, alpha = RIM_INNER_ALPHA, style = rimInnerStroke)
+                }
             }
         }
     }
@@ -401,22 +455,19 @@ private class IdlePainter {
     }
 }
 
-/**
- * The idle light (AGSL). [t] is seconds along the 2000π s loop: every motion turns a whole number of times in it. The
- * field moves along a circle through the noise, so it never runs off; each strand is a smooth wave across the card
- * whose width breathes, lit faintly along its length and brightly where its signal runs.
- */
-private const val IDLE_LIGHT_AGSL = """
+/** Shared AGSL core: drifting theme-color field, three glowing signal strands, and rotating exponential rim falloff. */
+private const val IDLE_LIGHT_AGSL_CORE = """
 uniform float2 res;
 uniform float t;
 uniform float seed;
 uniform float dark;
-layout(color) uniform float4 base;
-layout(color) uniform float4 c1;
-layout(color) uniform float4 c2;
-layout(color) uniform float4 c3;
-layout(color) uniform float4 hi;
-layout(color) uniform float4 hi2;
+uniform float densityPx;
+uniform float4 base;
+uniform float4 c1;
+uniform float4 c2;
+uniform float4 c3;
+uniform float4 hi;
+uniform float4 hi2;
 
 float h(float2 p) { return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
 float noise(float2 p) {
@@ -427,7 +478,7 @@ float noise(float2 p) {
 }
 float fbm(float2 p) { return 0.6 * noise(p) + 0.3 * noise(p * 2.03 + 7.1) + 0.1 * noise(p * 4.1 + 3.3); }
 
-half4 main(float2 fc) {
+float3 idleField(float2 fc) {
     float m = min(res.x, res.y);
     float2 p = (fc - 0.5 * res) / m;
     float2 drift = 2.3 * float2(cos(t * 0.026), sin(t * 0.026));
@@ -455,6 +506,73 @@ half4 main(float2 fc) {
         float a = glow * (0.22 + 0.9 * sig) * (dark > 0.5 ? 1.0 : 0.75) * (0.65 + 0.35 * sin(t * 0.3 + fi * 2.0));
         col = mix(col, sc, clamp(a, 0.0, 1.0));
     }
+    return col;
+}
+
+float3 applyRim(float3 col, float2 fc, float distPx) {
+    float distDp = distPx / max(densityPx, 0.5);
+    if (distDp >= 10.0) return col;
+    float2 fromCenter = fc - 0.5 * res;
+    float angle = dot(fromCenter, fromCenter) > 0.0001 ? atan(fromCenter.y, fromCenter.x) : 0.0;
+    float sweep = angle - (t * 0.3 + seed);
+    float angFrac = abs(fract(sweep / 6.2831853 + 0.5) - 0.5);
+    if (angFrac >= 0.22) return col;
+    float baseAlpha = dark > 0.5 ? 0.55 : 0.40;
+    float rimSweepAlpha = 0.0;
+    float3 rimColor = hi.rgb;
+    if (angFrac < 0.10) {
+        float u = angFrac / 0.10;
+        rimColor = mix(hi.rgb, hi2.rgb, u);
+        rimSweepAlpha = mix(baseAlpha, baseAlpha * 0.45, u);
+    } else {
+        float u = (angFrac - 0.10) / 0.12;
+        rimColor = mix(hi2.rgb, hi.rgb, u);
+        rimSweepAlpha = mix(baseAlpha * 0.45, 0.0, u);
+    }
+    float falloff = exp(-distDp / 3.0) * (1.0 - smoothstep(8.5, 10.0, distDp));
+    return mix(col, rimColor, clamp(rimSweepAlpha * falloff, 0.0, 1.0));
+}
+"""
+
+/** Single-pass idle light AGSL for rounded-rectangle cards (exact SDF perimeter rim, zero stroke passes). */
+internal const val IDLE_LIGHT_AGSL = IDLE_LIGHT_AGSL_CORE + """
+uniform float cornerPx;
+
+half4 main(float2 fc) {
+    float3 col = idleField(fc);
+    float2 halfSize = 0.5 * res;
+    float cr = min(cornerPx, min(halfSize.x, halfSize.y));
+    float2 q = abs(fc - halfSize) - (halfSize - float2(cr));
+    float sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;
+    float distPx = max(0.0, -sdf);
+    col = applyRim(col, fc, distPx);
+    return half4(col, 1.0);
+}
+"""
+
+/** Single-pass idle light AGSL for arbitrary morphing Material shapes (polar LUT + normal-corrected edge distance). */
+internal const val IDLE_SHAPED_LIGHT_AGSL = IDLE_LIGHT_AGSL_CORE + """
+uniform shader shapeLut;
+uniform float2 shapeOrigin;
+uniform float maxR;
+
+half4 main(float2 fc) {
+    float3 col = idleField(fc);
+    float2 dp = fc - shapeOrigin;
+    float distFromOrigin = length(dp);
+    float polarAngle = dot(dp, dp) > 0.0001 ? atan(dp.y, dp.x) : 0.0;
+    float deg = fract(polarAngle / 6.2831853) * 360.0;
+    half4 sCenter = shapeLut.eval(float2(deg + 0.5, 0.5));
+    half4 sPrev = shapeLut.eval(float2(deg - 1.5, 0.5));
+    half4 sNext = shapeLut.eval(float2(deg + 2.5, 0.5));
+    float rCenter = float(sCenter.a) * maxR;
+    float rPrev = float(sPrev.a) * maxR;
+    float rNext = float(sNext.a) * maxR;
+    float dRdTheta = (rNext - rPrev) / 0.0698132;
+    float safeR = max(rCenter, 1.0);
+    float cosNormal = safeR / sqrt(safeR * safeR + dRdTheta * dRdTheta);
+    float distPx = max(0.0, (rCenter - distFromOrigin) * cosNormal);
+    col = applyRim(col, fc, distPx);
     return half4(col, 1.0);
 }
 """

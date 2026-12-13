@@ -25,11 +25,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.os.TransactionTooLargeException
 import android.util.Log
 import android.util.SizeF
 import android.util.TypedValue
@@ -41,12 +43,18 @@ import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
 import com.pixel.intelligentsearch.core.theme.SearchIconColors
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 /**
@@ -92,27 +100,42 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    internal fun interface PendingBroadcastHandle {
+        fun finish()
+    }
+
+    internal open fun acquireAsyncHandle(): PendingBroadcastHandle? {
+        val pendingResult = goAsync() ?: return null
+        return PendingBroadcastHandle { pendingResult.finish() }
+    }
+
     private fun dispatchDoodleAndUpdateAll(context: Context) {
-        val pendingResult = goAsync()
-        if (pendingResult != null) {
-            val appContext = context.applicationContext
+        val handle = acquireAsyncHandle()
+        if (handle != null) {
+            val finished = AtomicBoolean(false)
+            val guarded = PendingBroadcastHandle {
+                if (finished.compareAndSet(false, true)) runCatching { handle.finish() }
+            }
+            val appContext = context.applicationContext ?: context
+            val handedOff = AtomicBoolean(false)
             try {
-                context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
-                    var handedOff = false
+                val job = context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
                     try {
                         runCatching { WidgetDoodles.scheduleNextChange(appContext) }
-                        updateAllWidgets(appContext, pendingResult)
-                        handedOff = true
+                        if (handedOff.compareAndSet(false, true)) {
+                            updateAllWidgetsInternal(appContext, guarded)
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
                         Log.e(TAG, "Error handling broadcast in onReceive", e)
                     } finally {
-                        if (!handedOff) runCatching { pendingResult.finish() }
+                        if (!handedOff.get()) guarded.finish()
                     }
                 }
+                job.invokeOnCompletion { if (!handedOff.get()) guarded.finish() }
             } catch (e: Throwable) {
-                runCatching { pendingResult.finish() }
+                if (!handedOff.get()) guarded.finish()
                 Log.e(TAG, "Failed to dispatch broadcast widget update", e)
             }
         } else {
@@ -126,23 +149,15 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         super.onEnabled(context)
         (context.applicationContext as? com.pixel.intelligentsearch.App)?.ensureFullWarmup()
         // Placed while the app was already running: watch the palette from now, not from the next start.
-        val pendingResult = goAsync()
-        if (pendingResult != null) {
-            val appContext = context.applicationContext
-            try {
-                context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
-                    try {
-                        com.pixel.intelligentsearch.WidgetPaletteWatch.sync(appContext, keepExisting = true)
-                        WidgetDoodles.scheduleNextChange(appContext, keepExisting = true)
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "Error syncing widget watches in onEnabled", e)
-                    } finally {
-                        runCatching { pendingResult.finish() }
-                    }
-                }
-            } catch (e: Throwable) {
-                runCatching { pendingResult.finish() }
-                Log.w(TAG, "Failed to dispatch onEnabled sync", e)
+        val handle = acquireAsyncHandle()
+        if (handle != null) {
+            launchAsyncBroadcast(
+                context = context,
+                handle = handle,
+                errorMessage = "Error syncing widget watches in onEnabled"
+            ) { appContext ->
+                com.pixel.intelligentsearch.WidgetPaletteWatch.sync(appContext, keepExisting = true)
+                WidgetDoodles.scheduleNextChange(appContext, keepExisting = true)
             }
         } else {
             com.pixel.intelligentsearch.WidgetPaletteWatch.sync(context, keepExisting = true)
@@ -152,25 +167,17 @@ open class SearchWidgetProvider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        val pendingResult = goAsync()
-        if (pendingResult != null) {
-            val appContext = context.applicationContext
-            try {
-                context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
-                    try {
-                        com.pixel.intelligentsearch.WidgetPaletteWatch.sync(appContext, keepExisting = true)
-                        if (!com.pixel.intelligentsearch.WidgetPaletteWatch.anyPlaced(appContext)) {
-                            com.pixel.intelligentsearch.AppJob.DOODLE_CHANGE.cancel(appContext)
-                        }
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "Error syncing widget watches in onDisabled", e)
-                    } finally {
-                        runCatching { pendingResult.finish() }
-                    }
+        val handle = acquireAsyncHandle()
+        if (handle != null) {
+            launchAsyncBroadcast(
+                context = context,
+                handle = handle,
+                errorMessage = "Error syncing widget watches in onDisabled"
+            ) { appContext ->
+                com.pixel.intelligentsearch.WidgetPaletteWatch.sync(appContext, keepExisting = true)
+                if (!com.pixel.intelligentsearch.WidgetPaletteWatch.anyPlaced(appContext)) {
+                    com.pixel.intelligentsearch.AppJob.DOODLE_CHANGE.cancel(appContext)
                 }
-            } catch (e: Throwable) {
-                runCatching { pendingResult.finish() }
-                Log.w(TAG, "Failed to dispatch onDisabled sync", e)
             }
         } else {
             com.pixel.intelligentsearch.WidgetPaletteWatch.sync(context, keepExisting = true)
@@ -192,16 +199,15 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        val pendingResult = goAsync()
-        val appContext = context.applicationContext
-        context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
-            try {
+        val handle = acquireAsyncHandle()
+        launchAsyncBroadcast(
+            context = context,
+            handle = handle,
+            errorMessage = "Error updating widgets in onUpdate"
+        ) { appContext ->
+            runSerializedUpdate {
                 WidgetDoodles.scheduleNextChange(appContext, keepExisting = true)
                 updateWidgetsSync(appContext, appWidgetManager, appWidgetIds, forcedIsMaterial)
-            } catch (e: Throwable) {
-                Log.e(TAG, "Error updating widgets in onUpdate", e)
-            } finally {
-                pendingResult?.finish()
             }
         }
     }
@@ -227,28 +233,22 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             return
         }
 
-        val pendingResult = goAsync()
-        val appContext = context.applicationContext
-        try {
-            context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
-                try {
-                    updateWidgetsSync(
-                        context = appContext,
-                        appWidgetManager = appWidgetManager,
-                        appWidgetIds = intArrayOf(appWidgetId),
-                        forcedIsMaterial = forcedIsMaterial,
-                        snapshot = WidgetUpdateSnapshot.create(appContext, SettingsManager.storedPrefs(appContext)),
-                        preResolvedOptions = newOptions
-                    )
-                } catch (e: Throwable) {
-                    Log.e(TAG, "Error updating widget options", e)
-                } finally {
-                    runCatching { pendingResult?.finish() }
-                }
+        val handle = acquireAsyncHandle()
+        launchAsyncBroadcast(
+            context = context,
+            handle = handle,
+            errorMessage = "Error updating widget options"
+        ) { appContext ->
+            runSerializedUpdate {
+                updateWidgetsSync(
+                    context = appContext,
+                    appWidgetManager = appWidgetManager,
+                    appWidgetIds = intArrayOf(appWidgetId),
+                    forcedIsMaterial = forcedIsMaterial,
+                    snapshot = WidgetUpdateSnapshot.create(appContext, SettingsManager.storedPrefs(appContext)),
+                    preResolvedOptions = newOptions
+                )
             }
-        } catch (e: Throwable) {
-            runCatching { pendingResult?.finish() }
-            Log.e(TAG, "Failed to dispatch widget options update", e)
         }
     }
 
@@ -331,10 +331,58 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         }
 
         private const val UPDATE_ALL_DEBOUNCE_MS = 100L
+        /** Single per-process mutex serializing all widget render/push paths so older renders never overwrite newer ones. */
+        private val updateCoordinatorMutex = Mutex()
         private val updateAllLock = Any()
         private var updateAllJob: Job? = null
         private var updateAllGeneration: Long = 0L
-        private val pendingBroadcastResults = mutableListOf<android.content.BroadcastReceiver.PendingResult>()
+        private val pendingBroadcastHandles = mutableListOf<Pair<Long, PendingBroadcastHandle>>()
+
+        internal suspend fun <T> runSerializedUpdate(block: suspend () -> T): T =
+            withContext(Dispatchers.IO) {
+                updateCoordinatorMutex.withLock {
+                    block()
+                }
+            }
+
+        internal fun launchAsyncBroadcast(
+            context: Context,
+            handle: PendingBroadcastHandle?,
+            errorMessage: String,
+            scopeProvider: () -> CoroutineScope = { context.appEntryPoint.applicationScope() },
+            block: suspend (Context) -> Unit
+        ) {
+            val appContext = context.applicationContext ?: context
+            val finished = AtomicBoolean(false)
+            fun finishOnce() {
+                if (handle != null && finished.compareAndSet(false, true)) {
+                    runCatching { handle.finish() }
+                }
+            }
+            try {
+                val scope = scopeProvider()
+                if (!scope.isActive) {
+                    finishOnce()
+                    return
+                }
+                val job = scope.launch(Dispatchers.IO) {
+                    try {
+                        block(appContext)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Log.e(TAG, errorMessage, e)
+                    } finally {
+                        finishOnce()
+                    }
+                }
+                // Covers an already-cancelled CoroutineScope where the coroutine body never runs.
+                job.invokeOnCompletion { finishOnce() }
+            } catch (e: Throwable) {
+                Log.e(TAG, errorMessage, e)
+                finishOnce()
+            }
+        }
 
         /**
          * Per-batch snapshot eliminating redundant PackageManager, dynamic theme, shortcut intent, TalkBack label,
@@ -423,13 +471,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
 
             fun circleActionIntent(actionIconStr: String): Intent =
                 circleIntents.getOrPut(actionIconStr) {
-                    when (actionIconStr) {
-                        "Search" -> getGeminiSearchIntent(context)
-                        "Assistant", "Voice", "Gemini" -> getVoiceActionIntent(context)
-                        "Now Playing" -> getNowPlayingIntent(context)
-                        "Google Lens" -> getLensSearchIntent(context)
-                        else -> getGeminiSearchIntent(context)
-                    }
+                    circleActionTargetIntent(context, actionIconStr)
                 }
 
             fun shortcutDescription(key: String): String =
@@ -546,7 +588,12 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 circlePi ?: run {
                     val circleActionIntent = Intent(snapshot.circleActionIntent(actionIconStr)).apply {
                         identifier = "widget_${appWidgetId}_slot_circle"
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (actionIconStr == "Discover Page") {
+                            flags = flags and Intent.FLAG_ACTIVITY_NO_ANIMATION.inv()
+                        } else {
+                            addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                        }
                     }
                     overlayPendingIntent(
                         context = snapshot.context,
@@ -562,55 +609,112 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         /**
          * Redraws every search bar widget, of each design, from the saved design and theme, so a design saved in Widget
          * Customization or a theme change reaches them all. Then the Android 15+ widget picker's previews.
-         * Coalesces rapid bursts within [UPDATE_ALL_DEBOUNCE_MS] so concurrent triggers never race on [AppWidgetManager.updateAppWidget].
+         * Coalesces rapid bursts within [UPDATE_ALL_DEBOUNCE_MS] and serializes all renders through
+         * [updateCoordinatorMutex] so concurrent triggers never race on [AppWidgetManager.updateAppWidget].
          */
         fun updateAllWidgets(context: Context, pendingResult: android.content.BroadcastReceiver.PendingResult? = null) {
-            val appContext = context.applicationContext
+            val handle = pendingResult?.let { pr -> PendingBroadcastHandle { pr.finish() } }
+            updateAllWidgetsInternal(context, handle)
+        }
+
+        /** Awaits any debounced [updateAllWidgets] job currently scheduled or running. */
+        @androidx.annotation.VisibleForTesting
+        internal suspend fun awaitPendingUpdates() {
+            while (true) {
+                val job = synchronized(updateAllLock) { updateAllJob } ?: return
+                job.join()
+            }
+        }
+
+        internal fun updateAllWidgetsInternal(
+            context: Context,
+            handle: PendingBroadcastHandle? = null,
+            scopeProvider: () -> CoroutineScope = { context.appEntryPoint.applicationScope() }
+        ) {
+            val appContext = context.applicationContext ?: context
+            val guardedHandle = handle?.let { raw ->
+                val done = AtomicBoolean(false)
+                PendingBroadcastHandle {
+                    if (done.compareAndSet(false, true)) runCatching { raw.finish() }
+                }
+            }
             val scope = try {
-                context.appEntryPoint.applicationScope()
+                scopeProvider()
             } catch (e: Throwable) {
-                runCatching { pendingResult?.finish() }
+                guardedHandle?.finish()
                 Log.e(TAG, "Failed to obtain application scope for widget update", e)
                 return
             }
-            synchronized(updateAllLock) {
-                if (pendingResult != null) {
-                    pendingBroadcastResults.add(pendingResult)
-                }
-                val generation = ++updateAllGeneration
-                updateAllJob?.cancel()
-                updateAllJob = scope.launch(Dispatchers.IO) {
-                    try {
-                        delay(UPDATE_ALL_DEBOUNCE_MS)
-                        updateAllWidgetsSuspend(appContext)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        Log.e(TAG, "Failed to update all widgets asynchronously", e)
-                    } finally {
-                        val toFinish = synchronized(updateAllLock) {
-                            if (updateAllGeneration == generation) {
-                                updateAllJob = null
-                                pendingBroadcastResults.toList().also { pendingBroadcastResults.clear() }
-                            } else {
-                                emptyList()
+            var generation = 0L
+            val launchedJob: Job? = try {
+                synchronized(updateAllLock) {
+                    generation = ++updateAllGeneration
+                    if (guardedHandle != null) {
+                        pendingBroadcastHandles.add(generation to guardedHandle)
+                    }
+                    updateAllJob?.cancel()
+                    val myGen = generation
+                    scope.launch(Dispatchers.IO) {
+                        var executed = false
+                        try {
+                            delay(UPDATE_ALL_DEBOUNCE_MS)
+                            withContext(NonCancellable) {
+                                executed = true
+                                updateAllWidgetsSuspend(appContext)
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            Log.e(TAG, "Failed to update all widgets asynchronously", e)
+                        } finally {
+                            finishPendingHandles(myGen, includeOlderOnly = executed)
                         }
-                        for (result in toFinish) {
-                            runCatching { result.finish() }
+                    }.also { updateAllJob = it }
+                }
+            } catch (e: Throwable) {
+                finishPendingHandles(generation, includeOlderOnly = false)
+                guardedHandle?.finish()
+                Log.e(TAG, "Failed to launch debounced widget update", e)
+                null
+            }
+            launchedJob?.invokeOnCompletion {
+                finishPendingHandles(generation, includeOlderOnly = false)
+            }
+        }
+
+        private fun finishPendingHandles(generation: Long, includeOlderOnly: Boolean) {
+            val toFinish = synchronized(updateAllLock) {
+                val isLatest = updateAllGeneration == generation
+                if (isLatest) {
+                    updateAllJob = null
+                }
+                if (!includeOlderOnly && !isLatest) {
+                    emptyList()
+                } else {
+                    val ready = ArrayList<PendingBroadcastHandle>()
+                    val iter = pendingBroadcastHandles.iterator()
+                    while (iter.hasNext()) {
+                        val (gen, handle) = iter.next()
+                        if (gen <= generation) {
+                            ready.add(handle)
+                            iter.remove()
                         }
                     }
+                    ready
                 }
+            }
+            for (handle in toFinish) {
+                handle.finish()
             }
         }
 
         /**
-         * Suspending counterpart of [updateAllWidgets] executing on [Dispatchers.IO], so background jobs
-         * can await completion before rescheduling or finishing.
+         * Suspending counterpart of [updateAllWidgets] executing serially on [Dispatchers.IO], so background jobs
+         * can await completion before rescheduling or finishing without racing with receiver-driven updates.
          */
-        suspend fun updateAllWidgetsSuspend(context: Context) = withContext(Dispatchers.IO) {
-            val appContext = context.applicationContext
-            val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@withContext
+        suspend fun updateAllWidgetsSuspend(context: Context) = runSerializedUpdate {
+            val appContext = context.applicationContext ?: context
+            val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@runSerializedUpdate
 
             val providers = listOf(
                 SearchWidgetProvider::class.java,
@@ -631,7 +735,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             }
 
             if (placedByProvider.isEmpty() && Build.VERSION.SDK_INT < 35) {
-                return@withContext
+                return@runSerializedUpdate
             }
 
             val prefs = SettingsManager.storedPrefs(appContext)
@@ -702,7 +806,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 val isMaterialYou = design == WidgetDesign.MATERIAL
                 val provider = if (isMaterialYou) SearchWidgetMaterialProvider::class.java else SearchWidgetProvider::class.java
                 try {
-                    val inputs = previewInputs(context, design, isDark, widgetColors, batchSnapshot)
+                    val inputs = previewInputs(context, design, widgetColors, batchSnapshot)
                     if (publishedPreviews[provider.name] == inputs) continue
                     // No doodle: the picker keeps its preview long after the holiday is over.
                     val preview = buildPickerPreview(context, prefs, isMaterialYou, isDark, widgetColors, batchSnapshot)
@@ -721,26 +825,35 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         private fun previewInputs(
             context: Context,
             design: WidgetDesign,
-            isDark: Boolean,
             widgetColors: DynamicThemeDetector.ResolvedWidgetColors,
             snapshot: WidgetUpdateSnapshot
         ): List<Any?> {
             val themeMode = snapshot.themeMode
-            val otherColors = if (themeMode.followsSystemDark) {
-                snapshot.colorsFor(!isDark)
+            return if (themeMode.followsSystemDark) {
+                // Day/night previews carry both light and dark variants in one RemoteViews, so toggling system
+                // dark mode produces an identical preview and must not burn setWidgetPreview rate quota.
+                val lightColors = snapshot.lightColors
+                val darkColors = snapshot.darkColors
+                listOf(
+                    themeMode,
+                    snapshot.loadDesignSettings(design, lightColors),
+                    snapshot.loadDesignSettings(design, darkColors),
+                    lightColors,
+                    darkColors,
+                    context.resources.displayMetrics.densityDpi,
+                    // A shortcut set to open an app or a website is described by that app or site.
+                    snapshot.customShortcutPrefs()
+                )
             } else {
-                null
+                listOf(
+                    themeMode,
+                    snapshot.loadDesignSettings(design, widgetColors),
+                    widgetColors,
+                    context.resources.displayMetrics.densityDpi,
+                    // A shortcut set to open an app or a website is described by that app or site.
+                    snapshot.customShortcutPrefs()
+                )
             }
-            return listOf(
-                snapshot.loadDesignSettings(design, widgetColors),
-                themeMode,
-                isDark,
-                widgetColors,
-                otherColors,
-                context.resources.displayMetrics.densityDpi,
-                // A shortcut set to open an app or a website is described by that app or site.
-                snapshot.customShortcutPrefs()
-            )
         }
 
         fun updateWidgetsAsync(
@@ -749,15 +862,15 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             forcedIsMaterial: Boolean? = null,
             pendingResult: android.content.BroadcastReceiver.PendingResult? = null
         ) {
-            val appContext = context.applicationContext
-            context.appEntryPoint.applicationScope().launch(Dispatchers.IO) {
-                try {
-                    val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@launch
+            val handle = pendingResult?.let { pr -> PendingBroadcastHandle { pr.finish() } }
+            launchAsyncBroadcast(
+                context = context,
+                handle = handle,
+                errorMessage = "Failed to update widgets asynchronously"
+            ) { appContext ->
+                runSerializedUpdate {
+                    val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@runSerializedUpdate
                     updateWidgetsSync(appContext, appWidgetManager, appWidgetIds, forcedIsMaterial)
-                } catch (e: Throwable) {
-                    Log.e(TAG, "Failed to update widgets asynchronously", e)
-                } finally {
-                    pendingResult?.finish()
                 }
             }
         }
@@ -905,7 +1018,22 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                     val widths = widthsForMask(bucketMask)
 
                     val responsiveViews = toResponsiveRemoteViews(buildViews(appWidgetId, isMaterialYou, widths))
-                    appWidgetManager.updateAppWidget(appWidgetId, responsiveViews)
+                    try {
+                        appWidgetManager.updateAppWidget(appWidgetId, responsiveViews)
+                    } catch (e: Throwable) {
+                        if (!isTransactionTooLarge(e)) throw e
+                        Log.w(TAG, "Widget $appWidgetId RemoteViews exceeded Binder limit; falling back to single-width view", e)
+                        val fallbackWidth = widths.lastOrNull() ?: STANDARD_WIDTH
+                        val fallbackViews = buildResponsiveViews(
+                            context = context,
+                            prefs = prefs,
+                            appWidgetId = appWidgetId,
+                            isMaterialYou = isMaterialYou,
+                            snapshot = snapshot,
+                            widths = listOf(fallbackWidth)
+                        ).getValue(fallbackWidth)
+                        appWidgetManager.updateAppWidget(appWidgetId, fallbackViews)
+                    }
                     lastDrawnWidgetState[appWidgetId] = DrawnWidgetState(
                         isMaterialYou = isMaterialYou,
                         isSearchBoxCategory = isSearchBoxCategory(options),
@@ -915,6 +1043,17 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                     Log.e(TAG, "Failed to update widget $appWidgetId", e)
                 }
             }
+        }
+
+        private fun isTransactionTooLarge(error: Throwable): Boolean {
+            var current: Throwable? = error
+            var depth = 0
+            while (current != null && depth < 6) {
+                if (current is TransactionTooLargeException) return true
+                current = current.cause
+                depth++
+            }
+            return false
         }
 
         /** The widths the launcher can give the widget, in dp; [STANDARD_WIDTH] is a phone's default 4 cells. */
@@ -1074,37 +1213,41 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         }
 
         /**
-         * The widget of the given design as Widget Customization's live preview shows it, for the launcher's
-         * add-widget dialog when the widget is pinned from there: drawn from the saved settings (the editor saves its
-         * design first) exactly as a placed widget draws itself, and responsive like one, so the dialog shows the
-         * size the widget will be placed at. A 4-cell phone widget is wide enough for every shortcut the editor's
-         * preview shows; the older single preview was always the narrow 4-cell layout, which dropped shortcuts the
-         * editor and the placed widget both show. Like the editor's preview it has no doodle, which only lasts the
-         * day. Built on a background thread: it draws bitmaps.
+         * Single-width preview of the widget as Widget Customization's live preview shows it, for the launcher's
+         * add-widget dialog when the widget is pinned from there. Built at [EXPANDED_WIDTH] so every configured
+         * shortcut is shown without packing a multi-size responsive [RemoteViews] map into `EXTRA_APPWIDGET_PREVIEW`
+         * (which can exceed Android's 1 MB Binder transaction limit in Festive or Material You modes). Like the
+         * editor's preview it has no doodle, which only lasts the day. Built on a background thread: it draws bitmaps.
          */
         internal fun buildPinPreview(
             context: Context,
-            isMaterialYou: Boolean
-        ): RemoteViews = toResponsiveRemoteViews(pinPreviewSizes(context, isMaterialYou))
-
-        /** The views [buildPinPreview] shows at each width: a placed widget's, without the doodle. */
-        internal fun pinPreviewSizes(
-            context: Context,
             isMaterialYou: Boolean,
             prefs: SharedPreferences = SettingsManager.storedPrefs(context)
-        ): Map<SizeF, RemoteViews> {
+        ): RemoteViews {
             val snapshot = WidgetUpdateSnapshot.create(context, prefs)
-            if (snapshot.themeMode.followsSystemDark) {
-                return buildDayNightResponsiveViews(
+            val previewWidths = listOf(EXPANDED_WIDTH)
+            val sized = if (snapshot.themeMode.followsSystemDark) {
+                buildDayNightResponsiveViews(
                     context = context,
                     prefs = prefs,
                     appWidgetId = 0,
                     isMaterialYou = isMaterialYou,
                     snapshot = snapshot,
-                    withDoodle = false
+                    withDoodle = false,
+                    widths = previewWidths
+                )
+            } else {
+                buildResponsiveViews(
+                    context = context,
+                    prefs = prefs,
+                    appWidgetId = 0,
+                    isMaterialYou = isMaterialYou,
+                    snapshot = snapshot,
+                    withDoodle = false,
+                    widths = previewWidths
                 )
             }
-            return buildResponsiveViews(context, prefs, appWidgetId = 0, isMaterialYou, snapshot, withDoodle = false)
+            return sized.getValue(EXPANDED_WIDTH)
         }
 
         /** A placed widget's [STANDARD_WIDTH] views without the doodle, for the widget picker's preview. */
@@ -1403,16 +1546,23 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             if (showGarland) {
                 views.setViewVisibility(R.id.widget_festive_overlay, View.VISIBLE)
                 val outerRadiusDp = config.shape.outerRadius.toFloat()
-                if (darkConfig != null) {
-                    val lightGarland = FestiveWidgetGarlandBitmap.render(garlandWidthDp, outerRadiusDp, isDark = !config.isPillLight)
-                    val darkGarland = FestiveWidgetGarlandBitmap.render(garlandWidthDp, darkConfig.shape.outerRadius.toFloat(), isDark = !darkConfig.isPillLight)
-                    views.setDayNightBitmap(R.id.widget_festive_overlay, lightGarland, darkGarland)
+                val lightIsDark = !config.isPillLight
+                val lightGarland = FestiveWidgetGarlandBitmap.render(garlandWidthDp, outerRadiusDp, isDark = lightIsDark)
+                val darkGarland = if (darkConfig != null) {
+                    val darkOuterRadiusDp = darkConfig.shape.outerRadius.toFloat()
+                    val darkIsDark = !darkConfig.isPillLight
+                    if (darkOuterRadiusDp == outerRadiusDp && darkIsDark == lightIsDark) {
+                        null
+                    } else {
+                        FestiveWidgetGarlandBitmap.render(garlandWidthDp, darkOuterRadiusDp, isDark = darkIsDark)
+                    }
                 } else {
-                    val garland = FestiveWidgetGarlandBitmap.render(garlandWidthDp, outerRadiusDp, isDark = !config.isPillLight)
-                    views.setImageViewBitmap(R.id.widget_festive_overlay, garland)
+                    null
                 }
+                views.setDayNightBitmap(R.id.widget_festive_overlay, lightGarland, darkGarland)
             } else {
                 views.setViewVisibility(R.id.widget_festive_overlay, View.GONE)
+                views.setImageViewResource(R.id.widget_festive_overlay, Resources.ID_NULL)
             }
 
             bindGIcon(views, config, darkConfig, context, doodle)
@@ -1457,11 +1607,16 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                         "Material G Icon" -> {
                             val a = config.iconAccents
                             val lightBitmap = createThemedShortcutBitmap(context, item.iconRes, a.primary, a.secondary, config.isPillLight, a.tertiary)
-                            val darkBitmap = if (darkConfig != null) {
+                            val darkRes = darkItem?.iconRes ?: item.iconRes
+                            val darkSameAsLight = darkConfig != null &&
+                                darkRes == item.iconRes &&
+                                darkConfig.iconAccents == a &&
+                                darkConfig.isPillLight == config.isPillLight
+                            val darkBitmap = if (darkConfig != null && !darkSameAsLight) {
                                 val darkA = darkConfig.iconAccents
                                 createThemedShortcutBitmap(
                                     context,
-                                    darkItem?.iconRes ?: item.iconRes,
+                                    darkRes,
                                     darkA.primary,
                                     darkA.secondary,
                                     darkConfig.isPillLight,
@@ -1470,7 +1625,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                             } else {
                                 null
                             }
-                            if (lightBitmap != null && (darkConfig == null || darkBitmap != null)) {
+                            if (lightBitmap != null && (darkConfig == null || darkSameAsLight || darkBitmap != null)) {
                                 views.setDayNightBitmap(targetViewId, lightBitmap, darkBitmap)
                                 views.setColorStateList(targetViewId, "setImageTintList", null)
                             } else {
@@ -1539,16 +1694,16 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.widget_sound_search, View.VISIBLE)
                 views.setViewVisibility(R.id.widget_sound_background, View.VISIBLE)
                 val circleActionPI = pendingIntents?.circle(config.actionIconStr) ?: run {
-                    val baseCircleIntent = snapshot?.circleActionIntent(config.actionIconStr) ?: when (config.actionIconStr) {
-                        "Search" -> getGeminiSearchIntent(context)
-                        "Assistant", "Voice", "Gemini" -> getVoiceActionIntent(context)
-                        "Now Playing" -> getNowPlayingIntent(context)
-                        "Google Lens" -> getLensSearchIntent(context)
-                        else -> getGeminiSearchIntent(context)
-                    }
+                    val baseCircleIntent = snapshot?.circleActionIntent(config.actionIconStr)
+                        ?: circleActionTargetIntent(context, config.actionIconStr)
                     val circleActionIntent = Intent(baseCircleIntent).apply {
                         identifier = "widget_${appWidgetId}_slot_circle"
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (config.actionIconStr == "Discover Page") {
+                            flags = flags and Intent.FLAG_ACTIVITY_NO_ANIMATION.inv()
+                        } else {
+                            addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                        }
                     }
                     overlayPendingIntent(
                         context = context,
@@ -1562,17 +1717,14 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 views.setOnClickPendingIntent(R.id.widget_sound_search, circleActionPI)
                 views.setOnClickPendingIntent(R.id.widget_sound_icon, circleActionPI)
 
-                val circleActionIconRes = when (config.actionIconStr) {
-                    "Assistant", "Voice", "Gemini" -> R.drawable.ic_lens_action
-                    "Now Playing" -> R.drawable.ic_music
-                    else -> R.drawable.ic_search_lens_expressive
-                }
+                val circleActionIconRes = circleActionIconResFor(config.actionIconStr)
 
                 val circleDesc = when (config.actionIconStr) {
                     "Search" -> context.getString(R.string.widget_talkback_gemini_search)
                     "Assistant", "Voice", "Gemini" -> context.getString(R.string.widget_talkback_assistant)
                     "Now Playing" -> context.getString(R.string.widget_talkback_now_playing)
                     "Google Lens" -> context.getString(R.string.widget_talkback_lens)
+                    "Discover Page" -> context.getString(R.string.widget_talkback_discover_page)
                     else -> context.getString(R.string.widget_talkback_gemini_search)
                 }
                 views.setContentDescription(R.id.widget_sound_search, circleDesc)
@@ -1591,13 +1743,16 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                     "Material G Icon" -> {
                         val a = config.iconAccents
                         val lightBitmap = createThemedActionIconBitmap(context, circleActionIconRes, a.primary, a.secondary, config.isPillLight, a.tertiary)
-                        val darkBitmap = if (darkConfig != null) {
+                        val darkSameAsLight = darkConfig != null &&
+                            darkConfig.iconAccents == a &&
+                            darkConfig.isPillLight == config.isPillLight
+                        val darkBitmap = if (darkConfig != null && !darkSameAsLight) {
                             val darkA = darkConfig.iconAccents
                             createThemedActionIconBitmap(context, circleActionIconRes, darkA.primary, darkA.secondary, darkConfig.isPillLight, darkA.tertiary)
                         } else {
                             null
                         }
-                        if (lightBitmap != null && (darkConfig == null || darkBitmap != null)) {
+                        if (lightBitmap != null && (darkConfig == null || darkSameAsLight || darkBitmap != null)) {
                             views.setDayNightBitmap(R.id.widget_sound_icon, lightBitmap, darkBitmap)
                             views.setColorStateList(R.id.widget_sound_icon, "setImageTintList", null)
                         } else {
@@ -1616,6 +1771,22 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             return views
         }
 
+        internal fun circleActionTargetIntent(context: Context, actionIconStr: String): Intent = when (actionIconStr) {
+            "Search" -> getGeminiSearchIntent(context)
+            "Assistant", "Voice", "Gemini" -> getVoiceActionIntent(context)
+            "Now Playing" -> getNowPlayingIntent(context)
+            "Google Lens" -> getLensSearchIntent(context)
+            "Discover Page" -> getDiscoverPageIntent(context)
+            else -> getGeminiSearchIntent(context)
+        }
+
+        internal fun circleActionIconResFor(actionIconStr: String): Int = when (actionIconStr) {
+            "Assistant", "Voice", "Gemini" -> R.drawable.ic_lens_action
+            "Now Playing" -> R.drawable.ic_music
+            "Discover Page" -> R.drawable.ic_discover_page
+            else -> R.drawable.ic_search_lens_expressive
+        }
+
         private fun customSlotColor(config: WidgetDesignConfig, slotKey: String): Int = when (slotKey) {
             "mic" -> config.customIcons.mic
             "shortcut1" -> config.customIcons.shortcut1
@@ -1625,7 +1796,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
         }
 
         private fun RemoteViews.setDayNightImageTint(viewId: Int, lightColor: Int, darkColor: Int?) {
-            if (darkColor != null) {
+            if (darkColor != null && darkColor != lightColor) {
                 setColorStateList(viewId, "setImageTintList", ColorStateList.valueOf(lightColor), ColorStateList.valueOf(darkColor))
             } else {
                 setColorStateList(viewId, "setImageTintList", ColorStateList.valueOf(lightColor))
@@ -1648,7 +1819,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun getShortcutDescription(context: Context, key: String, prefs: SharedPreferences? = null): String {
+        internal fun getShortcutDescription(context: Context, key: String, prefs: SharedPreferences? = null): String {
             if (prefs != null) {
                 val customType = prefs.getString("${key}_custom_type", "default")
                 val customValue = prefs.getString("${key}_custom_value", "")
@@ -1686,6 +1857,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                 "News" -> context.getString(R.string.widget_talkback_news)
                 "Calculator" -> context.getString(R.string.widget_talkback_calculator)
                 "Discover" -> context.getString(R.string.widget_talkback_discover)
+                "Discover Page" -> context.getString(R.string.widget_talkback_discover_page)
                 "Voice Nebula" -> context.getString(R.string.widget_talkback_voice_nebula)
                 else -> key
             }
@@ -1854,13 +2026,16 @@ open class SearchWidgetProvider : AppWidgetProvider() {
             } else if (materialGIconTheme == "Material G Icon") {
                 val a = config.iconAccents
                 val lightBitmap = createCustomMaterialGBitmap(a.primary, a.secondary, a.tertiary, isPillLight, context)
-                val darkBitmap = if (darkConfig != null) {
+                val darkSameAsLight = darkConfig != null &&
+                    darkConfig.iconAccents == a &&
+                    darkConfig.isPillLight == isPillLight
+                val darkBitmap = if (darkConfig != null && !darkSameAsLight) {
                     val darkA = darkConfig.iconAccents
                     createCustomMaterialGBitmap(darkA.primary, darkA.secondary, darkA.tertiary, darkConfig.isPillLight, context)
                 } else {
                     null
                 }
-                if (lightBitmap != null && (darkConfig == null || darkBitmap != null)) {
+                if (lightBitmap != null && (darkConfig == null || darkSameAsLight || darkBitmap != null)) {
                     views.setDayNightBitmap(R.id.widget_g_logo, lightBitmap, darkBitmap)
                     views.setColorStateList(R.id.widget_g_logo, "setImageTintList", null)
                 } else {

@@ -15,11 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.rounded.Pause
-import com.pixel.intelligentsearch.core.ui.icons.rounded.PlayArrow
-import com.pixel.intelligentsearch.core.ui.icons.rounded.SkipNext
-import com.pixel.intelligentsearch.core.ui.icons.rounded.SkipPrevious
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -327,7 +323,7 @@ private fun TransportPill(media: GlanceMedia, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = { media.controls.previous() }, shapes = IconButtonDefaults.shapes()) {
-            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Track", tint = scheme.onSurfaceVariant)
+            Icon(Symbols.Filled.SkipPrevious, contentDescription = "Previous Track", tint = scheme.onSurfaceVariant)
         }
         IconButton(
             onClick = { if (media.isPlaying) media.controls.pause() else media.controls.play() },
@@ -335,13 +331,13 @@ private fun TransportPill(media: GlanceMedia, modifier: Modifier = Modifier) {
             colors = IconButtonDefaults.filledIconButtonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
         ) {
             Icon(
-                imageVector = if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                imageVector = if (media.isPlaying) Symbols.Filled.Pause else Symbols.Filled.PlayArrow,
                 contentDescription = if (media.isPlaying) "Pause" else "Play",
                 modifier = Modifier.size(24.dp)
             )
         }
         IconButton(onClick = { media.controls.next() }, shapes = IconButtonDefaults.shapes()) {
-            Icon(Icons.Rounded.SkipNext, contentDescription = "Next Track", tint = scheme.onSurfaceVariant)
+            Icon(Symbols.Filled.SkipNext, contentDescription = "Next Track", tint = scheme.onSurfaceVariant)
         }
     }
 }

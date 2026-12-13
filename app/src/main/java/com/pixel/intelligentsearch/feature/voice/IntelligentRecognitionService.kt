@@ -20,6 +20,7 @@ import android.speech.RecognitionSupportCallback
 import android.speech.SpeechRecognizer
 import android.util.Log
 import androidx.annotation.RequiresApi
+import androidx.annotation.VisibleForTesting
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import java.util.Collections
@@ -53,8 +54,31 @@ class IntelligentRecognitionService : RecognitionService() {
     /** In-flight recognizers serving [onCheckRecognitionSupport]; cleaned up on callback, timeout, or [onDestroy]. */
     private val supportDelegates = Collections.synchronizedSet(mutableSetOf<SpeechRecognizer>())
 
+    @VisibleForTesting
+    internal var contextCreator: (ContextParams) -> Context = { params -> createContext(params) }
+
+    @VisibleForTesting
+    internal val isStoppedForTest: Boolean get() = stopped
+
+    @VisibleForTesting
+    internal fun dispatchStartListeningForTest(recognizerIntent: Intent, listener: Callback) =
+        onStartListening(recognizerIntent, listener)
+
+    @VisibleForTesting
+    internal fun dispatchStopListeningForTest(listener: Callback) =
+        onStopListening(listener)
+
+    @VisibleForTesting
+    internal fun dispatchCancelForTest(listener: Callback) =
+        onCancel(listener)
+
     override fun onStartListening(recognizerIntent: Intent, listener: Callback) {
-        val preempted = activeCallback?.takeIf { it !== listener }
+        val current = activeCallback
+        if (current != null && current !== listener && current.callingUid != listener.callingUid) {
+            safeError(listener, SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+            return
+        }
+        val preempted = current?.takeIf { it !== listener }
         activeCallback = null
         destroyDelegate()
         if (preempted != null) {
@@ -62,6 +86,10 @@ class IntelligentRecognitionService : RecognitionService() {
         }
         stopped = false
         val context = attributedContext(listener.callingAttributionSource)
+        if (context == null) {
+            safeError(listener, SpeechRecognizer.ERROR_CLIENT)
+            return
+        }
         val created = createDelegate(context)
         if (created == null) {
             safeError(listener, SpeechRecognizer.ERROR_CLIENT)
@@ -96,6 +124,7 @@ class IntelligentRecognitionService : RecognitionService() {
     }
 
     override fun onStopListening(listener: Callback) {
+        if (activeCallback !== listener) return
         stopped = true
         try {
             delegate?.stopListening()
@@ -103,7 +132,8 @@ class IntelligentRecognitionService : RecognitionService() {
     }
 
     override fun onCancel(listener: Callback) {
-        if (activeCallback === listener) activeCallback = null
+        if (activeCallback !== listener) return
+        activeCallback = null
         try {
             delegate?.cancel()
         } catch (_: Exception) {}
@@ -150,6 +180,7 @@ class IntelligentRecognitionService : RecognitionService() {
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun onTriggerModelDownload(recognizerIntent: Intent) {
+        if (torActive()) return
         destroyDownloadDelegate()
         val recognizer = createDelegate(this)?.recognizer ?: return
         downloadDelegate = recognizer
@@ -221,12 +252,17 @@ class IntelligentRecognitionService : RecognitionService() {
     /**
      * A context that names the calling app as the next attribution source, so microphone access and the
      * privacy indicator are attributed to the app that asked for speech, not only to Intelligent Search.
+     * Fails closed (returns null) when attributing a non-null caller fails, rather than silently
+     * attributing another app's microphone usage to Intelligent Search.
      */
-    private fun attributedContext(caller: AttributionSource): Context = try {
-        createContext(ContextParams.Builder().setNextAttributionSource(caller).build())
-    } catch (e: Exception) {
-        Log.w(TAG, "Could not attribute recognition to the caller", e)
-        this
+    internal fun attributedContext(caller: AttributionSource?): Context? {
+        if (caller == null) return this
+        return try {
+            contextCreator(ContextParams.Builder().setNextAttributionSource(caller).build())
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not attribute recognition to the caller", e)
+            null
+        }
     }
 
     private fun torActive(): Boolean = NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))

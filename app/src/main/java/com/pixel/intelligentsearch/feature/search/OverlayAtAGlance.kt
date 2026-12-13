@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,12 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Alarm
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Cake
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Event
-import com.pixel.intelligentsearch.core.ui.icons.outlined.MusicNote
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Timer
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -50,8 +46,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -220,38 +218,17 @@ internal val GlanceRowShape = RoundedCornerShape(20.dp)
 /** How often the alarm's "in" time moves on. */
 private const val GLANCE_COARSE_TICK_MS = 30_000L
 
-/** The card's share of the list's width, and the narrowest and widest it is drawn at ordinary text sizes. */
-private const val GLANCE_WIDTH_FRACTION = 0.62f
-private val GLANCE_MIN_WIDTH = 232.dp
-private val GLANCE_MAX_WIDTH = 340.dp
+/** Minimum card width at which At a Glance arranges multiple items in a 2-column interior. */
+internal val GLANCE_TWO_COLUMN_MIN_WIDTH = 600.dp
+
+/** Whether an At a Glance card of width [availableWidthDp] uses its adaptive 2-column interior. */
+internal fun glanceUsesTwoColumns(availableWidthDp: Float): Boolean =
+    availableWidthDp >= GLANCE_TWO_COLUMN_MIN_WIDTH.value
 
 /**
- * How wide the At a Glance card is in a list [available] wide (inside its margins) at [fontScale]: about 62% of it,
- * between 232 dp and 340 dp, so it sits as a squarish card in the top start corner. The narrowest width grows with
- * the text, and where even that doesn't fit (a narrow window, very large text) the card takes the whole width, so
- * nothing in it is clipped.
- */
-internal fun glanceCardWidth(available: Dp, fontScale: Float): Dp {
-    val min = GLANCE_MIN_WIDTH * fontScale.coerceAtLeast(1f)
-    if (min >= available) return available
-    return (available * GLANCE_WIDTH_FRACTION).coerceIn(min, maxOf(GLANCE_MAX_WIDTH, min))
-}
-
-/** Measures the card at [glanceCardWidth] of the width it is offered. */
-private fun Modifier.glanceCardWidth(): Modifier = layout { measurable, constraints ->
-    if (!constraints.hasBoundedWidth) {
-        val placeable = measurable.measure(constraints)
-        return@layout layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-    }
-    val width = glanceCardWidth(constraints.maxWidth.toDp(), fontScale).roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
-    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
-    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-}
-
-/**
- * The At a Glance section of the empty search: one card in the top start corner holding every item. It is one list
- * item ([ResultListKeys.GLANCE]), so the keyboard's stop on any of its items scrolls the card into view. [highlight]
- * is the keyboard's ring for the item under a key; [onOpened] runs as an item opens something.
+ * The At a Glance section of the empty search: one full-width card aligned to the overlay's grid holding every item.
+ * It is one list item ([ResultListKeys.GLANCE]), so the keyboard's stop on any of its items scrolls the card into view.
+ * [highlight] is the keyboard's ring for the item under a key; [onOpened] runs as an item opens something.
  */
 internal fun LazyListScope.atAGlanceItems(items: List<GlanceItem>, highlight: @Composable (key: String) -> Modifier, onOpened: () -> Unit) {
     if (items.isEmpty()) return
@@ -262,18 +239,19 @@ internal fun LazyListScope.atAGlanceItems(items: List<GlanceItem>, highlight: @C
 
 /**
  * The At a Glance card, in the search bar's own design: the same Gemini plate (deep Material You interior, light
- * pooling and gently flowing along the bottom edge, rim glow) at the bar's opacity (Search Pill Opacity), with
- * 28 dp corners on a squarish card. "At a Glance" sits in its top start corner in the theme's accent and a small
- * clock in the top end corner, then a row per item. Items coming and going resize the card with the spatial spring (at once with animations off). [fullWidth] draws it across its space (the
- * detail pane's) rather than at [glanceCardWidth]. A tap on a row (or Enter on it, [highlight] being the keyboard's
- * ring) runs [onOpened], then opens what the row is about ([openGlanceItem]).
+ * pooling and gently flowing along the bottom edge, rim glow) at the bar's opacity (Search Pill Opacity), aligned
+ * full-width to the overlay's grid with an adaptive 2-column interior on wide screens (`>= 600dp`). "At a Glance"
+ * sits in its top start corner in the theme's accent and a small clock in the top end corner, then its items.
+ * Items coming and going resize the card with the spatial spring (at once with animations off). A tap on a row
+ * (or Enter on it, [highlight] being the keyboard's ring) runs [onOpened], hides the IME, then opens what the row
+ * is about ([openGlanceItem]).
  */
 @Composable
 internal fun GlanceCard(
     items: List<GlanceItem>,
     onOpened: () -> Unit,
     modifier: Modifier = Modifier,
-    fullWidth: Boolean = false,
+    horizontalPadding: Dp = 16.dp,
     isPaused: Boolean = LocalOverlayPaused.current,
     highlight: @Composable (key: String) -> Modifier = { Modifier }
 ) {
@@ -281,10 +259,11 @@ internal fun GlanceCard(
     // The search bar's own design and opacity, so the two read as one family.
     val pillOpacity by rememberSetting(SettingsManager.PILL_OPACITY)
     val plateAlpha = pillAlpha(pillOpacity)
-    Box(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = 4.dp)) {
+        val twoColumns = glanceUsesTwoColumns(maxWidth.value) && items.size >= 2
         Column(
             modifier = Modifier
-                .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier.glanceCardWidth())
+                .fillMaxWidth()
                 .clip(GlanceCardShape)
                 .materialYouGeminiPlate(cornerRadius = GLANCE_CARD_RADIUS, alpha = plateAlpha)
                 .geminiPlateIdleFlow(idle = !isPaused, alpha = plateAlpha)
@@ -293,8 +272,29 @@ internal fun GlanceCard(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             GlanceHeader(isPaused = isPaused)
-            for (item in items) {
-                key(item.key) { GlanceItemRow(item, onOpened, modifier = highlight(item.key), isPaused = isPaused) }
+            if (twoColumns) {
+                items.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        for (item in pair) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                key(item.key) {
+                                    GlanceItemRow(item, onOpened, modifier = highlight(item.key), isPaused = isPaused)
+                                }
+                            }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                for (item in items) {
+                    key(item.key) { GlanceItemRow(item, onOpened, modifier = highlight(item.key), isPaused = isPaused) }
+                }
             }
         }
     }
@@ -352,8 +352,15 @@ internal val GLANCE_HEADER_TOP_INSET = 4.dp
 @Composable
 private fun GlanceItemRow(item: GlanceItem, onOpened: () -> Unit, modifier: Modifier, isPaused: Boolean = false) {
     val context = LocalContext.current
-    val open = {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val hideImeAndOpen = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         onOpened()
+    }
+    val open = {
+        hideImeAndOpen()
         openGlanceItem(context, item)
     }
     when (item) {
@@ -362,7 +369,7 @@ private fun GlanceItemRow(item: GlanceItem, onOpened: () -> Unit, modifier: Modi
         is GlanceItem.Media -> MediaRow(item.media, open, modifier, isPaused = isPaused)
         is GlanceItem.Event -> EventRow(item.event, open, modifier, isPaused = isPaused)
         is GlanceItem.Birthday -> BirthdayRow(item.birthday, open, modifier)
-        GlanceItem.RateAsk -> RateAskRow(onOpened, open, modifier)
+        GlanceItem.RateAsk -> RateAskRow(hideImeAndOpen, open, modifier)
     }
 }
 
@@ -490,7 +497,7 @@ private fun TimerRow(timer: GlanceTimer, open: () -> Unit, modifier: Modifier, i
     val kindLabel = if (timer.kind == GlanceTimer.Kind.Stopwatch) "Stopwatch" else "Timer"
     val label = timer.label.takeIf { it.isNotBlank() && !it.equals(kindLabel, ignoreCase = true) }
     GlanceRow(
-        leading = { GlanceBadge(Icons.Outlined.Timer) },
+        leading = { GlanceBadge(Symbols.Outlined.Timer) },
         title = "$kindLabel · ${timerReading(timer, now)}",
         subtitle = listOfNotNull(label, timer.appLabel.takeIf { it.isNotBlank() }).joinToString(" · "),
         onClick = open,
@@ -501,14 +508,15 @@ private fun TimerRow(timer: GlanceTimer, open: () -> Unit, modifier: Modifier, i
 /** The next alarm, its time in the phone's 12 or 24 hour style; opens the alarm's own page, else the clock's alarms. */
 @Composable
 private fun AlarmRow(triggerAt: Long, open: () -> Unit, modifier: Modifier, isPaused: Boolean = false) {
-    val context = LocalContext.current
     val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS, enabled = !isPaused)
-    // Formatted again on each tick, so a new time zone or 12 or 24 hour style shows while the search is kept open.
-    val time = remember(triggerAt, now) {
-        android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(triggerAt))
+    val is24Hour = rememberIs24HourFormat(now / GLANCE_COARSE_TICK_MS)
+    val locale = LocalLocale.current.platformLocale
+    val zone = ZoneId.systemDefault()
+    val time = remember(triggerAt, is24Hour, locale, zone) {
+        formatGlanceTime(triggerAt, is24Hour, locale, zone)
     }
     GlanceRow(
-        leading = { GlanceBadge(Icons.Outlined.Alarm) },
+        leading = { GlanceBadge(Symbols.Outlined.Alarm) },
         title = "Alarm · $time",
         subtitle = Durations.until(triggerAt - now),
         onClick = open,
@@ -545,7 +553,7 @@ private fun MediaTitleRow(media: GlanceMedia, open: () -> Unit, modifier: Modifi
                         .matteRing()
                 )
             } else {
-                GlanceBadge(Icons.Outlined.MusicNote)
+                GlanceBadge(Symbols.Outlined.MusicNote)
             }
         },
         title = media.title,
@@ -563,7 +571,7 @@ private fun BirthdayRow(birthday: GlanceBirthday, open: () -> Unit, modifier: Mo
     GlanceRow(
         leading = {
             val source = lookupUri.takeIf { it.startsWith("content://") }?.let { ThumbnailSource.ContactPhoto(it) }
-            ResultThumbnail(source, 40.dp) { GlanceBadge(Icons.Outlined.Cake) }
+            ResultThumbnail(source, 40.dp) { GlanceBadge(Symbols.Outlined.Cake) }
         },
         title = "${birthday.name}'s birthday",
         subtitle = listOfNotNull(day, birthday.turning?.let { "Turns $it" }).joinToString(" · "),
@@ -610,16 +618,17 @@ internal fun calendarEventWhen(event: CalendarEvent, time: String, now: Long, zo
 /** An upcoming calendar event: its title, then when it is ([calendarEventWhen]); opens the event in the calendar app. */
 @Composable
 private fun EventRow(event: CalendarEvent, open: () -> Unit, modifier: Modifier, isPaused: Boolean = false) {
-    val context = LocalContext.current
     val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS, enabled = !isPaused)
-    // Formatted again on each tick, so a new time zone or 12 or 24 hour style shows while the search is kept open.
-    val time = remember(event.beginMillis, now) {
-        android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(event.beginMillis))
+    val is24Hour = rememberIs24HourFormat(now / GLANCE_COARSE_TICK_MS)
+    val locale = LocalLocale.current.platformLocale
+    val zone = ZoneId.systemDefault()
+    val time = remember(event.beginMillis, is24Hour, locale, zone) {
+        formatGlanceTime(event.beginMillis, is24Hour, locale, zone)
     }
     GlanceRow(
-        leading = { GlanceBadge(Icons.Outlined.Event) },
+        leading = { GlanceBadge(Symbols.Outlined.Event) },
         title = event.title,
-        subtitle = calendarEventWhen(event, time, now),
+        subtitle = calendarEventWhen(event, time, now, zone),
         onClick = open,
         modifier = modifier
     )

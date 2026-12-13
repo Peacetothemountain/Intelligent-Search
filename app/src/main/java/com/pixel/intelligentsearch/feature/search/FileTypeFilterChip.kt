@@ -4,8 +4,7 @@ import com.pixel.intelligentsearch.core.ui.fileTypeIcon
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Close
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
@@ -71,7 +70,7 @@ internal fun ResultFilterChip(
             Icon(icon, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize))
         },
         trailingIcon = {
-            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize))
+            Icon(Symbols.Outlined.Close, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize))
         },
         modifier = modifier
             .padding(horizontal = 16.dp, vertical = 4.dp)

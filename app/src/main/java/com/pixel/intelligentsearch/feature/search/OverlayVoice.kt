@@ -60,6 +60,7 @@ internal class OverlayVoice(
     private val dictation: Dictation,
     private val askPermission: () -> Unit,
     private val begin: () -> Unit,
+    private val isKeyguardLocked: () -> Boolean = { false },
 ) {
     /** True from the moment listening starts until the words are delivered or it is cancelled. */
     val active: Boolean get() = dictation.phase.value != Dictation.Phase.Idle
@@ -70,7 +71,10 @@ internal class OverlayVoice(
     internal var permissionGranted: () -> Boolean = { false }
 
     /** Starts listening, asking for the microphone first if it hasn't been allowed yet. */
-    fun start() = if (permissionGranted()) begin() else askPermission()
+    fun start() {
+        if (isKeyguardLocked()) return
+        if (permissionGranted()) begin() else askPermission()
+    }
 
     /** Done speaking (the check button): stop and fill in the words. */
     fun finish() = dictation.finish()
@@ -86,7 +90,20 @@ internal fun rememberOverlayVoice(onHeard: (text: String) -> Unit, onProblem: (S
     val heard by rememberUpdatedState(onHeard)
     val problem by rememberUpdatedState(onProblem)
     val dictation = remember { Dictation(context) }
-    val begin = remember { { dictation.start(onFinished = { heard(it) }, onProblem = { problem(it) }) } }
+    val isKeyguardLocked = remember(context) {
+        {
+            runCatching {
+                context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+            }.getOrDefault(true)
+        }
+    }
+    val begin = remember {
+        {
+            if (!isKeyguardLocked()) {
+                dictation.start(onFinished = { heard(it) }, onProblem = { problem(it) })
+            }
+        }
+    }
     val asking = remember { MicRequest() }
     // Allowed on App info after a decline for good: back on the search, it listens, as the tap that asked meant to.
     val settingsGrant = rememberSettingsGrant(Manifest.permission.RECORD_AUDIO) { begin() }
@@ -106,10 +123,15 @@ internal fun rememberOverlayVoice(onHeard: (text: String) -> Unit, onProblem: (S
         }
     }
     val voice = remember {
-        OverlayVoice(dictation, askPermission = {
-            asking.rationaleBefore = context.micRationale()
-            permission.launch(Manifest.permission.RECORD_AUDIO)
-        }, begin = begin)
+        OverlayVoice(
+            dictation = dictation,
+            askPermission = {
+                asking.rationaleBefore = context.micRationale()
+                permission.launch(Manifest.permission.RECORD_AUDIO)
+            },
+            begin = begin,
+            isKeyguardLocked = isKeyguardLocked
+        )
     }
     voice.permissionGranted = {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

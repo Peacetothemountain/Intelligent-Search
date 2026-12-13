@@ -17,13 +17,15 @@ import android.util.Log
 import androidx.core.content.edit
 import com.pixel.intelligentsearch.App
 import com.pixel.intelligentsearch.R
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.get
+import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.feature.voice.IntelligentVoiceInteractionSession
 import com.pixel.intelligentsearch.feature.widget.BackgroundLaunchOptions
 import com.pixel.intelligentsearch.feature.widget.WidgetActivity
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlin.coroutines.EmptyCoroutineContext
 import java.lang.ref.WeakReference
 
 /**
@@ -62,7 +64,7 @@ object NotificationShortcut {
     @Volatile
     private var lastPostedLensAvailable: Boolean? = null
 
-    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncDispatcher = Dispatchers.IO.limitedParallelism(1, "NotificationShortcutSync")
     private val syncLock = Any()
     private var pendingApp: WeakReference<Context>? = null
     private var pendingOn: Boolean = false
@@ -100,6 +102,7 @@ object NotificationShortcut {
     /** Opens the search overlay, the keyboard up, as the Quick Settings tile does. */
     fun searchIntent(context: Context): Intent = Intent(context, WidgetActivity::class.java).apply {
         action = ACTION_SEARCH
+        putExtra(WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD, true)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
     }
 
@@ -111,6 +114,7 @@ object NotificationShortcut {
 
     fun lensIntent(context: Context): Intent = Intent(context, WidgetActivity::class.java).apply {
         action = ACTION_LAUNCH_LENS
+        putExtra(WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD, true)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
     }
 
@@ -153,9 +157,18 @@ object NotificationShortcut {
         return builder.build().apply { flags = flags or Notification.FLAG_NO_CLEAR or Notification.FLAG_ONGOING_EVENT }
     }
 
+    /** Syncs the notification with the stored [SettingsManager.NOTIFICATION_SHORTCUT] setting (e.g. after package changes). */
+    fun sync(context: Context) {
+        val app = context.applicationContext ?: context
+        val on = runCatching {
+            LaunchSurfaces.prefs(app)[SettingsManager.NOTIFICATION_SHORTCUT]
+        }.getOrDefault(false)
+        sync(app, on)
+    }
+
     /** Shows it (again) when [on] and allowed, and removes it otherwise. Runs off-Main on real devices, serialized. */
     fun sync(context: Context, on: Boolean) {
-        val app = context.applicationContext
+        val app = context.applicationContext ?: context
         if (Build.FINGERPRINT == "robolectric") {
             syncNow(app, on, useProcessCache = false)
             return
@@ -173,32 +186,46 @@ object NotificationShortcut {
             if (shouldLaunch) syncWorkerRunning = true
         }
         if (shouldLaunch) {
-            syncScope.launch { drainSyncQueue() }
+            val appScope = runCatching { app.appEntryPoint.applicationScope() }.getOrNull()
+            if (appScope != null) {
+                appScope.launch(syncDispatcher) { drainSyncQueue() }
+            } else {
+                syncDispatcher.dispatch(EmptyCoroutineContext, Runnable { drainSyncQueue() })
+            }
         }
     }
 
     private fun drainSyncQueue() {
-        while (true) {
-            val app: Context
-            val on: Boolean
-            synchronized(syncLock) {
-                if (!hasPendingSync) {
-                    syncWorkerRunning = false
-                    pendingApp = null
-                    return
-                }
-                val queued = pendingApp?.get()
-                if (queued == null) {
+        try {
+            while (true) {
+                val app: Context
+                val on: Boolean
+                synchronized(syncLock) {
+                    if (!hasPendingSync) {
+                        syncWorkerRunning = false
+                        pendingApp = null
+                        return
+                    }
+                    val queued = pendingApp?.get()
+                    if (queued == null) {
+                        hasPendingSync = false
+                        syncWorkerRunning = false
+                        pendingApp = null
+                        return
+                    }
+                    app = queued
+                    on = pendingOn
                     hasPendingSync = false
-                    syncWorkerRunning = false
-                    pendingApp = null
-                    return
                 }
-                app = queued
-                on = pendingOn
+                syncNow(app, on, useProcessCache = true)
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Search notification sync failed", e)
+            synchronized(syncLock) {
+                syncWorkerRunning = false
+                pendingApp = null
                 hasPendingSync = false
             }
-            syncNow(app, on, useProcessCache = true)
         }
     }
 

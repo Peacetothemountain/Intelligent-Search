@@ -35,6 +35,12 @@ internal class OverlayUiState(
     /** The search field's own text and cursor. */
     val fieldState = TextFieldState(initialQuery, TextRange(initialQuery.length))
 
+    /** The field's text isolated via [derivedStateOf] so cursor/selection changes on [fieldState] never invalidate readers. */
+    val fieldText: String by derivedStateOf { fieldState.text.toString() }
+
+    /** Whether the search field contains any characters, ignoring cursor and selection updates. */
+    val hasFieldText: Boolean by derivedStateOf { fieldState.text.isNotEmpty() }
+
     /**
      * The field's words and cursor as one value. Setting it replaces both: a change made for the user (a clear, a
      * suggestion, a voice result), which the field doesn't report back as typing ([fieldSeen]).
@@ -58,6 +64,8 @@ internal class OverlayUiState(
     var showTorInstallPopup by mutableStateOf(false)
     /** The result the arrow keys have highlighted ([NavStop.key]); null while the search field alone has focus. */
     var highlightedKey by mutableStateOf<String?>(null)
+    /** The result a touch user picked to inspect in the expanded-screen detail pane; null to follow the top result. */
+    var previewedKey by mutableStateOf<String?>(null)
     /** Whether the Today page is open over the search. */
     var todayOpen by mutableStateOf(initialTodayOpen)
     /** Whether Today's next close is at once, with no circle: a new search opened while it was up behind a page. */
@@ -76,7 +84,7 @@ internal class OverlayUiState(
      * Whether the results' rows are closing up after the user took one away, and so glide ([ResultRowBox]). Typing
      * ends it at once: new results are never glided into place.
      */
-    val rowsClosingUp: Boolean by derivedStateOf { rowTakenAwayAt != null && rowTakenAwayAt == textFieldValue.text }
+    val rowsClosingUp: Boolean by derivedStateOf { rowTakenAwayAt != null && rowTakenAwayAt == fieldState.text.toString() }
 
     /** Whether the results list is showing, to close up after a row is taken away. */
     var resultsShown = false
@@ -92,7 +100,7 @@ internal class OverlayUiState(
     private val rowsToRemove = ArrayList<() -> Unit>()
 
     private fun rowTakenAway() {
-        rowTakenAwayAt = textFieldValue.text
+        rowTakenAwayAt = fieldState.text.toString()
         rowsTakenAway++
     }
 
@@ -180,7 +188,11 @@ internal class OverlayScope(
     /** At a Glance's cards for the empty search. */
     glanceItems: List<com.pixel.intelligentsearch.core.glance.GlanceItem> = emptyList(),
     /** The notifications matching the query (Search Your Notifications). */
-    notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification> = emptyList()
+    notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification> = emptyList(),
+    /** Whether the current query was typed or confirmed by the user (false for unconfirmed external text). */
+    queryConfirmed: Boolean = true,
+    /** Whether the overlay is currently laid out in expanded two-pane list-detail mode. */
+    isListDetail: Boolean = false
 ) {
     var uiState: SearchUiState by mutableStateOf(uiState)
         private set
@@ -188,8 +200,6 @@ internal class OverlayScope(
     var resultsUiState: SearchUiState by mutableStateOf(stripAiAnswer(uiState))
         private set
     var hasAiAnswer: Boolean by mutableStateOf(uiState.aiAnswer != null)
-        private set
-    var aiAnswer: com.pixel.intelligentsearch.core.ai.AiAnswerState? by mutableStateOf(uiState.aiAnswer)
         private set
     /** Non-streaming AI answer metadata for keyboard nav / detail pane so 30fps text chunks never rebuild navRows. */
     var aiAnswerNav: com.pixel.intelligentsearch.core.ai.AiAnswerState? by mutableStateOf(toAiAnswerNav(uiState.aiAnswer))
@@ -235,6 +245,10 @@ internal class OverlayScope(
     var glanceItems: List<com.pixel.intelligentsearch.core.glance.GlanceItem> by mutableStateOf(glanceItems)
         private set
     var notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification> by mutableStateOf(notificationHits)
+        private set
+    var queryConfirmed: Boolean by mutableStateOf(queryConfirmed)
+        private set
+    var isListDetail: Boolean by mutableStateOf(isListDetail)
         private set
 
     private var onOpenSettingsImpl = onOpenSettings
@@ -287,7 +301,9 @@ internal class OverlayScope(
         filteredFiles: List<FileItem>,
         distinctRecents: List<String>,
         glanceItems: List<com.pixel.intelligentsearch.core.glance.GlanceItem>,
-        notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification>
+        notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification>,
+        queryConfirmed: Boolean = true,
+        isListDetail: Boolean = false
     ) {
         onOpenSettingsImpl = onOpenSettings
         performLaunchImpl = performLaunch
@@ -301,7 +317,6 @@ internal class OverlayScope(
         this.uiState = uiState
         this.resultsUiState = stripAiAnswer(uiState)
         this.hasAiAnswer = uiState.aiAnswer != null
-        this.aiAnswer = uiState.aiAnswer
         this.aiAnswerNav = toAiAnswerNav(uiState.aiAnswer)
         this.searchBarSlice = toSearchBarSlice(uiState)
         this.quickAppsSlice = toQuickAppsSlice(uiState)
@@ -324,13 +339,16 @@ internal class OverlayScope(
         this.distinctRecents = distinctRecents
         this.glanceItems = glanceItems
         this.notificationHits = notificationHits
+        this.queryConfirmed = queryConfirmed
+        this.isListDetail = isListDetail
     }
 
     internal data class SearchBarSlice(
         val query: String,
         val scopeMarker: Char?,
         val bangSuggestions: List<com.pixel.intelligentsearch.core.bangs.SearchBang>,
-        val bangWordStart: Int
+        val bangWordStart: Int,
+        val mathResult: String? = null
     )
 
     internal data class QuickAppsSlice(
@@ -359,7 +377,8 @@ internal class OverlayScope(
             query = state.query,
             scopeMarker = state.scoped?.scope?.marker,
             bangSuggestions = state.bangSuggestions,
-            bangWordStart = state.bangWordStart
+            bangWordStart = state.bangWordStart,
+            mathResult = state.mathResult
         )
 
         fun toQuickAppsSlice(state: SearchUiState): QuickAppsSlice = QuickAppsSlice(

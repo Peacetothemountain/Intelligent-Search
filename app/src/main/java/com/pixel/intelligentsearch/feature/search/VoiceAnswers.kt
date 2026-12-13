@@ -20,6 +20,7 @@ internal object VoiceAnswers {
             is LiveAnswer.Definition -> live.entry.senses.isNotEmpty()
             is LiveAnswer.Weather -> true
             is LiveAnswer.ScreenTime -> live.report != null
+            is LiveAnswer.Wikipedia -> live.summary.extract.isNotBlank()
             is LiveAnswer.Translation, is LiveAnswer.WeatherNeedsLocation, null -> false
         }
         return answered || state.mathResult != null || state.instantAnswer?.iconType in ANSWER_CARDS

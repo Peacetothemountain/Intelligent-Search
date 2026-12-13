@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.TransactionTooLargeException
 import android.util.Log
 import android.widget.RemoteViews
 import kotlinx.coroutines.Dispatchers
@@ -56,9 +57,10 @@ class PinWidgetReceiver : BroadcastReceiver() {
 
         /**
          * Requests the system launcher to pin an Intelligent Search widget to the home screen. The launcher's
-         * add-widget dialog shows the widget exactly as the user's saved design draws it, at the size it will be
-         * placed at ([SearchWidgetProvider.buildPinPreview]), and the widget it places is drawn from that same design.
-         * Widget Customization saves the design in its preview before asking, so all three match.
+         * add-widget dialog shows a single-width preview of the user's saved design ([SearchWidgetProvider.buildPinPreview]),
+         * and the widget it places is drawn from that same design. Widget Customization saves the design in its preview
+         * before asking, so all three match. If the preview exceeds the launcher's Binder transaction limit, the pin
+         * request retries cleanly without extras so pinning still succeeds.
          * Returns true if pinning is supported by the current launcher and the request was dispatched.
          * [request] stands in for [AppWidgetManager.requestPinAppWidget] in tests.
          */
@@ -107,10 +109,38 @@ class PinWidgetReceiver : BroadcastReceiver() {
                 }
             }
 
+            val extras = pinRequestExtras(preview)
             return try {
-                request(appWidgetManager, provider, pinRequestExtras(preview), successIntent)
+                request(appWidgetManager, provider, extras, successIntent)
+            } catch (e: TransactionTooLargeException) {
+                Log.w(TAG, "Pin preview exceeded Binder limit, retrying without preview", e)
+                retryPinWithoutPreview(appWidgetManager, provider, successIntent, extras != null, request)
+            } catch (e: RuntimeException) {
+                if (extras != null) {
+                    Log.w(TAG, "Pin request with preview failed, retrying without preview", e)
+                    retryPinWithoutPreview(appWidgetManager, provider, successIntent, hasExtras = true, request)
+                } else {
+                    Log.e(TAG, "Failed to request pin app widget", e)
+                    false
+                }
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to request pin app widget", e)
+                false
+            }
+        }
+
+        private fun retryPinWithoutPreview(
+            appWidgetManager: AppWidgetManager,
+            provider: ComponentName,
+            callback: PendingIntent,
+            hasExtras: Boolean,
+            request: (AppWidgetManager, ComponentName, Bundle?, PendingIntent) -> Boolean
+        ): Boolean {
+            if (!hasExtras) return false
+            return try {
+                request(appWidgetManager, provider, null, callback)
+            } catch (e: Throwable) {
+                Log.e(TAG, "Failed to request pin app widget without preview", e)
                 false
             }
         }

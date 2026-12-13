@@ -1,12 +1,10 @@
 package com.pixel.intelligentsearch.feature.search
-import com.pixel.intelligentsearch.core.search.ResultKeys
-import com.pixel.intelligentsearch.feature.settings.TextButton
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.SettingsManager
@@ -21,8 +19,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import com.pixel.intelligentsearch.core.data.FileItem
 import com.pixel.intelligentsearch.core.data.ContactItem
 import com.pixel.intelligentsearch.core.data.AppItem
-import com.pixel.intelligentsearch.feature.settings.TutorialStepInfo
-import com.pixel.intelligentsearch.feature.settings.TutorialDemo
 import android.content.Intent
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
@@ -43,10 +39,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.rounded.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,9 +54,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.pixel.intelligentsearch.core.data.*
@@ -97,11 +88,12 @@ fun SearchOverlayScreen(
     onLaunchApp: (packageName: String, user: android.os.UserHandle?, activityName: String?, launch: AppLaunchOptions?) -> Boolean,
     viewModel: SearchViewModel = hiltViewModel(),
     settingsViewModel: SettingsViewModel? = null,
-    isKeyboardDisabled: Boolean = false,
-    startInDiscover: Boolean = false
+    isKeyboardDisabled: Boolean = false
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val queryConfirmed by viewModel.queryConfirmed.collectAsStateWithLifecycle()
+    val calculatorKeyboard by viewModel.calculatorKeyboard.collectAsStateWithLifecycle()
     val settingsState by if (settingsViewModel != null) {
         settingsViewModel.settingsState.collectAsStateWithLifecycle()
     } else {
@@ -126,10 +118,10 @@ fun SearchOverlayScreen(
     }
     // State the overlay's sections share; the screen binds it under the same names so its code reads the same.
     val savedHasStartedTyping = rememberSaveable { mutableStateOf(false) }
-    // With Show Keyboard When Search Opens off (or when opened directly into Discover), the field waits for a tap.
-    val savedKeyboardDismissed = rememberSaveable { mutableStateOf(!keyboardUpOnOpen(prefs) || startInDiscover) }
+    // With Show Keyboard When Search Opens off, the field waits for a tap.
+    val savedKeyboardDismissed = rememberSaveable { mutableStateOf(!keyboardUpOnOpen(prefs)) }
     val ui = remember {
-        OverlayUiState(savedHasStartedTyping, savedKeyboardDismissed, initialQuery = uiState.query, initialTodayOpen = startInDiscover)
+        OverlayUiState(savedHasStartedTyping, savedKeyboardDismissed, initialQuery = uiState.query)
     }
     var hasStartedTyping by ui::hasStartedTyping
     var textFieldValue by ui::textFieldValue
@@ -141,13 +133,14 @@ fun SearchOverlayScreen(
         }
         // Composition can lag the typing, so only words other than the ones Enter took free it again.
         if (uiState.query != enterTakenFor) enterTakenFor = null
-        // New words, new results: the keyboard's highlight starts again from the search field.
+        // New words, new results: the keyboard's highlight and touch preview start again from the search field.
         ui.highlightedKey = null
+        ui.previewedKey = null
         // uiState reaches composition asynchronously, so while typing it can still hold the query from a
         // few keystrokes ago. Adopting that stale echo overwrote the field and dropped characters; only
         // a value that is still the ViewModel's current query (an external change such as a clear,
         // bang chip or voice result) may replace what the user typed.
-        if (uiState.query != textFieldValue.text && uiState.query == viewModel.uiState.value.query) {
+        if (uiState.query != ui.fieldText && uiState.query == viewModel.uiState.value.query) {
             textFieldValue = androidx.compose.ui.text.input.TextFieldValue(
                 text = uiState.query,
                 selection = androidx.compose.ui.text.TextRange(uiState.query.length)
@@ -173,11 +166,15 @@ fun SearchOverlayScreen(
         snapshotFlow { overlayProgressAnim.value }.collect { host.setBlurFraction(it) }
     }
     LaunchedEffect(Unit) {
+        val act = context.findActivity()
+        val entrancePacing = WindowFramePacing.acquireHighRefreshRate(act)
         try {
             overlayProgressAnim.animateTo(1f, ExpressiveMotionTokens.Spatial.ExpressiveDefault())
         } finally {
             // Also when a pull takes over mid-way: the entrance has had its turn either way.
             hasEntered = true
+            entrancePacing.release()
+            WindowFramePacing.restoreDefaultRefreshRate(act)
         }
     }
     val predictiveBackProgress = remember { Animatable(0f) }
@@ -198,13 +195,16 @@ fun SearchOverlayScreen(
 
     val isListScrollInProgress by remember { derivedStateOf { searchResultsListState.isScrollInProgress } }
     LaunchedEffect(isListScrollInProgress) {
-        val act = context.findActivity()
         if (isListScrollInProgress) {
-            WindowFramePacing.setHighRefreshRateCategory(act)
-            WindowFramePacing.setDynamicLtpoPacing(view, isMoving = true)
-        } else {
-            WindowFramePacing.restoreDefaultRefreshRate(act)
-            WindowFramePacing.setDynamicLtpoPacing(view, isMoving = false)
+            val act = context.findActivity()
+            val windowPacing = WindowFramePacing.acquireHighRefreshRate(act)
+            val viewPacing = WindowFramePacing.acquireDynamicLtpoPacing(view)
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                viewPacing.release()
+                windowPacing.release()
+            }
         }
     }
 
@@ -294,7 +294,7 @@ fun SearchOverlayScreen(
             if (hasEntered) overlayProgressAnim.snapTo(1f)
         } else {
             val act = context.findActivity()
-            WindowFramePacing.setHighRefreshRateCategory(act)
+            val dismissPacing = WindowFramePacing.acquireHighRefreshRate(act)
             try {
                 sensoryEngine.overlayDismiss(view)
                 val currentVel = overlayProgressAnim.velocity
@@ -306,7 +306,7 @@ fun SearchOverlayScreen(
                 viewModel.onQueryChanged("")
                 finishWithoutTransition(act)
             } finally {
-                WindowFramePacing.restoreDefaultRefreshRate(act)
+                dismissPacing.release()
             }
         }
     }
@@ -470,15 +470,6 @@ fun SearchOverlayScreen(
             ui.todayOpen = false
         }
     }
-    val discoverRequests by viewModel.discoverRequests.collectAsStateWithLifecycle()
-    LaunchedEffect(discoverRequests) {
-        if (!viewModel.takeDiscoverRequest()) return@LaunchedEffect
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-        ui.isKeyboardDismissedByUser = true
-        ui.todayClosesAtOnce = false
-        ui.todayOpen = true
-    }
     val voiceRequests by viewModel.voiceRequests.collectAsStateWithLifecycle()
     LaunchedEffect(voiceRequests) {
         // Each request is claimed once, so recreating the screen doesn't start listening again.
@@ -495,11 +486,11 @@ fun SearchOverlayScreen(
     LaunchedEffect(windowInfo.isWindowFocused) {
         if (windowInfo.isWindowFocused) viewModel.refreshClipboardActions()
     }
-    // The keyboard never rises over the listening bar: it waits until voice is done or cancelled.
-    LaunchedEffect(windowInfo.isWindowFocused, transitionState.targetState, showTutorial, isKeyboardDisabled, isKeyboardDismissedByUser, voice.active) {
-        if (voice.active) {
+    // The keyboard never rises over the listening bar or in-app calculator keypad.
+    LaunchedEffect(windowInfo.isWindowFocused, transitionState.targetState, showTutorial, isKeyboardDisabled, isKeyboardDismissedByUser, voice.active, calculatorKeyboard) {
+        if (voice.active || calculatorKeyboard) {
             keyboardController?.hide()
-        } else if (windowInfo.isWindowFocused && transitionState.targetState && !isKeyboardDisabled && !showTutorial && !isKeyboardDismissedByUser) {
+        } else if (windowInfo.isWindowFocused && transitionState.targetState && !isKeyboardDisabled && !showTutorial && !isKeyboardDismissedByUser && !viewModel.calculatorKeyboard.value) {
             try {
                 focusRequester.requestFocus()
             } catch (_: Exception) {}
@@ -560,7 +551,7 @@ fun SearchOverlayScreen(
 
                 if (showTutorial) {
                     keyboardController?.hide()
-                } else if (!isKeyboardDisabled && !isKeyboardDismissedByUser) {
+                } else if (!isKeyboardDisabled && !isKeyboardDismissedByUser && !viewModel.calculatorKeyboard.value) {
                     try {
                         focusRequester.requestFocus()
                     } catch (_: Exception) {}
@@ -836,6 +827,15 @@ fun SearchOverlayScreen(
     // A search limited to one kind of result ("@jo") lists no notifications.
     val notificationHits = rememberNotificationHits(if (uiState.scoped == null) uiState.query else "", settingsState.hiddenApps)
     val submitQueryAction: (String, Boolean) -> Unit = { query, fromVoice -> coroutineScope.launch { submitWhenSettled(query, fromVoice) } }
+    // Expanded screens (an unfolded Pixel Fold or a tablet in landscape) get list and detail, accounting for
+    // available height above the IME so a landscape soft keyboard never squashes the detail pane.
+    val windowSize = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val windowWidthDp = with(density) { windowSize.width.toDp() }
+    val windowHeightDp = with(density) { windowSize.height.toDp() }
+    val imeBottomPx = if (isKeyboardDisabled) 0 else WindowInsets.ime.getBottom(density)
+    val imeHeightDp = with(density) { imeBottomPx.toDp() }
+    val listDetail = useListDetailLayout(windowWidthDp.value, windowHeightDp.value, imeHeightDp.value)
+
     val sections = remember(viewModel, prefs, ui, focusRequester, voice, searchResultsListState, launchIcons) {
         OverlayScope(
             onOpenSettings = onOpenSettings,
@@ -872,7 +872,9 @@ fun SearchOverlayScreen(
             filteredFiles = filteredFiles,
             distinctRecents = distinctRecents,
             glanceItems = glanceItems,
-            notificationHits = notificationHits
+            notificationHits = notificationHits,
+            queryConfirmed = queryConfirmed,
+            isListDetail = listDetail
         )
     }
     sections.update(
@@ -903,7 +905,9 @@ fun SearchOverlayScreen(
         filteredFiles = filteredFiles,
         distinctRecents = distinctRecents,
         glanceItems = glanceItems,
-        notificationHits = notificationHits
+        notificationHits = notificationHits,
+        queryConfirmed = queryConfirmed,
+        isListDetail = listDetail
     )
     val searchBarContent = remember(sections) { @Composable { OverlaySearchBar(sections) } }
     val quickAppPanelContent = remember(sections) { @Composable { OverlayQuickAppPanel(sections) } }
@@ -1148,14 +1152,6 @@ fun SearchOverlayScreen(
             val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
             
             val surfaceAlpha = if (isShowWallpaper) ((100 - settingsState.backgroundTransparency) / 100f).coerceIn(0f, 1f) else 1f
-            // Expanded screens (an unfolded Pixel Fold or a tablet in landscape) get list and detail: the search bar,
-            // quick apps and results at the start, the highlighted or top result's details beside them, in a wider
-            // panel. Everything narrower keeps one column in the 720dp panel (useListDetailLayout).
-            // Measured from this window, so the app in half of a split screen counts as the half it has.
-            val windowSize = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
-            val windowWidthDp = with(density) { windowSize.width.toDp() }
-            val windowHeightDp = with(density) { windowSize.height.toDp() }
-            val listDetail = useListDetailLayout(windowWidthDp.value, windowHeightDp.value)
             // Wide enough that the search bar keeps room for the words beside its buttons (a folded-open phone in
             // landscape gave it 360 dp, which showed only the end of a query).
             val listPaneWidth = (windowWidthDp * 0.42f).coerceIn(440.dp, 520.dp)
@@ -1235,21 +1231,27 @@ fun SearchOverlayScreen(
                             Modifier.background(Color.Transparent)
                         }
                     )
-                    // Taps on the panel stay in it rather than reaching the background, which closes the overlay. A
-                    // plain gesture, not clickable(): that merged every result without its own action into one
-                    // TalkBack button.
-                    .pointerInput(Unit) { detectTapGestures { } }
+                    // Taps on empty panel space dismiss the soft keyboard while staying inside the overlay. A plain
+                    // gesture, not clickable(): clickable merged every result without its own action into one TalkBack button.
+                    .pointerInput(focusManager, keyboardController, ui) {
+                        detectTapGestures {
+                            if (!ui.isKeyboardDismissedByUser) {
+                                ui.isKeyboardDismissedByUser = true
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                            }
+                        }
+                    }
             ) {
                 
                 // The search bar, quick apps and results: the whole panel on a phone, the start pane on a large screen.
                 val searchColumnContent = @Composable { columnModifier: Modifier ->
                     Column(
-                        modifier = columnModifier,
+                        modifier = columnModifier.semantics { isTraversalGroup = true },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         val contentOffsetPx = with(density) { 20.dp.toPx() }
                         if (!settingsState.bottomSearch) {
-                            Spacer(modifier = Modifier.statusBarsPadding())
                             Spacer(modifier = Modifier.height(if (themeMode.isFullChristmas) 44.dp else if (themeMode.isFestive) 32.dp else 8.dp))
                             Box(modifier = Modifier.graphicsLayer {
                                 val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
@@ -1278,7 +1280,14 @@ fun SearchOverlayScreen(
                                 searchResultsContent()
                             }
                         } else {
-                            Box(modifier = Modifier.weight(1f).graphicsLayer {
+                            // Keep TalkBack traversal logical (Search Bar -> Quick Apps -> Results) even when the bar sits at the bottom.
+                            Box(modifier = Modifier
+                                .weight(1f)
+                                .semantics {
+                                    isTraversalGroup = true
+                                    traversalIndex = 2f
+                                }
+                                .graphicsLayer {
                                 val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
                                 val a = (p - 0.2f).coerceIn(0f, 0.8f) / 0.8f
                                 alpha = a
@@ -1297,13 +1306,23 @@ fun SearchOverlayScreen(
                             ) {
                                 searchResultsContent()
                             }
-                            Box(modifier = Modifier.graphicsLayer {
+                            Box(modifier = Modifier
+                                .semantics {
+                                    isTraversalGroup = true
+                                    traversalIndex = 1f
+                                }
+                                .graphicsLayer {
                                 val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
                                 val a = (p - 0.1f).coerceIn(0f, 0.9f) / 0.9f
                                 alpha = a
                                 translationY = -(1f - a) * contentOffsetPx
                             }) { quickAppPanelContent() }
-                            Box(modifier = Modifier.graphicsLayer {
+                            Box(modifier = Modifier
+                                .semantics {
+                                    isTraversalGroup = true
+                                    traversalIndex = 0f
+                                }
+                                .graphicsLayer {
                                 val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
                                 alpha = p
                                 translationY = -(1f - p) * contentOffsetPx
@@ -1320,7 +1339,7 @@ fun SearchOverlayScreen(
                 // The field had the keyboard before the move, so it keeps it after, as the overlay's own rules say.
                 LaunchedEffect(listDetail) {
                     if (windowInfo.isWindowFocused && transitionState.targetState && !isKeyboardDisabled && !showTutorial &&
-                        !isKeyboardDismissedByUser && !voice.active
+                        !isKeyboardDismissedByUser && !voice.active && !viewModel.calculatorKeyboard.value
                     ) {
                         try {
                             focusRequester.requestFocus()
@@ -1378,7 +1397,6 @@ fun SearchOverlayScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .statusBarsPadding()
                                 .then(
                                     if (!isKeyboardDisabled && !settingsState.bottomSearch) {
                                         Modifier.windowInsetsPadding(WindowInsets.ime)
@@ -1421,15 +1439,10 @@ fun SearchOverlayScreen(
             hiddenApps = settingsState.hiddenApps,
             recentSearches = distinctRecents,
             // Discover took the field's focus and the keyboard as it opened; closing gives them back as search opens
-            // (Show Keyboard When Search Opens), or returns directly to the caller when launched via DiscoverActivity.
+            // (Show Keyboard When Search Opens).
             onClose = {
-                if (startInDiscover) {
-                    viewModel.onQueryChanged("")
-                    finishWithoutTransition(context.findActivity())
-                } else {
-                    ui.todayOpen = false
-                    isKeyboardDismissedByUser = !keyboardUpOnOpen(prefs)
-                }
+                ui.todayOpen = false
+                isKeyboardDismissedByUser = !keyboardUpOnOpen(prefs)
             },
             onSearch = { query ->
                 ui.todayOpen = false

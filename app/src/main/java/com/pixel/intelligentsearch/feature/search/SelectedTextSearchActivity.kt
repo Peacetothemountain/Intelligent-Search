@@ -12,8 +12,11 @@ import android.util.Log
 import android.widget.Toast
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
-import com.pixel.intelligentsearch.feature.widget.WidgetActivity
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
+import com.pixel.intelligentsearch.core.security.SafeWebLaunch
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
+import com.pixel.intelligentsearch.feature.widget.WidgetActivity
+import com.pixel.intelligentsearch.feature.widget.torTopicSearch
 
 /**
  * "Intelligent Search" in other apps' text selection menu (PROCESS_TEXT) and share sheet (SEND, plain text). Any app
@@ -24,9 +27,10 @@ import com.pixel.intelligentsearch.core.util.resolveActivityCompat
  *
  * Selected or shared text is never searched without the user confirming it: the overlay searches it on the phone only,
  * and asks no server about it (web suggestions, definitions, forecasts) until the user edits it or presses Enter
- * ([SearchViewModel.seedQuery]). With the search overlay turned off it goes
- * to the Google app's search, which only types it in; without that app nothing opens and a toast explains why (the
- * overlay's own fallback, a web search, would run the search at once).
+ * ([SearchViewModel.seedQuery]). With the search overlay turned off it stays in the local overlay when Web search is
+ * turned off, routes only through Tor Browser while Tor is the search engine, or otherwise goes to the Google app's
+ * search, which only types it in; without that app nothing opens and a toast explains why (the overlay's own fallback,
+ * a web search, would run the search at once).
  */
 class SelectedTextSearchActivity : Activity() {
 
@@ -176,11 +180,28 @@ class SelectedTextSearchActivity : Activity() {
             }
 
         /**
-         * Where [query] goes: the search overlay, or while the overlay is off the Google app's search with it typed
-         * in; null when neither can open. Never a web search, which would send the text off the device at once.
+         * Where [query] goes:
+         * - The search overlay while it is enabled, or when Web search is off so selected/shared text stays on-device.
+         * - While the overlay is off and Tor is the search engine: Tor Browser only (or Tor Browser's Play Store page
+         *   if not installed), never the Google app.
+         * - Otherwise, while the overlay is off: the Google app's search with [query] typed in; null when it cannot
+         *   open. Never an automatic system web search, which would send the text off the device at once.
          */
         fun searchIntent(context: Context, query: String): Intent? {
-            if (settings(context)[SettingsManager.SEARCH_OVERLAY_ENABLED]) return overlayIntent(context, query)
+            val prefs = settings(context)
+            if (prefs[SettingsManager.SEARCH_OVERLAY_ENABLED] || !prefs[SettingsManager.SEARCH_WEB]) {
+                return overlayIntent(context, query)
+            }
+            if (NetworkPolicy.torSelected(prefs)) {
+                return if (query.isNotBlank()) {
+                    torTopicSearch(context, query, prefs)
+                } else {
+                    SafeWebLaunch.installedTorBrowser(context)
+                        ?.let { pkg -> runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull() }
+                        ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ?: torTopicSearch(context, "", prefs)
+                }
+            }
             val google = Intent("android.search.action.GLOBAL_SEARCH").apply {
                 setPackage(com.pixel.intelligentsearch.core.system.GoogleApps.GOOGLE_APP)
                 if (query.isNotBlank()) putExtra(SearchManager.QUERY, query)

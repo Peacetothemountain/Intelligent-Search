@@ -4,9 +4,11 @@ import android.Manifest
 import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.app.KeyguardManager
+import android.app.TaskInfo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -40,8 +42,8 @@ import com.pixel.intelligentsearch.core.ai.AiAnswerState
 import com.pixel.intelligentsearch.core.ai.AiAnswers
 import com.pixel.intelligentsearch.core.ai.AiProvider
 import com.pixel.intelligentsearch.core.data.SettingsManager
-import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
 import com.pixel.intelligentsearch.core.theme.ThemeMode
 import com.pixel.intelligentsearch.core.ui.WindowFramePacing
@@ -53,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import javax.inject.Inject
 
@@ -114,6 +117,38 @@ class GeminiOverlayActivity : ComponentActivity() {
             }
         }
     }
+    private var lastWaitCheckMs = 0L
+    private var waitOutOfSightMs = 0L
+    private val pickerWaitWatchdog = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed || !awaitingPickerOrPermission) return
+            if (leftTaskWhileWaiting()) {
+                awaitingPickerOrPermission = false
+                leftWhileWaiting = false
+                finishQuietly()
+                return
+            }
+            val now = SystemClock.uptimeMillis()
+            when (waitedScreenInSight()) {
+                true -> waitOutOfSightMs = 0L
+                false -> waitOutOfSightMs += (now - lastWaitCheckMs).coerceAtLeast(0L)
+                null -> Unit
+            }
+            lastWaitCheckMs = now
+            if (waitOutOfSightMs >= WAIT_GIVE_UP_MS) {
+                awaitingPickerOrPermission = false
+                leftWhileWaiting = false
+                if (isTopOfTask()) finishQuietly() else finish()
+            } else {
+                val delayMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
+                    WAIT_CHECK_MS
+                } else {
+                    (WAIT_GIVE_UP_MS - waitOutOfSightMs).coerceAtLeast(1L)
+                }
+                mainHandler.postDelayed(this, delayMs)
+            }
+        }
+    }
 
     private fun boostRefreshRateFor(durationMs: Long) {
         if (isFinishing || isDestroyed || !ValueAnimator.areAnimatorsEnabled()) return
@@ -165,9 +200,11 @@ class GeminiOverlayActivity : ComponentActivity() {
     private var handedOff by mutableStateOf(false)
     private var isAskBarExpanded by mutableStateOf(false)
     private var autoFocusAskBar by mutableStateOf(false)
+    private var floatingLiveAvailable by mutableStateOf(true)
     private var rippleTrigger by mutableIntStateOf(1)
     private var awaitingPickerOrPermission = false
     private var leftWhileWaiting = false
+    private var submittingAttachment = false
     private var reopening = false
     private var answerJob: Job? = null
     private var attachmentJob: Job? = null
@@ -175,6 +212,7 @@ class GeminiOverlayActivity : ComponentActivity() {
     private val requestMicPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        mainHandler.removeCallbacks(pickerWaitWatchdog)
         awaitingPickerOrPermission = false
         leftWhileWaiting = false
         if (granted) startListening()
@@ -189,6 +227,7 @@ class GeminiOverlayActivity : ComponentActivity() {
     private val pickVisualMedia = registerForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
+        mainHandler.removeCallbacks(pickerWaitWatchdog)
         awaitingPickerOrPermission = false
         leftWhileWaiting = false
         if (uri != null) stageAttachment(uri) else closeAttachSheet()
@@ -197,6 +236,7 @@ class GeminiOverlayActivity : ComponentActivity() {
     private val pickDocument = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
+        mainHandler.removeCallbacks(pickerWaitWatchdog)
         awaitingPickerOrPermission = false
         leftWhileWaiting = false
         if (uri != null) stageAttachment(uri) else closeAttachSheet()
@@ -223,6 +263,7 @@ class GeminiOverlayActivity : ComponentActivity() {
         boostRefreshRateFor(OPENING_ANIMATION_BOOST_MS)
         applyZeroTransitions()
         themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
+        floatingLiveAvailable = GeminiOverlayHandoff.canLaunchFloatingLive(this)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -395,28 +436,32 @@ class GeminiOverlayActivity : ComponentActivity() {
                     },
                     onClearAttachment = {
                         attachmentJob?.cancel()
+                        submittingAttachment = false
                         attachment = null
                     },
-                    // Official Google Gemini Live (with the blue-and-black Live bubble — never reopens corner swipe!).
                     onShareScreen = ::handOffGeminiLive,
                     onOpenGeminiLive = ::handOffGeminiLive,
                     onCopyAnswer = ::copyToClipboard,
                     onContinueInGemini = { question ->
-                        handOffAndClose("Couldn't open Gemini.") {
-                            GeminiOverlayHandoff.openText(this, question)
+                        val activeProvider = answerState?.provider ?: AiProvider.GEMINI
+                        handOffAndClose("Couldn't open ${activeProvider.displayName}.") {
+                            GeminiOverlayHandoff.openProviderText(this, activeProvider, question)
                         }
                     },
                     onDismiss = { dismissSmoothly(playHaptic = false) },
-                    onOpeningSqueeze = { haptics.performGeminiSqueeze() }
+                    onOpeningSqueeze = { haptics.performGeminiSqueeze() },
+                    floatingLiveAvailableProvider = { floatingLiveAvailable }
                 )
             }
         }
+        maybeStartVoiceFromIntent(intent)
     }
 
     override fun onStart() {
         super.onStart()
         heldForScreen = false
         mainHandler.removeCallbacks(heldOutOfSight)
+        mainHandler.removeCallbacks(pickerWaitWatchdog)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -429,12 +474,15 @@ class GeminiOverlayActivity : ComponentActivity() {
         applyZeroTransitions()
         heldForScreen = false
         mainHandler.removeCallbacks(heldOutOfSight)
+        mainHandler.removeCallbacks(pickerWaitWatchdog)
         mainHandler.removeCallbacks(finishDismissRunnable)
         boostRefreshRateFor(OPENING_ANIMATION_BOOST_MS)
         answerJob?.cancel()
         attachmentJob?.cancel()
+        submittingAttachment = false
         cancelDictationIfInitialized()
         themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
+        floatingLiveAvailable = GeminiOverlayHandoff.canLaunchFloatingLive(this)
         closing = false
         handedOff = false
         isAskBarExpanded = false
@@ -449,10 +497,12 @@ class GeminiOverlayActivity : ComponentActivity() {
         mode = GeminiOverlayMode.Pill
         window.decorView.alpha = 1f
         rippleTrigger++
+        maybeStartVoiceFromIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
+        floatingLiveAvailable = GeminiOverlayHandoff.canLaunchFloatingLive(this)
         if (handedOff) {
             finishQuietly()
             return
@@ -487,6 +537,17 @@ class GeminiOverlayActivity : ComponentActivity() {
         }
         if (awaitingPickerOrPermission) {
             leftWhileWaiting = true
+            if (!isChangingConfigurations && !isFinishing) {
+                mainHandler.removeCallbacks(pickerWaitWatchdog)
+                lastWaitCheckMs = SystemClock.uptimeMillis()
+                waitOutOfSightMs = 0L
+                val initialDelay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
+                    WAIT_CHECK_MS
+                } else {
+                    WAIT_GIVE_UP_MS
+                }
+                mainHandler.postDelayed(pickerWaitWatchdog, initialDelay)
+            }
             return
         }
         if (isChangingConfigurations || isFinishing) return
@@ -514,6 +575,7 @@ class GeminiOverlayActivity : ComponentActivity() {
 
     override fun onDestroy() {
         heldForScreen = false
+        submittingAttachment = false
         restoreRefreshRateNow()
         answerJob?.cancel()
         attachmentJob?.cancel()
@@ -651,11 +713,18 @@ class GeminiOverlayActivity : ComponentActivity() {
             }
     }
 
-    private fun stageAttachment(uri: Uri) {
+    internal fun stageAttachment(uri: Uri) {
         answerJob?.cancel()
         answerState = null
         attachmentJob?.cancel()
-        attachment = GeminiAttachment(uri = uri, label = "File", mimeType = null)
+        submittingAttachment = false
+        val initialMime = runCatching { contentResolver.getType(uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+        val initialLabel = when {
+            initialMime?.startsWith("image/") == true -> "Photo"
+            initialMime?.startsWith("video/") == true -> "Video"
+            else -> "File"
+        }
+        attachment = GeminiAttachment(uri = uri, label = initialLabel, mimeType = initialMime)
         isAskBarExpanded = true
         autoFocusAskBar = true
         mode = GeminiOverlayMode.AskBar
@@ -663,7 +732,8 @@ class GeminiOverlayActivity : ComponentActivity() {
         attachmentJob = lifecycleScope.launch {
             val (label, mime) = withContext(Dispatchers.IO) {
                 val displayName = resolveDisplayName(uri)
-                val resolvedMime = runCatching { contentResolver.getType(uri) }.getOrNull()
+                val resolvedMime = initialMime
+                    ?: runCatching { contentResolver.getType(uri) }.getOrNull()?.takeIf { it.isNotBlank() }
                     ?: displayName?.substringAfterLast('.', "")
                         ?.takeIf { it.isNotBlank() }
                         ?.lowercase(Locale.ROOT)
@@ -687,23 +757,43 @@ class GeminiOverlayActivity : ComponentActivity() {
         }
     }.getOrNull()
 
-    private fun submitPrompt() {
+    internal fun submitPrompt() {
         if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
-        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
-            isAskBarExpanded = true
-            autoFocusAskBar = false
-            mode = GeminiOverlayMode.AskBar
-            hideKeyboard()
-            statusMessage = com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(
-                com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.TOR
-            )
-            return
-        }
+        val prefs = SettingsManager.storedPrefs(this)
+        val torSelected = NetworkPolicy.torSelected(prefs)
         val text = promptText.trim()
         val staged = attachment
         if (staged != null) {
+            if (torSelected) {
+                showTorBlockedStatus()
+                return
+            }
+            val pendingJob = attachmentJob
+            if (staged.mimeType.isNullOrBlank() && pendingJob != null && pendingJob.isActive) {
+                if (submittingAttachment) return
+                submittingAttachment = true
+                lifecycleScope.launch {
+                    try {
+                        withTimeoutOrNull(ATTACHMENT_MIME_AWAIT_MS) {
+                            pendingJob.join()
+                        }
+                    } finally {
+                        submittingAttachment = false
+                    }
+                    if (closing || handedOff || isFinishing) return@launch
+                    val resolved = attachment?.takeIf { it.uri == staged.uri } ?: staged
+                    val resolvedMime = resolved.mimeType
+                        ?: runCatching { contentResolver.getType(resolved.uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+                    handOffAndClose("Couldn't share attachment with Gemini.") {
+                        GeminiOverlayHandoff.openAttachment(this@GeminiOverlayActivity, resolved.uri, resolvedMime, text)
+                    }
+                }
+                return
+            }
+            val resolvedMime = staged.mimeType
+                ?: runCatching { contentResolver.getType(staged.uri) }.getOrNull()?.takeIf { it.isNotBlank() }
             handOffAndClose("Couldn't share attachment with Gemini.") {
-                GeminiOverlayHandoff.openAttachment(this, staged.uri, staged.mimeType, text)
+                GeminiOverlayHandoff.openAttachment(this, staged.uri, resolvedMime, text)
             }
             return
         }
@@ -711,12 +801,20 @@ class GeminiOverlayActivity : ComponentActivity() {
             handOffGeminiLive()
             return
         }
+        if (torSelected) {
+            handOffAndClose("Couldn't open Gemini in Tor Browser.") {
+                GeminiOverlayHandoff.openText(this, text)
+            }
+            return
+        }
 
         val candidate = if (AiAnswers.questionIn(text) != null) text else "ask $text"
-        val aiAnswers = if (!GeminiOverlayHandoff.requiresGeminiApp(text) && AiAnswers.questionIn(candidate) != null) {
+        val aiAnswers = if (!GeminiOverlayHandoff.requiresGeminiApp(text) && NetworkPolicy.aiBlock(prefs) == null) {
             aiAnswersLazy.get()
-        } else null
-        if (aiAnswers != null && aiAnswers.provider == AiProvider.GEMINI && aiAnswers.unavailableReason() == null) {
+        } else {
+            null
+        }
+        if (aiAnswers != null && shouldStreamInlineAnswer(text, prefs, aiAnswers)) {
             isAskBarExpanded = true
             autoFocusAskBar = false
             mode = GeminiOverlayMode.AskBar
@@ -733,24 +831,49 @@ class GeminiOverlayActivity : ComponentActivity() {
     }
 
     private fun showTorBlockedStatus(): Boolean {
-        if (!com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
+        if (!NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))) {
             return false
         }
         isAskBarExpanded = true
         autoFocusAskBar = false
         mode = GeminiOverlayMode.AskBar
         hideKeyboard()
-        statusMessage = com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(
-            com.pixel.intelligentsearch.core.security.NetworkPolicy.Block.TOR
-        )
+        statusMessage = NetworkPolicy.blockSubtitle(NetworkPolicy.Block.TOR)
         return true
     }
 
     /**
      * Launches Google's floating Gemini Live hand-off via `SearchManager.launchAssist`
-     * (`invocation_type = 6`), never opening the full-screen Gemini app.
+     * (`invocation_type = 6`) when available, or gracefully falls back via
+     * [GeminiOverlayHandoff.openGeminiLiveOrFallback] / in-overlay VoiceBar when Intelligent Search
+     * holds `ROLE_ASSISTANT`, no assistant is configured, or `launchAssist` is unavailable.
      */
     private fun handOffGeminiLive() {
+        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
+        if (showTorBlockedStatus()) return
+        if (!GeminiOverlayHandoff.canLaunchFloatingLive(this)) {
+            handOffGeminiLiveFallback()
+            return
+        }
+        handedOff = true
+        mainHandler.removeCallbacks(finishDismissRunnable)
+        hideKeyboard()
+        cancelDictationIfInitialized()
+        answerJob?.cancel()
+        attachmentJob?.cancel()
+        window.decorView.alpha = 0f
+        if (!GeminiOverlayHandoff.openGeminiLive(this)) {
+            if (!GeminiOverlayHandoff.openGeminiLiveOrFallback(this)) {
+                handedOff = false
+                window.decorView.alpha = 1f
+                toggleMic()
+                return
+            }
+        }
+        finishQuietly()
+    }
+
+    private fun handOffGeminiLiveFallback() {
         if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return
         if (showTorBlockedStatus()) return
         handedOff = true
@@ -760,10 +883,13 @@ class GeminiOverlayActivity : ComponentActivity() {
         answerJob?.cancel()
         attachmentJob?.cancel()
         window.decorView.alpha = 0f
-        if (!GeminiOverlayHandoff.openGeminiLive(this)) {
-            Toast.makeText(applicationContext, "Couldn't open Gemini Live.", Toast.LENGTH_SHORT).show()
+        if (GeminiOverlayHandoff.openGeminiLiveOrFallback(this)) {
+            finishQuietly()
+            return
         }
-        finishQuietly()
+        handedOff = false
+        window.decorView.alpha = 1f
+        toggleMic()
     }
 
     private fun handOffAndClose(failureToast: String, action: () -> Boolean) {
@@ -781,10 +907,21 @@ class GeminiOverlayActivity : ComponentActivity() {
         finishQuietly()
     }
 
-    private fun copyToClipboard(text: String) {
+    internal fun copyToClipboard(text: String) {
         val clipboard = getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText("Gemini answer", text))
-        Toast.makeText(applicationContext, "Copied to clipboard.", Toast.LENGTH_SHORT).show()
+        val label = "${answerState?.provider?.displayName ?: "Gemini"} answer"
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(applicationContext, "Copied to clipboard.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun maybeStartVoiceFromIntent(launchIntent: Intent?) {
+        if (launchIntent?.getBooleanExtra(EXTRA_START_VOICE, false) != true) return
+        launchIntent.removeExtra(EXTRA_START_VOICE)
+        if (!isScreenLockedOrOff()) {
+            toggleMic()
+        }
     }
 
     private fun dismissSmoothly(playHaptic: Boolean = false) {
@@ -819,6 +956,30 @@ class GeminiOverlayActivity : ComponentActivity() {
         runCatching { startActivity(fresh) }
     }
 
+    private fun ownTaskWhileInUse(): TaskInfo? = runCatching {
+        if (isScreenLockedOrOff()) return null
+        getSystemService(ActivityManager::class.java)?.appTasks
+            ?.firstOrNull { it.taskInfo?.taskId == taskId }?.taskInfo
+    }.getOrNull()
+
+    private fun leftTaskWhileWaiting(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2) return false
+        val task = ownTaskWhileInUse() ?: return false
+        return !task.isVisible && task.topActivity != componentName
+    }
+
+    private fun waitedScreenInSight(): Boolean? {
+        if (isScreenLockedOrOff()) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2) return false
+        return ownTaskWhileInUse()?.isVisible == true
+    }
+
+    private fun isTopOfTask(): Boolean = runCatching {
+        val top = getSystemService(ActivityManager::class.java)?.appTasks
+            ?.firstOrNull { it.taskInfo?.taskId == taskId }?.taskInfo?.topActivity
+        top == null || top == componentName
+    }.getOrDefault(true)
+
     private fun isScreenLockedOrOff(): Boolean = runCatching {
         val power = getSystemService(PowerManager::class.java)
         val keyguard = getSystemService(KeyguardManager::class.java)
@@ -849,16 +1010,32 @@ class GeminiOverlayActivity : ComponentActivity() {
     )
 
     internal companion object {
+        const val EXTRA_START_VOICE = "com.pixel.intelligentsearch.extra.GEMINI_START_VOICE"
         const val DISMISS_MS = 210L
         const val OPENING_ANIMATION_BOOST_MS = 1_450L
         const val MODE_MORPH_BOOST_MS = 420L
         const val HOLD_CHECK_MS = 500L
         const val HOLD_GRACE_MS = 1_000L
         const val HOLD_GIVE_UP_MS = 3_000L
+        const val WAIT_CHECK_MS = 1_000L
+        const val WAIT_GIVE_UP_MS = 2 * 60 * 1_000L
+        const val ATTACHMENT_MIME_AWAIT_MS = 500L
         const val VOICE_START_TIMEOUT_MS = 5_000L
         const val VOICE_AUTO_SUBMIT_MS = 4_500L
-        const val VOICE_END_OF_SPEECH_SUBMIT_MS = 700L
+        const val VOICE_END_OF_SPEECH_SUBMIT_MS = 1_500L
         const val VOICE_SPEECH_GRACE_MS = 4_000L
         const val VOICE_NO_SPEECH_MS = 7_000L
+
+        internal fun shouldStreamInlineAnswer(
+            prompt: String,
+            prefs: SharedPreferences,
+            aiAnswers: AiAnswers
+        ): Boolean {
+            if (GeminiOverlayHandoff.requiresGeminiApp(prompt)) return false
+            if (NetworkPolicy.aiBlock(prefs) != null) return false
+            val candidate = if (AiAnswers.questionIn(prompt) != null) prompt else "ask $prompt"
+            if (AiAnswers.questionIn(candidate) == null) return false
+            return aiAnswers.unavailableReason() == null
+        }
     }
 }

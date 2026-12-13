@@ -16,6 +16,7 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import com.pixel.intelligentsearch.core.ai.AiProvider
 import com.pixel.intelligentsearch.core.bangs.AiAssistants
 import com.pixel.intelligentsearch.core.security.CustomSearchUrl
 import com.pixel.intelligentsearch.core.system.GoogleApps
@@ -78,6 +79,9 @@ internal object GeminiOverlayHandoff {
 
     @VisibleForTesting
     internal var launchAssistOverride: ((Bundle) -> Boolean)? = null
+
+    @VisibleForTesting
+    internal var launchAssistAvailableOverride: Boolean? = null
 
     internal val CREATION_TOOL_PREFIXES = listOf(
         "Create an image of ",
@@ -194,6 +198,27 @@ internal object GeminiOverlayHandoff {
         return launchSafeIntent(context, textIntent(context, trimmed))
     }
 
+    /** Opens [provider]'s assistant app (or web page, routed through Tor Browser under Tor) with [prompt]. */
+    fun openProviderText(context: Context, provider: AiProvider, prompt: String): Boolean {
+        if (provider == AiProvider.GEMINI) return openText(context, prompt)
+        return launchSafeIntent(context, AiAssistants.launchIntent(context, provider.assistant, prompt.trim()))
+    }
+
+    /** Opens an http(s) [url] safely, routing strictly through Tor Browser when Tor is selected. */
+    fun openSafeWebUrl(context: Context, url: String): Boolean {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true) && !trimmed.startsWith("http://", ignoreCase = true)) {
+            return false
+        }
+        val prefs = com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)) {
+            return openWebViaTor(context, trimmed, prefs)
+        }
+        val intent = CustomSearchUrl.browsableViewIntent(trimmed.toUri())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return launchSafeIntent(context, intent)
+    }
+
     /** Shares [uri] (+ optional [prompt]) into Gemini (blocked when Tor is the search engine). */
     fun openAttachment(context: Context, uri: Uri, mimeType: String?, prompt: String = ""): Boolean {
         if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
@@ -279,6 +304,20 @@ internal object GeminiOverlayHandoff {
     }
 
     /**
+     * Whether Google's floating Gemini Live overlay (`SearchManager.launchAssist` with
+     * `invocation_type = 6`) can be invoked right now: requires another app (neither
+     * Intelligent Search nor "None") to hold `ROLE_ASSISTANT` and `SearchManager.launchAssist(Bundle)`
+     * to be available.
+     */
+    fun canLaunchFloatingLive(context: Context): Boolean {
+        if (assistantBlocked(context)) return false
+        launchAssistAvailableOverride?.let { return it }
+        if (launchAssistOverride != null) return true
+        val searchManager = context.getSystemService(Context.SEARCH_SERVICE) as? SearchManager
+        return launchAssistMethod(searchManager) != null
+    }
+
+    /**
      * Launches Google's official floating Gemini Live overlay (`FloatyActivity` in `ConversationMode`,
      * with the floating blue-and-black Live capsule over the current screen) via
      * `SearchManager.launchAssist` (`invocation_type = 6`).
@@ -296,6 +335,9 @@ internal object GeminiOverlayHandoff {
         if (assistantBlocked(context)) {
             return false
         }
+        if (launchAssistAvailableOverride == false) {
+            return false
+        }
         val args = buildGeminiLiveAssistBundle()
         launchAssistOverride?.let { override ->
             return override(args)
@@ -309,6 +351,23 @@ internal object GeminiOverlayHandoff {
             Log.w(TAG, "SearchManager.launchAssist for floating Gemini Live failed", e)
             false
         }
+    }
+
+    /**
+     * Launches Google's floating Gemini Live overlay when available ([canLaunchFloatingLive]),
+     * falling back cleanly to opening the Gemini app (or Gemini on the web) whenever Intelligent
+     * Search holds `ROLE_ASSISTANT`, no assistant is configured, or `SearchManager.launchAssist`
+     * is unavailable or fails. Still blocked when Tor is selected as the search engine.
+     */
+    fun openGeminiLiveOrFallback(context: Context): Boolean {
+        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
+                com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
+            )
+        ) return false
+        if (canLaunchFloatingLive(context) && openGeminiLive(context)) {
+            return true
+        }
+        return openText(context, "")
     }
 
     /** Launches Google's official floating Gemini Live overlay over the current screen. */
@@ -388,7 +447,7 @@ internal object GeminiOverlayHandoff {
 
     private fun assistantBlocked(context: Context): Boolean {
         val appCtx = context.applicationContext ?: context
-        if (!IS_ROBOLECTRIC && launchAssistOverride == null) {
+        if (!IS_ROBOLECTRIC && launchAssistOverride == null && launchAssistAvailableOverride == null) {
             val now = SystemClock.elapsedRealtime()
             cachedAssistantState?.let { entry ->
                 if (entry.appContextRef.get() === appCtx && (now - entry.timestampMs) in 0..ROLE_CACHE_TTL_MS) {
@@ -398,7 +457,7 @@ internal object GeminiOverlayHandoff {
         }
         val holds = holdsAssistantRole(context)
         val none = !holds && noAssistantChosen(context)
-        if (!IS_ROBOLECTRIC && launchAssistOverride == null) {
+        if (!IS_ROBOLECTRIC && launchAssistOverride == null && launchAssistAvailableOverride == null) {
             cachedAssistantState = AssistantStateCacheEntry(
                 appContextRef = java.lang.ref.WeakReference(appCtx),
                 holdsAssistantRole = holds,

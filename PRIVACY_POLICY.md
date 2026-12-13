@@ -1,7 +1,7 @@
 # Privacy Policy & Privacy Governance
 
 **Effective Date:** November 11, 2026  
-**Last Updated:** December 3, 2026  
+**Last Updated:** December 11, 2026  
 **Application:** Intelligent Search (`com.pixel.intelligentsearch`)  
 **Developer / Publisher:** NG Designs  
 **Contact:** [support.ngdesigns@gmail.com](mailto:support.ngdesigns@gmail.com)  
@@ -23,7 +23,7 @@ We believe that your personal device search queries, contacts, schedule, files, 
 
 ## 2. On-Device Data Processing & Android Permissions
 
-Intelligent Search requires certain Android platform permissions solely to enable search and device-management functionality on your local device. Every permission is handled with minimal privilege and strict user transparency, and what each one reads stays on your device, with one exception you choose: if you let the weather use your approximate location, the rounded coordinates go to Open-Meteo for the forecast (Section 2.J):
+Intelligent Search requires certain Android platform permissions solely to enable search and device-management functionality on your local device. Every permission is handled with minimal privilege and strict user transparency, and what each one reads stays on your device, with two exceptions you control: if you let the weather use your approximate location, the rounded coordinates go to Open-Meteo for the forecast (Section 2.J); and when **Leave-by** time is on for Discover while **Web** is on and Tor is not your search engine, your next calendar event's address is sent to Android's Geocoder to look up its location (Section 2.B):
 
 ### A. Contacts (`android.permission.READ_CONTACTS`)
 * **Purpose**: Allows you to search your contacts by name, display phone numbers, and trigger one-tap calls or SMS messages directly from the search bar. With the same permission, **At a Glance** shows contacts' birthdays in the coming week above the empty search while contact search is on (turn At a Glance off in **Settings -> Search Behavior -> At a Glance**).
@@ -74,8 +74,8 @@ Intelligent Search requires certain Android platform permissions solely to enabl
 * **User Control**: Choose **Set Location** or **Change Location** on the weather card to use a city you pick instead, or revoke the permission in Android System Settings.
 
 ### K. On-Device Assistants (Android App Functions)
-* **Purpose**: On Android 16 and later, on-device assistants can ask Intelligent Search to search your installed apps, run a calculation, or (only if you turn on **Settings -> Search Sources -> Contacts -> Share with Assistants**, which is off by default) search your contacts.
-* **Processing & Security**: Requests are answered on the device. Hidden apps are never returned, and contacts are never shared while contact search or sharing is off, or contacts access is not granted.
+* **Purpose**: On Android 16 and later, on-device assistants can ask Intelligent Search to search or open your installed personal-profile apps, run a calculation, search Android Settings pages, or (only when you explicitly opt in under **Settings -> Search Sources**) search your contacts or files.
+* **Processing & Security**: Requests are answered on the device only while the device is unlocked. Hidden apps and work/clone/private profile apps are never returned, and contacts or files are never shared while their search source or **Share with Assistants** switch is off (both opt-in switches are off by default and excluded from backup restores).
 
 ### L. Notifications (Notification Access, `BIND_NOTIFICATION_LISTENER_SERVICE`)
 * **One grant, no separate switch**: Intelligent Search has a single notification listener, so it appears once in Android's Notification Access list. Notification Access is off until you grant it, and there is no switch of the app's own: the grant on Android's screen turns it on, and revoking it there turns it off. Google Play allows notification access for an app's core feature; here it is used only for the features below. Revoke it any time in Android Settings -> Notifications -> Device & app notifications (Notification Access).
@@ -149,7 +149,7 @@ When you execute a web search or request live autocomplete suggestions:
   * Without a passphrase, the key is created inside this device's Android Keystore and never leaves it, so the backup can only be restored on the same device and installation.
   * With a **passkey** (Android 14 and later, optional), the backup is encrypted with a random key that is itself encrypted with a secret only your passkey can produce (the WebAuthn PRF extension). The passkey is created and kept by the password manager you choose, such as Google Password Manager, for the website `intelligentsearchapp.github.io`, which only links the passkey to this app; nothing is sent to that website or to us. Your password manager syncs the passkey as it normally does, so the backup can be restored on any phone signed in to it, after your fingerprint, face or screen lock. The key the passkey produces is kept on this phone encrypted with an Android Keystore key, so automatic backups can be made without asking. If you also give a passphrase, the same backup opens with either.
   * Backup files are saved strictly to the storage location or cloud drive chosen by the user via the Android system file creator.
-  * Restoring a backup never switches on Web, contact sharing, clipboard suggestions, web suggestions (and with them definitions and forecasts), AI Answers, the Notification Shortcut, the Floating Search Button or the **Live Currency Rates** switch itself; it can only leave them as you set them on this phone or switch them off. It never moves your search engine off Tor either: while Tor is selected on this phone, a backup's other search engine or custom search address is not restored. It does bring back your **Calculator** and other search engine choices, which also decide whether currency rates are downloaded (see Section 3): with Live Currency Rates on, a restore that turns the Calculator on lets the downloads resume.
+  * Restoring a backup never switches on Web, contact sharing, Direct Call, clipboard suggestions, web suggestions (and with them definitions and forecasts), AI Answers, Leave-by time, the Notification Shortcut, the Floating Search Button or the **Live Currency Rates** switch itself, and never adds unconsented Discover website cards; it can only leave them as you set them on this phone or switch them off. It never moves your search engine off Tor either: while Tor is selected on this phone, a backup's other search engine or custom search address is not restored. It does bring back your **Calculator** and other search engine choices, which also decide whether currency rates are downloaded (see Section 3): with Live Currency Rates on, a restore that turns the Calculator on lets the downloads resume.
   * A passphrase you choose to save on the phone is encrypted with an Android Keystore key that works only while the phone is unlocked and shortly after you authenticate.
 
 ---

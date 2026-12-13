@@ -9,11 +9,6 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,8 +26,18 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import kotlinx.coroutines.launch
+
+/** Material Design circle button options selectable from the Shortcuts tab (includes Discover Page). */
+internal val MATERIAL_CIRCLE_ACTION_OPTIONS: List<Triple<String, String, Int?>> = listOf(
+    Triple("None", "None", null),
+    Triple("Search", "Search", R.drawable.ic_search_lens_expressive),
+    Triple("Assistant", "Assistant", R.drawable.ic_lens_action),
+    Triple("Now Playing", "Playing", R.drawable.ic_music),
+    Triple("Discover Page", "Discover", R.drawable.ic_discover_page)
+)
 
 /** The Widget Shortcuts tab of the widget editor: the four slots, their order and customization. */
 @Composable
@@ -51,6 +56,7 @@ internal fun WidgetShortcutsTab(
     var localShortcut2 by fields::shortcut2
     var localShortcut3 by fields::shortcut3
     var localSlotOrderStr by fields::slotOrderStr
+    var localActionIcon by fields::actionIcon
     var showShortcutSheet by ui::showShortcutSheet
     var activeShortcutSlot by ui::activeShortcutSlot
     var draggingSlotKey by ui::draggingSlotKey
@@ -355,6 +361,75 @@ internal fun WidgetShortcutsTab(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (!isSystem) {
+        val currentAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
+        val actionTile = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        val actionTaps = remember { mutableStateMapOf<String, Int>() }
+        SettingsCard(lit = false, title = "Circle Action Button") {
+            ShellSelector(
+                options = MATERIAL_CIRCLE_ACTION_OPTIONS,
+                selected = MATERIAL_CIRCLE_ACTION_OPTIONS.firstOrNull { it.first == currentAction }
+                    ?: MATERIAL_CIRCLE_ACTION_OPTIONS.first(),
+                onSelect = {
+                    hapticEngine.performPredictiveBackHaptic(view)
+                    localActionIcon = it.first
+                    actionTaps[it.first] = (actionTaps[it.first] ?: 0) + 1
+                },
+                itemHeight = 64.dp,
+                contentPadding = 6.dp,
+                gap = ButtonGroupDefaults.ConnectedSpaceBetween,
+                indicatorShape = RoundedCornerShape(20.dp),
+                unselectedColor = { actionTile },
+                connected = true
+            ) { (optionKey, label, iconRes), isSel ->
+                val tint = LocalContentColor.current
+                val motion = rememberSelectionMotion(isSel, ActionIconMotion.durationMillis(optionKey), actionTaps[optionKey] ?: 0)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(4.dp)
+                ) {
+                    if (iconRes != null) {
+                        ComposeActionIcon(
+                            iconType = optionKey,
+                            modifier = Modifier.size(22.dp).clipAround(4.dp),
+                            primaryColor = tint,
+                            secondaryColor = tint,
+                            tertiaryColor = tint,
+                            motion = motion
+                        )
+                    } else {
+                        val pose = remember { ActionIconPose() }
+                        Icon(
+                            Symbols.Filled.Close,
+                            contentDescription = "None",
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clipAround(4.dp)
+                                .graphicsLayer {
+                                    ActionIconMotion.pose(optionKey, motion(), pose)
+                                    val unit = size.width / 24f
+                                    rotationZ = pose.body.rotation
+                                    scaleX = pose.body.scaleX
+                                    scaleY = pose.body.scaleY
+                                    translationX = pose.body.dx * unit
+                                    translationY = pose.body.dy * unit
+                                }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        autoSize = oneLineAutoSize(MaterialTheme.typography.labelSmall)
+                    )
                 }
             }
         }

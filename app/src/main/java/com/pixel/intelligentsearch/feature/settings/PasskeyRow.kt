@@ -1,16 +1,20 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,10 +28,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.backup.AutoBackup
 import com.pixel.intelligentsearch.core.backup.BackupPasskey
 import com.pixel.intelligentsearch.core.backup.PasskeyException
+import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+import com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.util.findActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -45,42 +54,186 @@ internal fun PasskeyRow(
     passkey: BackupPasskey,
     passkeySetUp: Boolean,
     supported: Boolean,
-    onChanged: (Boolean) -> Unit
+    onChanged: (Boolean) -> Unit,
+    onStatusMessage: ((String, Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var creating by remember { mutableStateOf(false) }
+    var linking by remember { mutableStateOf(false) }
+    var checkingRemove by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var showRemoveDialog by remember { mutableStateOf(false) }
+    var autoBackupDependsOnPasskey by remember { mutableStateOf(false) }
+    val busy = creating || linking
+
+    fun notifyStatus(message: String, isWarning: Boolean) {
+        if (onStatusMessage != null) {
+            onStatusMessage(message, isWarning)
+        } else {
+            Toast.makeText(context, message, if (isWarning) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+        }
+    }
 
     if (!supported) return
-    androidx.compose.foundation.layout.Column(modifier = Modifier.testTag("backup_passkey")) {
-        if (!passkeySetUp) {
-            FilledTonalButton(
-                onClick = {
-                    val activity = context.findActivity() ?: return@FilledTonalButton
-                    creating = true
-                    scope.launch {
-                        try {
-                            passkey.create(activity)
-                            onChanged(true)
-                            Toast.makeText(context, "Passkey created. Your backups now use it.", Toast.LENGTH_SHORT).show()
-                        } catch (e: PasskeyException) {
-                            if (!e.cancelled) Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
-                        } finally {
-                            creating = false
+
+    if (passkeySetUp && showRemoveDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!removing) showRemoveDialog = false },
+            properties = rememberBlurredDialogProperties(
+                dismissOnBackPress = !removing,
+                dismissOnClickOutside = !removing
+            ),
+            icon = {
+                Icon(
+                    imageVector = Symbols.Outlined.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    "Remove Passkey from This Phone?",
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = GoogleSansFlex
+                )
+            },
+            text = {
+                Text(
+                    if (autoBackupDependsOnPasskey) {
+                        "Weekly automatic backups currently rely on this passkey and will be turned off if you remove it. Your passkey stays in your password manager, so backups already made with it still restore."
+                    } else {
+                        "New backups on this phone will no longer use this passkey. Your passkey stays in your password manager, so backups already made with it still restore."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (removing) return@Button
+                        removing = true
+                        val appContext = context.applicationContext ?: context
+                        scope.launch {
+                            try {
+                                val disabledAutoBackup = withContext(NonCancellable + Dispatchers.IO) {
+                                    val autoBackup = AutoBackup(appContext)
+                                    val dependedOnPasskey = autoBackup.isEnabled && !autoBackup.usesPassphrase
+                                    if (dependedOnPasskey) {
+                                        autoBackup.disable()
+                                    }
+                                    passkey.forget()
+                                    dependedOnPasskey
+                                }
+                                showRemoveDialog = false
+                                onChanged(false)
+                                val message = if (disabledAutoBackup) {
+                                    "Passkey removed and weekly automatic backups turned off. Existing backups still restore with it."
+                                } else {
+                                    "Passkey removed from this phone. Backups made with it still restore."
+                                }
+                                notifyStatus(message, disabledAutoBackup)
+                            } finally {
+                                removing = false
+                            }
                         }
-                    }
-                },
-                enabled = !creating,
-                // The passphrase field below keeps its own space above, so the button needs little of its own.
+                    },
+                    enabled = !removing,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(
+                        when {
+                            removing -> "Removing…"
+                            autoBackupDependsOnPasskey -> "Remove & Turn Off"
+                            else -> "Remove Passkey"
+                        },
+                        fontFamily = GoogleSansFlex
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { if (!removing) showRemoveDialog = false },
+                    enabled = !removing,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Text("Cancel", fontFamily = GoogleSansFlex)
+                }
+            }
+        )
+    }
+
+    Column(modifier = Modifier.testTag("backup_passkey")) {
+        if (!passkeySetUp) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 4.dp),
-                shape = RoundedCornerShape(percent = 50)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Symbols.Outlined.Key, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(if (creating) "Creating Passkey…" else "Create Passkey")
+                FilledTonalButton(
+                    onClick = {
+                        val activity = context.findActivity() ?: return@FilledTonalButton
+                        creating = true
+                        scope.launch {
+                            try {
+                                passkey.create(activity)
+                                onChanged(true)
+                                notifyStatus("Passkey created. Your backups now use it.", false)
+                            } catch (e: PasskeyException) {
+                                if (!e.cancelled) notifyStatus(e.message ?: "Couldn't create a passkey.", true)
+                            } finally {
+                                creating = false
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1.15f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(percent = 50)
+                ) {
+                    Icon(Symbols.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        if (creating) "Creating…" else "Create Passkey",
+                        fontFamily = GoogleSansFlex,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val activity = context.findActivity() ?: return@OutlinedButton
+                        linking = true
+                        scope.launch {
+                            try {
+                                passkey.linkExisting(activity)
+                                onChanged(true)
+                                notifyStatus("Existing passkey linked. Your backups now use it.", false)
+                            } catch (e: PasskeyException) {
+                                if (!e.cancelled) notifyStatus(e.message ?: "Couldn't link an existing passkey.", true)
+                            } finally {
+                                linking = false
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.weight(0.85f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(percent = 50)
+                ) {
+                    Text(
+                        if (linking) "Linking…" else "Use Existing",
+                        fontFamily = GoogleSansFlex,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         } else {
             Row(
@@ -106,26 +259,22 @@ internal fun PasskeyRow(
                 // still restore. Remove the passkey itself there.
                 OutlinedButton(
                     onClick = {
-                        if (removing) return@OutlinedButton
-                        removing = true
-                        val appContext = context.applicationContext
+                        if (removing || checkingRemove) return@OutlinedButton
+                        checkingRemove = true
+                        val appContext = context.applicationContext ?: context
                         scope.launch {
                             try {
-                                withContext(NonCancellable + Dispatchers.IO) {
+                                autoBackupDependsOnPasskey = withContext(Dispatchers.IO) {
                                     val autoBackup = AutoBackup(appContext)
-                                    if (autoBackup.isEnabled && !autoBackup.usesPassphrase) {
-                                        autoBackup.disable()
-                                    }
-                                    passkey.forget()
+                                    autoBackup.isEnabled && !autoBackup.usesPassphrase
                                 }
-                                onChanged(false)
-                                Toast.makeText(context, "Passkey removed from this phone. Backups made with it still restore.", Toast.LENGTH_LONG).show()
+                                showRemoveDialog = true
                             } finally {
-                                removing = false
+                                checkingRemove = false
                             }
                         }
                     },
-                    enabled = !removing,
+                    enabled = !removing && !checkingRemove,
                     shape = RoundedCornerShape(percent = 50)
                 ) {
                     Text("Remove")

@@ -15,9 +15,6 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.ArrowForward
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,10 +38,38 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.graphics.shapes.Morph
-import androidx.graphics.shapes.toPath
+import androidx.graphics.shapes.MutableCubic
 
 /** One animation frame shared by every shortcut badge. */
 class ShortcutBadgeFrame(val morph: Morph, val rotationAngle: Float, val morphProgress: Float)
+
+/**
+ * Populates a reused [android.graphics.Path] from a [Morph] via [Morph.forEachCubic] with a single reused
+ * [MutableCubic], avoiding per-frame cubic list allocations during badge morph animations.
+ */
+private class BadgeMorphPathBuilder : (MutableCubic) -> Unit {
+    private val cubic = MutableCubic()
+    private var path: android.graphics.Path? = null
+    private var first = true
+
+    fun build(morph: Morph, progress: Float, into: android.graphics.Path) {
+        into.rewind()
+        path = into
+        first = true
+        morph.forEachCubic(progress, cubic, this)
+        into.close()
+        path = null
+    }
+
+    override fun invoke(c: MutableCubic) {
+        val p = path ?: return
+        if (first) {
+            p.moveTo(c.anchor0X, c.anchor0Y)
+            first = false
+        }
+        p.cubicTo(c.control0X, c.control0Y, c.control1X, c.control1Y, c.anchor1X, c.anchor1Y)
+    }
+}
 
 /**
  * [frame] is read only inside the Canvas draw lambda, so the running animation redraws the badges without
@@ -61,6 +86,7 @@ fun SynchronizedMorphingShortcutBadge(
 
     val nativePath = remember { android.graphics.Path() }
     val composePath = remember(nativePath) { nativePath.asComposePath() }
+    val pathBuilder = remember { BadgeMorphPathBuilder() }
 
     Box(
         modifier = modifier.size(46.dp),
@@ -73,8 +99,7 @@ fun SynchronizedMorphingShortcutBadge(
 
             translate(left = center.x, top = center.y) {
                 rotate(degrees = current.rotationAngle, pivot = Offset.Zero) {
-                    nativePath.rewind()
-                    current.morph.toPath(progress = current.morphProgress, path = nativePath)
+                    pathBuilder.build(current.morph, current.morphProgress, nativePath)
                     scale(scale = scaleFactor, pivot = Offset.Zero) {
                         drawPath(
                             path = composePath,

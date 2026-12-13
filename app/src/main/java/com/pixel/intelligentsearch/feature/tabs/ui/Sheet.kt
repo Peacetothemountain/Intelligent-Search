@@ -131,13 +131,13 @@ internal fun <T : Any> PreviewSheet(
                     .clickable(remember { MutableInteractionSource() }, indication = null) { }
                     .semantics { this.paneTitle = paneTitle(s) }
                     .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp)
+                    .padding(start = 24.dp, end = 24.dp, top = 0.dp, bottom = 20.dp)
             ) {
-                // The handle: drags the sheet down, and closes it for TalkBack.
+                // The handle: drags the sheet down, and closes it for TalkBack (48 dp minimum interactive target).
                 Box(
                     Modifier
                         .align(Alignment.CenterHorizontally)
-                        .size(48.dp, 24.dp)
+                        .size(48.dp)
                         .semantics { contentDescription = "Close sheet"; onClick("Close") { onDismiss(); true } },
                     contentAlignment = Alignment.Center
                 ) {

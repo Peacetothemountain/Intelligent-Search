@@ -36,10 +36,9 @@ import com.pixel.intelligentsearch.core.ui.expressive.rememberMatteShellLook
 import kotlin.math.ceil
 
 /**
- * The page's side gutter on every tab: content cards sit this far from the screen's edges, as on Intelligent Search's
- * Settings (16 dp of page padding and the cards' own 4 dp).
+ * The page's side gutter on every tab: harmonized at 16 dp across Settings, Gallery and Wellbeing.
  */
-internal val PageGutter = 20.dp
+internal val PageGutter = 16.dp
 
 /**
  * Draws the [look]'s container behind what the modified element holds: [MatteShellLook.border], the container colour in

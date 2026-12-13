@@ -1,15 +1,13 @@
 package com.pixel.intelligentsearch.feature.tabs
 
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.RenderEffect
-import android.graphics.Shader
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import com.pixel.intelligentsearch.feature.settings.focusRing
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,17 +35,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import com.pixel.intelligentsearch.feature.tabs.ui.Springs
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.sign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -55,49 +43,44 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import com.pixel.intelligentsearch.feature.tabs.ui.GlassBackdrop
-import com.pixel.intelligentsearch.feature.tabs.ui.frostedGlass
+import com.pixel.intelligentsearch.feature.settings.focusRing
+import com.pixel.intelligentsearch.feature.tabs.ui.Springs
 import com.pixel.intelligentsearch.feature.tabs.ui.isDark
 import com.pixel.intelligentsearch.feature.tabs.ui.rememberTick
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /** One CSS box-shadow of the pill's halo: [y] offset, [blur], [spread] (dp) and its color. */
 private class Halo(val y: Float, val blur: Float, val spread: Float, val color: Color)
@@ -126,23 +109,19 @@ internal val PILL_MAX_WIDTH_LARGE_TEXT = 480.dp
  *
  * With [largeText] (text at 1.3x or more) the labels can't fit three across: the tabs not selected show their icon
  * only, and the selected one shows its icon and label side by side, the label sliding out from behind the icon, on an
- * indicator as wide as both. [frosted], [backdrop] and [positionInBackdrop] are kept for the shell; the pill is solid.
+ * indicator as wide as both.
  *
  * The tabs can also be dragged across: a finger sliding along the pill lifts it a touch and takes the indicator with
  * it, the indicator swelling as it lifts and stretching toward the finger while it trails behind on a quick spring;
  * the tab under the finger lights up and ticks as it is reached, past the end tabs the indicator only gives a little,
  * and letting go opens the tab under the finger, the indicator springing into place on it while the pages slide.
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun FloatingPill(
     tabs: List<PillTab>,
     selected: Int,
     indicator: () -> Float,
     onSelect: (Int) -> Unit,
-    frosted: Boolean,
-    backdrop: GlassBackdrop,
-    positionInBackdrop: () -> Offset,
     largeText: Boolean,
     modifier: Modifier = Modifier
 ) {

@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -42,6 +41,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -61,6 +62,11 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 
+internal val StringSetSaver: Saver<Set<String>, ArrayList<String>> = Saver(
+    save = { ArrayList(it) },
+    restore = { it.toSet() }
+)
+
 /** [loadApps] lists the installed apps; tests pass their own. */
 @Composable
 fun ManageHiddenAppsScreen(
@@ -69,9 +75,9 @@ fun ManageHiddenAppsScreen(
     loadApps: suspend (Context) -> List<AppItem> = { SystemDataProvider.getAllApps(it) }
 ) {
     val context = LocalContext.current
-    // Switches edit a draft: Save writes it, Reset puts back the apps last saved.
+    // Switches edit a draft persisted across process death: Save writes it, Reset puts back the apps last saved.
     var savedHiddenApps by remember { mutableStateOf(prefs[SettingsManager.HIDDEN_APPS]) }
-    var hiddenApps by remember { mutableStateOf(savedHiddenApps) }
+    var hiddenApps by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(savedHiddenApps) }
     val hasUnsavedChanges = hiddenApps != savedHiddenApps
     var showUnsavedChangesCard by remember { mutableStateOf(false) }
     var installedApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }

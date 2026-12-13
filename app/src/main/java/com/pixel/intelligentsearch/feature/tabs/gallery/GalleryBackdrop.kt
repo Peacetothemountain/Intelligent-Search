@@ -121,6 +121,17 @@ internal fun rememberWallpaperWantsDarkIcons(): Boolean {
 
 private class MeshPool(val cx: Float, val cy: Float, val rx: Float, val ry: Float, val brush: Brush)
 
+private data class MeshPoolCacheKey(val p: ULong, val s: ULong, val t: ULong)
+
+private val meshPoolCache = object : LinkedHashMap<MeshPoolCacheKey, List<MeshPool>>(8, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<MeshPoolCacheKey, List<MeshPool>>?): Boolean = size > 8
+}
+
+private fun cachedMeshPools(colors: List<Color>): List<MeshPool> {
+    val key = MeshPoolCacheKey(colors[0].value, colors[1].value, colors[2].value)
+    return synchronized(meshPoolCache) { meshPoolCache.getOrPut(key) { meshPools(colors) } }
+}
+
 private fun meshPools(colors: List<Color>): List<MeshPool> {
     val (p, s, t) = colors
     fun pool(cx: Float, cy: Float, rx: Float, ry: Float, c: Color) = MeshPool(
@@ -148,7 +159,7 @@ internal fun WallMesh(colors: List<Color>, modifier: Modifier = Modifier) {
     Spacer(
         modifier.drawWithCache {
             val base = colors[2]
-            val pools = meshPools(colors)
+            val pools = cachedMeshPools(colors)
             val k = maxOf(size.width / 340f, size.height / 720f)
             val dx = (size.width - 340f * k) / 2f
             val dy = (size.height - 720f * k) / 2f
@@ -170,44 +181,35 @@ internal fun WallMesh(colors: List<Color>, modifier: Modifier = Modifier) {
 
 /** The mesh over a screen of [screen] size, at the screen's origin; [blendMode] DstOver draws it behind what is there. */
 internal fun DrawScope.drawWallMesh(colors: List<Color>, screen: Size, blendMode: BlendMode = BlendMode.SrcOver) {
-    val (p, s, t) = colors
+    val base = colors[2]
+    val pools = cachedMeshPools(colors)
     // The mockup's 340 × 720 frame, covering the screen ("slice").
     val k = maxOf(screen.width / 340f, screen.height / 720f)
     val dx = (screen.width - 340f * k) / 2f
     val dy = (screen.height - 720f * k) / 2f
-    fun DrawScope.pool(cx: Float, cy: Float, rx: Float, ry: Float, c: Color) {
-        scale(1f, ry / rx, pivot = Offset(cx, cy)) {
-            drawCircle(
-                Brush.radialGradient(
-                    0f to c, 0.35f to c.copy(alpha = 0.85f), 0.7f to c.copy(alpha = 0.35f), 1f to c.copy(alpha = 0f),
-                    center = Offset(cx, cy), radius = rx * 1.35f
-                ),
-                radius = rx * 1.35f, center = Offset(cx, cy), blendMode = blendMode
-            )
-        }
-    }
     if (blendMode == BlendMode.DstOver) {
         // Behind what is there: the top pools first, the base last.
         translate(dx, dy) {
             scale(k, k, pivot = Offset.Zero) {
-                pool(300f, 700f, 160f, 90f, lerp(t, p, 0.3f))
-                pool(70f, 600f, 190f, 130f, p)
-                pool(240f, 470f, 180f, 140f, s)
-                pool(30f, 330f, 170f, 150f, lerp(p, t, 0.45f))
-                pool(300f, 150f, 190f, 170f, p)
+                for (i in pools.lastIndex downTo 0) {
+                    val pool = pools[i]
+                    scale(1f, pool.ry / pool.rx, pivot = Offset(pool.cx, pool.cy)) {
+                        drawCircle(pool.brush, radius = pool.rx * 1.35f, center = Offset(pool.cx, pool.cy), blendMode = blendMode)
+                    }
+                }
             }
         }
-        drawRect(t, size = screen, blendMode = blendMode)
+        drawRect(base, size = screen, blendMode = blendMode)
         return
     }
-    drawRect(t, size = screen)
+    drawRect(base, size = screen)
     translate(dx, dy) {
         scale(k, k, pivot = Offset.Zero) {
-            pool(300f, 150f, 190f, 170f, p)
-            pool(30f, 330f, 170f, 150f, lerp(p, t, 0.45f))
-            pool(240f, 470f, 180f, 140f, s)
-            pool(70f, 600f, 190f, 130f, p)
-            pool(300f, 700f, 160f, 90f, lerp(t, p, 0.3f))
+            for (pool in pools) {
+                scale(1f, pool.ry / pool.rx, pivot = Offset(pool.cx, pool.cy)) {
+                    drawCircle(pool.brush, radius = pool.rx * 1.35f, center = Offset(pool.cx, pool.cy), blendMode = blendMode)
+                }
+            }
         }
     }
 }

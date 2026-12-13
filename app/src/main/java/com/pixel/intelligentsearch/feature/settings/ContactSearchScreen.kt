@@ -28,6 +28,12 @@ import com.pixel.intelligentsearch.feature.search.ContactActions
 
 @Composable
 fun ContactSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
+    val viewModel = LocalSettingsViewModel.current
+    var searchContacts by rememberSetting(SettingsManager.SEARCH_CONTACTS)
+    val contactsRequest = rememberContactsRequest { granted ->
+        searchContacts = granted
+        if (granted) viewModel?.reindexContacts()
+    }
     Scaffold(containerColor = Color.Transparent, topBar = {
             SettingsTopBar("Contact Search", onBack)
         }
@@ -36,6 +42,11 @@ fun ContactSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            PausedSourceBanner(
+                sourceName = "Contact",
+                isChecked = searchContacts,
+                onCheckedChange = { on -> if (on) contactsRequest.request() else searchContacts = false }
+            )
             SegmentedSettingsCard {
                 item {
                     val context = LocalContext.current

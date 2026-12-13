@@ -1,7 +1,5 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Spacer
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
@@ -10,15 +8,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Spellcheck
-import com.pixel.intelligentsearch.core.ui.icons.outlined.VisibilityOff
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -29,6 +21,7 @@ import com.pixel.intelligentsearch.core.data.settings.get
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,14 +29,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.SearchPillProfiles
 import com.pixel.intelligentsearch.core.navigation.Route
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val ioDispatcher = if (android.os.Build.FINGERPRINT == "robolectric") Dispatchers.Unconfined else Dispatchers.IO
+    var searchApps by rememberSetting(SettingsManager.SEARCH_APPS)
     Scaffold(containerColor = Color.Transparent, topBar = {
             SettingsTopBar("App Search", onBack)
         }
@@ -56,6 +54,12 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            PausedSourceBanner(
+                sourceName = "App",
+                isChecked = searchApps,
+                onCheckedChange = { searchApps = it }
+            )
+
             SettingsSectionHeader("App Settings")
             SegmentedSettingsCard {
                 item {
@@ -89,16 +93,22 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                 }
             }
 
-            // The overlay's quick-app panel: the same switch as Search Behavior's Quick App Panel, and how many of the
-            // apps chosen under Application Search (or recent apps, when context aware) it shows.
+            // Quick App Panel settings live here in one place (toggle, context-aware mode, and max count).
             SettingsSectionHeader("Quick Panel Apps")
             val maxQuickPanelApps by rememberSetting(SettingsManager.SHORTCUT_RESULTS_COUNT)
             val pillProfiles = remember(prefs) { SearchPillProfiles(prefs) }
             // Keep the trim check and saved trim consistent with SearchPillsScreen by ignoring uninstalled defaults.
-            fun removedByMax(newMax: Int): List<String> =
-                if (prefs[SettingsManager.CONTEXT_AWARE_QUICK_APPS]) emptyList()
-                else withoutMissingDefaults(context, pillProfiles.pills()).drop(newMax.coerceAtLeast(0))
-            fun applyMax(newMax: Int) {
+            // Runs off the main thread on real devices so PackageManager IPC never stalls slider release.
+            suspend fun computeRemovedLabels(newMax: Int): List<String> = withContext(ioDispatcher) {
+                if (prefs[SettingsManager.CONTEXT_AWARE_QUICK_APPS]) {
+                    emptyList()
+                } else {
+                    withoutMissingDefaults(context, pillProfiles.pills())
+                        .drop(newMax.coerceAtLeast(0))
+                        .map { appLabel(context, it) }
+                }
+            }
+            suspend fun applyMaxOffMain(newMax: Int) = withContext(ioDispatcher) {
                 if (!prefs[SettingsManager.CONTEXT_AWARE_QUICK_APPS]) {
                     val raw = pillProfiles.pills()
                     val visible = withoutMissingDefaults(context, raw)
@@ -112,44 +122,46 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
             // The slider moves freely; the max is set when the user lets go. A max below the apps chosen under
             // Application Search removes the extra apps from the bottom up, so it asks first unless told not to.
             var sliderMax by remember(maxQuickPanelApps) { mutableIntStateOf(maxQuickPanelApps) }
-            var pendingMax by remember { mutableStateOf<Int?>(null) }
+            var pendingTrim by remember { mutableStateOf<Pair<Int, List<String>>?>(null) }
             fun requestMax(newMax: Int) {
                 sliderMax = newMax
                 if (newMax == maxQuickPanelApps) return
-                if (removedByMax(newMax).isEmpty() || prefs[SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED]) {
-                    applyMax(newMax)
-                } else {
-                    pendingMax = newMax
+                scope.launch {
+                    val removed = computeRemovedLabels(newMax)
+                    if (removed.isEmpty() || prefs[SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED]) {
+                        applyMaxOffMain(newMax)
+                    } else {
+                        pendingTrim = newMax to removed
+                    }
                 }
             }
-            pendingMax?.let { newMax ->
-                val removed = remember(newMax) { removedByMax(newMax).map { appLabel(context, it) } }
+            pendingTrim?.let { (newMax, removed) ->
                 if (removed.isNotEmpty()) WarningCard(
                     title = "Remove Apps from the Quick App Panel?",
                     message = quickPanelTrimMessage(newMax, removed),
                     acceptLabel = "Remove",
                     onAccept = {
-                        pendingMax = null
-                        applyMax(newMax)
+                        pendingTrim = null
+                        scope.launch { applyMaxOffMain(newMax) }
                     },
                     onDiscard = {
-                        pendingMax = null
+                        pendingTrim = null
                         sliderMax = maxQuickPanelApps
                     },
                     onDontShowAgain = {
                         prefs.edit { put(SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED, true) }
-                        pendingMax = null
-                        applyMax(newMax)
+                        pendingTrim = null
+                        scope.launch { applyMaxOffMain(newMax) }
                     },
                     onDismissRequest = {
-                        pendingMax = null
+                        pendingTrim = null
                         sliderMax = maxQuickPanelApps
                     }
                 )
             }
+            var quickAppPanel by rememberSetting(SettingsManager.QUICK_SEARCH_HORIZONTAL)
             SegmentedSettingsCard {
                 item {
-                    var quickAppPanel by rememberSetting(SettingsManager.QUICK_SEARCH_HORIZONTAL)
                     SettingsRowToggle(
                         title = "Quick App Panel",
                         subtitle = QUICK_APP_PANEL_SUBTITLE,
@@ -159,8 +171,25 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                         showDivider = false
                     )
                 }
+                attached(visible = quickAppPanel) {
+                    item {
+                        var contextAwareApps by rememberSetting(SettingsManager.CONTEXT_AWARE_QUICK_APPS)
+                        SettingsRowToggle(
+                            title = "Context-Aware Quick Apps",
+                            subtitle = "Fills the Quick App Panel with the Apps You Used Most Recently Instead of the Ones You Chose.",
+                            icon = Symbols.Outlined.Insights,
+                            isChecked = contextAwareApps,
+                            onCheckedChange = { contextAwareApps = it },
+                            showDivider = false
+                        )
+                    }
+                }
                 item {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .settingHighlightPulse("Max Quick Panel Apps")
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
                         TitleWithTrailing {
                             Text(
                                 "Max Quick Panel Apps",
@@ -175,22 +204,10 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
                                 )
-                                // Material's own IconButton: the click haptic below is this button's one haptic.
-                                androidx.compose.material3.IconButton(
-                                    onClick = {
-                                        performClickHaptic(context)
-                                        requestMax(SettingsManager.SHORTCUT_RESULTS_COUNT.default)
-                                    },
-                                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Symbols.Outlined.RestartAlt,
-                                        contentDescription = "Reset Max Quick Panel Apps",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                                ResetSettingIconButton(
+                                    contentDescription = "Reset Max Quick Panel Apps",
+                                    onClick = { requestMax(SettingsManager.SHORTCUT_RESULTS_COUNT.default) }
+                                )
                             }
                         }
                         // 1 to 20, the most apps Application Search lets you choose: past six the pills shrink to fit, and

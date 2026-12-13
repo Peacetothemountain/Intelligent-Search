@@ -37,12 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.CalendarMonth
-import com.pixel.intelligentsearch.core.ui.icons.outlined.ChevronRight
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Close
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Search
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Widgets
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.FilledTonalToggleButton
@@ -655,8 +649,17 @@ private fun DoodleWidgetMock(occasion: Occasion, scale: Float, light: Boolean, f
         Color(com.pixel.intelligentsearch.core.theme.DynamicThemeDetector.resolveWidgetColors(context, isDark = !light).lockedPill)
     }
     // The widget's Material icons are the search overlay's, worked out from the overlay's accents for the pill's shade.
-    val (gPrimary, gSecondary, gTertiary) = remember(context, light) {
-        val accents = com.pixel.intelligentsearch.core.theme.SearchIconColors.themeAccents(context, light)
+    val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
+    val dynamicColor = remember(context) {
+        com.pixel.intelligentsearch.core.theme.DynamicThemeDetector.isDynamicColorActive(context)
+    }
+    val (gPrimary, gSecondary, gTertiary) = remember(context, light, themeMode, dynamicColor) {
+        val accents = com.pixel.intelligentsearch.core.theme.SearchIconColors.themeAccents(
+            context = context,
+            isLight = light,
+            themeMode = themeMode,
+            dynamicColor = dynamicColor
+        )
         listOf(accents.primary, accents.secondary, accents.tertiary).map { Color(it) }
     }
     Row(

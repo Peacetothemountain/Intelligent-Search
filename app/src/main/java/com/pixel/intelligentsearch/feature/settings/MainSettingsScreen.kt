@@ -1,34 +1,43 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.navigation.Route
+import com.pixel.intelligentsearch.core.theme.pageTrack
+import com.pixel.intelligentsearch.core.ui.expressive.MatteShell
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.ui.TorBrowserInstallDialog
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import androidx.compose.animation.*
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.animation.core.*
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.filled.Email
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.draw.*
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import androidx.core.net.toUri
 import com.pixel.intelligentsearch.feature.tabs.ui.blurBands
@@ -41,7 +50,7 @@ import kotlin.math.ceil
 @Composable
 fun MainSettingsScreen(
     prefs: SharedPreferences,
-    onNavigate: (com.pixel.intelligentsearch.core.navigation.Route) -> Unit,
+    onNavigate: (Route) -> Unit,
     onBack: () -> Unit,
     context: Context,
     bugdroidPlayer: BugdroidVideo? = null,
@@ -49,9 +58,13 @@ fun MainSettingsScreen(
     /** Room the floating pill takes over the bottom of the page (above the navigation bar), so the end clears it. */
     pillRoom: androidx.compose.ui.unit.Dp = 0.dp,
     /** True while Settings' main page is the active destination (false during exit transitions or other tabs). */
-    isActive: Boolean = true
+    isActive: Boolean = true,
+    /** Called with a setting title before navigating from Search-in-Settings so the destination pulses it. */
+    onHighlightSetting: (String) -> Unit = {}
 ) {
     var showInfoDialog by remember { mutableStateOf(false) }
+    var isSearching by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var resumeTick by remember { mutableIntStateOf(0) }
     var isResumed by remember { mutableStateOf(false) }
     val resumedOnce = remember { booleanArrayOf(false) }
@@ -61,25 +74,60 @@ fun MainSettingsScreen(
         onPauseOrDispose { isResumed = false }
     }
 
+    BackHandler(enabled = isSearching) {
+        isSearching = false
+        searchQuery = ""
+    }
+
+    val rawDebugUnlocked by rememberSetting(SettingsManager.DEBUG_UNLOCKED)
+    val isDebugUnlocked = rawDebugUnlocked
+    val searchResults = remember(searchQuery, isDebugUnlocked) {
+        SettingsSearchIndex.search(searchQuery, includeDebug = isDebugUnlocked)
+    }
+
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            SettingsTopBar(
-                "Settings",
-                onBack = onBack,
-                actions = {
-                    IconButton(onClick = { showInfoDialog = true }) {
-                        Icon(Symbols.Outlined.Info, contentDescription = "Developer Note")
+            if (isSearching) {
+                SettingsSearchTopBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onClose = {
+                        isSearching = false
+                        searchQuery = ""
                     }
-                }
-            )
+                )
+            } else {
+                SettingsTopBar(
+                    "Settings",
+                    onBack = onBack,
+                    actions = {
+                        SearchToggleButton(
+                            open = false,
+                            onToggle = { isSearching = true }
+                        )
+                        IconButton(onClick = { showInfoDialog = true }) {
+                            Icon(Symbols.Outlined.Info, contentDescription = "Developer Note")
+                        }
+                    }
+                )
+            }
         }
     ) { padding ->
         val scrollState = rememberScrollState()
         var footerTopPx by remember { mutableFloatStateOf(0f) }
         var footerBottomPx by remember { mutableFloatStateOf(0f) }
 
-        if (showInfoDialog) SearchRoleInfoDialog(context = context, onDismiss = { showInfoDialog = false })
+        if (showInfoDialog) {
+            SearchRoleInfoDialog(
+                context = context,
+                onOpenDeviceHealth = { tab ->
+                    showInfoDialog = false
+                    onNavigate(Route.DeviceHealth(initialTab = tab))
+                },
+                onDismiss = { showInfoDialog = false }
+            )
+        }
 
         // While the system blurs, the page scrolls on under the top bar and the pill, and softens into a blur there
         // (the top one comes in over the first 40 dp of scroll, under a tint of the page's color); otherwise it stops
@@ -155,6 +203,61 @@ fun MainSettingsScreen(
                 .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+            if (isSearching && searchQuery.isNotBlank()) {
+                if (searchResults.isEmpty()) {
+                    SettingsCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 24.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Symbols.Outlined.SearchOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Text(
+                                text = "No Settings Match",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Try searching for theme, widget, backup, haptics, or permissions.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    SegmentedSettingsCard {
+                        searchResults.forEach { entry ->
+                            item {
+                                SettingsRow(
+                                    title = entry.title,
+                                    subtitle = "${entry.section} · ${entry.subtitle}",
+                                    icon = entry.icon,
+                                    onClick = {
+                                        onHighlightSetting(entry.highlightKey)
+                                        isSearching = false
+                                        searchQuery = ""
+                                        onNavigate(entry.route)
+                                    },
+                                    showDivider = false
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(if (pillRoom > 0.dp) pillRoom + 16.dp else 32.dp))
+                return@Column
+            }
+
             // Offered until everything is set up or the user says they're done; resolved off the main thread while
             // keeping the last known value across resumes and sub-page returns so the card doesn't jump.
             val appContext = remember(context) { context.applicationContext ?: context }
@@ -172,7 +275,7 @@ fun MainSettingsScreen(
                         title = "Finish Setting Up",
                         subtitle = "$setupDone of $setupTotal Done. Let Search Find Your Contacts and Files.",
                         icon = Symbols.Outlined.Checklist,
-                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.Setup) },
+                        onClick = { onNavigate(Route.Setup) },
                         showDivider = false
                     )
                 }
@@ -181,9 +284,9 @@ fun MainSettingsScreen(
                 item {
                     SettingsRow(
                         title = "Appearance",
-                        subtitle = "Theme, Icons, Search Overlay, Discover Overlay and Wallpaper.",
+                        subtitle = "Theme, Custom Icons, Visual Effects and Wallpaper.",
                         icon = Symbols.Outlined.Palette,
-                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.Appearance) },
+                        onClick = { onNavigate(Route.Appearance) },
                         showDivider = false,
                     )
                 }
@@ -192,16 +295,16 @@ fun MainSettingsScreen(
                         title = "Search Sources",
                         subtitle = "Apps, Web, Contacts, Files and Calculator.",
                         icon = Symbols.Outlined.SavedSearch,
-                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.SearchSources) },
+                        onClick = { onNavigate(Route.SearchSources) },
                         showDivider = false,
                     )
                 }
                 item {
                     SettingsRow(
                         title = "Search Behavior",
-                        subtitle = "Layout, Suggestions, Keyboard, Voice and At a Glance.",
+                        subtitle = "Layout, Overlay, Discover, Keyboard, Voice and Haptics.",
                         icon = Symbols.Outlined.Tune,
-                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.SearchBehavior) },
+                        onClick = { onNavigate(Route.SearchBehavior) },
                         showDivider = false,
                     )
                 }
@@ -210,7 +313,7 @@ fun MainSettingsScreen(
                         title = "Widget Customization",
                         subtitle = "Colors, Icons, Shortcuts and Profiles for the Search Bar Widget.",
                         icon = Symbols.Outlined.Widgets,
-                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.WidgetCustomization) },
+                        onClick = { onNavigate(Route.WidgetCustomization) },
                         showDivider = false,
                     )
                 }
@@ -219,14 +322,12 @@ fun MainSettingsScreen(
                         title = "Launch Portal",
                         subtitle = "Search Tile, Home Screen Shortcut, Notification Shortcut and Floating Search Button.",
                         icon = Symbols.Outlined.RocketLaunch,
-                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.LaunchPortal) },
+                        onClick = { onNavigate(Route.LaunchPortal) },
                         showDivider = false,
                     )
                 }
             }
 
-            val rawDebugUnlocked by rememberSetting(SettingsManager.DEBUG_UNLOCKED)
-            val isDebugUnlocked = rawDebugUnlocked
             val searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE)
             var showTorBrowserSettingsDialog by remember { mutableStateOf(false) }
             val customEngineUrl by rememberSetting(SettingsManager.CUSTOM_SEARCH_ENGINE_URL)
@@ -252,24 +353,35 @@ fun MainSettingsScreen(
                         title = "Encrypted Backup",
                         subtitle = "Export Your Settings, Restore Them and Back Up Weekly.",
                         icon = Symbols.Outlined.Security,
-                        onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.BackupRestore) },
+                        onClick = { onNavigate(Route.BackupRestore) },
                         showDivider = false
                     )
                 }
                 item {
                     SettingsRow(
-                        title = "Google Activity",
-                        subtitle = "View and Manage Your Google Activity.",
-                        icon = Symbols.Outlined.History,
-                        onClick = {
-                            try {
-                                val intent = Intent(Intent.ACTION_VIEW, "https://myactivity.google.com/myactivity".toUri())
-                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                context.startActivity(intent)
-                            } catch (_: Throwable) {}
-                        },
-                        showDivider = false,
+                        title = "Device Health & Security",
+                        subtitle = "Battery Diagnostics, Memory Pressure and Hardware Security.",
+                        icon = Symbols.Outlined.VerifiedUser,
+                        onClick = { onNavigate(Route.DeviceHealth()) },
+                        showDivider = false
                     )
+                }
+                if (searchEngine == "Google") {
+                    item {
+                        SettingsRow(
+                            title = "Google Activity",
+                            subtitle = "View and Manage Your Google Activity.",
+                            icon = Symbols.Outlined.History,
+                            onClick = {
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, "https://myactivity.google.com/myactivity".toUri())
+                                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    context.startActivity(intent)
+                                } catch (_: Throwable) {}
+                            },
+                            showDivider = false,
+                        )
+                    }
                 }
                 item {
                     SettingsRow(
@@ -304,15 +416,24 @@ fun MainSettingsScreen(
                             title = "Debug",
                             subtitle = "Developer Tools and Experiments.",
                             icon = Symbols.Outlined.BugReport,
-                            onClick = { onNavigate(com.pixel.intelligentsearch.core.navigation.Route.Debug) },
+                            onClick = { onNavigate(Route.Debug) },
                             showDivider = false
                         )
                     }
                 }
             }
 
-            // Always there, whatever the one-time rating line in At a Glance was answered with.
+            // Always there: Setup Checklist remains recoverable after dismissal, alongside Play rating and feedback.
             SegmentedSettingsCard {
+                item {
+                    SettingsRow(
+                        title = "Setup Checklist & Tutorial",
+                        subtitle = "Permissions, Default Search Engine and App Tour.",
+                        icon = Symbols.Outlined.Checklist,
+                        onClick = { onNavigate(Route.Setup) },
+                        showDivider = false
+                    )
+                }
                 item {
                     SettingsRow(
                         title = "Rate Intelligent Search",
@@ -326,7 +447,7 @@ fun MainSettingsScreen(
                     SettingsRow(
                         title = "Send Feedback",
                         subtitle = "Email the Developer.",
-                        icon = Icons.Filled.Email,
+                        icon = Symbols.Filled.Email,
                         onClick = { com.pixel.intelligentsearch.feature.search.RatingAsk.feedback(context) },
                         showDivider = false
                     )
@@ -405,4 +526,101 @@ fun MainSettingsScreen(
             Spacer(modifier = Modifier.height(if (pillRoom > 0.dp) pillRoom + 16.dp else 32.dp))
         }
     }
+}
+
+@Composable
+private fun SettingsSearchTopBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+    TopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent
+        ),
+        navigationIcon = {
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Symbols.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Close search"
+                )
+            }
+        },
+        title = {
+            MatteShell(
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.pageTrack(0.65f),
+                border = null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Symbols.Outlined.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        val fieldState = rememberTextFieldState(query)
+                        LaunchedEffect(query) {
+                            if (fieldState.text.toString() != query) {
+                                fieldState.setTextAndPlaceCursorAtEnd(query)
+                            }
+                        }
+                        LaunchedEffect(fieldState) {
+                            snapshotFlow { fieldState.text.toString() }.collect { current ->
+                                if (current != query) onQueryChange(current)
+                            }
+                        }
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search settings",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        BasicTextField(
+                            state = fieldState,
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .testTag("settings_search_input")
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onQueryChange("") },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Symbols.Outlined.Close,
+                                contentDescription = "Clear search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    )
 }

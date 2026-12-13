@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
+import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.data.SettingsManager
@@ -7,6 +8,7 @@ import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.put
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /*
  * What Gallery keeps between visits: the look that is on, the one before it (the lasting undo), the saved looks and
@@ -28,8 +30,8 @@ internal class GalleryKept(
     /** Every setting a look touches as it was before [before] was replaced: what Undo and the Before tile put back. */
     val undoTo: Look? = null,
     /**
-     * Whether some of what was stored couldn't be read (a look from a newer version, a damaged entry): then the value
-     * is never written over, so nothing in it is lost.
+     * Whether one or more stored entries couldn't be read (a damaged entry): the valid entries are kept, the raw
+     * payload is quarantined out of band, and future saves proceed cleanly instead of freezing persistence.
      */
     val partial: Boolean = false
 )
@@ -57,6 +59,15 @@ internal object GalleryDisk {
         prefs.edit { put(SettingsManager.GALLERY_LOOKS, json) }
     }
 
+    /** Copies a damaged stored payload aside once in no-backup storage so cleaning bad entries never loses raw data. */
+    fun quarantineDamaged(context: Context, raw: String) {
+        if (raw.isBlank()) return
+        runCatching {
+            val file = File(context.noBackupFilesDir, "gallery_looks.damaged.json")
+            if (!file.exists()) file.writeText(raw)
+        }
+    }
+
     /** Whether what is stored was written by a newer schema version than this build understands. */
     fun isNewerVersion(prefs: SharedPreferences): Boolean = runCatching {
         val raw = prefs[SettingsManager.GALLERY_LOOKS]
@@ -78,7 +89,7 @@ internal object GalleryDisk {
         val saved = if (stored == null) emptyList() else List(stored.length()) { stored.optJSONObject(it)?.look() }
             .also { looks -> if (looks.any { it == null }) partial = true }
             .filterNotNull()
-            .take(5)
+            .take(MAX_SAVED_LOOKS)
         GalleryKept(
             current = o.optJSONObject("current")?.look(),
             before = o.optJSONObject("before")?.look(),

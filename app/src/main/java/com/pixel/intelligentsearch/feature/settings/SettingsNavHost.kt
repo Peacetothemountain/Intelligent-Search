@@ -18,10 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.core.*
 import com.pixel.intelligentsearch.core.navigation.Route
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
@@ -55,12 +52,10 @@ import androidx.compose.ui.layout.boundsInWindow
 import kotlin.math.roundToInt
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.graphics.layer.drawLayer
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.compositionLocalOf
 import com.pixel.intelligentsearch.core.data.SettingsManager
 
 val LocalSettingsViewModel = staticCompositionLocalOf<SettingsViewModel?> {
@@ -270,20 +265,12 @@ private class LeavingPage(val closing: Route?, private val pop: () -> Unit) {
     }
 }
 
-/**
- * Waits until the page whose [lifecycle] this is has finished opening, at most a second: the NavHost resumes a page
- * when its opening animation ends. Taken off the back stack before that, a page made the NavHost turn its opening
- * animation back on a path (the one meant for a cancelled back gesture) that composes every page it still holds,
- * destroyed ones too, and composing the destroyed page crashed the app: a tap on a row and a back swipe at once did it.
- */
-internal suspend fun awaitOpened(lifecycle: androidx.lifecycle.Lifecycle?) {
-    lifecycle ?: return
-    kotlinx.coroutines.withTimeoutOrNull(1_000L) {
-        lifecycle.currentStateFlow.first {
-            it.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) || it == androidx.lifecycle.Lifecycle.State.DESTROYED
-        }
-    }
-}
+internal fun isSettingsMainActive(
+    currentRoute: Route?,
+    mainTab: com.pixel.intelligentsearch.feature.tabs.SettingsTab,
+    debugUnlocked: Boolean
+): Boolean = (currentRoute == Route.Main && mainTab == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings) ||
+    (currentRoute == Route.Debug && !debugUnlocked)
 
 @Composable
 fun SettingsScreensHub(
@@ -342,8 +329,8 @@ fun SettingsScreensHub(
         val mainOnGalleryState = remember { derivedStateOf { mainTab.value == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Gallery } }
         var backToSettingsTab by remember { mutableStateOf(false) }
         val onMainPage = currentRoute == Route.Main
-        val onSettingsTab = onMainPage && mainTab.value == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings
-        val onSettingsMain = onSettingsTab || (currentRoute == Route.Debug && !prefs[SettingsManager.DEBUG_UNLOCKED])
+        val onSettingsMain = isSettingsMainActive(currentRoute, mainTab.value, prefs[SettingsManager.DEBUG_UNLOCKED])
+        val currentOnSettingsMain by rememberUpdatedState(onSettingsMain)
         val onGallery = onMainPage && mainTab.value == com.pixel.intelligentsearch.feature.tabs.SettingsTab.Gallery
         val onGalleryState = rememberUpdatedState(onGallery)
         val glowClock = com.pixel.intelligentsearch.core.ui.rememberSettableMeshClock(
@@ -786,6 +773,14 @@ fun SettingsScreensHub(
             val latestOnBack = rememberUpdatedState(onBack)
             val stableOnNavigate = remember { { route: Route -> latestOnNavigate.value(route) } }
             val stableOnBack = remember { { latestOnBack.value() } }
+            var highlightedSetting by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(highlightedSetting) {
+                if (highlightedSetting != null) {
+                    kotlinx.coroutines.delay(2_200L)
+                    highlightedSetting = null
+                }
+            }
+            val onHighlightSetting = remember { { key: String -> highlightedSetting = key } }
             val entryProvider = remember(backStack, prefs, context, bugdroidPlayer, mainTab, glowClock, visibleRoutes) {
                 { route: Route ->
                     NavEntry(key = route, contentKey = route.key) {
@@ -803,16 +798,22 @@ fun SettingsScreensHub(
                                     openWidgetSettings = { stableOnNavigate(Route.WidgetCustomization) }
                                 ) {
                                     MainSettingsScreen(
-                                        prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showSettingsTutorialState.value,
+                                        prefs = prefs,
+                                        onNavigate = stableOnNavigate,
+                                        onBack = stableOnBack,
+                                        context = context,
+                                        bugdroidPlayer = bugdroidPlayer,
+                                        showTutorial = showSettingsTutorialState.value,
                                         pillRoom = com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT + com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP,
-                                        isActive = onSettingsMain
+                                        isActive = currentOnSettingsMain,
+                                        onHighlightSetting = onHighlightSetting
                                     )
                                 }
                             }
                             Route.Appearance -> AppearanceScreen(prefs, stableOnNavigate, stableOnBack)
                             Route.CustomIcons -> CustomIconsScreen(prefs, stableOnBack)
                             Route.SearchSources -> SearchSourcesScreen(stableOnNavigate, stableOnBack)
-                            Route.SearchBehavior -> SearchBehaviorScreen(prefs, stableOnBack)
+                            Route.SearchBehavior -> SearchBehaviorScreen(prefs, stableOnBack, stableOnNavigate)
                             Route.LaunchPortal -> LaunchPortalScreen(prefs, stableOnBack)
                             Route.AppSearch -> AppSearchScreen(prefs, stableOnNavigate, stableOnBack)
                             Route.SearchPills -> SearchPillsScreen(prefs, stableOnBack)
@@ -822,8 +823,9 @@ fun SettingsScreensHub(
                             Route.FileSearch -> FileSearchScreen(prefs, stableOnBack)
                             Route.WidgetCustomization -> WidgetSettingsScreen(prefs, stableOnBack)
                             Route.ManageHiddenApps -> ManageHiddenAppsScreen(prefs, stableOnBack)
-                            Route.BackupRestore -> BackupRestoreScreen(prefs, stableOnBack)
+                            Route.BackupRestore -> BackupRestoreScreen(prefs, stableOnBack, stableOnNavigate)
                             Route.Setup -> SetupChecklistScreen(prefs, stableOnNavigate, stableOnBack)
+                            is Route.DeviceHealth -> DeviceHealthScreen(onBack = stableOnBack, initialTab = route.initialTab)
                             Route.Debug -> {
                                 if (prefs[SettingsManager.DEBUG_UNLOCKED]) {
                                     DebugScreen(
@@ -841,8 +843,14 @@ fun SettingsScreensHub(
                                     )
                                 } else {
                                     MainSettingsScreen(
-                                        prefs, stableOnNavigate, stableOnBack, context, bugdroidPlayer, showSettingsTutorialState.value,
-                                        isActive = onSettingsMain
+                                        prefs = prefs,
+                                        onNavigate = stableOnNavigate,
+                                        onBack = stableOnBack,
+                                        context = context,
+                                        bugdroidPlayer = bugdroidPlayer,
+                                        showTutorial = showSettingsTutorialState.value,
+                                        isActive = currentOnSettingsMain,
+                                        onHighlightSetting = onHighlightSetting
                                     )
                                 }
                             }
@@ -876,14 +884,16 @@ fun SettingsScreensHub(
                         .fillMaxSize()
                         .padding(top = festiveTopInset)
                 ) {
-                    SettingsNavDisplay(
-                        backStack = backStack,
-                        animationsOn = animationsOnState,
-                        instantPop = instantPopState,
-                        mainOnGallery = mainOnGalleryState,
-                        onPopTop = onPopTop,
-                        entryProvider = entryProvider
-                    )
+                    CompositionLocalProvider(LocalHighlightedSetting provides highlightedSetting) {
+                        SettingsNavDisplay(
+                            backStack = backStack,
+                            animationsOn = animationsOnState,
+                            instantPop = instantPopState,
+                            mainOnGallery = mainOnGalleryState,
+                            onPopTop = onPopTop,
+                            entryProvider = entryProvider
+                        )
+                    }
                 }
                 if (themeMode.isFestive) {
                     com.pixel.intelligentsearch.core.ui.FestiveStringLights(

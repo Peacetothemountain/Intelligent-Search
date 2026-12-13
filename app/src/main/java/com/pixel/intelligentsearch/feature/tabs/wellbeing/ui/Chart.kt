@@ -5,6 +5,7 @@ import com.pixel.intelligentsearch.feature.tabs.ui.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -19,9 +20,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -54,11 +56,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.core.wellbeing.DaySummary
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Fmt
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Period
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Range
@@ -85,33 +89,162 @@ import kotlin.math.sqrt
 
 private val PLOT = 132.dp
 
+/** Consistent intensity levels for the Month calendar heatmap anchored to Daily Goal or Usual Day. */
+internal enum class HeatmapLevel { Empty, Calm, Moderate, Usual, Over }
+
+/**
+ * Maps a day's screen time [sec] onto a fixed tonal ramp relative to [anchorSec] (the user's Daily Goal or Usual Day)
+ * so every month uses the same visual scale instead of rescaling to its own maximum.
+ */
+internal fun monthHeatmapLevel(sec: Int, anchorSec: Double): HeatmapLevel {
+    if (sec < 60) return HeatmapLevel.Empty
+    val base = anchorSec.coerceAtLeast(1800.0)
+    val ratio = sec.toDouble() / base
+    return when {
+        ratio <= 0.60 -> HeatmapLevel.Calm
+        ratio <= 0.90 -> HeatmapLevel.Moderate
+        ratio <= 1.10 -> HeatmapLevel.Usual
+        else -> HeatmapLevel.Over
+    }
+}
+
 /**
  * When the time went: one chart on a shared axis for screen time (bars), unlocks (circles) and notifications (squares),
- * scrubbed with a finger. Day: 24 hours. Week: 7 days with the usual day. Month: a calendar of circles.
+ * scrubbed with a finger. Day: 24 hours. Week: 7 days with a toggleable Usual Day / Daily Goal line. Month: a readable
+ * calendar heatmap anchored to Daily Goal or Usual Day.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChartCard(m: WellbeingModel, p: Period, view: ViewState, intro: Boolean) {
+internal fun ChartCard(
+    m: WellbeingModel,
+    p: Period,
+    view: ViewState,
+    intro: Boolean,
+    effectiveSel: Int? = m.validSel(p, view.sel),
+    onStepPeriod: ((Int) -> Unit)? = null
+) {
     val c = MaterialTheme.colorScheme
+    val safeSel = m.validSel(p, effectiveSel)
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val weekUsual = if (p.range == Range.Week) m.weekUsual(p) else null
+    val goalSec = m.dailyGoalSec?.toDouble()
+    val showGoalRef = p.range == Range.Week && goalSec != null && (view.showGoalLine || weekUsual == null)
+    val monthAnchor = if (p.range == Range.Month) goalSec ?: m.usual(m.usualFrom(p))?.sec ?: (3 * 3600.0) else 0.0
+    val monthAnchorLabel = if (goalSec != null) "Daily Goal" else "Usual Day"
+
     MatteCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(4.dp, 4.dp, 28.dp, 28.dp)) {
-        // The page's header already names the period: the card says what the chart is.
-        CardTitle(if (p.range == Range.Day) "By Hour" else "By Day")
-        Readout(m, p, view)
+        // Horizontal swipe-to-step periods lives on the header/readout container (and Month heatmap) so BarPlot's scrub drag stays untouched.
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .then(
+                    if (onStepPeriod != null) {
+                        Modifier.pointerInput(p, isRtl, onStepPeriod) {
+                            var dragX = 0f
+                            val threshold = 48.dp.toPx()
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragX = 0f },
+                                onDragEnd = {
+                                    if (kotlin.math.abs(dragX) >= threshold) {
+                                        val dir = if (dragX > 0f) (if (isRtl) 1 else -1) else (if (isRtl) -1 else 1)
+                                        onStepPeriod(dir)
+                                    }
+                                    dragX = 0f
+                                },
+                                onDragCancel = { dragX = 0f }
+                            ) { _, delta ->
+                                dragX += delta
+                            }
+                        }
+                    } else Modifier
+                )
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                CardTitle(if (p.range == Range.Day) "By Hour" else "By Day", Modifier.weight(1f))
+                if (p.range == Range.Week && weekUsual != null && goalSec != null) {
+                    val toggleShape = RoundedCornerShape(18.dp)
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .bouncyClickable(toggleShape, role = Role.Button, onClickLabel = "Toggle reference line") {
+                                view.showGoalLine = !view.showGoalLine
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            Modifier
+                                .heightIn(min = 32.dp)
+                                .clip(toggleShape)
+                                .background(if (showGoalRef) c.secondaryContainer else c.surfaceContainerHigh)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            DashGlyph(if (showGoalRef) c.primary else c.tertiary)
+                            Text(
+                                if (showGoalRef) "Daily Goal" else "Usual Day",
+                                style = WbType.label12,
+                                color = if (showGoalRef) c.onSecondaryContainer else c.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            Readout(m, p, view, safeSel)
+        }
         when (p.range) {
-            Range.Day, Range.Week -> BarPlot(m, p, view)
-            Range.Month -> MonthPlot(m, p, view)
+            Range.Day, Range.Week -> BarPlot(m, p, view, safeSel, goalSec = goalSec, showGoalRef = showGoalRef)
+            Range.Month -> MonthPlot(m, p, view, safeSel, anchorSec = monthAnchor, onStepPeriod = onStepPeriod)
+        }
+        // Under Goal streak pill in Month view when a daily goal is configured.
+        val ids = m.periodDays(p)
+        if (p.range == Range.Month && goalSec != null) {
+            val streak = m.goalStreak(ids)
+            if (streak != null && streak.totalFullDays > 0) {
+                Gap(12.dp)
+                val bestOrCurrent = if (m.isCurrent(p) && streak.currentStreak >= 2) {
+                    "${streak.currentStreak}-day streak"
+                } else if (streak.bestStreak >= 2) {
+                    "Best streak: ${streak.bestStreak} days"
+                } else null
+                val streakText = buildString {
+                    append("${streak.underDays} of ${streak.totalFullDays} days under goal")
+                    if (bestOrCurrent != null) {
+                        append(" · ")
+                        append(bestOrCurrent)
+                    }
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(c.secondaryContainer)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Symbols.TaskAlt, null, tint = c.onSecondaryContainer, modifier = Modifier.size(18.dp))
+                    Text(streakText, style = WbType.label14, color = c.onSecondaryContainer)
+                }
+            }
         }
         // Legend: the totals live here.
-        val ids = m.periodDays(p)
         Gap(14.dp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (p.range != Range.Month) {
                 LegendItem("Unlocks", Fmt.num(ids.sumOf { m.h.days[it]!!.unlockTotal })) { Box(Modifier.size(10.dp).clip(CircleShape).background(c.tertiary)) }
                 LegendItem("Notifications", Fmt.num(ids.sumOf { m.h.days[it]!!.notificationTotal })) { Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(c.secondary)) }
             }
-            val weekUsual = if (p.range == Range.Week) m.weekUsual(p) else null
-            if (weekUsual != null) LegendItem("Your Usual Day", Fmt.dur(weekUsual)) { DashGlyph(c.tertiary) }
-            if (p.range == Range.Month) LegendItem("A bigger circle is more screen time", null) { Box(Modifier.size(10.dp).clip(CircleShape).background(c.primary)) }
+            if (p.range == Range.Week) {
+                if (goalSec != null && (view.showGoalLine || weekUsual == null)) {
+                    LegendItem("Daily Goal", Fmt.dur(goalSec)) { DashGlyph(c.primary) }
+                } else if (weekUsual != null) {
+                    LegendItem("Your Usual Day", Fmt.dur(weekUsual)) { DashGlyph(c.tertiary) }
+                }
+            }
+            if (p.range == Range.Month) {
+                HeatmapLegend(anchorLabel = monthAnchorLabel)
+            }
             if (p.range != Range.Day && m.allDays(p).any { it.isBefore(m.h.first) }) LegendItem("No Record", null) { Ring(c.outlineVariant) }
         }
         val moments = m.moments(p)
@@ -131,6 +264,28 @@ internal fun ChartCard(m: WellbeingModel, p: Period, view: ViewState, intro: Boo
             Gap(8.dp)
             Text("Since ${Fmt.shortDate(m.h.first)}. Fills in as days pass.", style = WbType.body12, color = c.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun HeatmapLegend(anchorLabel: String) {
+    val c = MaterialTheme.colorScheme
+    val surface = c.pageContainer
+    val levels = listOf(
+        HeatmapLevel.Calm to "Calm",
+        HeatmapLevel.Moderate to "Light",
+        HeatmapLevel.Usual to "Usual",
+        HeatmapLevel.Over to "Over"
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 24.dp)) {
+        Text("vs $anchorLabel", style = WbType.label12, color = c.onSurfaceVariant)
+        HGap(8.dp)
+        levels.forEach { (lvl, _) ->
+            val bg = heatmapTileColors(lvl, c, surface).first
+            Box(Modifier.padding(end = 3.dp).size(12.dp).clip(RoundedCornerShape(3.dp)).background(bg))
+        }
+        HGap(4.dp)
+        Text("Calm → Over", style = WbType.label12, color = c.onSurfaceVariant)
     }
 }
 
@@ -174,11 +329,11 @@ private fun LegendItem(label: String, value: String?, glyph: @Composable () -> U
 
 // ---------------------------------------------------------------------- readout
 @Composable
-private fun Readout(m: WellbeingModel, p: Period, view: ViewState) {
+private fun Readout(m: WellbeingModel, p: Period, view: ViewState, selectedSel: Int?) {
     val c = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val minH = with(density) { WbType.title16.lineHeight.toDp() + WbType.body14.lineHeight.toDp() } + 22.dp
-    val sel = view.sel
+    val sel = m.validSel(p, selectedSel)
     // A tapped day (Week and Month) lands with a small spring rather than swapping in place. The day chart's hours are
     // scrubbed, so there the reading follows the finger without one.
     val animate by rememberAnimationsEnabled()
@@ -208,26 +363,40 @@ private fun Readout(m: WellbeingModel, p: Period, view: ViewState) {
                 if (line.isNotEmpty()) Text(line, style = WbType.body14, color = c.onSurfaceVariant)
                 if (!hinted) Text(if (p.range == Range.Day) "Drag across the chart to read any hour." else "Tap a day to read it.", style = WbType.body12, color = c.onSurfaceVariant)
             } else if (p.range == Range.Day) {
-                val d = m.h.days[p.day]!!
+                val d = m.h.days[p.day] ?: DaySummary.empty(p.day)
                 // The apps the list below shows for the hour: a minute or more.
-                val top = d.apps.filter { it.value.hours[sel] >= 60 }.entries.sortedByDescending { it.value.hours[sel] }.take(3).map { it.key }
+                val top = d.apps.filter { it.value.hours.getOrElse(sel) { 0 } >= 60 }.entries.sortedByDescending { it.value.hours[sel] }.take(3).map { it.key }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(Fmt.span(sel, 1, m.h.is24), style = WbType.title16)
                     HGap(10.dp)
                     top.forEach { AppIcon(it, 24.dp, Modifier.padding(end = 4.dp)) }
                 }
+                val hrSec = d.hours.getOrElse(sel) { 0 }
+                val hrUnlocks = d.unlocks.getOrElse(sel) { 0 }
+                val hrNotifs = d.notifications.getOrElse(sel) { 0 }
                 Text(
-                    listOfNotNull(if (d.hours[sel] >= 30) Fmt.dur(d.hours[sel]) else "Nothing on screen", d.unlocks[sel].takeIf { it > 0 }?.let { Fmt.pl(it, "unlock") }, d.notifications[sel].takeIf { it > 0 }?.let { Fmt.pl(it, "notification") }).joinToString(" · "),
+                    listOfNotNull(if (hrSec >= 30) Fmt.dur(hrSec) else "Nothing on screen", hrUnlocks.takeIf { it > 0 }?.let { Fmt.pl(it, "unlock") }, hrNotifs.takeIf { it > 0 }?.let { Fmt.pl(it, "notification") }).joinToString(" · "),
                     style = WbType.body14, color = c.onSurfaceVariant
                 )
             } else {
                 val day = m.selectedDay(p, sel)
                 val d = m.h.days[day]
+                val goal = m.dailyGoalSec
                 Text(Fmt.weekday(day) + if (p.range == Range.Month) ", ${Fmt.shortDate(day)}" else "", style = WbType.title16)
-                if (d != null) Text(
-                    listOfNotNull(Fmt.dur(d.totalSec) + if (day == m.today) " so far" else "", if (p.range == Range.Week) Fmt.pl(d.unlockTotal, "unlock") else null, if (p.range == Range.Week) Fmt.pl(d.notificationTotal, "notification") else null).joinToString(" · "),
-                    style = WbType.body14, color = c.onSurfaceVariant
-                )
+                if (d != null) {
+                    val goalStatus = if (goal != null && d.complete) {
+                        if (d.totalSec <= goal) "Under goal" else "Over goal"
+                    } else null
+                    Text(
+                        listOfNotNull(
+                            Fmt.dur(d.totalSec) + if (day == m.today) " so far" else "",
+                            Fmt.pl(d.unlockTotal, "unlock"),
+                            Fmt.pl(d.notificationTotal, "notification"),
+                            goalStatus
+                        ).joinToString(" · "),
+                        style = WbType.body14, color = c.onSurfaceVariant
+                    )
+                }
             }
         }
         if (sel != null) {
@@ -239,18 +408,27 @@ private fun Readout(m: WellbeingModel, p: Period, view: ViewState) {
 
 // ---------------------------------------------------------------------- bars
 @Composable
-private fun BarPlot(m: WellbeingModel, p: Period, view: ViewState) {
+private fun BarPlot(
+    m: WellbeingModel,
+    p: Period,
+    view: ViewState,
+    selectedSel: Int?,
+    goalSec: Double? = null,
+    showGoalRef: Boolean = false
+) {
     val c = MaterialTheme.colorScheme
     val day = p.range == Range.Day
     val n = if (day) 24 else 7
     val isToday = day && p.day == m.today
     val nowHour = (m.h.nowMin / 60).toInt().coerceIn(0, 23)
     val weekIds: List<LocalDate> = if (day) emptyList() else m.weekDays(p.day)
-    val s = m.h.days[p.day]
+    val s = if (day) (m.h.days[p.day] ?: DaySummary.empty(p.day)) else m.h.days[p.day]
     // Bar values in seconds, the top of the scale, unlock and notification counts.
     val values: IntArray = if (day) s!!.hours else IntArray(7) { m.h.days[weekIds[it]]?.totalSec ?: 0 }
     val usual = if (day) null else m.weekUsual(p)
-    val top = if (day) 3600.0 else max(7200.0, ceil(max(usual ?: 0.0, (values.maxOrNull() ?: 0).toDouble()) / 3600.0) * 3600.0)
+    val activeRefSec = if (day) null else if (showGoalRef && goalSec != null) goalSec else usual
+    val activeRefColor = if (showGoalRef && goalSec != null) c.primary else c.tertiary
+    val top = if (day) 3600.0 else max(7200.0, ceil(max(activeRefSec ?: 0.0, (values.maxOrNull() ?: 0).toDouble()) / 3600.0) * 3600.0)
     val unlocks = if (day) s!!.unlocks else IntArray(7) { m.h.days[weekIds[it]]?.unlockTotal ?: 0 }
     val notifs = if (day) s!!.notifications else IntArray(7) { m.h.days[weekIds[it]]?.notificationTotal ?: 0 }
     fun selectable(i: Int) = if (day) !(isToday && i > nowHour) else m.h.has(weekIds[i])
@@ -264,7 +442,7 @@ private fun BarPlot(m: WellbeingModel, p: Period, view: ViewState) {
     val colOn = remember { Animatable(0f) }
     var scrubbing by remember { mutableStateOf(false) }
     var width by remember { mutableFloatStateOf(0f) }
-    val sel = view.sel
+    val sel = selectedSel?.takeIf { it in 0 until n && it in values.indices && (day || it in weekIds.indices) }
     val gutter = if (day) 0.dp else with(LocalDensity.current) { (WbType.label12.fontSize * 2.9f).toDp() }
     val gutterPx = with(LocalDensity.current) { gutter.toPx() }
     val dens = LocalDensity.current.density
@@ -406,10 +584,10 @@ private fun BarPlot(m: WellbeingModel, p: Period, view: ViewState) {
                             drawPath(barPath, color)
                         }
                     }
-                    // The usual day (week): a dashed line in tertiary, labeled at its end.
-                    if (usual != null) {
-                        val y = (base - usual / top * plotH).toFloat()
-                        drawLine(c.tertiary, Offset(left, y), Offset(size.width, y), 2.dp.toPx(), pathEffect = usualDash)
+                    // The active dashed reference line (Week): Daily Goal or Your Usual Day.
+                    if (activeRefSec != null) {
+                        val y = (base - activeRefSec / top * plotH).toFloat()
+                        drawLine(activeRefColor, Offset(left, y), Offset(size.width, y), 2.dp.toPx(), pathEffect = usualDash)
                     }
                     if (isToday) drawCircle(c.primary, 3.dp.toPx(), Offset(left + (nowHour + 0.5f) * slot, base + 7.dp.toPx()))
                 }
@@ -452,31 +630,80 @@ internal fun Strip(counts: IntArray, color: Color, round: Boolean, big: Boolean,
     }
 }
 
-// ---------------------------------------------------------------------- month
+// ---------------------------------------------------------------------- month heatmap
+private fun heatmapTileColors(
+    level: HeatmapLevel,
+    c: androidx.compose.material3.ColorScheme,
+    surface: Color
+): Pair<Color, Color> = when (level) {
+    HeatmapLevel.Empty -> c.surfaceContainerHigh to c.onSurfaceVariant
+    HeatmapLevel.Calm -> c.primaryContainer.copy(alpha = 0.50f).compositeOver(surface) to c.onSurface
+    HeatmapLevel.Moderate -> c.primaryContainer to c.onPrimaryContainer
+    HeatmapLevel.Usual -> c.primary.copy(alpha = 0.78f).compositeOver(surface) to c.onPrimary
+    HeatmapLevel.Over -> c.tertiary to c.onTertiary
+}
+
 @Composable
-private fun MonthPlot(m: WellbeingModel, p: Period, view: ViewState) {
+private fun MonthPlot(
+    m: WellbeingModel,
+    p: Period,
+    view: ViewState,
+    selectedSel: Int?,
+    anchorSec: Double,
+    onStepPeriod: ((Int) -> Unit)? = null
+) {
     val c = MaterialTheme.colorScheme
+    val surface = c.pageContainer
     val days = m.monthDays(p.day)
+    val sel = selectedSel?.takeIf { it in days.indices }
     val first = days.first()
     val lead = ((first.dayOfWeek.value - m.h.weekStart.value) + 7) % 7
     val rows = ceil((lead + days.size) / 7.0).toInt()
-    val max = max(1, days.filter { m.h.has(it) }.maxOfOrNull { m.h.days[it]!!.totalSec } ?: 1)
-    val cmax = if (largeText()) 24.dp else 30.dp
     val animate by rememberAnimationsEnabled()
     val rise = remember(p) { Animatable(if (animate && view.risen != p) 0f else 1f) }
     LaunchedEffect(p) { view.risen = p; rise.animateTo(1f, Springs.bouncy()) }
-    val density = LocalDensity.current
-    val gutter = with(density) { (WbType.label12.fontSize * 2.2f).toDp() }
-    val todayRingStroke = remember(density) { Stroke(with(density) { 2.dp.toPx() }) }
-    Column(Modifier.fillMaxWidth().semantics { contentDescription = "${Fmt.month(p.day)}, one circle per day. A bigger circle is more screen time." }) {
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val goalSec = m.dailyGoalSec
+    val anchorWord = if (goalSec != null) "your daily goal" else "your usual day"
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (onStepPeriod != null) {
+                    Modifier.pointerInput(p, isRtl, onStepPeriod) {
+                        var dragX = 0f
+                        val threshold = 48.dp.toPx()
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragX = 0f },
+                            onDragEnd = {
+                                if (kotlin.math.abs(dragX) >= threshold) {
+                                    val dir = if (dragX > 0f) (if (isRtl) 1 else -1) else (if (isRtl) -1 else 1)
+                                    onStepPeriod(dir)
+                                }
+                                dragX = 0f
+                            },
+                            onDragCancel = { dragX = 0f }
+                        ) { _, delta ->
+                            dragX += delta
+                        }
+                    }
+                } else Modifier
+            )
+            .semantics { contentDescription = "${Fmt.month(p.day)} calendar heatmap compared against $anchorWord." }
+    ) {
         Row(Modifier.fillMaxWidth()) {
-            Box(Modifier.width(gutter))
             (0 until 7).forEach { k ->
-                Text(Fmt.weekdayLetter(m.h.weekStart.plus(k.toLong())), style = WbType.label12, color = c.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1f).padding(bottom = 4.dp).clearAndSetSemantics {})
+                Text(
+                    Fmt.weekdayLetter(m.h.weekStart.plus(k.toLong())),
+                    style = WbType.label12,
+                    color = c.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f).padding(bottom = 6.dp).clearAndSetSemantics {}
+                )
             }
         }
         for (r in 0 until rows) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("${maxOf(1, r * 7 - lead + 1)}", style = WbType.label12, color = c.onSurfaceVariant, modifier = Modifier.width(gutter).clearAndSetSemantics {})
             for (col in 0 until 7) {
                 val k = r * 7 + col - lead
                 val d = days.getOrNull(k)
@@ -484,25 +711,83 @@ private fun MonthPlot(m: WellbeingModel, p: Period, view: ViewState) {
                 if (k < 0 || d == null) { Box(mod); continue }
                 val name = "${Fmt.weekday(d)}, ${Fmt.month(d)} ${d.dayOfMonth}"
                 when {
-                    d.isAfter(m.today) -> Box(mod, contentAlignment = Alignment.Center) { Box(Modifier.size(2.dp).clip(CircleShape).background(c.outline)) }
-                    !m.h.has(d) -> Box(mod.semantics { contentDescription = "$name: no record" }, contentAlignment = Alignment.Center) { Ring(c.outlineVariant) }
-                    else -> {
-                        val selected = view.sel == k
-                        val shape = RoundedCornerShape(if (selected) 16.dp else 8.dp)
-                        val sec = m.h.days[d]!!.totalSec
+                    d.isAfter(m.today) -> Box(mod, contentAlignment = Alignment.Center) {
+                        Text(
+                            "${d.dayOfMonth}",
+                            style = WbType.label12,
+                            color = c.onSurfaceVariant.copy(alpha = 0.34f),
+                            modifier = Modifier.clearAndSetSemantics {}
+                        )
+                    }
+                    !m.h.has(d) -> Box(
+                        mod.semantics { contentDescription = "$name: no record" },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Box(
-                            mod.clip(shape).background(if (selected) c.surfaceContainerHighest else Color.Transparent)
-                                .bouncyClickable(shape, role = Role.Button, onClickLabel = null) { view.sel = if (selected) null else k }
+                            Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, c.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("${d.dayOfMonth}", style = WbType.label12, color = c.onSurfaceVariant.copy(alpha = 0.55f))
+                        }
+                    }
+                    else -> {
+                        val selected = sel == k
+                        val summary = m.h.days[d]!!
+                        val sec = summary.totalSec
+                        val level = monthHeatmapLevel(sec, anchorSec)
+                        val (tileBg, tileFg) = heatmapTileColors(level, c, surface)
+                        val dimmed = sel != null && !selected
+                        val shownBg = if (dimmed) tileBg.copy(alpha = 0.45f).compositeOver(surface) else tileBg
+                        val shownFg = if (dimmed) c.onSurfaceVariant else tileFg
+                        val isToday = d == m.today
+                        val tileShape = RoundedCornerShape(if (selected) 16.dp else 12.dp)
+                        val goalSpoken = if (goalSec != null && summary.complete) {
+                            if (sec <= goalSec) ", under goal" else ", over goal"
+                        } else ""
+                        Box(
+                            mod
+                                .clip(RoundedCornerShape(16.dp))
+                                .bouncyClickable(RoundedCornerShape(16.dp), role = Role.Button, onClickLabel = null) {
+                                    view.sel = if (selected) null else k
+                                }
                                 .semantics {
                                     this.selected = selected
-                                    contentDescription = Fmt.say("$name: ${Fmt.dur(sec)}${if (d == m.today) " so far" else ""}")
+                                    contentDescription = Fmt.say(
+                                        "$name: ${Fmt.dur(sec)}${if (isToday) " so far" else ""}, ${Fmt.pl(summary.unlockTotal, "unlock")}, ${Fmt.pl(summary.notificationTotal, "notification")}$goalSpoken"
+                                    )
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Canvas(Modifier.size(cmax + 8.dp)) {
-                                val dia = max(6.dp.toPx(), sqrt(sec.toFloat() / max) * cmax.toPx()) * rise.value.coerceAtLeast(0f)
-                                drawCircle(if (view.sel != null && !selected) c.outline else c.primary, dia / 2)
-                                if (d == m.today) drawCircle(c.primary, size.minDimension / 2 - 1.dp.toPx(), style = todayRingStroke)
+                            Box(
+                                Modifier
+                                    .size(38.dp)
+                                    .graphicsLayer {
+                                        val s = (0.75f + 0.25f * rise.value).coerceAtLeast(0.5f)
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .clip(tileShape)
+                                    .background(shownBg)
+                                    .then(
+                                        when {
+                                            selected -> Modifier.border(2.dp, c.onSurface, tileShape)
+                                            isToday -> Modifier.border(2.dp, c.primary, tileShape)
+                                            else -> Modifier
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "${d.dayOfMonth}",
+                                    style = WbType.label12.copy(
+                                        fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.SemiBold
+                                    ),
+                                    color = shownFg,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }

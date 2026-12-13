@@ -38,22 +38,28 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import android.graphics.ComposeShader
+import android.graphics.LinearGradient
+import android.graphics.PorterDuff
+import android.graphics.Shader
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -280,8 +286,22 @@ internal fun SwatchFan(
             // printed names stay out of it).
             .clearAndSetSemantics {
                 val id = stripLookId(engine.top)
+                val topLook = fanLook(id)
+                val descText = topLook.desc.trim().removeSuffix(".")
                 contentDescription = "All looks, a fan of swatch cards"
-                stateDescription = "${fanLook(id).name}, ${lookOfStrip(engine.top) + 1} of ${engine.n}, ${fanGroupOf(id).name}"
+                stateDescription = buildString {
+                    append(topLook.name)
+                    if (descText.isNotBlank()) {
+                        append(". ")
+                        append(descText)
+                    }
+                    append(", ")
+                    append(lookOfStrip(engine.top) + 1)
+                    append(" of ")
+                    append(engine.n)
+                    append(", ")
+                    append(fanGroupOf(id).name)
+                }
                 onClick(label = "Open preview") { opener[0]?.invoke(engine.top); true }
                 // Only the turns there are: none past either end. The next look is the strip under the upright one.
                 customActions = listOfNotNull(
@@ -353,18 +373,46 @@ internal fun SwatchFan(
                 }
                 .graphicsLayer { alpha = if (captionFit.intValue == CAPTION_UNMEASURED) 0f else 1f }
         )
-        // The deck's own shadow on the page, under the rivet.
+        // The deck's own shadow on the page, under the rivet (direct radial gradient, zero offscreen FBO).
         Box(
             Modifier
                 .fillMaxSize()
-                .bakedBlur(c.cardShadow, 15.dp, 4f, bounds = { Rect(Offset.Zero, size) }) {
+                .drawWithCache {
                     val u = unit
-                    Path().apply { addOval(Rect((FanDims.RX - 62f) * u, (FanDims.RY - 50f) * u, (FanDims.RX + 74f) * u, (FanDims.RY + 46f) * u)) }
+                    val blurPx = 15.dp.toPx()
+                    val cx = (FanDims.RX + 6f) * u
+                    val cy = (FanDims.RY - 2f) * u
+                    val rx = 68f * u
+                    val ry = 48f * u
+                    val outerRx = rx + blurPx * 1.35f
+                    val outerRy = ry + blurPx * 1.35f
+                    val brush = if (outerRx > 0f && outerRy > 0f && c.cardShadow.alpha > 0f) {
+                        val inner = ((rx - blurPx * 0.7f) / outerRx).coerceIn(0f, 0.85f)
+                        val mid = (rx / outerRx).coerceIn(inner, 0.95f)
+                        val fade = (mid + 1f) * 0.5f
+                        Brush.radialGradient(
+                            0f to c.cardShadow,
+                            inner to c.cardShadow,
+                            mid to c.cardShadow.copy(alpha = c.cardShadow.alpha * 0.52f),
+                            fade to c.cardShadow.copy(alpha = c.cardShadow.alpha * 0.14f),
+                            1f to Color.Transparent,
+                            center = Offset(cx, cy),
+                            radius = outerRx
+                        )
+                    } else null
+                    val scaleY = if (outerRx > 0f) outerRy / outerRx else 1f
+                    onDrawBehind {
+                        if (brush != null) {
+                            scale(1f, scaleY, pivot = Offset(cx, cy)) {
+                                drawCircle(brush, radius = outerRx, center = Offset(cx, cy))
+                            }
+                        }
+                    }
                 }
         )
         // The gesture hint, behind every strip at all times: a strip passing over it covers it. A layer of its own: its
         // light moving redraws nothing else.
-        Box(Modifier.fillMaxSize().drawBehind { drawFanHint(engine, hint, unit, hintColors, hintPaints) })
+        Box(Modifier.fillMaxSize().graphicsLayer {}.drawBehind { drawFanHint(engine, hint, unit, hintColors, hintPaints) })
         FanStripDeck(engine, unit, k, c, phoneDark, wallRatio, wallColors, actions, measurer)
         // The one rivet everything turns on: a small eyelet at the foot, metal in the theme's primary.
         Box(
@@ -477,8 +525,9 @@ private fun FanCaption(engine: FanEngine, ts: Float, large: Boolean, measurer: T
 
 /**
  * Mounts only the strips within the fan's visible window ([FanEngine.near], plus the always-visible top-of-deck strip
- * and any currently raised strip), preserving exact ascending Z-order while avoiding offscreen [GraphicsLayer] and
- * [EdgeShadow] allocations for strips rotated completely out of view. Isolated in its own composable scope so shifting
+ * and any currently raised strip), preserving exact ascending Z-order while avoiding offscreen [GraphicsLayer]
+ * allocations for strips rotated completely out of view. Edge shadows share a single pair of composed gradient brushes
+ * drawn directly in [StripSlot] (zero offscreen FBOs per shadow). Isolated in its own composable scope so shifting
  * [FanEngine.near] does not recompose the surrounding [SwatchFan] chrome.
  */
 @Composable
@@ -493,6 +542,7 @@ private fun FanStripDeck(
     actions: FanActions,
     measurer: TextMeasurer
 ) {
+    val edgeShadows = remember(unit, c.cardShadow) { createEdgeShadowBrushes(unit, c.cardShadow) }
     val near = engine.near
     val last = engine.n - 1
     val raised = engine.raised
@@ -500,10 +550,7 @@ private fun FanStripDeck(
         if (i in near || i == last || i == raised) {
             key(i) {
                 val hidden = remember(actions, i) { { actions.isRaisedHidden(i) } }
-                StripSlot(engine, i, unit, c, hidden = hidden) { rec ->
-                    // The shadows its edges throw: turned out around the rivet as far as the gap on that side allows.
-                    EdgeShadow(left = true, k = k, color = c.cardShadow, engine = engine, i = i) { engine.out[i].leftShadow }
-                    EdgeShadow(left = false, k = k, color = c.cardShadow, engine = engine, i = i) { engine.out[i].rightShadow }
+                StripSlot(engine, i, unit, c, edgeShadows, hidden = hidden) { rec ->
                     StripFace(engine, i, fanLook(stripLookId(i)), phoneDark, k, c, wallRatio, wallColors, rec, measurer, hidden = hidden)
                 }
             }
@@ -512,11 +559,19 @@ private fun FanStripDeck(
 }
 
 /**
- * One strip's place: it draws the strip (a picture of its own) through the lens's matrix for this frame, or nothing
- * while the strip is out of sight. Only this small drawing is redone each frame.
+ * One strip's place: it draws the strip's edge shadows and recorded picture through the lens's matrix for this frame,
+ * or nothing while the strip is out of sight. Only this small drawing is redone each frame.
  */
 @Composable
-private fun StripSlot(engine: FanEngine, i: Int, unit: Float, c: FanColors, hidden: () -> Boolean, content: @Composable (GraphicsLayer) -> Unit) {
+private fun StripSlot(
+    engine: FanEngine,
+    i: Int,
+    unit: Float,
+    c: FanColors,
+    edgeShadows: EdgeShadowBrushes?,
+    hidden: () -> Boolean,
+    content: @Composable (GraphicsLayer) -> Unit
+) {
     val o = engine.out[i]
     // The picture's outline on the strip, for the shade of the spread turned away, which falls on the picture only.
     val picture = remember(unit) {
@@ -555,6 +610,26 @@ private fun StripSlot(engine: FanEngine, i: Int, unit: Float, c: FanColors, hidd
                 val nc = drawContext.canvas.nativeCanvas
                 nc.withMatrix(matrix) {
                     drawContent()
+                    // Edge shadows turned out around the rivet as far as each side's gap allows; drawn directly with
+                    // cached ComposeShader brushes (zero offscreen FBOs).
+                    if (edgeShadows != null) {
+                        val leftAngle = o.leftShadow
+                        if (leftAngle > 0f) {
+                            rotate(degrees = -leftAngle, pivot = edgeShadows.pivot) {
+                                translate(left = 0f, top = edgeShadows.topPx) {
+                                    drawRect(brush = edgeShadows.left, size = edgeShadows.size)
+                                }
+                            }
+                        }
+                        val rightAngle = o.rightShadow
+                        if (rightAngle > 0f) {
+                            rotate(degrees = rightAngle, pivot = edgeShadows.pivot) {
+                                translate(left = edgeShadows.rightXPx, top = edgeShadows.topPx) {
+                                    drawRect(brush = edgeShadows.right, size = edgeShadows.size)
+                                }
+                            }
+                        }
+                    }
                     drawLayer(rec)
                     if (o.away > 0.005f && !hidden()) drawPath(picture, c.shade.copy(alpha = o.away))
                 }
@@ -728,49 +803,55 @@ private fun StripFace(
     }
 }
 
+private const val EDGE_SHADOW_W = 28f
+private const val EDGE_SHADOW_H = 232f
+private const val EDGE_SHADOW_TOP = 20f
+private const val EDGE_SHADOW_STOP = 17f / EDGE_SHADOW_W
+private const val EDGE_SHADOW_FADE_STOP = 16f / EDGE_SHADOW_H
+
 /**
- * The shadow one edge of a strip throws: a band lying wholly behind the strip until it is turned out a little around
- * the rivet, nothing at the rivet, widest at the tip. Drawn once; only turned.
+ * Shared single-pass edge shadow brushes for the entire swatch fan deck: combines each edge's horizontal gradient with
+ * its top vertical fade via [ComposeShader] ([PorterDuff.Mode.DST_IN]), avoiding per-strip offscreen FBO layers.
  */
-@Composable
-private fun EdgeShadow(
-    left: Boolean,
-    k: Float,
-    color: Color,
-    engine: FanEngine,
-    i: Int,
-    angle: () -> Float
-) {
-    val bw = 28f
-    val x = if (left) 0f else FanDims.SW - bw
-    val originX = (FanDims.OX - x) / bw
-    val o = engine.out[i]
-    Box(
-        Modifier
-            .offset((x * k).dp, (20f * k).dp)
-            .size((bw * k).dp, (232f * k).dp)
-            .graphicsLayer {
-                engine.frame.intValue
-                val a = angle()
-                val shown = o.seen && a > 0f && color.alpha > 0f
-                alpha = if (shown) 1f else 0f
-                compositingStrategy = if (shown) CompositingStrategy.Offscreen else CompositingStrategy.Auto
-                transformOrigin = TransformOrigin(originX, 1f)
-                rotationZ = if (left) -a else a
-            }
-            .drawWithCache {
-                val wpx = size.width
-                val edge = 17f / bw
-                val across = if (left) Brush.horizontalGradient(0f to Color.Transparent, edge to color, 1f to color, startX = 0f, endX = wpx)
-                else Brush.horizontalGradient(0f to color, 1f - edge to color, 1f to Color.Transparent, startX = 0f, endX = wpx)
-                val fade = Brush.verticalGradient(0f to Color.Transparent, (16f / 232f) to Color.Black, 1f to Color.Black)
-                onDrawBehind {
-                    if (color.alpha > 0f) {
-                        drawRect(across)
-                        drawRect(fade, blendMode = BlendMode.DstIn)
-                    }
-                }
-            }
+@Immutable
+private class EdgeShadowBrushes(
+    val left: Brush,
+    val right: Brush,
+    val size: Size,
+    val topPx: Float,
+    val rightXPx: Float,
+    val pivot: Offset
+)
+
+private fun createEdgeShadowBrushes(unit: Float, color: Color): EdgeShadowBrushes? {
+    val wpx = EDGE_SHADOW_W * unit
+    val hpx = EDGE_SHADOW_H * unit
+    if (wpx <= 0f || hpx <= 0f || color.alpha <= 0f) return null
+    val transparent = android.graphics.Color.TRANSPARENT
+    val shadowArgb = color.toArgb()
+    val opaque = android.graphics.Color.BLACK
+    val fadeColors = intArrayOf(transparent, opaque, opaque)
+    val fadeStops = floatArrayOf(0f, EDGE_SHADOW_FADE_STOP, 1f)
+    fun makeFade() = LinearGradient(0f, 0f, 0f, hpx, fadeColors, fadeStops, Shader.TileMode.CLAMP)
+    val leftAcross = LinearGradient(
+        0f, 0f, wpx, 0f,
+        intArrayOf(transparent, shadowArgb, shadowArgb),
+        floatArrayOf(0f, EDGE_SHADOW_STOP, 1f),
+        Shader.TileMode.CLAMP
+    )
+    val rightAcross = LinearGradient(
+        0f, 0f, wpx, 0f,
+        intArrayOf(shadowArgb, shadowArgb, transparent),
+        floatArrayOf(0f, 1f - EDGE_SHADOW_STOP, 1f),
+        Shader.TileMode.CLAMP
+    )
+    return EdgeShadowBrushes(
+        left = ShaderBrush(ComposeShader(leftAcross, makeFade(), PorterDuff.Mode.DST_IN)),
+        right = ShaderBrush(ComposeShader(rightAcross, makeFade(), PorterDuff.Mode.DST_IN)),
+        size = Size(wpx, hpx),
+        topPx = EDGE_SHADOW_TOP * unit,
+        rightXPx = (FanDims.SW - EDGE_SHADOW_W) * unit,
+        pivot = Offset(FanDims.OX * unit, FanDims.OY * unit)
     )
 }
 

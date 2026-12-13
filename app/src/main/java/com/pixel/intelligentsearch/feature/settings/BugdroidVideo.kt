@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Plays one bugdroid clip, silent and looping, into a [TextureView], with the platform's own decoder.
  *
- * The clips are MP4 files in res/raw with one H.264 track, no sound and a single key frame. At the end of the file
+ * The clips are MP4 files in res/raw with one HEVC track, no sound and a single key frame. At the end of the file
  * the same samples are fed again from the start with their times moved on by exactly one loop, so the decoder never
  * stops and the loop is gapless, every frame kept as rendered. Each decoded frame is handed to the view at its own
  * time.

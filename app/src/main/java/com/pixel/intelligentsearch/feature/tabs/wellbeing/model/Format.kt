@@ -24,8 +24,8 @@ object Fmt {
     /** [dur] for a number of minutes (rounded). */
     fun durMin(minutes: Double): String = dur(minutes.roundToInt() * 60)
 
-    /** "1,234". */
-    fun num(n: Int): String = String.format(Locale.US, "%,d", n)
+    /** "1,234" formatted in the user's active locale. */
+    fun num(n: Int): String = String.format(Locale.getDefault(), "%,d", n)
 
     /** "1 unlock", "62 unlocks". */
     fun pl(n: Int, word: String): String = "${num(n)} $word${if (n == 1) "" else "s"}"
@@ -35,8 +35,9 @@ object Fmt {
         val t = ((minutes % 1440) + 1440) % 1440
         val h = t / 60
         val m = t % 60
-        return if (is24) String.format(Locale.US, "%02d:%02d", h, m)
-        else String.format(Locale.US, "%d:%02d %s", if (h % 12 == 0) 12 else h % 12, m, if (h < 12) "AM" else "PM")
+        val locale = Locale.getDefault()
+        return if (is24) String.format(locale, "%02d:%02d", h, m)
+        else String.format(locale, "%d:%02d %s", if (h % 12 == 0) 12 else h % 12, m, if (h < 12) "AM" else "PM")
     }
 
     /** "2:10 to 4:15 PM", "11:52 PM to 7:14 AM". */
@@ -53,25 +54,25 @@ object Fmt {
     fun span(h: Int, n: Int = 1, is24: Boolean): String {
         val a = h % 24
         val b = (h + n) % 24
-        if (is24) return String.format(Locale.US, "%02d–%02d", a, b)
+        if (is24) return String.format(Locale.getDefault(), "%02d–%02d", a, b)
         return if (ap(a) == ap(b)) "${h12(a)}–${h12(b)} ${ap(b)}" else "${h12(a)} ${ap(a)}–${h12(b)} ${ap(b)}"
     }
 
     /** [span] in words for sentences: "10 AM to noon", "8 to 10 PM". */
     fun spanWords(h: Int, n: Int, is24: Boolean): String {
         val b = (h + n) % 24
-        if (is24) return String.format(Locale.US, "%02d:00 to %02d:00", h, b)
+        if (is24) return String.format(Locale.getDefault(), "%02d:00 to %02d:00", h, b)
         fun w(x: Int) = when (x) { 12 -> "noon"; 0 -> "midnight"; else -> "${h12(x)} ${ap(x)}" }
         val same = (h < 12) == (b < 12) && b != 12 && b != 0 && h != 12 && h != 0
         return if (same) "${h12(h)} to ${w(b)}" else "${w(h)} to ${w(b)}"
     }
 
-    fun weekday(d: LocalDate): String = d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.US)
-    fun weekday(d: DayOfWeek): String = d.getDisplayName(TextStyle.FULL, Locale.US)
-    fun weekdayShort(d: LocalDate): String = d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US)
-    fun weekdayLetter(d: DayOfWeek): String = d.getDisplayName(TextStyle.NARROW, Locale.US)
-    fun month(d: LocalDate): String = d.month.getDisplayName(TextStyle.FULL, Locale.US)
-    fun monthShort(d: LocalDate): String = d.month.getDisplayName(TextStyle.SHORT, Locale.US)
+    fun weekday(d: LocalDate): String = d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
+    fun weekday(d: DayOfWeek): String = d.getDisplayName(TextStyle.FULL, Locale.getDefault())
+    fun weekdayShort(d: LocalDate): String = d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+    fun weekdayLetter(d: DayOfWeek): String = d.getDisplayName(TextStyle.NARROW, Locale.getDefault())
+    fun month(d: LocalDate): String = d.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
+    fun monthShort(d: LocalDate): String = d.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())
 
     /** "Nov 9". */
     fun shortDate(d: LocalDate): String = "${monthShort(d)} ${d.dayOfMonth}"

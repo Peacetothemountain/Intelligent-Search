@@ -91,23 +91,34 @@ internal fun rememberIsDynamicColorActive(): Boolean {
 /** The bar's true width when the launcher reports no size (the launcher's own search slot): 312 dp. */
 internal val BAR_WIDTH = 312.dp
 
-/** The bar's height at true size, for a look's hero design. */
-internal fun barHeight(look: Look): Dp = BarShape.of(look.heroStyle, look.hero == Design.MATERIAL).height.dp
+/** The bar's height at true size, for [designOverride] or the look's hero design. */
+internal fun barHeight(look: Look, designOverride: Design? = null): Dp {
+    val design = designOverride ?: look.hero
+    return BarShape.of(look.style(design), design == Design.MATERIAL).height.dp
+}
 
 /**
- * [look]'s search bar on its hero design, drawn as Widget Customization's live preview draws it (and so as the widget
- * does): the backdrop (rim, pill and circle) faded as one group, the icons over it fully opaque, with the person's own
- * buttons. Drawn at true size (312 dp wide) and scaled as one picture by [scale].
+ * [look]'s search bar on [designOverride] (or its hero design), drawn as Widget Customization's live preview draws it
+ * (and so as the widget does): the backdrop (rim, pill and circle) faded as one group, the icons over it fully opaque,
+ * with the person's own buttons. Drawn at true size (312 dp wide) and scaled as one picture by [scale].
  */
 @Composable
-internal fun GalleryBar(look: Look, phoneDark: Boolean, modifier: Modifier = Modifier, scale: Float = 1f) {
-    val schemes = rememberLookSchemes(look)
+internal fun GalleryBar(
+    look: Look,
+    phoneDark: Boolean,
+    modifier: Modifier = Modifier,
+    scale: Float = 1f,
+    designOverride: Design? = null,
+    darkOverride: Boolean? = null
+) {
+    val design = designOverride ?: look.hero
+    val appDark = darkOverride ?: look.appDark(phoneDark)
+    val schemes = rememberLookSchemes(look, darkOverride = appDark)
     val isDynamicActive = rememberIsDynamicColorActive()
-    val isMaterial = look.hero == Design.MATERIAL
-    val style = look.heroStyle
-    val appDark = look.appDark(phoneDark)
+    val isMaterial = design == Design.MATERIAL
+    val style = look.style(design)
     val scheme = schemes.of(appDark)
-    val colors = remember(look, appDark, schemes, style, isDynamicActive) {
+    val colors = remember(look, design, appDark, schemes, style, isDynamicActive) {
         barColors(
             draft = style,
             isMaterialDesign = isMaterial,
@@ -118,7 +129,7 @@ internal fun GalleryBar(look: Look, phoneDark: Boolean, modifier: Modifier = Mod
         )
     }
     val shape = remember(style, isMaterial) { BarShape.of(style, isMaterial) }
-    val buttons = BarButtons.of(look, look.hero)
+    val buttons = BarButtons.of(look, design)
     val showsCircle = isMaterial && buttons.actionIcon != "None"
     Box(
         modifier

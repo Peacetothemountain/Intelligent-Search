@@ -1,176 +1,203 @@
 package com.pixel.intelligentsearch.feature.settings
+
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.data.settings.put
 import androidx.core.content.edit
-
-
 import android.content.SharedPreferences
-import androidx.compose.animation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.animation.core.*
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.*
-
-import androidx.compose.ui.semantics.*
-
+import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.data.SettingsManager
 
 @Composable
 fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: () -> Unit) {
-    Scaffold(containerColor = Color.Transparent, topBar = {
+    Scaffold(
+        containerColor = Color.Transparent,
+        topBar = {
             SettingsTopBar("Developer Settings", onBack, smallTitle = true)
         }
     ) { padding ->
+        val settingsViewModel = LocalSettingsViewModel.current
+        val context = androidx.compose.ui.platform.LocalContext.current
+        var forceTutorial by rememberSetting(SettingsManager.FORCE_TUTORIAL)
+        var includeHolidayThemes by rememberSetting(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES)
+        var simulateLatency by rememberSetting(SettingsManager.DEBUG_SIMULATE_LATENCY)
+        var mockLargeDataset by rememberSetting(SettingsManager.DEBUG_MOCK_LARGE_DATASET)
+        var verboseLogging by rememberSetting(SettingsManager.DEBUG_VERBOSE_LOGGING)
+        var showPerfStats by rememberSetting(SettingsManager.DEBUG_SHOW_PERF_STATS)
+        var mockTrending by rememberSetting(SettingsManager.DEBUG_MOCK_TRENDING)
+        var forceSearchError by rememberSetting(SettingsManager.DEBUG_FORCE_SEARCH_ERROR)
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            SettingsSectionHeader("Secret Debug Menu")
+            SettingsSectionHeader("Tutorial & Cache")
+            SegmentedSettingsCard {
+                item {
+                    SettingsRowToggle(
+                        title = "Force Tutorial Mode",
+                        subtitle = "When Checked, the Tutorial Will Play Every Time the App Opens.",
+                        icon = Symbols.Outlined.Warning,
+                        isChecked = forceTutorial,
+                        onCheckedChange = { forceTutorial = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Reset Tutorial Progress",
+                        subtitle = "Mark Tutorial as Incomplete and Restart Step Guide.",
+                        icon = Symbols.Outlined.Refresh,
+                        onClick = {
+                            if (settingsViewModel != null) {
+                                settingsViewModel.updateSetting(SettingsManager.TUTORIAL_STEP, 0)
+                                settingsViewModel.updateSetting(SettingsManager.TUTORIAL_COMPLETED, false)
+                            } else {
+                                prefs.edit {
+                                    put(SettingsManager.TUTORIAL_STEP, 0)
+                                    put(SettingsManager.TUTORIAL_COMPLETED, false)
+                                }
+                            }
+                            android.widget.Toast.makeText(context, "Tutorial progress reset.", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        showDivider = false
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Clear Search History Cache",
+                        subtitle = "Reset and Clear All Saved Recent Queries.",
+                        icon = Symbols.Outlined.Delete,
+                        onClick = {
+                            settingsViewModel?.clearSearchHistory()
+                            android.widget.Toast.makeText(context, "Search history cleared.", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        showDivider = false
+                    )
+                }
+            }
 
-            val settingsViewModel = LocalSettingsViewModel.current
-            var forceTutorial by rememberSetting(SettingsManager.FORCE_TUTORIAL)
-            SettingsRowToggle(
-                title = "Force Tutorial Mode",
-                subtitle = "When Checked, the Tutorial Will Play Every Time the App Opens.",
-                icon = Symbols.Outlined.Warning,
-                isChecked = forceTutorial,
-                onCheckedChange = { forceTutorial = it }
-            )
-            
-            val context = androidx.compose.ui.platform.LocalContext.current
+            SettingsSectionHeader("Seasonal Themes & Doodle Previews")
+            SegmentedSettingsCard {
+                item {
+                    DoodlePreviewRow()
+                }
+                item {
+                    SettingsRowToggle(
+                        title = "Include Holiday Themes",
+                        subtitle = if (includeHolidayThemes) {
+                            "Festive and Tis the Season Are Always Selectable in Appearance."
+                        } else {
+                            "Off. Holiday Themes Appear Day After Thanksgiving Until Jan 1 (EST)."
+                        },
+                        icon = Symbols.Outlined.Palette,
+                        isChecked = includeHolidayThemes,
+                        onCheckedChange = {
+                            includeHolidayThemes = it
+                            com.pixel.intelligentsearch.feature.widget.WidgetDoodles.onSettingsChanged(context)
+                            updateWidgets(context)
+                        },
+                        showDivider = false
+                    )
+                }
+            }
 
-            SettingsRow(
-                title = "Reset Tutorial Progress",
-                subtitle = "Mark Tutorial as Incomplete and Restart Step Guide.",
-                icon = Symbols.Outlined.Refresh,
-                onClick = {
-                    if (settingsViewModel != null) {
-                        settingsViewModel.updateSetting(SettingsManager.TUTORIAL_STEP, 0)
-                        settingsViewModel.updateSetting(SettingsManager.TUTORIAL_COMPLETED, false)
-                    } else {
-                        prefs.edit {
-                            put(SettingsManager.TUTORIAL_STEP, 0)
-                            put(SettingsManager.TUTORIAL_COMPLETED, false)
-                        }
-                    }
-                    android.widget.Toast.makeText(context, "Tutorial progress reset.", android.widget.Toast.LENGTH_SHORT).show()
-                },
-                showDivider = true
-            )
+            SettingsSectionHeader("Search Fault Injection & HUD")
+            SegmentedSettingsCard {
+                item {
+                    SettingsRowToggle(
+                        title = "Simulate Web Latency",
+                        subtitle = "Adds a 2-Second Artificial Delay to Search Suggestions.",
+                        icon = Symbols.Outlined.HourglassEmpty,
+                        isChecked = simulateLatency,
+                        onCheckedChange = { simulateLatency = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    SettingsRowToggle(
+                        title = "Mock Large Dataset",
+                        subtitle = "Injects 50 Mock Contacts and Files into Search Lists.",
+                        icon = Symbols.Outlined.Layers,
+                        isChecked = mockLargeDataset,
+                        onCheckedChange = { mockLargeDataset = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    SettingsRowToggle(
+                        title = "Enable Verbose Logging",
+                        subtitle = "Print Query Logs and Load Frame Times in Logcat.",
+                        icon = Symbols.Outlined.Code,
+                        isChecked = verboseLogging,
+                        onCheckedChange = { verboseLogging = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    SettingsRowToggle(
+                        title = "Show Performance HUD",
+                        subtitle = "Render Search Latency and Results Count at Top of Overlay.",
+                        icon = Symbols.Outlined.Speed,
+                        isChecked = showPerfStats,
+                        onCheckedChange = { showPerfStats = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    SettingsRowToggle(
+                        title = "Mock Trending Queries",
+                        subtitle = "Force Mock Trending Query Topics When Search Bar Is Empty.",
+                        icon = Symbols.AutoMirrored.Outlined.TrendingUp,
+                        isChecked = mockTrending,
+                        onCheckedChange = { mockTrending = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    SettingsRowToggle(
+                        title = "Force Search API Error",
+                        subtitle = "Simulate Suggestion Fetch Failure and Display Error Banner.",
+                        icon = Symbols.Outlined.BugReport,
+                        isChecked = forceSearchError,
+                        onCheckedChange = { forceSearchError = it },
+                        showDivider = false
+                    )
+                }
+            }
 
-            SettingsRow(
-                title = "Clear Search History Cache",
-                subtitle = "Reset and Clear All Saved Recent Queries.",
-                icon = Symbols.Outlined.Delete,
-                onClick = {
-                    settingsViewModel?.clearSearchHistory()
-                    android.widget.Toast.makeText(context, "Search history cleared.", android.widget.Toast.LENGTH_SHORT).show()
-                },
-                showDivider = true
-            )
-
-            DoodlePreviewRow()
-
-            var includeHolidayThemes by rememberSetting(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES)
-            SettingsRowToggle(
-                title = "Include Holiday Themes",
-                subtitle = if (includeHolidayThemes) {
-                    "Festive and Tis the Season Are Always Selectable in Appearance."
-                } else {
-                    "Off. Holiday Themes Appear Day After Thanksgiving Until Jan 1 (EST)."
-                },
-                icon = Symbols.Outlined.Palette,
-                isChecked = includeHolidayThemes,
-                onCheckedChange = {
-                    includeHolidayThemes = it
-                    updateWidgets(context)
-                },
-                showDivider = true
-            )
-            
-            
-            
-            var simulateLatency by rememberSetting(SettingsManager.DEBUG_SIMULATE_LATENCY)
-            SettingsRowToggle(
-                title = "Simulate Web Latency",
-                subtitle = "Adds a 2-Second Artificial Delay to Search Suggestions.",
-                icon = Symbols.Outlined.HourglassEmpty,
-                isChecked = simulateLatency,
-                onCheckedChange = { simulateLatency = it },
-                showDivider = true
-            )
-
-            var mockLargeDataset by rememberSetting(SettingsManager.DEBUG_MOCK_LARGE_DATASET)
-            SettingsRowToggle(
-                title = "Mock Large Dataset",
-                subtitle = "Injects 50 Mock Contacts and Files into Search Lists.",
-                icon = Symbols.Outlined.Layers,
-                isChecked = mockLargeDataset,
-                onCheckedChange = { mockLargeDataset = it },
-                showDivider = true
-            )
-
-            var verboseLogging by rememberSetting(SettingsManager.DEBUG_VERBOSE_LOGGING)
-            SettingsRowToggle(
-                title = "Enable Verbose Logging",
-                subtitle = "Print Query Logs and Load Frame Times in Logcat.",
-                icon = Symbols.Outlined.Code,
-                isChecked = verboseLogging,
-                onCheckedChange = { verboseLogging = it },
-                showDivider = true
-            )
-            
-
-            var showPerfStats by rememberSetting(SettingsManager.DEBUG_SHOW_PERF_STATS)
-            SettingsRowToggle(
-                title = "Show Performance HUD",
-                subtitle = "Render Search Latency and Results Count at Top of Overlay.",
-                icon = Symbols.Outlined.Speed,
-                isChecked = showPerfStats,
-                onCheckedChange = { showPerfStats = it },
-                showDivider = true
-            )
-            
-            
-            var mockTrending by rememberSetting(SettingsManager.DEBUG_MOCK_TRENDING)
-            SettingsRowToggle(
-                title = "Mock Trending Queries",
-                subtitle = "Force Mock Trending Query Topics When Search Bar Is Empty.",
-                icon = Symbols.AutoMirrored.Outlined.TrendingUp,
-                isChecked = mockTrending,
-                onCheckedChange = { mockTrending = it },
-                showDivider = true
-            )
-
-            var forceSearchError by rememberSetting(SettingsManager.DEBUG_FORCE_SEARCH_ERROR)
-            SettingsRowToggle(
-                title = "Force Search API Error",
-                subtitle = "Simulate Suggestion Fetch Failure and Display Error Banner.",
-                icon = Symbols.Outlined.BugReport,
-                isChecked = forceSearchError,
-                onCheckedChange = { forceSearchError = it },
-                showDivider = true
-            )
-            
-            SettingsRow(
-                title = "Disable Debug Mode",
-                subtitle = "Turn Off Developer Settings and Exit.",
-                icon = Symbols.Outlined.Close,
-                onClick = onDisableDebug,
-                showDivider = false
-            )
+            SegmentedSettingsCard {
+                item {
+                    SettingsRow(
+                        title = "Disable Debug Mode",
+                        subtitle = "Turn Off Developer Settings and Exit.",
+                        icon = Symbols.Outlined.Close,
+                        onClick = onDisableDebug,
+                        showDivider = false,
+                        showChevron = false,
+                        trailingIcon = Symbols.Outlined.Close,
+                        trailingIconDescription = "Disable Debug Mode"
+                    )
+                }
+            }
         }
     }
 }
@@ -196,6 +223,7 @@ internal fun disableDebugMode(
         put(SettingsManager.DEBUG_UNLOCKED, false)
         if (hadHolidayOverride) put(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES, false)
     }
+    if (hadHolidayOverride) doodles.onSettingsChanged(context)
     if (!hadPreview && themeChangedOnClear) redraw()
 }
 
@@ -228,7 +256,7 @@ private fun DoodlePreviewRow() {
         isChecked = shown != null,
         onCheckedChange = { on -> show(if (on) lastPicked else null) },
         onClick = { browsing = true },
-        showDivider = true
+        showDivider = false
     )
     if (browsing) {
         DoodleGalleryDialog(previewing = shown, onPreview = ::show, onDismiss = { browsing = false })

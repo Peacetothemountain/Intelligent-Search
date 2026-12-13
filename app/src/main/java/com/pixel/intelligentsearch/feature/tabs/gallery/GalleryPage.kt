@@ -159,7 +159,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             if (pv.open && !pv.closing) {
                 val shown = pv.look
                 val fresh = when {
-                    pv.context == "shared" || shown == null -> pv.list.map { state.find(it.id) ?: it }
+                    pv.context == "shared" || pv.context == "grid" || shown == null -> pv.list.map { state.find(it.id) ?: it }
                     else -> state.previewList(pv.context, state.find(shown.id) ?: shown)
                 }
                 val at = fresh.indexOfFirst { it.id == shown?.id }
@@ -301,17 +301,27 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         }
     }
 
-    fun openPreview(look: Look, context: String, sceneKey: String?, fromRect: Rect? = null, fromBarRect: Rect? = null) {
+    fun openPreview(
+        look: Look,
+        context: String,
+        sceneKey: String?,
+        fromRect: Rect? = null,
+        fromBarRect: Rect? = null,
+        customList: List<Look>? = null
+    ) {
         if (pv.open) return
-        val list = state.previewList(context, look)
+        val list = customList?.takeIf { it.isNotEmpty() } ?: state.previewList(context, look)
         state.opens++
         pv.list = list
-        pv.index = list.indexOf(look).coerceAtLeast(0)
+        pv.index = list.indexOfFirst { it.id == look.id }.coerceAtLeast(0)
         pv.context = context
         pv.search = false
         pv.bare = false
         pv.applied = false
         pv.noHint = false
+        pv.designOverride = null
+        pv.peekDark = null
+        pv.comparing = false
         val from = fromRect ?: sceneKey?.let { boundsOf(scenes, it) }
         val root = rootCoords
         pv.from = from ?: Rect(Offset((root?.size?.width ?: 0) / 2f, (root?.size?.height ?: 0) / 2f), 0f)
@@ -349,7 +359,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
 
     fun pickSlot(look: Look, after: (Look) -> Unit) {
         pop = Pop.Dialog(
-            "Saved Looks Are Full", "You can keep five looks. Replace one to save another.", listOf(DialogAction("Cancel")),
+            "Saved Looks Are Full", "You can keep up to $MAX_SAVED_LOOKS looks. Replace one to save another.", listOf(DialogAction("Cancel")),
             picks = state.saved.toList(),
             onPick = { k ->
                 val old = state.saved[k]
@@ -368,10 +378,10 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             "Name This Look", null, listOf(DialogAction("Cancel"), DialogAction("Save", ButtonKind.Filled)),
             input = state.defaultName(look),
             onInput = { name ->
-                when {
-                    name.isBlank() -> "Give it a name."
-                    state.nameTaken(name) -> "You already have a look called “${name.trim()}”. Give this one another name."
-                    else -> { state.store(look, name.trim()); show(Snack("Saved to Yours.")); null }
+                state.validateName(name) ?: run {
+                    state.store(look, LookCode.normalizeName(name)!!)
+                    show(Snack("Saved to Yours."))
+                    null
                 }
             }
         )
@@ -462,17 +472,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         val items = mutableListOf<MenuItem>()
         fun rename(l: Look) = MenuItem(Symbols.Edit, "Rename") {
             pop = Pop.Dialog("Rename", null, listOf(DialogAction("Cancel"), DialogAction("Save", ButtonKind.Filled)), input = l.name, onInput = { n ->
-                if (n.isBlank()) "Give it a name."
-                else if (state.nameTaken(n, except = l.id)) "You already have a look called “${n.trim()}”. Give this one another name."
-                else {
-                    state.markMutated()
-                    val k = state.saved.indexOfFirst { it.id == l.id }
-                    val renamed = l.copy(name = n.trim())
-                    if (k >= 0) state.saved[k] = renamed
-                    if (state.current.id == l.id) state.current = renamed
-                    if (state.before?.id == l.id) state.before = renamed
-                    null
-                }
+                state.rename(l.id, n)
             })
         }
         when (kind) {
@@ -488,6 +488,13 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             }
             else -> {
                 items += rename(look)
+                val savedIdx = state.saved.indexOfFirst { it.id == look.id }
+                if (state.saved.size > 1 && savedIdx > 0) {
+                    items += MenuItem(Symbols.ChevronLeft, "Move Earlier") { state.moveSavedById(look.id, -1) }
+                }
+                if (state.saved.size > 1 && savedIdx in 0 until state.saved.lastIndex) {
+                    items += MenuItem(Symbols.ChevronRight, "Move Later") { state.moveSavedById(look.id, 1) }
+                }
                 if (!state.isSaved(state.current)) items += MenuItem(Symbols.SwapHoriz, "Replace with Current Look") {
                     val k = state.saved.indexOfFirst { it.id == look.id }
                     if (k >= 0) pop = Pop.Dialog("Replace “${look.name}”?", null, listOf(DialogAction("Cancel"), DialogAction("Replace", ButtonKind.Filled) {
@@ -504,11 +511,11 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                             state.current.copy(id = GalleryLive.LIVE_ID, origin = Origin.Mine).also { state.current = it }
                         } else null
                         show(Snack("“${look.name}” deleted.", "Undo") {
-                            if (state.saved.size < 5 && state.saved.none { it.id == look.id }) {
+                            if (state.saved.size < MAX_SAVED_LOOKS && state.saved.none { it.id == look.id }) {
                                 state.markMutated()
                                 val restored = look.copy(name = state.freeName(look.name))
                                 state.saved.add(k.coerceAtMost(state.saved.size), restored)
-                                if (detached != null && state.current === detached) state.current = restored
+                                if (detached != null && state.current == detached) state.current = restored
                                 if (state.before?.id == look.id) state.before = restored
                             }
                         })
@@ -543,19 +550,60 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         store?.start(activeWallpaperIds)
         onPauseOrDispose {}
     }
+    // Fan / Grid browse mode and multi-facet search/filter state.
+    var browseModeName by rememberSaveable { mutableStateOf(GalleryBrowseMode.Fan.name) }
+    val browseMode = GalleryBrowseMode.valueOf(browseModeName)
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+    var filterCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var filterColorName by rememberSaveable { mutableStateOf(ColorModeFilter.Any.name) }
+    var filterToneName by rememberSaveable { mutableStateOf(SurfaceToneFilter.Any.name) }
+    var filterDesignName by rememberSaveable { mutableStateOf(DesignFilter.Any.name) }
+    val filterState = GalleryFilterState(
+        query = filterQuery,
+        category = filterCategory,
+        colorMode = ColorModeFilter.valueOf(filterColorName),
+        surfaceTone = SurfaceToneFilter.valueOf(filterToneName),
+        design = DesignFilter.valueOf(filterDesignName)
+    )
+    fun updateFilter(next: GalleryFilterState) {
+        filterQuery = next.query
+        filterCategory = next.category
+        filterColorName = next.colorMode.name
+        filterToneName = next.surfaceTone.name
+        filterDesignName = next.design.name
+        if (next.isActive && browseModeName == GalleryBrowseMode.Fan.name) {
+            browseModeName = GalleryBrowseMode.Grid.name
+        }
+    }
+    val catalogLooks = remember { FAN_ORDER.map { fanLook(it) } }
+    val filteredLooks = remember(catalogLooks, filterState) { filterState.filterLooks(catalogLooks) }
+    val showGrid = browseMode == GalleryBrowseMode.Grid || filterState.isActive
+    val gridColumns = if (with(density) { windowSize.width.toDp() } >= 600.dp) 3 else 2
+    val gridRows = remember(filteredLooks, gridColumns) { filteredLooks.chunked(gridColumns) }
+
     // The tutorial's Gallery step: All Looks comes to the top, with the fan under it in the step's spotlight.
     val tourHere = TutorialManager.liveStep == TutorialManager.GALLERY_STEP
     val hasSeason = inSeason.isNotEmpty()
-    val keys = remember(hasSeason) {
+    val keys = remember(hasSeason, showGrid, gridRows.size) {
         buildList {
             add("title"); add("hero"); add("yoursHead"); add("yours")
             if (hasSeason) add("season")
-            add("allHead"); add("filters"); add("fan")
+            add("allHead"); add("filters"); add("facets")
+            if (showGrid) {
+                if (gridRows.isEmpty()) add("gridEmpty")
+                else for (r in gridRows.indices) add("gridRow:$r")
+            } else {
+                add("fan")
+            }
             add("foot")
         }
     }
     LaunchedEffect(tourHere) {
-        if (tourHere) keys.indexOf("allHead").takeIf { it >= 0 }?.let { listState.animateScrollToItem(it) }
+        if (tourHere) {
+            browseModeName = GalleryBrowseMode.Fan.name
+            updateFilter(GalleryFilterState())
+            keys.indexOf("allHead").takeIf { it >= 0 }?.let { listState.animateScrollToItem(it) }
+        }
     }
 
     // All Looks: the swatch fan and the clock its strips turn on. Its place is kept in the session, so a tab switch or a
@@ -597,12 +645,14 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             var onSetWallpaper: (Look) -> Unit = {}
             var onApply: (Look, Boolean, (Commit) -> Unit) -> Unit = { _, _, _ -> }
             var onSave: (Look) -> Unit = {}
+            var onShare: (Look) -> Unit = {}
             var onCustomize: () -> Unit = {}
             var onSnack: (Snack) -> Unit = {}
             var onTarget: suspend (Look, String) -> PreviewTarget? = { _, _ -> null }
             override fun setWallpaper(look: Look) = onSetWallpaper(look)
             override fun apply(look: Look, asBefore: Boolean, onDone: (Commit) -> Unit) = onApply(look, asBefore, onDone)
             override fun save(look: Look) = onSave(look)
+            override fun share(look: Look) = onShare(look)
             override fun customize() = onCustomize()
             override fun snack(s: Snack) = onSnack(s)
             override suspend fun target(look: Look, context: String): PreviewTarget? = onTarget(look, context)
@@ -615,6 +665,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     hostState.onSetWallpaper = ::askWallpaper
     hostState.onApply = { look, asBefore, onDone -> applyLook(look, asBefore, onDone = onDone) }
     hostState.onSave = ::save
+    hostState.onShare = ::share
     hostState.onCustomize = ::customize
     hostState.onSnack = ::show
     hostState.onTarget = target@{ look, context ->
@@ -622,6 +673,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             "hero" -> if (look.id == state.hero.id) "hero:${look.id}" else "rack:${look.id}"
             "yours" -> "yours:${look.id}"
             "season" -> if (look in inSeason) "season:${look.id}" else "rack:${look.id}"
+            "grid" -> "grid:${look.id}"
             "shared" -> "paste"
             else -> "rack:${look.id}"
         }
@@ -652,14 +704,17 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         var r = boundsOf(scenes, key)
         if (!visible(r) && context != "shared") {
             // Scroll the card under the preview into view first (the preview still covers the page).
-            val idx = keys.indexOf(
-                when {
-                    context == "yours" -> "yours"
-                    key.startsWith("season:") -> "season"
-                    key.startsWith("hero:") -> "hero"
-                    else -> "allHead"
+            val targetKey = when {
+                context == "yours" -> "yours"
+                key.startsWith("season:") -> "season"
+                key.startsWith("hero:") -> "hero"
+                key.startsWith("grid:") -> {
+                    val rowIdx = gridRows.indexOfFirst { row -> row.any { it.id == look.id } }
+                    if (rowIdx >= 0) "gridRow:$rowIdx" else "allHead"
                 }
-            ).takeIf { it >= 0 }
+                else -> "allHead"
+            }
+            val idx = keys.indexOf(targetKey).takeIf { it >= 0 }
             if (idx != null) {
                 listState.scrollToItem(idx, if (key.startsWith("rack:")) 0 else -with(density) { 200.dp.roundToPx() })
                 withFrameNanos { }
@@ -729,13 +784,13 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     ) {
         Box(modifier.fillMaxSize().onGloballyPositioned { rootCoords = it }) {
             // Colors only: the mesh the windows look through to, drawn behind the page (the real wallpaper needs nothing:
-            // Android draws it behind the window).
-            if (meshBehind) {
+            // Android draws it behind the window). Skipped while a full-screen preview covers it with its own opaque wallpaper.
+            if (meshBehind && (!covering || hasClearHoles)) {
+                val backdropBlurCache = remember { GalleryBlurEffectCache() }
                 WallMesh(
                     wallColors,
                     Modifier.fillMaxSize().graphicsLayer {
-                        val blurPx = pv.backdropBlur
-                        renderEffect = if (blurPx > 0.5f) BlurEffect(blurPx, blurPx, TileMode.Clamp) else null
+                        renderEffect = backdropBlurCache.forRadius(pv.backdropBlur)
                     }
                 )
             }
@@ -769,7 +824,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                             start = GalleryGutter, end = GalleryGutter, top = listTop, bottom = bottomPad + 16.dp
                         )
                     ) {
-                        items(keys, key = { it }, contentType = { it }) { key ->
+                        items(keys, key = { it }, contentType = { if (it.startsWith("gridRow:")) "gridRow" else it }) { key ->
                             when (key) {
                                 "title" -> DisplayTitle()
                                 "hero" -> HeroB(
@@ -778,7 +833,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                                     onOpen = { openPreview(state.hero, "hero", "hero:${state.hero.id}") },
                                     onApply = { applyLook(state.hero) }, onCustomize = ::customize
                                 )
-                                "yoursHead" -> SectionTitle("Yours") {
+                                "yoursHead" -> SectionTitle("Yours", count = state.saved.size.takeIf { it > 0 }) {
                                     Box(Modifier.onGloballyPositioned { scenes["paste"] = it; bars.remove("paste") }) {
                                         TonalIconButton("Paste a Code", Symbols.ContentPaste, ::paste)
                                     }
@@ -789,7 +844,8 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                                     onOpen = { look -> openPreview(look, "yours", "yours:${look.id}") },
                                     onMenu = { anchor, kind, look -> tileMenu(anchor, kind, look) },
                                     onSaveCurrent = { save(state.current) },
-                                    rootCoords = { rootCoords }
+                                    rootCoords = { rootCoords },
+                                    onMoveSaved = { id, delta -> state.moveSavedById(id, delta) }
                                 )
                                 "season" -> SeasonSection(
                                     season, inSeason, state, phoneDark,
@@ -797,19 +853,48 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                                     onOpen = { look -> openPreview(look, "season", "season:${look.id}") },
                                     onApply = { look -> applyLook(look) }, onCustomize = ::customize
                                 )
-                                // The counter says where the fan is in the deck; a tap on it opens the number picker.
-                                "allHead" -> SectionTitle("All Looks", badge = {
-                                    FanCounter(fan, { rootCoords }) { anchor ->
-                                        pop = Pop.Picker(anchor, lookOfStrip(fan.dest)) { k ->
-                                            fan.show(stripOfLook(k))
+                                // The counter says where the fan is in the deck; the toggle switches between Fan and Grid views.
+                                "allHead" -> SectionTitle(
+                                    title = "All Looks",
+                                    count = if (showGrid) filteredLooks.size else null,
+                                    badge = if (showGrid) null else ({
+                                        FanCounter(fan, { rootCoords }) { anchor ->
+                                            pop = Pop.Picker(anchor, lookOfStrip(fan.dest)) { k ->
+                                                fan.show(stripOfLook(k))
+                                                scope.launch { listState.animateScrollToItem(keys.indexOf("allHead")) }
+                                            }
+                                        }
+                                    }),
+                                    trailing = {
+                                        GalleryBrowseModeToggle(
+                                            mode = if (showGrid) GalleryBrowseMode.Grid else GalleryBrowseMode.Fan,
+                                            onMode = { nextMode ->
+                                                browseModeName = nextMode.name
+                                                if (nextMode == GalleryBrowseMode.Fan && filterState.isActive) {
+                                                    updateFilter(filterState.clear())
+                                                }
+                                            }
+                                        )
+                                    }
+                                )
+                                "filters" -> FanChips(
+                                    selected = if (showGrid) filterState.category else chip,
+                                    onPick = { f ->
+                                        if (showGrid) {
+                                            updateFilter(filterState.copy(category = if (filterState.category == f) null else f))
+                                        } else {
+                                            fan.show(stripOfLook(FAN_ORDER.indexOf(FAN_GROUPS.first { it.f == f }.ids[0])))
                                             scope.launch { listState.animateScrollToItem(keys.indexOf("allHead")) }
                                         }
                                     }
-                                })
-                                "filters" -> FanChips(chip) { f ->
-                                    fan.show(stripOfLook(FAN_ORDER.indexOf(FAN_GROUPS.first { it.f == f }.ids[0])))
-                                    scope.launch { listState.animateScrollToItem(keys.indexOf("allHead")) }
-                                }
+                                )
+                                "facets" -> GallerySearchAndFacets(
+                                    filter = filterState,
+                                    resultCount = filteredLooks.size,
+                                    totalCount = catalogLooks.size,
+                                    onChange = ::updateFilter
+                                )
+                                "gridEmpty" -> GalleryEmptyGrid(onClear = { updateFilter(filterState.clear()) })
                                 "fan" -> Box(Modifier.tutorialSpot(TutorialManager.GALLERY_STEP)) { SwatchFan(
                                     fan, phoneDark, GalleryGutter, wallColors,
                                     fanActions,
@@ -821,11 +906,27 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                                     } else Dp.Unspecified
                                 ) }
                                 "foot" -> Footer()
+                                else -> if (key.startsWith("gridRow:")) {
+                                    val rowIndex = key.removePrefix("gridRow:").toIntOrNull()
+                                    val rowLooks = if (rowIndex != null) gridRows.getOrNull(rowIndex) else null
+                                    if (rowLooks != null) {
+                                        GalleryGridRow(
+                                            rowLooks = rowLooks,
+                                            columns = gridColumns,
+                                            state = state,
+                                            phoneDark = phoneDark,
+                                            register = { k, c -> scenes[k] = c },
+                                            registerBar = { k, c -> bars[k] = c },
+                                            onOpen = { look -> openPreview(look, "grid", "grid:${look.id}", customList = filteredLooks) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
                 // The page (not drawn while the full preview covers it), with the page glow at its top.
+                val popupBlurCache = remember { GalleryPopupBlurCache() }
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -841,15 +942,36 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                             else drawContent()
                         }
                         // Behind the number picker and How Looks Work everything on the page blurs as they come in.
-                        .then(if (blurOn) Modifier.graphicsLayer { renderEffect = popupBlurEffect(popBlurSigma, popBlur.value, density) } else Modifier)
+                        // Skipped while the page is occluded by the full preview.
+                        .then(
+                            if (blurOn) {
+                                Modifier.graphicsLayer {
+                                    renderEffect = if (coveringState.value) {
+                                        null
+                                    } else {
+                                        popupBlurCache.forPopup(popBlurSigma, popBlur.value, density)
+                                    }
+                                }
+                            } else Modifier
+                        )
                 ) {
                     if (blurOn) {
                         val pillBlur = LocalPillBlur.current
-                        val topStrength = remember(coveringState, topBlurState) {
-                            { if (coveringState.value) 0f else topBlurState.value }
+                        // Fade out the inner top/bottom band blurs as the full-screen popup blur takes over so we never
+                        // stack a full-screen blurBands pass underneath popupBlurEffect.
+                        val topStrength = remember(coveringState, topBlurState, popBlur) {
+                            {
+                                val popFade = (1f - popBlur.value).coerceIn(0f, 1f)
+                                if (coveringState.value || popFade <= 0.01f) 0f else topBlurState.value * popFade
+                            }
                         }
-                        val bottomBlur = remember(pillBlur, coveringState) {
-                            pillBlur?.let { PillBlur(it.height) { if (coveringState.value) 0f else it.strength() } }
+                        val bottomBlur = remember(pillBlur, coveringState, popBlur) {
+                            pillBlur?.let {
+                                PillBlur(it.height) {
+                                    val popFade = (1f - popBlur.value).coerceIn(0f, 1f)
+                                    if (coveringState.value || popFade <= 0.01f) 0f else it.strength() * popFade
+                                }
+                            }
                         }
                         // The page runs on under the top bar and the pill, and softens into a blur there.
                         Box(
@@ -906,3 +1028,45 @@ private class PopScrim(val sigma: Dp, val dark: Float, val light: Float)
 
 private val PICKER_SCRIM = PopScrim(6.dp, dark = 0.10f, light = 0.05f)
 private val SHEET_SCRIM = PopScrim(10.dp, dark = 0.20f, light = 0.11f)
+
+/** Caches a [BlurEffect] by pixel radius so draw-phase layer evaluations do not allocate per frame. */
+internal class GalleryBlurEffectCache {
+    private var lastRadius = Float.NaN
+    private var cached: androidx.compose.ui.graphics.RenderEffect? = null
+
+    fun forRadius(radiusPx: Float): androidx.compose.ui.graphics.RenderEffect? {
+        if (radiusPx <= 0.5f) {
+            lastRadius = 0f
+            cached = null
+            return null
+        }
+        val quantized = (radiusPx * 2f).toInt() * 0.5f
+        if (quantized == lastRadius) return cached
+        lastRadius = quantized
+        cached = BlurEffect(quantized, quantized, TileMode.Clamp)
+        return cached
+    }
+}
+
+/** Caches [popupBlurEffect] across steady frames while popup sigma and progress remain unchanged. */
+private class GalleryPopupBlurCache {
+    private var lastSigma = Dp.Unspecified
+    private var lastProgress = Float.NaN
+    private var lastDensity = Float.NaN
+    private var cached: androidx.compose.ui.graphics.RenderEffect? = null
+
+    fun forPopup(sigma: Dp, progress: Float, density: androidx.compose.ui.unit.Density): androidx.compose.ui.graphics.RenderEffect? {
+        if (progress <= 0.004f) {
+            lastProgress = 0f
+            cached = null
+            return null
+        }
+        val clamped = progress.coerceAtMost(1f)
+        if (sigma == lastSigma && clamped == lastProgress && density.density == lastDensity) return cached
+        lastSigma = sigma
+        lastProgress = clamped
+        lastDensity = density.density
+        cached = popupBlurEffect(sigma, clamped, density)
+        return cached
+    }
+}

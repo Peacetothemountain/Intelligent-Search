@@ -17,35 +17,65 @@ import com.pixel.intelligentsearch.core.data.settings.put
 import com.pixel.intelligentsearch.core.data.settings.get
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.*
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
-import kotlin.math.roundToInt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.theme.DynamicThemeDetector
@@ -61,6 +91,42 @@ import androidx.core.content.edit
 private data class SlotPreviewItem(val slotKey: String, val label: String, val resId: Int)
 
 private val DESIGN_STYLE_OPTIONS = listOf("System Default", "Material You (Minimal)")
+
+private val WIDGET_EDITOR_TABS = listOf(
+    Triple("Appearance", Symbols.Outlined.Palette, Symbols.Filled.Palette),
+    Triple("Colors", Symbols.Outlined.Tune, Symbols.Filled.Tune),
+    Triple("Shortcuts", Symbols.Outlined.Widgets, Symbols.Filled.Widgets)
+)
+
+/** Material Symbols vertical overflow menu icon (3 dots) used by the Widget Editor TopAppBar. */
+private val MoreVertSymbol: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "MoreVert",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        val fill = SolidColor(Color.Black)
+        path(fill = fill) {
+            // Top dot (12, 6, r = 2)
+            moveTo(12f, 4f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 8f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 4f)
+            close()
+            // Middle dot (12, 12, r = 2)
+            moveTo(12f, 10f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 14f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 10f)
+            close()
+            // Bottom dot (12, 18, r = 2)
+            moveTo(12f, 16f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 20f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 16f)
+            close()
+        }
+    }.build()
+}
 
 /**
  * The live preview's pill: its fill, and whether that fill is light, which picks the colors of the icons on it. The
@@ -262,8 +328,11 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     val context = LocalContext.current
     val widgetSettingsViewModel = LocalSettingsViewModel.current
     val density = androidx.compose.ui.platform.LocalDensity.current
-    // State the editor's sections share; sections bind it under these names so their code reads the same.
-    val ui = remember { WidgetEditorState(initialSlotItemHeightPx = with(density) { 84.dp.toPx() }) }
+    val initialSlotHeightPx = with(density) { 84.dp.toPx() }
+    // State the editor's sections share, persisted across configuration changes and process death.
+    val ui = rememberSaveable(saver = widgetEditorStateSaver(initialSlotHeightPx)) {
+        WidgetEditorState(initialSlotItemHeightPx = initialSlotHeightPx)
+    }
     val pendingCustomShortcutTypes = ui.pendingCustomShortcutTypes
     val pendingCustomShortcutValues = ui.pendingCustomShortcutValues
     
@@ -293,24 +362,30 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             "News" to Symbols.AutoMirrored.Filled.Article,
             "Calculator" to Symbols.Filled.Calculate,
             "Voice Nebula" to ImageVector.vectorResource(theme, res, com.pixel.intelligentsearch.R.drawable.ic_voice_nebula),
+            "Discover Page" to ImageVector.vectorResource(theme, res, com.pixel.intelligentsearch.R.drawable.ic_discover_page),
             ("Discover" to Symbols.Filled.Explore).takeIf { discoverAvailable }
         )
     }
 
-    val themeStyleState = remember { mutableStateOf(prefs[SettingsManager.WIDGET_THEME_STYLE]) }
+    val themeStyleState = rememberSaveable { mutableStateOf(prefs[SettingsManager.WIDGET_THEME_STYLE]) }
     var localThemeStyle by themeStyleState
     val isSystem = localThemeStyle == "System Default"
 
-    // Each design is edited as one value. WidgetSettingsStore owns the stored keys and the fallbacks to the keys
-    // older versions shared between designs; the widget renderer reads the same store.
+    // Each design is edited as one value and persisted via SavedState across process death. WidgetSettingsStore owns
+    // the stored keys and fallbacks; the widget renderer reads the same store.
     val isDynamicActive = remember(context) { DynamicThemeDetector.isDynamicColorActive(context) }
     val defaultUserMaterialColor = MaterialTheme.colorScheme.primary.toArgb()
-    val widgetStore = remember(prefs) { WidgetSettingsStore(prefs) }
-    val systemDraft = remember {
-        mutableStateOf(widgetStore.load(WidgetDesign.SYSTEM, WidgetDefaults(defaultUserMaterialColor, isDynamicActive)))
+    val widgetDefaults = remember(defaultUserMaterialColor, isDynamicActive) {
+        WidgetDefaults(defaultUserMaterialColor, isDynamicActive)
     }
-    val materialDraft = remember {
-        mutableStateOf(widgetStore.load(WidgetDesign.MATERIAL, WidgetDefaults(defaultUserMaterialColor, isDynamicActive)))
+    val widgetStore = remember(prefs) { WidgetSettingsStore(prefs) }
+    val initialSystem = remember(widgetStore, widgetDefaults) { widgetStore.load(WidgetDesign.SYSTEM, widgetDefaults) }
+    val initialMaterial = remember(widgetStore, widgetDefaults) { widgetStore.load(WidgetDesign.MATERIAL, widgetDefaults) }
+    val systemDraft = rememberSaveable(stateSaver = widgetDesignSettingsSaver(WidgetDesign.SYSTEM, widgetDefaults)) {
+        mutableStateOf(initialSystem)
+    }
+    val materialDraft = rememberSaveable(stateSaver = widgetDesignSettingsSaver(WidgetDesign.MATERIAL, widgetDefaults)) {
+        mutableStateOf(initialMaterial)
     }
 
     // The design being edited; isolated sub-composables read its fields so slider drags never recompose the screen.
@@ -321,18 +396,20 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     val hapticEngine = remember(context) { com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.get(context) }
     val coroutineScope = rememberCoroutineScope()
 
-    // What was last loaded or saved, to tell whether there are unsaved changes.
-    var savedThemeStyle by remember { mutableStateOf(localThemeStyle) }
-    var savedSystem by remember { mutableStateOf(systemDraft.value) }
-    var savedMaterial by remember { mutableStateOf(materialDraft.value) }
+    // What was last loaded or saved on disk, to tell whether there are unsaved changes (even after process restore).
+    var savedThemeStyle by remember { mutableStateOf(prefs[SettingsManager.WIDGET_THEME_STYLE]) }
+    var savedSystem by remember { mutableStateOf(initialSystem) }
+    var savedMaterial by remember { mutableStateOf(initialMaterial) }
 
     // The widget's design profiles, as Application Search's pill profiles work. The profile on the widget is the one
     // last saved; picking another puts its design in the editor, and Save puts it on the widget.
-    val profiles = remember(prefs) { WidgetProfiles(prefs, WidgetDefaults(defaultUserMaterialColor, isDynamicActive)) }
+    val profiles = remember(prefs, widgetDefaults) { WidgetProfiles(prefs, widgetDefaults) }
     var widgetProfile by remember { mutableIntStateOf(profiles.activeProfile) }
-    var activeProfile by remember { mutableIntStateOf(widgetProfile) }
-    // Profiles left with changes during this visit: Save keeps them, leaving without saving discards them.
-    val leftProfiles = remember { mutableStateMapOf<Int, WidgetProfileDesign>() }
+    var activeProfile by rememberSaveable { mutableIntStateOf(widgetProfile) }
+    // Profiles left with changes during this visit, also preserved across process death until saved or discarded.
+    val leftProfiles = rememberSaveable(saver = leftProfilesSaver(widgetDefaults)) {
+        mutableStateMapOf<Int, WidgetProfileDesign>()
+    }
     fun designOf(style: String) = if (style == "System Default") WidgetDesign.SYSTEM else WidgetDesign.MATERIAL
     fun editorDesign() = WidgetProfileDesign(designOf(localThemeStyle), systemDraft.value, materialDraft.value)
     fun widgetDesign() = WidgetProfileDesign(designOf(savedThemeStyle), savedSystem, savedMaterial)
@@ -396,6 +473,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             .put(SettingsManager.WIDGET_THEME_STYLE, activeStyle)
             .apply()
         widgetSettingsViewModel?.updateSetting(SettingsManager.WIDGET_THEME_STYLE, activeStyle)
+        com.pixel.intelligentsearch.feature.widget.WidgetDoodles.onSettingsChanged(context)
         updateWidgets(context)
         android.widget.Toast.makeText(
             context,
@@ -416,6 +494,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         if (activeProfile == widgetProfile) {
             widgetStore.saveShowDoodles(if (isSystem) WidgetDesign.SYSTEM else WidgetDesign.MATERIAL, show)
             if (isSystem) savedSystem = savedSystem.copy(showDoodles = show) else savedMaterial = savedMaterial.copy(showDoodles = show)
+            com.pixel.intelligentsearch.feature.widget.WidgetDoodles.onSettingsChanged(context)
             updateWidgets(context)
         }
     }
@@ -506,75 +585,131 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
 
     // At large text the bar's buttons leave the title too little room; it then has a line of its own under the bar.
     var titleFitsInBar by remember { mutableStateOf(true) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    val canPinWidget by produceState(initialValue = false, context) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            android.appwidget.AppWidgetManager.getInstance(context)?.isRequestPinAppWidgetSupported == true
+        }
+    }
+    val dirtyProfiles by remember {
+        derivedStateOf {
+            buildSet {
+                addAll(leftProfiles.keys)
+                if (editorDesign() != profiles.design(activeProfile, widgetDesign()) ||
+                    pendingCustomShortcutTypes.isNotEmpty() ||
+                    pendingCustomShortcutValues.isNotEmpty()
+                ) {
+                    add(activeProfile)
+                }
+            }
+        }
+    }
 
-    Scaffold(containerColor = Color.Transparent, topBar = {
+    Scaffold(
+        containerColor = Color.Transparent,
+        topBar = {
             SettingsTopBar(
                 "Widget Customization",
                 onBack = handleBack,
                 smallTitle = true,
                 onTitleFitsInBar = { titleFitsInBar = it },
                 actions = {
-                    IconButton(onClick = { showSetupCodeDialog = true }) {
-                        Icon(Icons.Outlined.Share, contentDescription = "Share or Use a Setup Code")
+                    FilledTonalButton(
+                        onClick = saveSettings,
+                        enabled = hasUnsavedChanges,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.testTag("widget_save_button")
+                    ) {
+                        Text("Save", fontWeight = FontWeight.SemiBold)
                     }
-                    // As on Application Search: Reset puts the profile's saved state in the editor (Save puts it on
-                    // the widget), and the save button records the editor's design as that saved state.
-                    ProfileStateActions(
-                        profile = activeProfile,
-                        onReset = {
-                            pendingCustomShortcutTypes.clear()
-                            pendingCustomShortcutValues.clear()
-                            loadDesign(profiles.savedState(activeProfile, widgetDesign()))
-                        },
-                        onSave = { profiles.saveState(activeProfile, editorDesign()) }
-                    )
-                    val canPinWidget by produceState(initialValue = false, context) {
-                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            android.appwidget.AppWidgetManager.getInstance(context)?.isRequestPinAppWidgetSupported == true
-                        }
-                    }
-                    if (canPinWidget) {
+                    Box {
                         IconButton(
-                            onClick = {
-                                // The launcher previews the saved design: changes in the preview are saved first.
-                                if (hasUnsavedChanges) showSaveBeforePinDialog = true else pinWidget()
-                            }
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("widget_overflow_button")
                         ) {
-                            Icon(Symbols.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = "Add Widget to Home Screen")
+                            Icon(MoreVertSymbol, contentDescription = "More options")
                         }
-                    }
-                    TextButton(onClick = saveSettings) {
-                        Text("Save", color = MaterialTheme.colorScheme.onSurface)
+                        DropdownMenuPopup(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties()
+                        ) {
+                            val itemCount = if (canPinWidget) 4 else 3
+                            var itemIndex = 0
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(0, 1),
+                                containerColor = com.pixel.intelligentsearch.core.ui.MenuStyle.containerColor(),
+                                border = com.pixel.intelligentsearch.core.ui.MenuStyle.border()
+                            ) {
+                                DropdownMenuItem(
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showSetupCodeDialog = true
+                                    },
+                                    text = { Text("Share Setup Code") },
+                                    leadingIcon = { Icon(Symbols.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    shape = MenuDefaults.itemShape(itemIndex++, itemCount).shape
+                                )
+                                if (canPinWidget) {
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            if (hasUnsavedChanges) showSaveBeforePinDialog = true else pinWidget()
+                                        },
+                                        text = { Text("Add to Home Screen") },
+                                        leadingIcon = { Icon(Symbols.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        shape = MenuDefaults.itemShape(itemIndex++, itemCount).shape
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        profiles.saveState(activeProfile, editorDesign())
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Profile $activeProfile's reset checkpoint saved.",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    text = { Text("Save Reset Checkpoint") },
+                                    leadingIcon = { Icon(Symbols.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    shape = MenuDefaults.itemShape(itemIndex++, itemCount).shape
+                                )
+                                DropdownMenuItem(
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        pendingCustomShortcutTypes.clear()
+                                        pendingCustomShortcutValues.clear()
+                                        loadDesign(profiles.savedState(activeProfile, widgetDesign()))
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Profile $activeProfile reset to its checkpoint.",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    text = { Text("Reset to Checkpoint") },
+                                    leadingIcon = { Icon(Symbols.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    shape = MenuDefaults.itemShape(itemIndex, itemCount).shape
+                                )
+                            }
+                        }
                     }
                 }
             )
         }
     ) { padding ->
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding)) {
-        // Where the preview, profiles and selectors pinned at the top would leave the tab little or no room (a phone
-        // on its side, or large text and display size, where the pinned part alone can be taller than the window), the
-        // whole page scrolls as one instead, so every control can be reached. The pinned part is measured where the
-        // tab starts, which is the same whether the page scrolls or not.
-        var pinnedHeightPx by remember { mutableIntStateOf(0) }
-        val pinnedHeight = with(density) { pinnedHeightPx.toDp() }
-        val scrollsAsOne = maxHeight < WIDGET_EDITOR_PINNED_MIN_HEIGHT || maxHeight - pinnedHeight < WIDGET_EDITOR_TAB_MIN_HEIGHT
         val isMaterialDesign = !isSystem
-        // Color Studio holds the search bar's palette (Custom subtheme) and, on the Material design, the Inner
-        // Pill & Circle's: derivedStateOf ensures dragging sliders never recomposes the screen or tab bar.
-        val hasColorStudio by remember(activeDraft, isMaterialDesign) {
-            derivedStateOf { isMaterialDesign || activeDraft.value.subtheme == "Custom" }
-        }
-        val activeTabName by remember(ui, activeDraft, isMaterialDesign) {
+        val activeTabName by remember(ui) {
             derivedStateOf {
-                val colorStudioAvailable = isMaterialDesign || activeDraft.value.subtheme == "Custom"
                 when (val name = ui.selectedTabName) {
-                    "Appearance", "Shortcuts" -> name
-                    "Color Studio" -> if (colorStudioAvailable) name else "Appearance"
+                    "Appearance", "Colors", "Shortcuts" -> name
+                    "Color Studio" -> "Colors"
                     else -> "Appearance"
                 }
             }
         }
-        // Remember the fallback, so a tab that comes back later (picking Custom again) doesn't reopen on its own.
         LaunchedEffect(activeTabName) {
             if (ui.selectedTabName != activeTabName) ui.selectedTabName = activeTabName
         }
@@ -582,60 +717,100 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (scrollsAsOne) Modifier.verticalScroll(rememberScrollState(), enabled = ui.draggingSlotKey == null)
-                    else Modifier
-                )
+                .padding(padding)
         ) {
-            if (!titleFitsInBar) {
-                SettingsPageTitleBelowBar(
-                    "Widget Customization",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Normal
-                )
-            }
+            // ONLY the compact Live Preview Card (with integrated Profile pill + System/Material toggle) stays pinned,
+            // so the live preview never scrolls off-screen while dragging sliders.
             WidgetLivePreviewCard(
                 activeDraft = activeDraft,
                 isMaterialDesign = isMaterialDesign,
-                isDynamicActive = isDynamicActive
-            )
-
-            WidgetTopControls(
-                activeProfile = activeProfile,
-                onSelectProfile = { id -> switchProfile(id) },
-                themeStyle = localThemeStyle,
-                onSelectThemeStyle = { localThemeStyle = it },
-                fields = fields,
-                activeDraft = activeDraft,
-                hasColorStudio = hasColorStudio,
-                activeTabName = activeTabName,
-                onSelectTab = { ui.selectedTabName = it }
-            )
-
-            WidgetTabBody(
-                activeTabName = activeTabName,
-                scrollsAsOne = scrollsAsOne,
-                fields = fields,
-                activeDraft = activeDraft,
-                ui = ui,
-                colors = colors,
-                themeStyleState = themeStyleState,
-                isMaterialDesign = isMaterialDesign,
                 isDynamicActive = isDynamicActive,
-                view = view,
-                hapticEngine = hapticEngine,
-                coroutineScope = coroutineScope,
-                density = density,
-                shortcutOptions = shortcutOptions,
-                onShowDoodlesChanged = applyDoodlesNow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (scrollsAsOne) Modifier else Modifier.weight(1f))
-                    .onPlaced { pinnedHeightPx = it.positionInParent().y.roundToInt() }
+                activeProfile = activeProfile,
+                dirtyProfiles = dirtyProfiles,
+                onSelectProfile = ::switchProfile,
+                themeStyle = localThemeStyle,
+                onSelectThemeStyle = { localThemeStyle = it }
             )
+
+            // Subtheme strip, 3 always-visible tabs (Appearance, Colors, Shortcuts), and active tab content scroll
+            // smoothly together beneath the pinned live preview.
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState(), enabled = ui.draggingSlotKey == null)
+                    .padding(top = 8.dp, bottom = 16.dp)
+                    .testTag("widget_editor_scroll"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!titleFitsInBar) {
+                    SettingsPageTitleBelowBar(
+                        "Widget Customization",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Normal
+                    )
+                }
+
+                WidgetSubthemeBar(
+                    fields = fields,
+                    activeDraft = activeDraft,
+                    themeStyle = localThemeStyle,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+
+                ShellSelector(
+                    options = WIDGET_EDITOR_TABS,
+                    selected = WIDGET_EDITOR_TABS.first { it.first == activeTabName },
+                    onSelect = { ui.selectedTabName = it.first },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    itemHeight = 44.dp,
+                    role = Role.Tab,
+                    containerColor = MaterialTheme.colorScheme.pageTrack(0.5f),
+                    shape = RoundedCornerShape(28.dp),
+                    indicatorShape = RoundedCornerShape(24.dp)
+                ) { tab, isSel ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSel) tab.third else tab.second,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = tab.first,
+                            autoSize = oneLineAutoSize(MaterialTheme.typography.labelMedium),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                WidgetTabBody(
+                    activeTabName = activeTabName,
+                    fields = fields,
+                    activeDraft = activeDraft,
+                    ui = ui,
+                    colors = colors,
+                    themeStyleState = themeStyleState,
+                    isMaterialDesign = isMaterialDesign,
+                    isDynamicActive = isDynamicActive,
+                    view = view,
+                    hapticEngine = hapticEngine,
+                    coroutineScope = coroutineScope,
+                    density = density,
+                    shortcutOptions = shortcutOptions,
+                    onShowDoodlesChanged = applyDoodlesNow,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             WidgetEditorDialogs(fields = fields, ui = ui, colors = colors, shortcutOptions = shortcutOptions, prefs = prefs)
-        }
         }
     }
 }
@@ -644,7 +819,12 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
 private fun WidgetLivePreviewCard(
     activeDraft: State<WidgetDesignSettings>,
     isMaterialDesign: Boolean,
-    isDynamicActive: Boolean
+    isDynamicActive: Boolean,
+    activeProfile: Int,
+    dirtyProfiles: Set<Int>,
+    onSelectProfile: (Int) -> Unit,
+    themeStyle: String,
+    onSelectThemeStyle: (String) -> Unit
 ) {
     val context = LocalContext.current
     // Live Preview Card (Pinned at the top for real-time visual feedback), on the preview stage (the page's own
@@ -693,49 +873,98 @@ private fun WidgetLivePreviewCard(
             else DynamicThemeDetector.resolveWidgetColors(context, isDark)
         }
     }
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .height(150.dp)
-            .matteShell(previewShellLook, RoundedCornerShape(24.dp)),
-        contentAlignment = Alignment.Center
+            .matteShell(previewShellLook, RoundedCornerShape(24.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("widget_live_preview_card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        val isCustomTheme = previewDraft.subtheme == "Custom" && !fullChristmasPreview
-        // The wave behind the preview takes the custom color as picked, opacity and all.
-        val waveColor = if (isCustomTheme) {
-            Color(computedCustomColorInt)
-        } else {
-            MaterialTheme.colorScheme.primary
+        androidx.compose.foundation.layout.FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            CompactProfileSelectorPill(
+                count = WidgetProfiles.PROFILE_COUNT,
+                selected = activeProfile,
+                onSelect = onSelectProfile,
+                dirtyProfiles = dirtyProfiles
+            )
+            if (previewDraft.showGIcon && previewDraft.showDoodles) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .testTag("widget_preview_doodles_badge"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = DoodleBrushIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Doodles On",
+                        style = MaterialTheme.typography.labelSmall,
+                        autoSize = oneLineAutoSize(MaterialTheme.typography.labelSmall),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
-        GeminiCornerSwipeWaveLayer(
-            colorPrimary = waveColor,
-            colorSecondary = waveColor,
-            colorTertiary = waveColor,
-            colorAccent = waveColor,
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
-        )
+                .height(92.dp)
+                .clip(RoundedCornerShape(18.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            val isCustomTheme = previewDraft.subtheme == "Custom" && !fullChristmasPreview
+            // The wave behind the preview takes the custom color as picked, opacity and all.
+            val waveColor = if (isCustomTheme) {
+                Color(computedCustomColorInt)
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
 
-        val effectiveGIconTheme = if (fullChristmasPreview) "Material G Icon" else previewDraft.gIconTheme
-        val isPreviewPillLight = previewColors.pill.isLight
+            GeminiCornerSwipeWaveLayer(
+                colorPrimary = waveColor,
+                colorSecondary = waveColor,
+                colorTertiary = waveColor,
+                colorAccent = waveColor,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
+            )
 
-        val gPrimary = previewColors.accentPrimary
-        // The Material G style's icons are the search overlay's, worked out from these.
-        val mPrimary = Color(previewColors.materialIconAccents.primary)
-        val mSecondary = Color(previewColors.materialIconAccents.secondary)
-        val mTertiary = Color(previewColors.materialIconAccents.tertiary)
+            val effectiveGIconTheme = if (fullChristmasPreview) "Material G Icon" else previewDraft.gIconTheme
+            val isPreviewPillLight = previewColors.pill.isLight
 
-        // The bar's outline and corners, as the widget draws them.
-        val barShape = com.pixel.intelligentsearch.feature.widget.WidgetBarShape.of(previewDraft, isMaterialDesign)
-        val showsCircle = previewDraft.actionIcon != "None" && isMaterialDesign
-        // As the widget: the backgrounds are one backdrop behind the icons, faded at once, and the icons
-        // over it are laid out on the same lines without backgrounds of their own.
-        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            val gPrimary = previewColors.accentPrimary
+            // The Material G style's icons are the search overlay's, worked out from these.
+            val mPrimary = Color(previewColors.materialIconAccents.primary)
+            val mSecondary = Color(previewColors.materialIconAccents.secondary)
+            val mTertiary = Color(previewColors.materialIconAccents.tertiary)
+
+            // The bar's outline and corners, as the widget draws them.
+            val barShape = com.pixel.intelligentsearch.feature.widget.WidgetBarShape.of(previewDraft, isMaterialDesign)
+            val showsCircle = previewDraft.actionIcon != "None" && isMaterialDesign
+            // As the widget: the backgrounds are one backdrop behind the icons, faded at once, and the icons
+            // over it are laid out on the same lines without backgrounds of their own.
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
             WidgetPreviewBackdrop(
                 colors = previewColors,
                 shape = barShape,
@@ -938,102 +1167,23 @@ private fun WidgetLivePreviewCard(
                 )
             }
         }
-    }
-}
+        }
 
-@Composable
-private fun WidgetTopControls(
-    activeProfile: Int,
-    onSelectProfile: (Int) -> Unit,
-    themeStyle: String,
-    onSelectThemeStyle: (String) -> Unit,
-    fields: WidgetDraftFields,
-    activeDraft: State<WidgetDesignSettings>,
-    hasColorStudio: Boolean,
-    activeTabName: String,
-    onSelectTab: (String) -> Unit
-) {
-    val isSystem = themeStyle == "System Default"
-
-    // Widget Profiles: five whole designs to switch between, as on Application Search.
-    ProfileSelector(
-        count = WidgetProfiles.PROFILE_COUNT,
-        selected = activeProfile,
-        onSelect = onSelectProfile,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-    )
-
-    // System vs Material Design Switcher, in a settings card as it always was.
-    SettingsCard(
-        // 12dp more inset than the card's own 4dp.
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-        lit = false
-    ) {
+        val isSystemStyle = themeStyle == "System Default"
         ShellSelector(
             options = DESIGN_STYLE_OPTIONS,
-            selected = if (isSystem) "System Default" else "Material You (Minimal)",
-            // Only shows the other design; its own settings, like the Material design's Inner Pill & Circle
-            // State, stay as the user left them.
+            selected = if (isSystemStyle) "System Default" else "Material You (Minimal)",
             onSelect = onSelectThemeStyle,
-            itemHeight = 44.dp,
-            indicatorShape = RoundedCornerShape(24.dp)
+            itemHeight = 36.dp,
+            containerColor = MaterialTheme.colorScheme.pageTrack(0.55f),
+            shape = RoundedCornerShape(20.dp),
+            indicatorShape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
         ) { option, isSel ->
-            // Wraps between its words at large text rather than spill out of its half.
             OneLineLabel(
                 if (option == "System Default") "System Design" else "Material Design",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
-            )
-        }
-    }
-
-    // The subtheme pills, above the tabs since they decide what the tabs hold (Color Studio needs Custom).
-    WidgetSubthemeBar(
-        fields = fields,
-        activeDraft = activeDraft,
-        themeStyle = themeStyle,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-    )
-
-    // Material 3 Expressive Segmented Tab Bar: each tab's outlined icon, and the filled one it shows while selected.
-    val tabs = remember(hasColorStudio) {
-        listOfNotNull(
-            Triple("Appearance", Symbols.Outlined.Palette, Symbols.Filled.Palette),
-            if (hasColorStudio) Triple("Color Studio", Symbols.Outlined.Tune, Symbols.Filled.Tune) else null,
-            Triple("Shortcuts", Symbols.Outlined.Widgets, Symbols.Filled.Widgets)
-        )
-    }
-
-    ShellSelector(
-        options = tabs,
-        selected = tabs.first { it.first == activeTabName },
-        onSelect = { onSelectTab(it.first) },
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        itemHeight = 44.dp,
-        role = androidx.compose.ui.semantics.Role.Tab,
-        // The tab bar's own track, with the matte grain added.
-        containerColor = MaterialTheme.colorScheme.pageTrack(0.5f),
-        shape = RoundedCornerShape(28.dp),
-        indicatorShape = RoundedCornerShape(24.dp)
-    ) { tab, isSel ->
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        ) {
-            Icon(
-                imageVector = if (isSel) tab.third else tab.second,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = tab.first,
-                autoSize = oneLineAutoSize(MaterialTheme.typography.labelMedium),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
     }
@@ -1060,7 +1210,6 @@ private fun WidgetSubthemeBar(
 @Composable
 private fun WidgetTabBody(
     activeTabName: String,
-    scrollsAsOne: Boolean,
     fields: WidgetDraftFields,
     activeDraft: State<WidgetDesignSettings>,
     ui: WidgetEditorState,
@@ -1076,47 +1225,38 @@ private fun WidgetTabBody(
     onShowDoodlesChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Scrollable Content for Active Tab: its own scroll under the pinned top, or part of the page's.
-    Box(modifier = modifier) {
-        Column(
-            modifier = Modifier
-                .then(
-                    if (scrollsAsOne) Modifier.fillMaxWidth()
-                    else Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = ui.draggingSlotKey == null)
-                )
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            when (activeTabName) {
-                "Appearance" -> WidgetAppearanceTab(
-                    fields = fields,
-                    ui = ui,
-                    colors = colors,
-                    themeStyle = themeStyleState,
-                    view = view,
-                    hapticEngine = hapticEngine,
-                    onShowDoodlesChanged = onShowDoodlesChanged
-                )
+    Column(
+        modifier = modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        when (activeTabName) {
+            "Appearance" -> WidgetAppearanceTab(
+                fields = fields,
+                themeStyle = themeStyleState,
+                onShowDoodlesChanged = onShowDoodlesChanged
+            )
 
-                "Color Studio" -> WidgetColorStudioTabHost(
-                    fields = fields,
-                    activeDraft = activeDraft,
-                    ui = ui,
-                    isMaterialDesign = isMaterialDesign,
-                    isDynamicActive = isDynamicActive
-                )
+            "Colors" -> WidgetColorStudioTabHost(
+                fields = fields,
+                activeDraft = activeDraft,
+                ui = ui,
+                colors = colors,
+                isMaterialDesign = isMaterialDesign,
+                isDynamicActive = isDynamicActive,
+                view = view,
+                hapticEngine = hapticEngine
+            )
 
-                "Shortcuts" -> WidgetShortcutsTab(
-                    fields = fields,
-                    ui = ui,
-                    view = view,
-                    hapticEngine = hapticEngine,
-                    coroutineScope = coroutineScope,
-                    density = density,
-                    shortcutOptions = shortcutOptions,
-                    themeStyle = themeStyleState
-                )
-            }
+            "Shortcuts" -> WidgetShortcutsTab(
+                fields = fields,
+                ui = ui,
+                view = view,
+                hapticEngine = hapticEngine,
+                coroutineScope = coroutineScope,
+                density = density,
+                shortcutOptions = shortcutOptions,
+                themeStyle = themeStyleState
+            )
         }
     }
 }
@@ -1126,8 +1266,11 @@ private fun WidgetColorStudioTabHost(
     fields: WidgetDraftFields,
     activeDraft: State<WidgetDesignSettings>,
     ui: WidgetEditorState,
+    colors: WidgetColorSelection,
     isMaterialDesign: Boolean,
-    isDynamicActive: Boolean
+    isDynamicActive: Boolean,
+    view: android.view.View,
+    hapticEngine: com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 ) {
     val context = LocalContext.current
     val draft = activeDraft.value
@@ -1168,21 +1311,14 @@ private fun WidgetColorStudioTabHost(
     WidgetColorStudioTab(
         fields = fields,
         ui = ui,
+        colors = colors,
         computedCustomColorInt = computedCustomColorInt,
         isMaterialDesign = isMaterialDesign,
-        barBackground = pill.fill.copy(alpha = pill.fill.alpha * opaqueBackdrop)
+        barBackground = pill.fill.copy(alpha = pill.fill.alpha * opaqueBackdrop),
+        view = view,
+        hapticEngine = hapticEngine
     )
 }
-
-/**
- * The least height Widget Customization keeps its preview, profiles and selectors pinned at the top in. Below it (the
- * window height Material counts as compact: a phone on its side) they would leave the tab under them no room, so the
- * page scrolls as one.
- */
-private val WIDGET_EDITOR_PINNED_MIN_HEIGHT = 480.dp
-
-/** The least room the tab under the pinned part keeps; with less, the page scrolls as one. */
-private val WIDGET_EDITOR_TAB_MIN_HEIGHT = 240.dp
 
 /**
  * The live preview's backdrop, drawn as the widget draws its own: the outline (the Material design's rim) filling the
@@ -1226,10 +1362,11 @@ internal fun WidgetPreviewBackdrop(
 
 /**
  * A widget shortcut as the editor names it. "Discover" opens the Google app's feed, so it is named Google Discover
- * there, apart from the app's own Discover page; the stored key stays "Discover".
+ * there, apart from the app's own Discover page ("Discover Page", shown as Discover); the stored keys stay stable.
  */
 internal fun shortcutDisplayName(key: String): String = when (key) {
     "Discover" -> "Google Discover"
+    "Discover Page" -> "Discover"
     // Stored, shared in setup codes and read by the widget under their old names; shown as TalkBack says them.
     "Live" -> "Assistant"
     "Translate (text)" -> "Translate Text"

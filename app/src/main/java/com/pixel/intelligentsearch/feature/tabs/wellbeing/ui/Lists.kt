@@ -78,6 +78,7 @@ import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Fmt
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Period
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Range
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.WellbeingModel
+import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -98,13 +99,15 @@ internal fun LazyListScope.appsCardItems(
     m: WellbeingModel,
     p: Period,
     view: ViewState,
-    actions: WellbeingActions
+    actions: WellbeingActions,
+    effectiveSel: Int? = m.validSel(p, view.sel)
 ) {
-    val model = m.apps(p, view.sel)
+    val safeSel = m.validSel(p, effectiveSel)
+    val model = m.apps(p, safeSel)
     val shown = if (view.showAll || model.scoped) model.rows else model.rows.take(5)
     if (shown.size <= 5) {
         item(key = "apps", contentType = "apps_card") {
-            AppsCard(m, p, view, actions)
+            AppsCard(m, p, view, actions, safeSel)
         }
         return
     }
@@ -156,7 +159,7 @@ internal fun LazyListScope.appsCardItems(
                 )
         ) {
             CompositionLocalProvider(LocalContentColor provides c.onSurface) {
-                FillRow(m, p, "apps", r, model.max, i, shown.size, view, actions, colors, 40.dp, showDelta = !model.scoped)
+                FillRow(m, p, "apps", r, model.max, i, shown.size, view, actions, colors, 40.dp, showDelta = !model.scoped, effectiveSel = safeSel)
             }
         }
     }
@@ -261,9 +264,16 @@ private fun Modifier.appsCardSlice(
 }
 
 @Composable
-internal fun AppsCard(m: WellbeingModel, p: Period, view: ViewState, actions: WellbeingActions) {
+internal fun AppsCard(
+    m: WellbeingModel,
+    p: Period,
+    view: ViewState,
+    actions: WellbeingActions,
+    effectiveSel: Int? = m.validSel(p, view.sel)
+) {
     val c = MaterialTheme.colorScheme
-    val model = m.apps(p, view.sel)
+    val safeSel = m.validSel(p, effectiveSel)
+    val model = m.apps(p, safeSel)
     val shown = if (view.showAll || model.scoped) model.rows else model.rows.take(5)
     val colors = remember(c) {
         RowColors(c.surfaceContainerHigh, c.secondaryContainer, c.primaryContainer, c.onPrimaryContainer, c.onSurface, null)
@@ -273,9 +283,9 @@ internal fun AppsCard(m: WellbeingModel, p: Period, view: ViewState, actions: We
             CardTitle(model.head, Modifier.padding(horizontal = 8.dp))
             Gap(8.dp)
             if (shown.isEmpty()) {
-                val hourSec = view.sel?.let { m.h.days[p.day]?.hours?.getOrNull(it) } ?: 0
+                val hourSec = safeSel?.let { m.h.days[p.day]?.hours?.getOrNull(it) } ?: 0
                 val empty = when {
-                    p.range != Range.Day || view.sel == null -> "No apps on screen yet."
+                    p.range != Range.Day || safeSel == null -> "No apps on screen yet."
                     hourSec >= 30 -> "No app had a minute or more in this hour."
                     else -> "No apps on screen in this hour."
                 }
@@ -283,7 +293,7 @@ internal fun AppsCard(m: WellbeingModel, p: Period, view: ViewState, actions: We
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 shown.forEachIndexed { i, r ->
-                    FillRow(m, p, "apps", r, model.max, i, shown.size, view, actions, colors, 40.dp, showDelta = !model.scoped)
+                    FillRow(m, p, "apps", r, model.max, i, shown.size, view, actions, colors, 40.dp, showDelta = !model.scoped, effectiveSel = safeSel)
                 }
             }
             if (!model.scoped && model.rows.size > 5) PreviewButton(if (view.showAll) "Show Fewer" else "Show All ${model.rows.size} Apps", ButtonKind.Text, onClick = { view.showAll = !view.showAll })
@@ -295,7 +305,7 @@ internal fun AppsCard(m: WellbeingModel, p: Period, view: ViewState, actions: We
 @Composable
 private fun FillRow(
     m: WellbeingModel, p: Period, list: String, r: AppRow, max: Int, index: Int, count: Int, view: ViewState, actions: WellbeingActions,
-    colors: RowColors, iconSize: Dp, showDelta: Boolean
+    colors: RowColors, iconSize: Dp, showDelta: Boolean, effectiveSel: Int? = m.validSel(p, view.sel)
 ) {
     val id = "$list:${r.key}"
     val open = view.open == id
@@ -304,7 +314,7 @@ private fun FillRow(
     // The gap an open row takes from its neighbors springs open and shut. The spatial spring overshoots, and a padding
     // can't be negative (closing a row crashed the app): the gap never goes below none.
     val gapState = animateDpAsState(if (open) 6.dp else 0.dp, Springs.spatial(), label = "gap")
-    val fracState = animateFloatAsState(r.sec.toFloat() / max(1, max), Springs.spatial(), label = "fill")
+    val fracState = animateFloatAsState(r.barSec.toFloat() / max(1, max), Springs.spatial(), label = "fill")
     val fillColorState = animateColorAsState(if (open && colors.ring == null) colors.openFill else colors.fill, Springs.effects(), label = "fillc")
     val textColor by animateColorAsState(if (open && colors.ring == null) colors.openText else colors.text, Springs.effects(), label = "text")
     val subColor by animateColorAsState(if (open && colors.ring == null) colors.openText else MaterialTheme.colorScheme.onSurfaceVariant, Springs.effects(), label = "sub")
@@ -376,7 +386,7 @@ private fun FillRow(
             }
         }
         // With a day's bar picked on Week or Month the app rows are that day's, and so is what opens under one.
-        val scope = view.sel?.takeIf { p.range != Range.Day && list == "apps" }?.let { Period(Range.Day, m.selectedDay(p, it)) } ?: p
+        val scope = m.validSel(p, effectiveSel)?.takeIf { p.range != Range.Day && list == "apps" }?.let { Period(Range.Day, m.selectedDay(p, it)) } ?: p
         AnimatedVisibility(open, enter = panelEnter, exit = panelExit) { Panel(m, scope, r.key, actions, colors.ring != null, rowShowsChange = moved || isNew) }
     }
 }
@@ -656,32 +666,38 @@ internal fun openedAfter(m: WellbeingModel, followed: Int, senders: List<com.pix
 }
 
 @Composable
-internal fun RecapEntry(m: WellbeingModel, onOpen: () -> Unit) {
+internal fun RecapEntry(m: WellbeingModel, weekStart: LocalDate? = null, onOpen: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val large = largeText()
-    if (!m.recapReady) {
-        val ready = m.recapReadyOn()
+    val targetWeek = weekStart?.let { m.weekStart(it) }
+    val ready = if (targetWeek != null) m.isWeekRecapReady(targetWeek) else m.recapReady
+    if (!ready) {
+        if (targetWeek != null) return
+        val nextReady = m.recapReadyOn()
         MatteCard(Modifier.fillMaxWidth(), padding = 16.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!large) { ShapeStack(40.dp); HGap(16.dp) }
-                Text("Your first week in review is ready on ${Fmt.weekday(ready)}, ${Fmt.shortDate(ready)}.", style = WbType.body14, color = c.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Text("Your first week in review is ready on ${Fmt.weekday(nextReady)}, ${Fmt.shortDate(nextReady)}.", style = WbType.body14, color = c.onSurfaceVariant, modifier = Modifier.weight(1f))
             }
         }
         return
     }
-    val r = m.recap()
-    val line = if (r.cmp.dir == Dir.None) "${Fmt.dur(r.avgSec)} a day." else "${Fmt.dur(r.avgSec)} a day, ${if (r.cmp.dir == Dir.Same) "about the same as the week before" else "${Fmt.durMin(abs(r.cmp.diffMin).toDouble())} ${if (r.cmp.dir == Dir.Less) "less" else "more"} than the week before"}."
+    val r = if (targetWeek != null) m.recap(targetWeek) else m.recap()
+    val baseLine = if (r.cmp.dir == Dir.None) "${Fmt.dur(r.avgSec)} a day." else "${Fmt.dur(r.avgSec)} a day, ${if (r.cmp.dir == Dir.Same) "about the same as the week before" else "${Fmt.durMin(abs(r.cmp.diffMin).toDouble())} ${if (r.cmp.dir == Dir.Less) "less" else "more"} than the week before"}."
+    val goalNote = if (r.goalSec != null && r.underGoalDays != null) " ${r.underGoalDays} of 7 days under goal." else ""
+    val line = baseLine + goalNote
+    val eyebrow = if (targetWeek != null) "View Recap" else "Your Week in Review"
     val shape = RoundedCornerShape(28.dp)
     Row(
         Modifier.fillMaxWidth().matteCard(shape)
             .bouncyClickable(shape, onClickLabel = "Open") { onOpen() }
-            .clearAndSetSemantics { contentDescription = Fmt.say("Your week in review, ${r.name}. $line") }
+            .clearAndSetSemantics { contentDescription = Fmt.say("$eyebrow, ${r.name}. $line") }
             .padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (!large) { ShapeStack(56.dp); HGap(16.dp) }
         Column(Modifier.weight(1f)) {
-            Text("Your Week in Review", style = WbType.label12.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = c.primary)
+            Text(eyebrow, style = WbType.label12.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = c.primary)
             Text(r.name, style = WbType.title16, color = c.onSurface)
             Text(line, style = WbType.body14, color = c.onSurfaceVariant)
         }

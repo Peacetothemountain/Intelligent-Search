@@ -127,6 +127,7 @@ internal data class Look(
 internal fun gName(g: String?) = when (g) {
     G_SYSTEM -> "Google's colors"
     G_ACCENTED -> "Accented"
+    G_CUSTOM -> "Custom"
     else -> "Material"
 }
 
@@ -349,9 +350,17 @@ internal fun fullRack(today: LocalDate): List<Look> = rack("all", today) + rack(
 internal fun weekKey(today: LocalDate): String =
     "${today.get(IsoFields.WEEK_BASED_YEAR)}-W${today.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)}"
 
-/** Look of the week: the ISO week number modulo the non-seasonal looks, worked out on the phone; skips the look that is on. */
+private val CATALOG_LOOK_IDS: Set<String> by lazy { FAN_ORDER.toHashSet() }
+
+/** Whether [id] belongs to the active Swatch Fan catalog (excludes legacy orphan looks like "classic"). */
+internal fun isCatalogLook(id: String): Boolean = id in CATALOG_LOOK_IDS
+
+/** Non-seasonal built-in looks in the active catalog, eligible to be Look of the Week. */
+internal fun heroPool(today: LocalDate): List<Look> = rack("all", today).filter { it.id in CATALOG_LOOK_IDS }
+
+/** Look of the week: the ISO week number modulo the non-seasonal catalog looks, worked out on the phone; skips the look that is on. */
 internal fun lookOfTheWeek(today: LocalDate, currentId: String): Look {
-    val pool = rack("all", today)
+    val pool = heroPool(today)
     var i = today.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR) % pool.size
     if (pool[i].id == currentId) i = (i + 1) % pool.size
     return pool[i]
@@ -393,7 +402,7 @@ internal fun Look.spoken(on: Boolean, phoneDark: Boolean, today: LocalDate): Str
  */
 internal object LookCode {
     private val SUBTHEMES = setOf("System", "Light", "Dark", "Material", "Custom")
-    private val G_STYLES = setOf(G_SYSTEM, G_MATERIAL, G_ACCENTED)
+    private val G_STYLES = setOf(G_SYSTEM, G_MATERIAL, G_ACCENTED, G_CUSTOM)
     private val CLOCKS = setOf("cookie", "sunny", "square", "digital")
     private val NAME = Regex("^[\\p{L}\\p{N} ._'&-]{1,24}$")
     /** The most pasted text, code and unpacked look read: far above any real code, far below what could hurt. */
@@ -549,6 +558,16 @@ internal object LookCode {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Validates and normalizes a user-entered look name (Save / Rename) using the exact same rules [shortName]
+     * enforces when decoding look codes, so any saved or renamed look round-trips losslessly.
+     */
+    fun normalizeName(raw: String): String? {
+        val name = raw.trim().replace(Regex("\\s+"), " ")
+        if (name.isEmpty() || name.length > 24) return null
+        return name.takeIf { NAME.matches(it) }
     }
 
     /**

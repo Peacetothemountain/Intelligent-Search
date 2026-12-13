@@ -9,6 +9,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusState
@@ -464,6 +466,61 @@ private class FocusRingNode(
     }
 }
 
+private class DerivedFocusRingElement(
+    private val key1: Any?,
+    private val key2: Any?,
+    private val shape: Shape,
+    private val visible: () -> Boolean
+) : ModifierNodeElement<DerivedFocusRingNode>() {
+    override fun create(): DerivedFocusRingNode = DerivedFocusRingNode(key1, key2, shape, visible)
+
+    override fun update(node: DerivedFocusRingNode) {
+        node.update(key1, key2, shape, visible)
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is DerivedFocusRingElement) return false
+        return key1 == other.key1 && key2 == other.key2 && shape == other.shape
+    }
+
+    override fun hashCode(): Int {
+        var result = key1?.hashCode() ?: 0
+        result = 31 * result + (key2?.hashCode() ?: 0)
+        result = 31 * result + shape.hashCode()
+        return result
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "derivedFocusRing"
+        properties["key1"] = key1
+        properties["key2"] = key2
+        properties["shape"] = shape
+    }
+}
+
+private class DerivedFocusRingNode(
+    private var key1: Any?,
+    private var key2: Any?,
+    shape: Shape,
+    visible: () -> Boolean
+) : DelegatingNode() {
+    private var derivedVisible: State<Boolean> = derivedStateOf(visible)
+    private val ringNode = delegate(FocusRingNode(shape = shape, visible = { derivedVisible.value }))
+
+    fun update(key1: Any?, key2: Any?, shape: Shape, visible: () -> Boolean) {
+        val keysChanged = this.key1 != key1 || this.key2 != key2
+        this.key1 = key1
+        this.key2 = key2
+        if (keysChanged) {
+            derivedVisible = derivedStateOf(visible)
+            ringNode.update(shape, visible = { derivedVisible.value })
+        } else {
+            ringNode.update(shape)
+        }
+    }
+}
+
 /**
  * The keyboard focus ring: a [FOCUS_RING_WIDTH] line in the theme's secondary colour along [shape], drawn over the
  * content while [visible] says so. [bouncyClickable] draws it for real focus; the search overlay draws it on the
@@ -472,6 +529,18 @@ private class FocusRingNode(
  */
 fun Modifier.focusRing(shape: Shape = RectangleShape, visible: () -> Boolean): Modifier =
     this then FocusRingElement(shape, visible)
+
+/**
+ * Snapshot-state variant of [focusRing] backed by a node-owned [derivedStateOf] keyed on [key1] and [key2].
+ * When shared state (such as a highlighted item key) changes, only nodes whose boolean result actually flips
+ * invalidate their draw pass; unaffected rows neither recompose nor redraw.
+ */
+internal fun Modifier.derivedFocusRing(
+    key1: Any?,
+    key2: Any?,
+    shape: Shape = RectangleShape,
+    visible: () -> Boolean
+): Modifier = this then DerivedFocusRingElement(key1, key2, shape, visible)
 
 /**
  * Lets a keyboard reorder a row the user otherwise drags (WCAG 2.1.1): while the row or something in it has focus,

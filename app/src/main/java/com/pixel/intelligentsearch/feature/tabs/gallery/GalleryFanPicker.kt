@@ -39,7 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -109,8 +109,11 @@ internal fun FanCounter(engine: FanEngine, rootCoords: () -> LayoutCoordinates?,
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
-    val measurer = rememberTextMeasurer(cacheSize = 8)
-    val digits = remember(style, density) { with(density) { measurer.measure("${engine.n}", style).size.width.toDp() } }
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val layouts = remember(measurer, style, engine.n) {
+        Array(engine.n) { i -> measurer.measure("${i + 1}", style) }
+    }
+    val digits = remember(layouts, density) { with(density) { (layouts.lastOrNull()?.size?.width ?: 0).toDp() } }
     val on = scheme.onPrimaryContainer
     val pill = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val at = lookOfStrip(engine.top) + 1
@@ -152,8 +155,8 @@ internal fun FanCounter(engine: FanEngine, rootCoords: () -> LayoutCoordinates?,
                         val pos = (engine.n - 1 - engine.p).coerceIn(-0.3f, engine.n - 0.7f)
                         val first = floor(pos).toInt()
                         for (k in first..first + 1) {
-                            if (k !in 0 until engine.n) continue
-                            val l = measurer.measure("${k + 1}", style)
+                            if (k !in layouts.indices) continue
+                            val l = layouts[k]
                             drawText(l, on, Offset(size.width - l.size.width, (size.height - l.size.height) / 2f + (k - pos) * size.height))
                         }
                     }
@@ -235,9 +238,11 @@ internal fun NumberPicker(pick: Pop.Picker, phoneDark: Boolean, onClose: () -> U
             // The wheel: 40 dp a number. It follows the finger, coasts to where its speed would carry it and snaps to a
             // number; a touch that never moves is a tap on that number.
             val pitch = with(density) { 40.dp.toPx() }
-            val measurer = rememberTextMeasurer(cacheSize = 96)
+            val measurer = rememberTextMeasurer(cacheSize = 0)
             val plain = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
             val bold = plain.copy(fontWeight = FontWeight.Bold)
+            val plainLayouts = remember(measurer, plain, n) { Array(n) { i -> measurer.measure("${i + 1}", plain) } }
+            val boldLayouts = remember(measurer, bold, n) { Array(n) { i -> measurer.measure("${i + 1}", bold) } }
             val look = fanLook(FAN_ORDER[chosen])
             Box(
                 Modifier
@@ -296,28 +301,36 @@ internal fun NumberPicker(pick: Pop.Picker, phoneDark: Boolean, onClose: () -> U
                         }
                     }
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        val at = wheel.value
-                        val mid = size.height / 2f
-                        // The chosen number's pill, standing still in the middle.
+                    .drawWithCache {
                         val pw = size.width - 18.dp.toPx()
                         val ph = 44.dp.toPx()
-                        drawRoundRect(scheme.primaryContainer, Offset((size.width - pw) / 2f, mid - ph / 2f), Size(pw, ph), CornerRadius(ph / 2f))
-                        val c = at.roundToInt().coerceIn(0, n - 1)
-                        for (i in max(0, floor(at).toInt() - 3)..min(n - 1, ceil(at).toInt() + 3)) {
-                            val d = i - at
-                            val a = abs(d)
-                            // Its neighbors: smaller, fainter and a little closer together the further from the middle.
-                            val alpha = (1f - 0.36f * a).coerceIn(0f, 1f)
-                            if (alpha <= 0.01f) continue
-                            val l = measurer.measure("${i + 1}", if (i == c) bold else plain)
-                            val cy = mid + d * pitch * (1f - 0.045f * min(a, 3f))
-                            scale(max(0.5f, 1f - 0.19f * a), Offset(size.width / 2f, cy)) {
-                                drawText(l, (if (i == c) scheme.onPrimaryContainer else scheme.onSurface).copy(alpha = alpha), Offset((size.width - l.size.width) / 2f, cy - l.size.height / 2f))
+                        val mid = size.height / 2f
+                        val pillTopLeft = Offset((size.width - pw) / 2f, mid - ph / 2f)
+                        val pillSize = Size(pw, ph)
+                        val pillCorner = CornerRadius(ph / 2f)
+                        val fadeBrush = Brush.verticalGradient(
+                            0f to Color.Transparent, 0.24f to Color.Black, 0.76f to Color.Black, 1f to Color.Transparent
+                        )
+                        onDrawWithContent {
+                            val at = wheel.value
+                            // The chosen number's pill, standing still in the middle.
+                            drawRoundRect(scheme.primaryContainer, pillTopLeft, pillSize, pillCorner)
+                            val c = at.roundToInt().coerceIn(0, n - 1)
+                            for (i in max(0, floor(at).toInt() - 3)..min(n - 1, ceil(at).toInt() + 3)) {
+                                val d = i - at
+                                val a = abs(d)
+                                // Its neighbors: smaller, fainter and a little closer together the further from the middle.
+                                val alpha = (1f - 0.36f * a).coerceIn(0f, 1f)
+                                if (alpha <= 0.01f) continue
+                                val l = if (i == c) boldLayouts[i] else plainLayouts[i]
+                                val cy = mid + d * pitch * (1f - 0.045f * min(a, 3f))
+                                scale(max(0.5f, 1f - 0.19f * a), Offset(size.width / 2f, cy)) {
+                                    drawText(l, (if (i == c) scheme.onPrimaryContainer else scheme.onSurface).copy(alpha = alpha), Offset((size.width - l.size.width) / 2f, cy - l.size.height / 2f))
+                                }
                             }
+                            // The numbers go out softly toward the wheel's top and bottom.
+                            drawRect(fadeBrush, blendMode = BlendMode.DstIn)
                         }
-                        // The numbers go out softly toward the wheel's top and bottom.
-                        drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.24f to Color.Black, 0.76f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                     }
             )
             Column(Modifier.padding(start = 10.dp).weight(1f).heightIn(min = 200.dp)) {

@@ -1,33 +1,72 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper
+import android.content.Intent
 import android.content.SharedPreferences
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.*
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Immutable
+private data class InstalledShortcutApp(
+    val label: String,
+    val packageName: String
+)
 
 private val HEX_COLOR_REGEX = Regex("^#?[0-9A-Fa-f]{6}$")
 private const val HEX_COLOR_HINT = "Enter six hex digits, e.g. #4285F4"
@@ -90,13 +129,15 @@ internal fun WidgetEditorDialogs(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("Select Widget Shortcut", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 16.dp))
-                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                    columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(4),
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
                     modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -192,8 +233,14 @@ internal fun WidgetEditorDialogs(
                                             )
                                             DropdownMenuItem(
                                                 onClick = {
-                                                    customInputValue = ""
-                                                    showCustomUrlDialogFor = option.first
+                                                    val shortcutKey = option.first
+                                                    val existingType = pendingCustomShortcutTypes[shortcutKey]
+                                                        ?: prefs.getString("${shortcutKey}_custom_type", "default")
+                                                    val existingValue = pendingCustomShortcutValues[shortcutKey]
+                                                        ?: prefs.getString("${shortcutKey}_custom_value", "")
+                                                        ?: ""
+                                                    customInputValue = if (existingType == "url") existingValue else ""
+                                                    showCustomUrlDialogFor = shortcutKey
                                                     expandedDropdownFor = null
                                                 },
                                                 text = { Text("Custom Website (URL)") },
@@ -201,8 +248,14 @@ internal fun WidgetEditorDialogs(
                                             )
                                             DropdownMenuItem(
                                                 onClick = {
-                                                    customInputValue = ""
-                                                    showCustomAppDialogFor = option.first
+                                                    val shortcutKey = option.first
+                                                    val existingType = pendingCustomShortcutTypes[shortcutKey]
+                                                        ?: prefs.getString("${shortcutKey}_custom_type", "default")
+                                                    val existingValue = pendingCustomShortcutValues[shortcutKey]
+                                                        ?: prefs.getString("${shortcutKey}_custom_value", "")
+                                                        ?: ""
+                                                    customInputValue = if (existingType == "app") existingValue else ""
+                                                    showCustomAppDialogFor = shortcutKey
                                                     expandedDropdownFor = null
                                                 },
                                                 text = { Text("Custom App") },
@@ -372,46 +425,156 @@ internal fun WidgetEditorDialogs(
     showCustomAppDialogFor?.let { appSlot ->
         key(appSlot) {
             // The widget opens the app through its launch intent and falls back to the default target without one,
-            // so only an installed app that can be launched is accepted.
-            val packageManager = LocalContext.current.packageManager
+            // so only an installed launchable app is accepted. Apps and validation run off the main thread.
+            val context = LocalContext.current
+            val packageManager = context.packageManager
+            val ioDispatcher = remember { if (Build.FINGERPRINT == "robolectric") Dispatchers.Unconfined else Dispatchers.IO }
             val appState = rememberTextFieldState(initialText = customInputValue)
             val appValue = appState.text.toString()
             LaunchedEffect(appState) {
                 snapshotFlow { appState.text.toString() }.collect { customInputValue = it }
             }
-            val packageName = appValue.trim()
-            val installed = remember(packageName) {
-                PACKAGE_NAME_REGEX.matches(packageName) && packageManager.getLaunchIntentForPackage(packageName) != null
+            val query = appValue.trim()
+
+            val installedApps by produceState<List<InstalledShortcutApp>>(initialValue = emptyList(), packageManager) {
+                value = withContext(ioDispatcher) {
+                    val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    val seen = HashSet<String>()
+                    packageManager.queryIntentActivities(launchIntent, 0)
+                        .mapNotNull { info ->
+                            val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                            if (!seen.add(pkg)) return@mapNotNull null
+                            val label = runCatching { info.loadLabel(packageManager).toString() }
+                                .getOrNull()
+                                ?.takeIf { it.isNotBlank() }
+                                ?: pkg
+                            InstalledShortcutApp(label = label, packageName = pkg)
+                        }
+                        .sortedBy { it.label.lowercase() }
+                }
             }
-            androidx.compose.material3.AlertDialog(
+
+            val filteredApps = remember(installedApps, query) {
+                if (query.isBlank()) installedApps
+                else installedApps.filter {
+                    it.label.contains(query, ignoreCase = true) ||
+                        it.packageName.contains(query, ignoreCase = true)
+                }
+            }
+
+            val installed by produceState(initialValue = false, query, installedApps) {
+                value = if (query.isEmpty()) {
+                    false
+                } else if (installedApps.any { it.packageName == query }) {
+                    true
+                } else if (!PACKAGE_NAME_REGEX.matches(query)) {
+                    false
+                } else {
+                    withContext(ioDispatcher) {
+                        packageManager.getLaunchIntentForPackage(query) != null
+                    }
+                }
+            }
+
+            fun selectApp(selectedPackage: String) {
+                pendingCustomShortcutTypes[appSlot] = "app"
+                pendingCustomShortcutValues[appSlot] = selectedPackage
+                when (activeShortcutSlot) {
+                    1 -> localShortcut1 = appSlot
+                    2 -> localShortcut2 = appSlot
+                    3 -> localShortcut3 = appSlot
+                }
+                showShortcutSheet = false
+                showCustomAppDialogFor = null
+            }
+
+            AlertDialog(
                 onDismissRequest = { showCustomAppDialogFor = null },
                 properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
                 title = { Text("Custom App for $appSlot") },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        androidx.compose.material3.OutlinedTextField(
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
                             state = appState,
-                            label = { Text("Enter Package Name") },
+                            label = { Text("Search Apps or Enter Package Name") },
                             lineLimits = TextFieldLineLimits.SingleLine,
-                            isError = packageName.isNotEmpty() && !installed,
-                            supportingText = if (packageName.isNotEmpty() && !installed) {
+                            isError = query.isNotEmpty() && !installed && filteredApps.isEmpty(),
+                            supportingText = if (query.isNotEmpty() && !installed && filteredApps.isEmpty()) {
                                 { Text("No installed app with that package name") }
-                            } else null
+                            } else null,
+                            modifier = Modifier.fillMaxWidth()
                         )
+                        if (filteredApps.isNotEmpty()) {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            ) {
+                                items(
+                                    items = filteredApps,
+                                    key = { it.packageName }
+                                ) { app ->
+                                    val isSelected = app.packageName == query
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { selectApp(app.packageName) }
+                                            .background(
+                                                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                                else MaterialTheme.colorScheme.surfaceContainerLow
+                                            )
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Symbols.Outlined.Apps,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = app.label,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = app.packageName,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Symbols.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                                }
+                            }
+                        }
                     }
                 },
                 confirmButton = {
-                    TextButton(enabled = installed, onClick = {
-                        pendingCustomShortcutTypes[appSlot] = "app"
-                        pendingCustomShortcutValues[appSlot] = packageName
-                        when (activeShortcutSlot) {
-                            1 -> localShortcut1 = appSlot
-                            2 -> localShortcut2 = appSlot
-                            3 -> localShortcut3 = appSlot
-                        }
-                        showShortcutSheet = false
-                        showCustomAppDialogFor = null
-                    }) { Text("Confirm") }
+                    TextButton(enabled = installed, onClick = { selectApp(query) }) { Text("Confirm") }
                 },
                 dismissButton = {
                     TextButton(onClick = { showCustomAppDialogFor = null }) { Text("Cancel") }

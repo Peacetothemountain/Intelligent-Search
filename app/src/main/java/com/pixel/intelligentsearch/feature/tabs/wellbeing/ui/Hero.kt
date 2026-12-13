@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,8 +39,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -77,81 +80,134 @@ private fun Float.em() = androidx.compose.ui.unit.TextUnit(this, androidx.compos
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun HeroCard(m: WellbeingModel, p: Period, intro: Boolean) {
+internal fun HeroCard(
+    m: WellbeingModel,
+    p: Period,
+    intro: Boolean,
+    onEditGoal: (() -> Unit)? = null
+) {
     val c = MaterialTheme.colorScheme
     val hero = m.hero(p)
     val large = largeText()
     val spoken = Fmt.say("${hero.label}: ${Fmt.dur(hero.valueSec)}. ${hero.verdict}" + hero.captions.joinToString("") { " ${it.label}, ${it.value}${if (it.note.isNotEmpty()) ", ${it.note.replaceFirstChar { ch -> ch.lowercase() }}" else ""}." })
     MatteCard(
-        Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken },
+        Modifier.fillMaxWidth(),
         color = c.primaryContainer, contentColor = c.onPrimaryContainer,
         shape = RoundedCornerShape(28.dp, 28.dp, 4.dp, 4.dp), padding = 24.dp
     ) {
-        // Which way the period went against your usual day; with nothing to compare yet, an hourglass: the comparison is
-        // still to come (three dots read as a menu that does nothing).
-        // A past period with nothing to compare with has no comparison to come either: the shape alone.
-        val icon = when (hero.dir) { Dir.Less -> Symbols.ArrowDownward; Dir.More -> Symbols.ArrowUpward; Dir.Same -> Symbols.DragHandle; Dir.None, Dir.New -> if (hero.gauge) Symbols.HourglassTop else null }
-        Box(Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().heightIn(min = if (large) 56.dp else 20.dp).padding(end = 72.dp), contentAlignment = Alignment.CenterStart) {
-                    Text(hero.label, style = WbType.label14)
+        // Non-interactive summary group keeps one concise TalkBack announcement while leaving the Goal chip independently focusable.
+        Column(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken }) {
+            // Which way the period went against your usual day; with nothing to compare yet, an hourglass: the comparison is
+            // still to come (three dots read as a menu that does nothing).
+            // A past period with nothing to compare with has no comparison to come either: the shape alone.
+            val icon = when (hero.dir) { Dir.Less -> Symbols.ArrowDownward; Dir.More -> Symbols.ArrowUpward; Dir.Same -> Symbols.DragHandle; Dir.None, Dir.New -> if (hero.gauge) Symbols.HourglassTop else null }
+            Box(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = if (large) 56.dp else 20.dp).padding(end = 72.dp), contentAlignment = Alignment.CenterStart) {
+                        Text(hero.label, style = WbType.label14)
+                    }
+                    if (!large) Gap(4.dp)
+                    FittedNumber(hero.valueSec, reserve = if (large) 0.dp else 72.dp)
+                    Gap(8.dp)
+                    Text(hero.verdict, style = WbType.title22)
                 }
-                if (!large) Gap(4.dp)
-                FittedNumber(hero.valueSec, reserve = if (large) 0.dp else 72.dp)
-                Gap(8.dp)
-                Text(hero.verdict, style = WbType.title22)
+                ShapeMark(p.range, 64.dp, c.primary, icon, c.onPrimary, 28.dp, Modifier.align(Alignment.TopEnd).offset(8.dp, (-8).dp))
             }
-            ShapeMark(p.range, 64.dp, c.primary, icon, c.onPrimary, 28.dp, Modifier.align(Alignment.TopEnd).offset(8.dp, (-8).dp))
-        }
-        if (!hero.gauge) return@MatteCard
-        Gap(20.dp)
-        val anim = remember { Animatable(if (intro) 0f else 1f) }
-        val animate by rememberAnimationsEnabled()
-        val target = hero.valueSec.toFloat()
-        val v = remember { Animatable(if (intro) 0f else target) }
-        val mx = remember { Animatable(hero.maxSec.toFloat()) }
-        LaunchedEffect(target, hero.maxSec) {
-            if (!animate) { v.snapTo(target); mx.snapTo(hero.maxSec.toFloat()); anim.snapTo(1f); return@LaunchedEffect }
-            kotlinx.coroutines.coroutineScope {
-                launch { v.animateTo(target, Springs.spatial()) }
-                launch { mx.animateTo(hero.maxSec.toFloat(), Springs.spatial()) }
-                launch { anim.animateTo(1f, Springs.spatial()) }
-            }
-        }
-        Gauge(
-            Modifier.fillMaxWidth().height(24.dp),
-            value = { v.value.toDouble() },
-            max = { mx.value.toDouble() },
-            mark = hero.markSec,
-            stop = hero.stopSec,
-            wavy = hero.wavy,
-            waveScale = { anim.value },
-            line = c.primary,
-            track = c.onPrimaryContainer,
-            cut = c.primaryContainer,
-            stopOn = c.onPrimary
-        )
-        if (hero.captions.isNotEmpty()) {
-            Gap(8.dp)
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                hero.captions.forEachIndexed { i, cap ->
-                    Column(Modifier.padding(end = if (i < hero.captions.size - 1) 16.dp else 0.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            when (cap.glyph) {
-                                Glyph.Mark -> Box(Modifier.size(4.dp, 12.dp).clip(RoundedCornerShape(2.dp)).background(c.onPrimaryContainer))
-                                Glyph.Stop -> Box(Modifier.size(6.dp).clip(CircleShape).background(c.onPrimaryContainer))
-                                null -> {}
+            if (hero.gauge) {
+                Gap(20.dp)
+                val anim = remember { Animatable(if (intro) 0f else 1f) }
+                val animate by rememberAnimationsEnabled()
+                val target = hero.valueSec.toFloat()
+                val v = remember { Animatable(if (intro) 0f else target) }
+                val mx = remember { Animatable(hero.maxSec.toFloat()) }
+                LaunchedEffect(target, hero.maxSec) {
+                    if (!animate) { v.snapTo(target); mx.snapTo(hero.maxSec.toFloat()); anim.snapTo(1f); return@LaunchedEffect }
+                    kotlinx.coroutines.coroutineScope {
+                        launch { v.animateTo(target, Springs.spatial()) }
+                        launch { mx.animateTo(hero.maxSec.toFloat(), Springs.spatial()) }
+                        launch { anim.animateTo(1f, Springs.spatial()) }
+                    }
+                }
+                Gauge(
+                    Modifier.fillMaxWidth().height(24.dp),
+                    value = { v.value.toDouble() },
+                    max = { mx.value.toDouble() },
+                    mark = hero.markSec,
+                    stop = hero.stopSec,
+                    wavy = hero.wavy,
+                    waveScale = { anim.value },
+                    line = c.primary,
+                    track = c.onPrimaryContainer,
+                    cut = c.primaryContainer,
+                    stopOn = c.onPrimary,
+                    goal = hero.goalSec,
+                    goalColor = c.tertiary
+                )
+                if (hero.captions.isNotEmpty()) {
+                    Gap(8.dp)
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        hero.captions.forEachIndexed { i, cap ->
+                            Column(Modifier.padding(end = if (i < hero.captions.size - 1) 16.dp else 0.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    when (cap.glyph) {
+                                        Glyph.Mark -> Box(Modifier.size(4.dp, 12.dp).clip(RoundedCornerShape(2.dp)).background(c.onPrimaryContainer))
+                                        Glyph.Stop -> Box(Modifier.size(6.dp).clip(CircleShape).background(c.onPrimaryContainer))
+                                        Glyph.Goal -> GoalDiamondGlyph(c.tertiary)
+                                        null -> {}
+                                    }
+                                    if (cap.glyph != null) HGap(6.dp)
+                                    Text(cap.label, style = WbType.label12)
+                                }
+                                Text(cap.value, style = WbType.value14)
+                                if (cap.note.isNotEmpty()) Text(cap.note, style = WbType.body12)
                             }
-                            if (cap.glyph != null) HGap(6.dp)
-                            Text(cap.label, style = WbType.label12)
                         }
-                        Text(cap.value, style = WbType.value14)
-                        if (cap.note.isNotEmpty()) Text(cap.note, style = WbType.body12)
                     }
                 }
             }
         }
+        if (onEditGoal != null) {
+            Gap(14.dp)
+            val goalSec = m.dailyGoalSec
+            val goalLabel = if (goalSec != null) "Daily Goal · ${Fmt.dur(goalSec)}" else "Set Daily Goal"
+            val chipShape = RoundedCornerShape(24.dp)
+            Row(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(chipShape)
+                    .background(c.onPrimaryContainer.copy(alpha = 0.12f))
+                    .bouncyClickable(chipShape, role = Role.Button, onClickLabel = if (goalSec != null) "Edit daily screen time goal" else "Set daily screen time goal", onClick = onEditGoal)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = Fmt.say(if (goalSec != null) "Daily screen time goal: ${Fmt.dur(goalSec)}. Edit goal." else "Set a daily screen time goal.")
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Symbols.TaskAlt, null, tint = c.onPrimaryContainer, modifier = Modifier.size(18.dp))
+                Text(goalLabel, style = WbType.label14, color = c.onPrimaryContainer)
+            }
+        }
     }
+}
+
+@Composable
+private fun GoalDiamondGlyph(color: Color) {
+    Spacer(
+        Modifier.size(10.dp).drawWithCache {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = size.minDimension / 2f
+            val p = Path().apply {
+                moveTo(cx, cy - r)
+                lineTo(cx + r, cy)
+                lineTo(cx, cy + r)
+                lineTo(cx - r, cy)
+                close()
+            }
+            onDrawBehind { drawPath(p, color) }
+        }
+    )
 }
 
 
@@ -180,7 +236,7 @@ private fun FittedNumber(sec: Int, reserve: androidx.compose.ui.unit.Dp) {
 @Composable
 internal fun Gauge(
     modifier: Modifier, value: Double, max: Double, mark: Double?, stop: Double?, wavy: Boolean, waveScale: Float = 1f,
-    line: Color, track: Color, cut: Color, stopOn: Color
+    line: Color, track: Color, cut: Color, stopOn: Color, goal: Double? = null, goalColor: Color = track
 ) = Gauge(
     modifier = modifier,
     value = { value },
@@ -192,13 +248,15 @@ internal fun Gauge(
     line = line,
     track = track,
     cut = cut,
-    stopOn = stopOn
+    stopOn = stopOn,
+    goal = goal,
+    goalColor = goalColor
 )
 
 @Composable
 internal fun Gauge(
     modifier: Modifier, value: () -> Double, max: () -> Double, mark: Double?, stop: Double?, wavy: Boolean, waveScale: () -> Float = { 1f },
-    line: Color, track: Color, cut: Color, stopOn: Color
+    line: Color, track: Color, cut: Color, stopOn: Color, goal: Double? = null, goalColor: Color = track
 ) {
     Spacer(
         modifier.drawWithCache {
@@ -206,6 +264,7 @@ internal fun Gauge(
             val lineStroke = Stroke(8 * dp, cap = StrokeCap.Round, join = StrokeJoin.Round)
             val trackColor = track.copy(alpha = 0.2f)
             val path = Path()
+            val diamondPath = Path()
             onDrawBehind {
                 val w = size.width
                 val cy = size.height / 2
@@ -231,6 +290,27 @@ internal fun Gauge(
                     val xm = x(mark)
                     drawRoundRect(cut, Offset(xm - 4 * dp, 0f - 2 * dp), Size(8 * dp, 28 * dp), CornerRadius(4 * dp))
                     drawRoundRect(track, Offset(xm - 2 * dp, 0f), Size(4 * dp, 24 * dp), CornerRadius(2 * dp))
+                }
+                if (goal != null) {
+                    val xg = x(goal)
+                    val r = 5.5f * dp
+                    val halo = r + 2.2f * dp
+                    drawRoundRect(cut, Offset(xg - 3.5f * dp, 0f), Size(7f * dp, size.height), CornerRadius(3.5f * dp))
+                    drawRoundRect(goalColor, Offset(xg - 1.5f * dp, 2f * dp), Size(3f * dp, size.height - 4f * dp), CornerRadius(1.5f * dp))
+                    diamondPath.reset()
+                    diamondPath.moveTo(xg, cy - halo)
+                    diamondPath.lineTo(xg + halo, cy)
+                    diamondPath.lineTo(xg, cy + halo)
+                    diamondPath.lineTo(xg - halo, cy)
+                    diamondPath.close()
+                    drawPath(diamondPath, cut)
+                    diamondPath.reset()
+                    diamondPath.moveTo(xg, cy - r)
+                    diamondPath.lineTo(xg + r, cy)
+                    diamondPath.lineTo(xg, cy + r)
+                    diamondPath.lineTo(xg - r, cy)
+                    diamondPath.close()
+                    drawPath(diamondPath, goalColor)
                 }
             }
         }

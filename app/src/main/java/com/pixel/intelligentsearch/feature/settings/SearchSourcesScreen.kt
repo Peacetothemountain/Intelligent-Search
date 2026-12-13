@@ -4,20 +4,13 @@ import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import android.Manifest
 import android.content.pm.PackageManager
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Apps
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Contacts
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Language
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -25,7 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -105,13 +97,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                                 icon = Symbols.Outlined.Apps,
                                 isChecked = searchApps,
                                 onCheckedChange = { searchApps = it },
-                                onClick = {
-                                    if (searchApps) {
-                                        onNavigate(Route.AppSearch)
-                                    } else {
-                                        Toast.makeText(context, "Turn on Apps to see its settings.", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
+                                onClick = { onNavigate(Route.AppSearch) },
                                 showDivider = false
                             )
                         }
@@ -122,13 +108,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                                 icon = Symbols.Outlined.Language,
                                 isChecked = searchWeb,
                                 onCheckedChange = { searchWeb = it },
-                                onClick = {
-                                    if (searchWeb) {
-                                        onNavigate(Route.WebSearch)
-                                    } else {
-                                        Toast.makeText(context, "Turn on Web to see its settings.", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
+                                onClick = { onNavigate(Route.WebSearch) },
                                 showDivider = false
                             )
                         }
@@ -141,13 +121,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                                 onCheckedChange = { isChecked ->
                                     if (isChecked) contactsRequest.request() else searchContacts = false
                                 },
-                                onClick = {
-                                    if (searchContacts) {
-                                        onNavigate(Route.ContactSearch)
-                                    } else {
-                                        Toast.makeText(context, "Turn on Contacts to see its settings.", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
+                                onClick = { onNavigate(Route.ContactSearch) },
                                 showDivider = false
                             )
                         }
@@ -160,13 +134,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                                 onCheckedChange = { isChecked ->
                                     searchFiles = isChecked
                                 },
-                                onClick = {
-                                    if (searchFiles) {
-                                        onNavigate(Route.FileSearch)
-                                    } else {
-                                        Toast.makeText(context, "Turn on Files to see its settings.", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
+                                onClick = { onNavigate(Route.FileSearch) },
                                 showDivider = false
                             )
                         }

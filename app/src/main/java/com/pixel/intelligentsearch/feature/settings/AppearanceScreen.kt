@@ -4,9 +4,6 @@ import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import kotlin.math.roundToInt
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.theme.ThemeMode
-import com.pixel.intelligentsearch.core.answers.TemperatureChoice
-import com.pixel.intelligentsearch.core.answers.TemperatureUnit
-import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
@@ -16,15 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.AutoAwesome
-import com.pixel.intelligentsearch.core.ui.icons.outlined.BrightnessMedium
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Layers
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Palette
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Wallpaper
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -32,7 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.navigation.Route
 import kotlinx.coroutines.Dispatchers
@@ -61,8 +49,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Three sections, like Search Behavior's: the app as a whole, the search overlay (with the back swipe into it and
-                // its wallpaper), and how the wallpaper behind it is shown.
+                // Visual theme, icons, overlay look & motion, and background styling.
                 SettingsSectionHeader("App")
                 SegmentedSettingsCard {
                     item {
@@ -79,26 +66,10 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                             selectedOption = themeMode,
                             onOptionSelected = {
                                 rawThemeMode = it
-                                // The widgets follow the app theme, so redraw them all (both designs).
+                                // The widgets follow the app theme, so redraw them all (both designs) and
+                                // reschedule/cancel seasonal holiday theme expiration if needed.
+                                com.pixel.intelligentsearch.feature.widget.WidgetDoodles.onSettingsChanged(context)
                                 updateWidgets(context)
-                            },
-                            showDivider = false
-                        )
-                    }
-                    item {
-                        // Weather in search answers and on the Discover Overlay. Automatic names the scale it picked.
-                        var temperatureChoice by rememberSetting(SettingsManager.TEMPERATURE_UNIT)
-                        val temperature = TemperatureChoice.from(temperatureChoice)
-                        SettingsDropdownRow(
-                            title = "Temperature",
-                            subtitle = if (temperature == TemperatureChoice.AUTOMATIC) {
-                                "Automatic (${TemperatureUnit.forLocale(androidx.compose.ui.platform.LocalLocale.current.platformLocale).symbol}), From Your Region"
-                            } else temperature.label,
-                            icon = Symbols.Outlined.Thermostat,
-                            options = TemperatureChoice.entries.map { it.label },
-                            selectedOption = temperature.label,
-                            onOptionSelected = { label ->
-                                TemperatureChoice.entries.firstOrNull { it.label == label }?.let { temperatureChoice = it.storedValue }
                             },
                             showDivider = false
                         )
@@ -143,40 +114,12 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                             showDivider = false
                         )
                     }
-                    item {
-                        var vibrationEnabled by rememberSetting(SettingsManager.VIBRATION)
-                        SettingsRowToggle(
-                            title = "System Vibration",
-                            subtitle = "A Light Vibration as You Tap and Swipe in Intelligent Search.",
-                            icon = Symbols.Outlined.Vibration,
-                            isChecked = vibrationEnabled,
-                            // The haptic engines read this setting on every haptic, so saving it is enough.
-                            onCheckedChange = { vibrationEnabled = it },
-                            showDivider = false
-                        )
-                    }
                 }
 
                 // Read by the Search Overlay section (its switch) and the Background one (blur and transparency show with it).
                 var showWall by rememberSetting(SettingsManager.SHOW_WALLPAPER)
                 SettingsSectionHeader("Search Overlay")
                 SegmentedSettingsCard {
-                    item {
-                        var enableSearchOverlay by rememberSetting(SettingsManager.SEARCH_OVERLAY_ENABLED) {
-                            updateWidgets(context)
-                            if (!prefs[SettingsManager.SEARCH_OVERLAY_ENABLED]) {
-                                com.pixel.intelligentsearch.core.system.OverlayDismissal.request()
-                            }
-                        }
-                        SettingsRowToggle(
-                            title = "Enable Search Overlay Page",
-                            subtitle = "When Off, the Search Bar Widget Opens the Google App's Search Instead.",
-                            icon = Symbols.Outlined.Layers,
-                            isChecked = enableSearchOverlay,
-                            onCheckedChange = { enableSearchOverlay = it },
-                            showDivider = false
-                        )
-                    }
                     item {
                         var overlayShowMic by rememberSetting(SettingsManager.OVERLAY_SHOW_MIC)
                         SettingsRowToggle(
@@ -211,17 +154,6 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                         )
                     }
                     item {
-                        var settingsBackToSearchOverlay by rememberSetting(SettingsManager.BACK_TO_SEARCH_OVERLAY) {}
-                        SettingsRowToggle(
-                            title = "Back Swipe to Enter Search Overlay Page",
-                            subtitle = "Swipe Back from Settings to Return to Search.",
-                            icon = Symbols.AutoMirrored.Outlined.ArrowBack,
-                            isChecked = settingsBackToSearchOverlay,
-                            onCheckedChange = { settingsBackToSearchOverlay = it },
-                            showDivider = false
-                        )
-                    }
-                    item {
                         SettingsRowToggle(
                             title = "Show Wallpaper",
                             subtitle = "Show Your Wallpaper Behind the Search Overlay Page.",
@@ -231,12 +163,6 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                             showDivider = false
                         )
                     }
-                }
-
-                SettingsSectionHeader("Discover Overlay")
-                val todayButton by rememberSetting(SettingsManager.TODAY_BUTTON)
-                SegmentedSettingsCard {
-                    todaySettingsSegments(button = todayButton)
                 }
 
                 SettingsSectionHeader("Background")

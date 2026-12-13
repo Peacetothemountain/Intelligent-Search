@@ -1,5 +1,7 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import android.content.res.Resources
+import android.util.LruCache
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,25 +13,53 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.ui.decodeSampledResource
+import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.sin
+
+@Immutable
+private data class BugdroidMascotFrames(
+    val balloon: ImageBitmap?,
+    val bodyOpen: ImageBitmap?,
+    val bodyHalf: ImageBitmap?,
+    val bodyBlink: ImageBitmap?
+)
+
+/** Bounded cache for decoded Bugdroid mascot frames so repeat tutorial cards never re-decode PNGs. */
+private val bugdroidFrameCache = LruCache<Int, BugdroidMascotFrames>(4)
+
+private fun decodeBugdroidFrames(resources: Resources, px: Int): BugdroidMascotFrames {
+    bugdroidFrameCache.get(px)?.let { return it }
+    val balloon = decodeSampledResource(resources, R.drawable.ic_bugdroid_balloon, px)?.asImageBitmap()
+    val open = decodeSampledResource(resources, R.drawable.ic_bugdroid_body, px)?.asImageBitmap()
+    val half = decodeSampledResource(resources, R.drawable.ic_bugdroid_body_half, px)?.asImageBitmap() ?: open
+    val blink = decodeSampledResource(resources, R.drawable.ic_bugdroid_body_blink, px)?.asImageBitmap() ?: open
+    return BugdroidMascotFrames(balloon, open, half, blink).also { bugdroidFrameCache.put(px, it) }
+}
 
 /**
  * Official 3D Bugdroid holding a 4-color Google star balloon with expressive breeze physics:
@@ -44,53 +74,57 @@ fun AnimatedBugdroidEmoji(
     val resources = androidx.compose.ui.platform.LocalResources.current
     // Each picture is decoded only as large as the mascot is drawn (its 40 dp width), not at its full 418 px.
     val px = with(LocalDensity.current) { MASCOT_WIDTH.roundToPx() }
+    val isRobolectric = android.os.Build.FINGERPRINT == "robolectric"
+    val ioDispatcher = if (isRobolectric) Dispatchers.Unconfined else Dispatchers.IO
 
-    val balloonBitmap = remember(resources, px) {
-        decodeSampledResource(resources, R.drawable.ic_bugdroid_balloon, px)?.asImageBitmap()
+    val frames by produceState(
+        initialValue = bugdroidFrameCache.get(px) ?: BugdroidMascotFrames(null, null, null, null),
+        resources, px
+    ) {
+        if (value.bodyOpen == null && value.balloon == null) {
+            value = withContext(ioDispatcher) { decodeBugdroidFrames(resources, px) }
+        }
     }
 
-    val bodyOpenBitmap = remember(resources, px) {
-        decodeSampledResource(resources, R.drawable.ic_bugdroid_body, px)?.asImageBitmap()
-    }
-
-    val bodyHalfBitmap = remember(resources, px) {
-        decodeSampledResource(resources, R.drawable.ic_bugdroid_body_half, px)?.asImageBitmap() ?: bodyOpenBitmap
-    }
-
-    val bodyBlinkBitmap = remember(resources, px) {
-        decodeSampledResource(resources, R.drawable.ic_bugdroid_body_blink, px)?.asImageBitmap() ?: bodyOpenBitmap
-    }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "bugdroid_motion_transition")
+    val animationsEnabled by rememberAnimationsEnabled()
 
     // Both phases stay State and are read only inside graphicsLayer {} below, so the float and sway run
-    // in the draw phase instead of recomposing the mascot every frame.
-    // Bugdroid body hover float: gentle vertical sine wave
-    val hoverPhase = infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "hover_phase"
-    )
-
-    // Breeze sway phase: independent natural period for organic air currents
-    val breezePhase = infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "breeze_phase"
-    )
+    // in the draw phase instead of recomposing the mascot every frame. Skipped entirely when reduced motion is on.
+    val hoverPhase: State<Float>
+    val breezePhase: State<Float>
+    if (animationsEnabled) {
+        val infiniteTransition = rememberInfiniteTransition(label = "bugdroid_motion_transition")
+        hoverPhase = infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (Math.PI * 2).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "hover_phase"
+        )
+        breezePhase = infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (Math.PI * 2).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "breeze_phase"
+        )
+    } else {
+        hoverPhase = remember { mutableFloatStateOf(0f) }
+        breezePhase = remember { mutableFloatStateOf(0f) }
+    }
 
     // 0 = open, 1 = half closed/opening, 2 = fully closed
     var blinkPhase by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(animationsEnabled) {
+        if (!animationsEnabled) {
+            blinkPhase = 0
+            return@LaunchedEffect
+        }
         val random = java.util.Random()
         while (true) {
             // Idle interval between blinks: around 3.2 to 4.2 seconds
@@ -119,11 +153,10 @@ fun AnimatedBugdroidEmoji(
     }
 
     val currentBodyBitmap = when (blinkPhase) {
-        1 -> bodyHalfBitmap
-        2 -> bodyBlinkBitmap
-        else -> bodyOpenBitmap
+        1 -> frames.bodyHalf
+        2 -> frames.bodyBlink
+        else -> frames.bodyOpen
     }
-
 
     Box(
         // The default size comes after the caller's modifier, so a size the caller passes wins.
@@ -131,35 +164,39 @@ fun AnimatedBugdroidEmoji(
         contentAlignment = Alignment.Center
     ) {
         // Layer 1: Balloon & String (drawn behind hand, anchored at hand pivot 0.2033f, 0.4455f)
-        if (balloonBitmap != null) Image(
-            bitmap = balloonBitmap,
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.High,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val breeze = breezePhase.value
-                    val bodyHoverPx = sin(hoverPhase.value) * 1.5.dp.toPx()
-                    transformOrigin = TransformOrigin(0.2033f, 0.4455f)
-                    rotationZ = (sin(breeze) * 3.5f) + (sin(breeze * 0.5f) * 1.2f)
-                    translationX = cos(breeze) * 0.8.dp.toPx()
-                    translationY = bodyHoverPx + sin(breeze * 1.3f) * 1.0.dp.toPx()
-                }
-        )
+        frames.balloon?.let { balloonBitmap ->
+            Image(
+                bitmap = balloonBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.High,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val breeze = breezePhase.value
+                        val bodyHoverPx = sin(hoverPhase.value) * 1.5.dp.toPx()
+                        transformOrigin = TransformOrigin(0.2033f, 0.4455f)
+                        rotationZ = (sin(breeze) * 3.5f) + (sin(breeze * 0.5f) * 1.2f)
+                        translationX = cos(breeze) * 0.8.dp.toPx()
+                        translationY = bodyHoverPx + sin(breeze * 1.3f) * 1.0.dp.toPx()
+                    }
+            )
+        }
 
         // Layer 2: Bugdroid Body (hand grips over string anchor, floating & blinking)
-        if (currentBodyBitmap != null) Image(
-            bitmap = currentBodyBitmap,
-            contentDescription = "Bugdroid",
-            contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.High,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    translationY = sin(hoverPhase.value) * 1.5.dp.toPx()
-                }
-        )
+        currentBodyBitmap?.let { bodyBitmap ->
+            Image(
+                bitmap = bodyBitmap,
+                contentDescription = "Bugdroid",
+                contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.High,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = sin(hoverPhase.value) * 1.5.dp.toPx()
+                    }
+            )
+        }
     }
 }
 

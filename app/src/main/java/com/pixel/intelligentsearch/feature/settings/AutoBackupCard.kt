@@ -1,24 +1,30 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.FolderOpen
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,13 +36,18 @@ import kotlinx.coroutines.NonCancellable
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.pixel.intelligentsearch.core.backup.AutoBackup
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+import com.pixel.intelligentsearch.core.ui.secretForAccessibility
 import com.pixel.intelligentsearch.di.appEntryPoint
 import kotlinx.coroutines.launch
 
@@ -68,11 +79,25 @@ private fun resolveAutoBackup(appContext: android.content.Context): AutoBackup =
 internal fun AutoBackupCard(
     passkeySetUp: Boolean = false,
     externalRevision: Int = 0,
-    obtainPassphrase: (onReady: (String?) -> Unit) -> Unit
+    obtainPassphrase: (onReady: (String?) -> Unit) -> Unit,
+    onStatusMessage: ((String, Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext ?: context
     val scope = rememberCoroutineScope()
+    var cardNotice by remember { mutableStateOf<BackupBannerNotice?>(null) }
+    var showInlinePassphrasePrompt by remember { mutableStateOf(false) }
+    val inlinePassphraseField = remember { TextFieldState() }
+    var inlinePassphraseVisible by remember { mutableStateOf(false) }
+    val inlinePassphrase by remember(inlinePassphraseField) { derivedStateOf { inlinePassphraseField.text.toString() } }
+
+    fun publishStatus(message: String, isWarning: Boolean) {
+        if (onStatusMessage != null) {
+            onStatusMessage(message, isWarning)
+        } else {
+            cardNotice = BackupBannerNotice(message, isWarning)
+        }
+    }
     // Bumped after every change so the status below is read again.
     var revision by remember { mutableIntStateOf(0) }
     val stateVersion = revision + externalRevision
@@ -120,7 +145,8 @@ internal fun AutoBackupCard(
         // The passphrase isn't kept in saved state, so if Android recreated the page while the picker was open it is
         // empty now; ask again rather than downgrade to passkey-only or turn on backups nobody can restore.
         if (wantsPassphrase && passphrase.length < AutoBackup.MIN_PASSPHRASE_LENGTH) {
-            Toast.makeText(context, "Type your passphrase again, then choose the folder.", Toast.LENGTH_LONG).show()
+            showInlinePassphrasePrompt = true
+            publishStatus("Type your passphrase again, then choose the folder.", true)
             return@rememberLauncherForActivityResult
         }
         // With a passkey and no passphrase, the passkey alone protects the backups.
@@ -133,18 +159,21 @@ internal fun AutoBackupCard(
                 } finally {
                     enabling = false
                 }
-                Toast.makeText(context, if (turnedOn) "Automatic backup is on." else "Set up the passkey again first.", Toast.LENGTH_SHORT).show()
+                publishStatus(
+                    if (turnedOn) "Automatic backup is on." else "Set up the passkey again first.",
+                    !turnedOn
+                )
                 revision++
             }
             return@rememberLauncherForActivityResult
         }
         if (passphrase.length < AutoBackup.MIN_PASSPHRASE_LENGTH) {
-            Toast.makeText(context, "Type your passphrase again, then choose the folder.", Toast.LENGTH_LONG).show()
+            showInlinePassphrasePrompt = true
+            publishStatus("Type your passphrase again, then choose the folder.", true)
             return@rememberLauncherForActivityResult
         }
         // Deriving the key (600k PBKDF2 rounds) and wrapping it in the Keystore takes seconds: never on the main thread.
-        // It finishes even if the page is left or relocks meanwhile; the toast then isn't shown, and the card reads the
-        // result when it is back.
+        // It finishes even if the page is left or relocks meanwhile; the card reads the result when it is back.
         if (enabling) return@rememberLauncherForActivityResult
         enabling = true
         val secret = passphrase.toCharArray()
@@ -154,11 +183,14 @@ internal fun AutoBackupCard(
             } finally {
                 enabling = false
             }
-            Toast.makeText(
-                context,
+            if (turnedOn) {
+                inlinePassphraseField.clearText()
+                showInlinePassphrasePrompt = false
+            }
+            publishStatus(
                 if (turnedOn) "Automatic backup is on." else "Couldn't protect the backup key on this phone.",
-                Toast.LENGTH_SHORT
-            ).show()
+                !turnedOn
+            )
             revision++
         }
     }
@@ -169,41 +201,138 @@ internal fun AutoBackupCard(
             if (passkeySetUp) {
                 "Weekly to a Folder You Choose, Encrypted with Your Passkey (and Passphrase, If Given). Keeps the Latest ${AutoBackup.KEEP}."
             } else {
-                "Weekly to a Folder You Choose, Encrypted with Your Passphrase Above. Keeps the Latest ${AutoBackup.KEEP}."
+                "Weekly to a Folder You Choose, Encrypted with Your Passphrase. Keeps the Latest ${AutoBackup.KEEP}."
             }
         )
+        cardNotice?.let { notice ->
+            BackupStatusBanner(
+                message = notice.message,
+                isWarning = notice.isWarning,
+                onDismiss = { cardNotice = null },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+        }
         Spacer(modifier = Modifier.height(4.dp))
         if (!enabled) {
-            FilledTonalButton(
-                onClick = {
-                    if (enabling) return@FilledTonalButton
-                    obtainPassphrase { chosen ->
-                        if (chosen == null && passkeySetUp) {
-                            pendingPassphrase = ""
-                            pendingWantsPassphrase = false
-                            folderPicker.launch(null)
-                        } else if (chosen == null || chosen.length < AutoBackup.MIN_PASSPHRASE_LENGTH) {
-                            Toast.makeText(
-                                context,
-                                "Enter a passphrase of at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters above first.",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            pendingPassphrase = chosen
-                            pendingWantsPassphrase = true
-                            folderPicker.launch(null)
+            if (showInlinePassphrasePrompt && !passkeySetUp) {
+                val inlineLongEnough = inlinePassphrase.length >= AutoBackup.MIN_PASSPHRASE_LENGTH
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("auto_backup_inline_passphrase_prompt"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Enter a passphrase (at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters) to encrypt weekly backups:",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = GoogleSansFlex,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedSecureTextField(
+                        state = inlinePassphraseField,
+                        placeholder = {
+                            Text(
+                                "Enter Weekly Backup Passphrase",
+                                fontFamily = GoogleSansFlex,
+                                fontSize = 14.sp
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Symbols.Outlined.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { inlinePassphraseVisible = !inlinePassphraseVisible },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (inlinePassphraseVisible) Symbols.Outlined.Visibility else Symbols.Outlined.VisibilityOff,
+                                    contentDescription = if (inlinePassphraseVisible) "Hide passphrase" else "Show passphrase",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        textObfuscationMode = if (inlinePassphraseVisible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(percent = 50))
+                            .secretForAccessibility(inlinePassphraseField.text.length, hidden = !inlinePassphraseVisible)
+                            .testTag("auto_backup_inline_passphrase_field"),
+                        shape = RoundedCornerShape(percent = 50),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                if (enabling || !inlineLongEnough) return@FilledTonalButton
+                                pendingPassphrase = inlinePassphrase
+                                pendingWantsPassphrase = true
+                                folderPicker.launch(null)
+                            },
+                            enabled = inlineLongEnough && !enabling,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(percent = 50)
+                        ) {
+                            Icon(Symbols.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (enabling) "Turning On…" else "Continue to Folder", fontFamily = GoogleSansFlex)
+                        }
+                        TextButton(
+                            onClick = {
+                                inlinePassphraseField.clearText()
+                                showInlinePassphrasePrompt = false
+                            },
+                            enabled = !enabling
+                        ) {
+                            Text("Cancel", fontFamily = GoogleSansFlex)
                         }
                     }
-                },
-                enabled = !enabling,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(percent = 50)
-            ) {
-                Icon(Symbols.Outlined.FolderOpen, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(if (enabling) "Turning On…" else "Choose Folder and Turn On", fontFamily = GoogleSansFlex)
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = {
+                        if (enabling) return@FilledTonalButton
+                        obtainPassphrase { chosen ->
+                            if (chosen == null && passkeySetUp) {
+                                pendingPassphrase = ""
+                                pendingWantsPassphrase = false
+                                folderPicker.launch(null)
+                            } else if (chosen == null || chosen.length < AutoBackup.MIN_PASSPHRASE_LENGTH) {
+                                showInlinePassphrasePrompt = true
+                            } else {
+                                pendingPassphrase = chosen
+                                pendingWantsPassphrase = true
+                                folderPicker.launch(null)
+                            }
+                        }
+                    },
+                    enabled = !enabling,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(percent = 50)
+                ) {
+                    Icon(Symbols.Outlined.FolderOpen, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (enabling) "Turning On…" else "Choose Folder and Turn On", fontFamily = GoogleSansFlex)
+                }
             }
         } else {
             val lastText = if (lastSuccess > 0L) {
@@ -247,7 +376,10 @@ internal fun AutoBackupCard(
                                 isRunning = false
                             }
                             revision++
-                            Toast.makeText(context, if (ok) "Backup saved." else "Backup didn't finish.", Toast.LENGTH_SHORT).show()
+                            publishStatus(
+                                if (ok) "Backup saved." else "Backup didn't finish.",
+                                !ok
+                            )
                         }
                     },
                     enabled = !isRunning && !enabling,
@@ -269,7 +401,7 @@ internal fun AutoBackupCard(
                                 enabling = false
                             }
                             revision++
-                            Toast.makeText(context, "Automatic backup is off.", Toast.LENGTH_SHORT).show()
+                            publishStatus("Automatic backup is off.", false)
                         }
                     },
                     enabled = !isRunning && !enabling

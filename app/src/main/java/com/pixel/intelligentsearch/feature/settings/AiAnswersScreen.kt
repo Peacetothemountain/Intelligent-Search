@@ -69,8 +69,6 @@ import com.pixel.intelligentsearch.core.security.AiKeyVault
 import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.core.ui.AiProviderLogo
 import com.pixel.intelligentsearch.core.ui.aiProviderPillColor
-import com.pixel.intelligentsearch.core.ui.icons.outlined.AutoAwesome
-import com.pixel.intelligentsearch.core.ui.icons.outlined.PrivacyTip
 import com.pixel.intelligentsearch.core.ui.secretForAccessibility
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.di.appEntryPoint
@@ -81,9 +79,9 @@ import kotlinx.coroutines.withContext
 internal const val AI_ANSWERS_PROVIDER_CARD_TAG = "ai_answers_provider_card"
 internal const val AI_ANSWERS_SPEED_ROW_TAG = "ai_answers_speed_row"
 
-/** Cached provider-key presence per vault instance so AI Answers avoids main-thread SharedPreferences IPC on open. */
+/** Cached provider key states per vault instance so AI Answers avoids main-thread IPC on open. */
 @Volatile
-private var cachedAiKeyPresence: Pair<java.lang.ref.WeakReference<AiKeyVault>, Map<AiProvider, Boolean>>? = null
+private var cachedAiKeyStates: Pair<java.lang.ref.WeakReference<AiKeyVault>, Map<AiProvider, AiKeyVault.KeyState>>? = null
 
 /**
  * AI Answers, reached from Web Search: the opt-in switch, the provider and model, and the user's own API key, saved
@@ -95,10 +93,13 @@ private var cachedAiKeyPresence: Pair<java.lang.ref.WeakReference<AiKeyVault>, M
  * [CardsAboveMorphAnimation]'s [MaterialMorphAnimation] underneath never shifts or resets.
  */
 @Composable
-fun AiAnswersScreen(onBack: () -> Unit) {
+fun AiAnswersScreen(onBack: () -> Unit) = AiAnswersScreen(onBack = onBack, vaultOverride = null)
+
+@Composable
+internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
     ProtectedWindowEffect()
     val context = LocalContext.current
-    val vault = remember(context) { context.appEntryPoint.aiKeyVault() }
+    val vault = remember(context, vaultOverride) { vaultOverride ?: context.appEntryPoint.aiKeyVault() }
     val morphAnimationEnabled by rememberSetting(SettingsManager.MORPH_ANIMATION_ENABLED)
     var enabled by rememberSetting(SettingsManager.AI_ANSWERS_ENABLED)
     var providerId by rememberSetting(SettingsManager.AI_PROVIDER)
@@ -114,31 +115,39 @@ fun AiAnswersScreen(onBack: () -> Unit) {
     val spec = provider.spec(provider.chosenModel(picks, legacyModel))
     val reasoning = spec.reasoningFrom(reasoningChoices)
     val block = NetworkPolicy.aiBlock(web, engine)
-    // Bumped by Save and Remove, so whether this provider has a key is read again.
+    // Bumped by Save, Remove, and Clear Key so each provider's key state is verified again.
     var keyVersion by remember { mutableIntStateOf(0) }
-    // Load key presence for every provider off the main thread once per vault/version so provider switches are instant
-    // and never block the main thread on first SharedPreferences open.
-    val keyPresence by produceState(
-        initialValue = if (android.os.Build.FINGERPRINT == "robolectric") {
-            AiProvider.entries.associateWith { vault.has(it) }
+    val isRobolectric = android.os.Build.FINGERPRINT == "robolectric"
+    // Load verified key states for every provider off the main thread once per vault/version so provider switches
+    // are instant, never block the main thread on Keystore IPC, and surface KeyState.UNREADABLE explicitly.
+    val keyStates by produceState(
+        initialValue = if (isRobolectric) {
+            AiProvider.entries.associateWith { vault.keyState(it) }
         } else {
-            vault.peekPresence()
-                ?: cachedAiKeyPresence?.takeIf { it.first.get() === vault }?.second.orEmpty()
+            cachedAiKeyStates?.takeIf { it.first.get() === vault }?.second
+                ?: vault.peekPresence()?.mapValues { (_, present) ->
+                    if (present) AiKeyVault.KeyState.VALID else AiKeyVault.KeyState.ABSENT
+                }.orEmpty()
         },
         vault, keyVersion
     ) {
-        val loaded = withContext(Dispatchers.IO) {
-            AiProvider.entries.associateWith { vault.has(it) }
+        val loaded = if (isRobolectric) {
+            AiProvider.entries.associateWith { vault.keyState(it) }
+        } else {
+            withContext(Dispatchers.IO) {
+                AiProvider.entries.associateWith { vault.keyState(it) }
+            }
         }
-        cachedAiKeyPresence = java.lang.ref.WeakReference(vault) to loaded
+        cachedAiKeyStates = java.lang.ref.WeakReference(vault) to loaded
         value = loaded
     }
-    val hasKey = keyPresence[provider] == true
+    val keyState = keyStates[provider] ?: AiKeyVault.KeyState.ABSENT
 
     val toggleSubtitles = remember(block) {
         buildList {
             block?.let { add(NetworkPolicy.blockSubtitle(it)) }
             add(DEFAULT_AI_ANSWERS_SUBTITLE)
+            add(UNREADABLE_KEY_TOGGLE_SUBTITLE)
             AiProvider.entries.forEach { add(missingKeySubtitle(it)) }
         }
     }
@@ -177,9 +186,12 @@ fun AiAnswersScreen(onBack: () -> Unit) {
                         SettingsRowToggle(
                             title = "AI Answers",
                             subtitle = block?.let(NetworkPolicy::blockSubtitle)
-                                // On but with nothing to ask with: say so, rather than leave the Ask row missing unexplained.
-                                ?: if (enabled && !hasKey) missingKeySubtitle(provider)
-                                else DEFAULT_AI_ANSWERS_SUBTITLE,
+                                // On but with nothing usable to ask with: say why, rather than leave Ask broken silently.
+                                ?: when {
+                                    enabled && keyState == AiKeyVault.KeyState.UNREADABLE -> UNREADABLE_KEY_TOGGLE_SUBTITLE
+                                    enabled && keyState == AiKeyVault.KeyState.ABSENT -> missingKeySubtitle(provider)
+                                    else -> DEFAULT_AI_ANSWERS_SUBTITLE
+                                },
                             subtitleCandidates = toggleSubtitles,
                             icon = Symbols.Outlined.AutoAwesome,
                             isChecked = enabled && block == null,
@@ -269,12 +281,12 @@ fun AiAnswersScreen(onBack: () -> Unit) {
                             )
                         }
                         item {
-                            // Always a single tile for saved and unsaved key states, using the same field geometry
-                            // so toggling a key or switching across providers never shifts the morph animation below.
+                            // Always a single tile for saved, unreadable, and unsaved key states, keeping saved and
+                            // unsaved field geometry invariant so switching providers never shifts the morph animation.
                             ApiKeySlotRow(
                                 vault = vault,
                                 provider = provider,
-                                hasKey = hasKey,
+                                keyState = keyState,
                                 keyVersion = keyVersion,
                                 supportingCandidates = keySupportingSubtitles,
                                 onChanged = { keyVersion++ }
@@ -324,6 +336,12 @@ private const val DEFAULT_AI_ANSWERS_SUBTITLE =
 
 private const val SAVED_KEY_SUPPORTING_TEXT = "Encrypted on This Phone and Never Backed Up."
 
+private const val UNREADABLE_KEY_TOGGLE_SUBTITLE =
+    "Saved API Key Can't Be Read — Clear or Enter a New Key Below."
+
+internal const val UNREADABLE_KEY_WARNING_TEXT =
+    "Your saved API key can't be read by this phone's Keystore — clear or enter a new key to restore AI Answers"
+
 private const val MASKED_KEY_PLACEHOLDER = "••••••••••••"
 
 private fun missingKeySubtitle(provider: AiProvider): String =
@@ -353,14 +371,14 @@ private fun speedSubtitle(provider: AiProvider, fast: Boolean): String = when {
 }
 
 /**
- * Single constant-height API key tile covering both unsaved entry (`Save`) and saved masked key (`Remove`)
- * states with identical Material 3 outlined field geometry and matched action button width.
+ * Single API key tile covering unsaved entry (`Save`), saved masked key (`Remove`), and Keystore-unreadable
+ * recovery (`Clear Key` / replace and `Save`), while keeping `VALID` and `ABSENT` states at identical height.
  */
 @Composable
 private fun ApiKeySlotRow(
     vault: AiKeyVault,
     provider: AiProvider,
-    hasKey: Boolean,
+    keyState: AiKeyVault.KeyState,
     keyVersion: Int,
     supportingCandidates: List<String>,
     onChanged: () -> Unit
@@ -370,8 +388,13 @@ private fun ApiKeySlotRow(
     val typed = remember(provider) { TextFieldState() }
     var saved by remember(provider) { mutableStateOf<String?>(null) }
     var isBusy by remember(provider) { mutableStateOf(false) }
-    LaunchedEffect(provider, hasKey, keyVersion) {
-        saved = if (hasKey) withContext(Dispatchers.IO) { vault.masked(provider) } else null
+    val isRobolectric = android.os.Build.FINGERPRINT == "robolectric"
+    LaunchedEffect(provider, keyState, keyVersion) {
+        saved = if (keyState == AiKeyVault.KeyState.VALID) {
+            if (isRobolectric) vault.masked(provider) else withContext(Dispatchers.IO) { vault.masked(provider) }
+        } else {
+            null
+        }
     }
 
     val measurer = rememberTextMeasurer()
@@ -386,124 +409,201 @@ private fun ApiKeySlotRow(
     val supportingStyle = MaterialTheme.typography.bodySmall
 
     val fieldContent: @Composable (Modifier) -> Unit = { fieldModifier ->
-        if (hasKey) {
-            val maskedText = saved ?: MASKED_KEY_PLACEHOLDER
-            val maskedState = remember(provider, maskedText) { TextFieldState(maskedText) }
-            OutlinedTextField(
-                state = maskedState,
-                readOnly = true,
-                enabled = false,
-                lineLimits = TextFieldLineLimits.SingleLine,
-                label = {
-                    Text(
-                        text = "${provider.displayName} API Key",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                supportingText = {
-                    StableSubtitleText(
-                        text = SAVED_KEY_SUPPORTING_TEXT,
-                        candidates = supportingCandidates,
-                        style = supportingStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    disabledTextColor = MaterialTheme.colorScheme.onSurface,
-                    disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    disabledSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                modifier = fieldModifier.secretForAccessibility(MASKED_KEY_PLACEHOLDER.length)
-            )
-        } else {
-            OutlinedSecureTextField(
-                state = typed,
-                // A key has no spaces or control characters, so a line break pasted inside one is dropped too.
-                inputTransformation = KeyCharacters,
-                label = {
-                    Text(
-                        text = "${provider.displayName} API Key",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                supportingText = {
-                    StableSubtitleText(
-                        text = keyEntrySupportingText(provider),
-                        candidates = supportingCandidates,
-                        style = supportingStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                textObfuscationMode = TextObfuscationMode.Hidden,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                shape = RoundedCornerShape(24.dp),
-                // Accessibility services read bullets, not the key.
-                modifier = fieldModifier.secretForAccessibility(typed.text.length)
+        when (keyState) {
+            AiKeyVault.KeyState.VALID -> {
+                val maskedText = saved ?: MASKED_KEY_PLACEHOLDER
+                val maskedState = remember(provider, maskedText) { TextFieldState(maskedText) }
+                OutlinedTextField(
+                    state = maskedState,
+                    readOnly = true,
+                    enabled = false,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    label = {
+                        Text(
+                            text = "${provider.displayName} API Key",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    supportingText = {
+                        StableSubtitleText(
+                            text = SAVED_KEY_SUPPORTING_TEXT,
+                            candidates = supportingCandidates,
+                            style = supportingStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                        disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        disabledSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = fieldModifier.secretForAccessibility(MASKED_KEY_PLACEHOLDER.length)
+                )
+            }
+            AiKeyVault.KeyState.UNREADABLE -> {
+                OutlinedSecureTextField(
+                    state = typed,
+                    inputTransformation = KeyCharacters,
+                    isError = true,
+                    label = {
+                        Text(
+                            text = "${provider.displayName} API Key",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    supportingText = {
+                        Text(
+                            text = UNREADABLE_KEY_WARNING_TEXT,
+                            style = supportingStyle,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    },
+                    textObfuscationMode = TextObfuscationMode.Hidden,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = fieldModifier.secretForAccessibility(typed.text.length)
+                )
+            }
+            AiKeyVault.KeyState.ABSENT -> {
+                OutlinedSecureTextField(
+                    state = typed,
+                    // A key has no spaces or control characters, so a line break pasted inside one is dropped too.
+                    inputTransformation = KeyCharacters,
+                    label = {
+                        Text(
+                            text = "${provider.displayName} API Key",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    supportingText = {
+                        StableSubtitleText(
+                            text = keyEntrySupportingText(provider),
+                            candidates = supportingCandidates,
+                            style = supportingStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    textObfuscationMode = TextObfuscationMode.Hidden,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    shape = RoundedCornerShape(24.dp),
+                    // Accessibility services read bullets, not the key.
+                    modifier = fieldModifier.secretForAccessibility(typed.text.length)
+                )
+            }
+        }
+    }
+
+    val saveButton: @Composable () -> Unit = {
+        TextButton(
+            modifier = Modifier.defaultMinSize(minWidth = actionMinWidth),
+            enabled = !isBusy && typed.text.isNotBlank(),
+            onClick = {
+                if (isBusy) return@TextButton
+                isBusy = true
+                val key = typed.text.toString()
+                scope.launch {
+                    try {
+                        val ok = if (isRobolectric) {
+                            vault.save(provider, key)
+                        } else {
+                            withContext(Dispatchers.IO) { vault.save(provider, key) }
+                        }
+                        if (ok) {
+                            typed.clearText()
+                            onChanged()
+                        } else {
+                            Toast.makeText(context, "Couldn't save the key on this phone.", Toast.LENGTH_SHORT).show()
+                        }
+                    } finally {
+                        isBusy = false
+                    }
+                }
+            }
+        ) {
+            Text(
+                text = "Save",
+                style = buttonTextStyle,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
 
     val actionButton: @Composable () -> Unit = {
-        if (hasKey) {
-            TextButton(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = actionMinWidth)
-                    .semantics { contentDescription = "Remove ${provider.displayName} API Key" },
-                enabled = !isBusy,
-                onClick = {
-                    if (isBusy) return@TextButton
-                    isBusy = true
-                    scope.launch {
-                        try {
-                            withContext(Dispatchers.IO) { vault.remove(provider) }
-                            onChanged()
-                        } finally {
-                            isBusy = false
-                        }
-                    }
-                }
-            ) {
-                Text(
-                    text = "Remove",
-                    style = buttonTextStyle,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        } else {
-            TextButton(
-                modifier = Modifier.defaultMinSize(minWidth = actionMinWidth),
-                enabled = !isBusy && typed.text.isNotBlank(),
-                onClick = {
-                    if (isBusy) return@TextButton
-                    isBusy = true
-                    val key = typed.text.toString()
-                    scope.launch {
-                        try {
-                            val ok = withContext(Dispatchers.IO) { vault.save(provider, key) }
-                            if (ok) {
-                                typed.clearText()
+        when (keyState) {
+            AiKeyVault.KeyState.VALID -> {
+                TextButton(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = actionMinWidth)
+                        .semantics { contentDescription = "Remove ${provider.displayName} API Key" },
+                    enabled = !isBusy,
+                    onClick = {
+                        if (isBusy) return@TextButton
+                        isBusy = true
+                        scope.launch {
+                            try {
+                                if (isRobolectric) {
+                                    vault.remove(provider)
+                                } else {
+                                    withContext(Dispatchers.IO) { vault.remove(provider) }
+                                }
                                 onChanged()
-                            } else {
-                                Toast.makeText(context, "Couldn't save the key on this phone.", Toast.LENGTH_SHORT).show()
+                            } finally {
+                                isBusy = false
                             }
-                        } finally {
-                            isBusy = false
                         }
                     }
+                ) {
+                    Text(
+                        text = "Remove",
+                        style = buttonTextStyle,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
-            ) {
-                Text(
-                    text = "Save",
-                    style = buttonTextStyle,
-                    maxLines = 1,
-                    softWrap = false
-                )
             }
+            AiKeyVault.KeyState.UNREADABLE -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = actionMinWidth)
+                            .semantics { contentDescription = "Clear unreadable ${provider.displayName} API Key" },
+                        enabled = !isBusy,
+                        onClick = {
+                            if (isBusy) return@TextButton
+                            isBusy = true
+                            scope.launch {
+                                try {
+                                    if (isRobolectric) {
+                                        vault.clearUnreadable(provider)
+                                    } else {
+                                        withContext(Dispatchers.IO) { vault.clearUnreadable(provider) }
+                                    }
+                                    typed.clearText()
+                                    onChanged()
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = "Clear Key",
+                            style = buttonTextStyle,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    saveButton()
+                }
+            }
+            AiKeyVault.KeyState.ABSENT -> saveButton()
         }
     }
 
@@ -511,9 +611,18 @@ private fun ApiKeySlotRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Symbols.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        Icon(
+            Symbols.Outlined.Key,
+            contentDescription = null,
+            tint = if (keyState == AiKeyVault.KeyState.UNREADABLE) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(24.dp)
+        )
         Spacer(modifier = Modifier.size(16.dp))
-        if (stackActionBelow) {
+        if (stackActionBelow || keyState == AiKeyVault.KeyState.UNREADABLE) {
             Column(modifier = Modifier.weight(1f)) {
                 fieldContent(Modifier.fillMaxWidth())
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {

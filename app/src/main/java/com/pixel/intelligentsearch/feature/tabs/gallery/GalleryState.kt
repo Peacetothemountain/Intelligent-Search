@@ -8,14 +8,20 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.content.Context
 import java.time.LocalDate
+
+/** Maximum number of saved looks kept in Yours. */
+internal const val MAX_SAVED_LOOKS = 24
 
 /** What applying gave: a snackbar, or a question because the saved looks are full and the current look isn't saved. */
 internal sealed interface Commit {
@@ -25,18 +31,25 @@ internal sealed interface Commit {
 }
 
 /**
- * Gallery's state: the look that is on, the one before it (the lasting undo), the five saved looks (Yours), a pasted
- * look and the bar's row. The looks and the row are kept in the app's settings ([attach], GalleryDisk); the rest lasts
- * while the screen does (the page keeps it in saved state). Apply and undo change the real widget and search page
- * through the app's own settings (GalleryLive).
+ * Gallery's state: the look that is on, the one before it (the lasting undo), the saved looks (Yours, up to
+ * [MAX_SAVED_LOOKS]), a pasted look and the bar's row. The looks and the row are kept in the app's settings ([attach],
+ * GalleryDisk); the rest lasts while the screen does (the page keeps it in saved state). Apply and undo change the
+ * real widget and search page through the app's own settings (GalleryLive).
  */
 @Stable
-internal class GalleryState(val today: LocalDate) {
+internal class GalleryState(
+    val today: LocalDate,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) {
     /** Until [attach] reads the settings: the app's defaults, as on a new phone. */
     var current by mutableStateOf(Look(GalleryLive.LIVE_ID, "Your design", origin = Origin.Mine, hero = Design.SYSTEM))
     var before by mutableStateOf<Look?>(null)
     val saved = mutableStateListOf<Look>()
     private var context: Context? = null
+    private var attachScope: CoroutineScope? = null
+    private var applyJob: Job? = null
+    /** Overridable for tests to verify off-main execution and ordering of live settings writes. */
+    internal var applyLive: (Context, Look) -> GalleryLive.ApplyResult = GalleryLive::applyOffMain
     var shared by mutableStateOf<Look?>(null)
     /** The bar's row in the full preview, 0 (top) to 5 (lowest); remembered for every preview. */
     var row by mutableIntStateOf(5)
@@ -51,6 +64,9 @@ internal class GalleryState(val today: LocalDate) {
         private set
     /** Every setting a look touches as it was before [before] was replaced: what Undo and the Before tile put back. */
     private var undoTo by mutableStateOf<Look?>(null)
+    /** Auto-saved slot created by the most recent [commit] of an unsaved look, reclaimed if [undo] immediately reverts it. */
+    private var autoSavedId: String? = null
+    private var autoSavedOriginal: Look? = null
     /** The stored value as this session last wrote or read it: anything else there (a restore) is read in again. */
     @Volatile private var known: String? = null
     /** The prior stored value while an async write of [known] is still in flight, so a resume in between doesn't reload stale data. */
@@ -82,15 +98,20 @@ internal class GalleryState(val today: LocalDate) {
     fun attach(context: Context, scope: CoroutineScope): Boolean {
         if (attached) return false
         attached = true
-        val app = context.applicationContext
+        val app = context.applicationContext ?: context
         this.context = app
+        this.attachScope = scope
         val gate = CompletableDeferred<Unit>()
         initialLoad = gate
         scope.launch {
             val (prefs, data) = try {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     val p = GalleryLive.prefs(app)
-                    p to readDisk(app, p)
+                    val loadedData = readDisk(app, p)
+                    if (!loadedData.newerVersion && loadedData.disk?.partial == true) {
+                        GalleryDisk.quarantineDamaged(app, loadedData.raw)
+                    }
+                    p to loadedData
                 }
             } catch (t: Throwable) {
                 gate.complete(Unit)
@@ -104,8 +125,9 @@ internal class GalleryState(val today: LocalDate) {
             }
             loaded = true
             gate.complete(Unit)
+            val cleanedCorrupt = !data.newerVersion && data.disk?.partial == true
             val snapshots = snapshotFlow { GalleryKept(current, before, saved.toList(), seq, row, week to hero.id, undoTo) }
-            (if (mutatedEarly) snapshots else snapshots.drop(1))
+            (if (mutatedEarly || cleanedCorrupt) snapshots else snapshots.drop(1))
                 .collect { k ->
                     // What is stored by a newer schema version is never written over.
                     if (keepStored) return@collect
@@ -115,7 +137,7 @@ internal class GalleryState(val today: LocalDate) {
                     val prev = known
                     known = json
                     pending = prev
-                    withContext(Dispatchers.IO) {
+                    withContext(ioDispatcher) {
                         GalleryDisk.put(prefs, json)
                         if (known == json) pending = null
                     }
@@ -127,6 +149,15 @@ internal class GalleryState(val today: LocalDate) {
     /** Suspends until the initial off-main load started by [attach] has applied. */
     suspend fun awaitInitialLoad() {
         initialLoad?.await()
+    }
+
+    /** Suspends until all queued off-main live apply writes have completed. */
+    suspend fun awaitPendingApply() {
+        while (true) {
+            val j = applyJob ?: return
+            j.join()
+            if (applyJob === j) return
+        }
     }
 
     /** Reads raw settings, live snapshot, and stored JSON off the main thread. */
@@ -142,7 +173,10 @@ internal class GalleryState(val today: LocalDate) {
         known = data.raw
         pending = null
         val liveLook = GalleryLive.refreshG(app, data.snap)
-        keepStored = data.newerVersion || data.disk?.partial == true
+        // Only a genuinely newer schema version freezes writes; corrupt entries in our own version are quarantined and skipped.
+        keepStored = data.newerVersion
+        autoSavedId = null
+        autoSavedOriginal = null
         before = data.disk?.before
         undoTo = data.disk?.undoTo
         saved.clear()
@@ -152,7 +186,9 @@ internal class GalleryState(val today: LocalDate) {
             row = k.row
         }
         current = data.disk?.current?.takeIf { GalleryLive.isOn(data.snap, it) } ?: liveLook
-        val kept = data.disk?.hero?.takeIf { it.first == week }?.let { (_, id) -> BUILT_IN_LOOKS.firstOrNull { it.id == id } }
+        val kept = data.disk?.hero?.takeIf { it.first == week }?.let { (_, id) ->
+            if (isCatalogLook(id)) BUILT_IN_LOOKS.firstOrNull { it.id == id } else null
+        }
         hero = kept ?: lookOfTheWeek(today, current.id)
     }
 
@@ -163,7 +199,7 @@ internal class GalleryState(val today: LocalDate) {
     private fun mergeLateLoad(app: Context, data: DiskLoad) {
         known = data.raw
         pending = null
-        keepStored = data.newerVersion || data.disk?.partial == true
+        keepStored = data.newerVersion
         GalleryLive.refreshG(app, data.snap)
         val disk = data.disk ?: return
         seq = maxOf(seq, disk.seq)
@@ -174,24 +210,27 @@ internal class GalleryState(val today: LocalDate) {
                 val moved = item.copy(id = "s${++seq}")
                 if (current.id == item.id) current = moved
                 if (before?.id == item.id) before = moved
+                if (autoSavedId == item.id) autoSavedId = moved.id
                 moved
             } else {
                 item
             }
         }
-        val mergedSaved = ArrayList<Look>(5)
+        val mergedSaved = ArrayList<Look>(MAX_SAVED_LOOKS)
         for (item in renumberedEarly) {
-            if (mergedSaved.size < 5) mergedSaved.add(item)
+            if (mergedSaved.size < MAX_SAVED_LOOKS) mergedSaved.add(item)
         }
         for (item in disk.saved) {
-            if (mergedSaved.size >= 5) break
+            if (mergedSaved.size >= MAX_SAVED_LOOKS) break
             if (mergedSaved.none { it.id == item.id }) mergedSaved.add(item)
         }
         saved.clear()
         saved.addAll(mergedSaved)
         if (before == null) before = disk.before
         if (undoTo == null) undoTo = disk.undoTo
-        val keptHero = disk.hero?.takeIf { it.first == week }?.let { (_, id) -> BUILT_IN_LOOKS.firstOrNull { it.id == id } }
+        val keptHero = disk.hero?.takeIf { it.first == week }?.let { (_, id) ->
+            if (isCatalogLook(id)) BUILT_IN_LOOKS.firstOrNull { it.id == id } else null
+        }
         if (keptHero != null) hero = keptHero
     }
 
@@ -207,15 +246,20 @@ internal class GalleryState(val today: LocalDate) {
     suspend fun resync() {
         val app = context ?: return
         initialLoad?.await()
+        awaitPendingApply()
         val startEpoch = mutationEpoch
         val startKnown = known
         val startPending = pending
         val startCurrent = current
-        val (fullLoad, snap) = withContext(Dispatchers.IO) {
+        val (fullLoad, snap) = withContext(ioDispatcher) {
             val prefs = GalleryLive.prefs(app)
             val raw = GalleryDisk.raw(prefs)
             if (raw != known && raw != pending) {
-                readDisk(app, prefs) to null
+                val loadedData = readDisk(app, prefs)
+                if (!loadedData.newerVersion && loadedData.disk?.partial == true) {
+                    GalleryDisk.quarantineDamaged(app, loadedData.raw)
+                }
+                loadedData to null
             } else {
                 null to GalleryLive.snapshot(app, prefs)
             }
@@ -235,12 +279,58 @@ internal class GalleryState(val today: LocalDate) {
         }
     }
 
-    /** Puts [look] on the real widget and search page. */
-    private fun write(look: Look) {
-        context?.let { GalleryLive.apply(it, look) }
+    private fun optimisticLiveSnapshot(fallback: Look): Look =
+        if (GalleryLive.liveG.isNotEmpty()) GalleryLive.now.copy(id = GalleryLive.LIVE_ID, name = "Your design") else fallback
+
+    /** Puts [look] on the real widget and search page off the main thread in strict FIFO order. */
+    private fun enqueueApply(look: Look, opEpoch: Int) {
+        val app = context ?: return
+        val scope = attachScope
+        if (scope == null) {
+            val res = applyLive(app, look)
+            GalleryLive.applySnapshotToUiState(res.after)
+            if (mutationEpoch == opEpoch) undoTo = res.before
+            return
+        }
+        val prev = applyJob
+        val job = scope.launch {
+            prev?.join()
+            val res = try {
+                withContext(ioDispatcher) { applyLive(app, look) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            if (res != null) {
+                GalleryLive.applySnapshotToUiState(res.after)
+                if (mutationEpoch == opEpoch) {
+                    undoTo = res.before
+                }
+            }
+        }
+        applyJob = job
     }
 
-    val savedFull: Boolean get() = saved.size >= 5
+    val savedFull: Boolean get() = saved.size >= MAX_SAVED_LOOKS
+
+    /** Reorders saved looks from [fromIndex] to [toIndex], persisting the new order. */
+    fun moveSaved(fromIndex: Int, toIndex: Int): Boolean {
+        if (fromIndex == toIndex) return false
+        if (fromIndex !in saved.indices || toIndex !in saved.indices) return false
+        mutationEpoch++
+        val item = saved.removeAt(fromIndex)
+        saved.add(toIndex, item)
+        return true
+    }
+
+    /** Moves the saved look with [id] by [delta] positions (-1 earlier, +1 later). */
+    fun moveSavedById(id: String, delta: Int): Boolean {
+        val from = saved.indexOfFirst { it.id == id }
+        if (from < 0) return false
+        val to = (from + delta).coerceIn(0, saved.lastIndex)
+        return moveSaved(from, to)
+    }
 
     /** [look] is what is on the phone now: the look that is on, or Yours Now (which is the settings as they are). */
     fun isOn(look: Look): Boolean = look.id == current.id || look.id == GalleryLive.NOW_ID
@@ -252,10 +342,44 @@ internal class GalleryState(val today: LocalDate) {
         ?: listOfNotNull(current, before, shared).firstOrNull { it.id == id }
         ?: saved.firstOrNull { it.id == id }
 
-    fun isSaved(look: Look): Boolean = saved.any { it === look || it.id == look.id || (it.base != null && it.base == (look.base ?: look.id)) }
+    fun isSaved(look: Look): Boolean = saved.any { it.id == look.id || (it.base != null && it.base == (look.base ?: look.id)) }
 
-    /** Whether a saved look other than [except] (an id) already has [name]; names are told apart ignoring case. */
-    fun nameTaken(name: String, except: String? = null): Boolean = saved.any { it.id != except && it.name.equals(name.trim(), ignoreCase = true) }
+    /** Whether a saved look other than [except] (an id) already has [name]; names are told apart ignoring case and extra whitespace. */
+    fun nameTaken(name: String, except: String? = null): Boolean {
+        val normalized = name.trim().replace(Regex("\\s+"), " ")
+        return saved.any { it.id != except && it.name.trim().replace(Regex("\\s+"), " ").equals(normalized, ignoreCase = true) }
+    }
+
+    /**
+     * Checks a user-entered look name for Save and Rename using the exact same rules [LookCode.shortName] enforces
+     * on decode, so any saved or renamed look round-trips through shared look codes without losing its name.
+     */
+    fun validateName(raw: String, except: String? = null): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return "Give it a name."
+        val normalized = LookCode.normalizeName(trimmed)
+            ?: return "Use letters, numbers, spaces, or . _ ' & - (up to 24 characters)."
+        if (nameTaken(normalized, except = except)) {
+            return "You already have a look called “$normalized”. Give this one another name."
+        }
+        return null
+    }
+
+    /** Validates and renames the look with [id] across [saved], [current], and [before]; returns an error message or null. */
+    fun rename(id: String, newName: String): String? {
+        validateName(newName, except = id)?.let { return it }
+        val normalized = LookCode.normalizeName(newName) ?: return "Give it a name."
+        mutationEpoch++
+        if (autoSavedId == id) {
+            autoSavedId = null
+            autoSavedOriginal = null
+        }
+        val k = saved.indexOfFirst { it.id == id }
+        if (k >= 0) saved[k] = saved[k].copy(name = normalized)
+        if (current.id == id) current = current.copy(name = normalized)
+        before?.let { b -> if (b.id == id) before = b.copy(name = normalized) }
+        return null
+    }
 
     /** [base], or [base] numbered ("Ink 2") when a saved look has that name; never longer than 24 characters. */
     fun freeName(base: String): String {
@@ -278,19 +402,28 @@ internal class GalleryState(val today: LocalDate) {
             id = "s${++seq}", name = name, origin = Origin.Saved,
             base = if (own) null else (look.base ?: look.id), season = if (own) look.season else null
         )
-        if (own && current === look) current = s
-        if (at == null) saved.add(s) else saved[at] = s
+        if (own && current.id == look.id) current = s
+        if (at == null) {
+            saved.add(s)
+        } else {
+            if (saved[at].id == autoSavedId) {
+                autoSavedId = null
+                autoSavedOriginal = null
+            }
+            saved[at] = s
+        }
         return s
     }
 
     /**
      * Makes [look] the look that is on. Protects hand-made work: an unsaved current look is saved as "My look" while a
-     * slot is free; with all five used it asks first (unless [force]). Only the Before tile restores ([viaBefore]).
+     * slot is free; with all [MAX_SAVED_LOOKS] slots used it asks first (unless [force]). Only the Before tile restores ([viaBefore]).
      */
     fun commit(look: Look, force: Boolean = false, viaBefore: Boolean = false, onUndo: () -> Unit): Commit {
         val prev = current
         if (isOn(look)) return Commit.Nothing
-        val restore = viaBefore && look === before
+        val restore = viaBefore && before?.id == look.id
+        val resolvedLook = if (restore) before ?: look else look
         var kept = false
         var prevKept = prev
         if (!restore && currentUnsaved) {
@@ -301,32 +434,60 @@ internal class GalleryState(val today: LocalDate) {
         }
         // A built-in look leaves the theme, the G and the clock as they are, so the way back is the settings as they are
         // now, every field set, not the look that was on.
-        val snapshot = context?.let { GalleryLive.read(it) }
+        val prevUndoTo = undoTo
+        val optimisticBefore = optimisticLiveSnapshot(prev)
+        val target = if (restore) prevUndoTo ?: resolvedLook else resolvedLook
         mutationEpoch++
-        write(if (restore) undoTo ?: look else look)
-        undoTo = snapshot
+        val opEpoch = mutationEpoch
+        undoTo = optimisticBefore
         before = prevKept
-        current = look
+        current = resolvedLook
+        if (kept) {
+            autoSavedId = prevKept.id
+            autoSavedOriginal = prev
+        } else {
+            autoSavedId = null
+            autoSavedOriginal = null
+        }
+        enqueueApply(target, opEpoch)
         if (restore) return Commit.Done(Snack("Your look from before is back on your search bar and search page."))
-        val msg = if (kept) "${look.name} is on your search bar and search page. Your old look is saved in Yours."
-        else "${look.name} is on your search bar and search page."
+        val msg = if (kept) "${resolvedLook.name} is on your search bar and search page. Your old look is saved in Yours."
+        else "${resolvedLook.name} is on your search bar and search page."
         return Commit.Done(Snack(msg, "Undo", onUndo))
     }
 
     fun undo(): Boolean {
         val b = before ?: return false
-        val snapshot = context?.let { GalleryLive.read(it) }
+        val prev = current
+        val prevUndoTo = undoTo
+        val optimisticBefore = optimisticLiveSnapshot(prev)
+        val autoId = autoSavedId
+        val autoOrig = autoSavedOriginal
+        val restoredLook = if (autoId != null && b.id == autoId) {
+            saved.removeAll { it.id == autoId }
+            autoOrig ?: b
+        } else {
+            b
+        }
+        autoSavedId = null
+        autoSavedOriginal = null
+        val target = prevUndoTo ?: restoredLook
         mutationEpoch++
-        write(undoTo ?: b)
-        undoTo = snapshot
-        before = current
-        current = b
+        val opEpoch = mutationEpoch
+        undoTo = optimisticBefore
+        before = prev
+        current = restoredLook
+        enqueueApply(target, opEpoch)
         return true
     }
 
     /** The list the full preview swipes through, opened from [context] on [look]. */
     fun previewList(context: String, look: Look): List<Look> = when (context) {
-        "yours" -> buildList { add(current); before?.let { add(it) }; saved.forEach { if (it !in this) add(it) } }
+        "yours" -> buildList {
+            add(current)
+            before?.let { b -> if (b.id != current.id) add(b) }
+            saved.forEach { s -> if (none { it.id == s.id }) add(s) }
+        }
         "shared" -> listOf(look)
         // From the fan, the look of the week or the season's looks: every look in the order it sits in the fan, as the
         // approved Gallery steps through them, so a look is the same "n of 40" wherever it was opened.

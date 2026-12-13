@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -37,21 +40,27 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.KeyboardReturn
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,8 +93,8 @@ import androidx.compose.ui.util.lerp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.system.SearchRoleManager
@@ -101,7 +110,10 @@ import com.pixel.intelligentsearch.feature.search.SplashLooks
 import com.pixel.intelligentsearch.feature.search.drawSplashIcon
 import com.pixel.intelligentsearch.feature.search.ghostText
 import com.pixel.intelligentsearch.feature.search.lerpRect
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
@@ -156,47 +168,156 @@ internal fun DeveloperNoteAnimations(context: Context, maxLoopHeight: androidx.c
 /** One step of [SetupPath]. */
 private class SetupRowText(val title: String, val toDo: String, val done: String)
 
-/**
- * Setup as a path: it grows to the step this phone has reached, read again each time the app comes back. The next
- * step pulses and opens where it gets done. Once all are done, [SetupAllSet] shows under them.
- */
-@Composable
-internal fun SetupPath(context: Context, modifier: Modifier = Modifier) {
-    val revision = rememberPhoneStateTick()
-    val usbDebugging = remember(revision) { isUsbDebuggingOn(context) }
-    val developerOptions = remember(revision) { areDeveloperOptionsOn(context) }
-    val step = remember(revision) {
-        setupStepReached(
+/** Consolidated snapshot of setup, search-role, lock, and security flags read off the main thread. */
+@Immutable
+internal data class PhoneSetupState(
+    val usbDebugging: Boolean = false,
+    val developerOptions: Boolean = true,
+    val listed: Boolean = false,
+    val roleHeld: Boolean = false,
+    val hasPicker: Boolean = true,
+    val deviceSecure: Boolean = false,
+    val advancedProtectionEnabled: Boolean? = null
+) {
+    val step: Int
+        get() = setupStepReached(
             usbDebugging = usbDebugging,
-            listed = SearchRoleManager.isListedAsSearchEngine(context),
-            isDefault = SearchRoleManager.isSearchRoleHeld(context),
-            hasPicker = SearchRoleManager.getAvailableSearchRole(context) != null
+            listed = listed,
+            isDefault = roleHeld,
+            hasPicker = hasPicker
         )
+}
+
+/** Handle exposing the latest [PhoneSetupState] and an immediate refresh trigger for in-dialog actions/results. */
+@Stable
+internal class PhoneSetupHandle(
+    val state: PhoneSetupState,
+    val refresh: () -> Unit
+)
+
+internal val LocalPhoneSetupState = staticCompositionLocalOf<PhoneSetupState?> { null }
+internal val LocalPhoneSetupRefresh = staticCompositionLocalOf<(() -> Unit)?> { null }
+internal val LocalPhoneSetupDispatcher = staticCompositionLocalOf<CoroutineDispatcher?> { null }
+internal val LocalPhoneSetupReader = staticCompositionLocalOf<(Context) -> PhoneSetupState> { ::readPhoneSetupState }
+
+/**
+ * Reads the phone's setup, search-engine role, screen-lock, and advanced-protection state in a single pass.
+ * Intended to run off the main thread on [Dispatchers.IO].
+ */
+internal fun readPhoneSetupState(context: Context): PhoneSetupState {
+    val usbDebugging = isUsbDebuggingOn(context)
+    val developerOptions = if (usbDebugging) true else areDeveloperOptionsOn(context)
+    val hasPicker = SearchRoleManager.getAvailableSearchRole(context) != null
+    val roleHeld = SearchRoleManager.isSearchRoleHeld(context)
+    val listed = roleHeld || SearchRoleManager.isListedAsSearchEngine(context)
+    val deviceSecure =
+        (context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)?.isDeviceSecure == true
+    val advancedProtectionEnabled = if (android.os.Build.VERSION.SDK_INT >= 36) {
+        runCatching {
+            context.getSystemService(android.security.advancedprotection.AdvancedProtectionManager::class.java)
+                ?.isAdvancedProtectionEnabled
+        }.getOrNull()
+    } else {
+        null
     }
-    SetupStatusCard(context, step, usbDebugging, modifier, developerOptions)
+    return PhoneSetupState(
+        usbDebugging = usbDebugging,
+        developerOptions = developerOptions,
+        listed = listed,
+        roleHeld = roleHeld,
+        hasPicker = hasPicker,
+        deviceSecure = deviceSecure,
+        advancedProtectionEnabled = advancedProtectionEnabled
+    )
 }
 
 /**
- * Counts up each time the screen comes back to the front, and every two seconds while it stays there. A reading
- * remembered against it is taken again when the user returns from Android's settings, and while the commands run
- * from a computer with this page still open, so the page follows the phone and never shows an old state.
+ * Loads [PhoneSetupState] off the main thread on [Dispatchers.IO] on initial open, again on each subsequent
+ * [Lifecycle.Event.ON_RESUME] (when returning from Android's Default Apps or Developer Options settings), and
+ * immediately whenever [PhoneSetupHandle.refresh] is called (e.g., after an activity result). Never polls on a timer.
  */
 @Composable
-internal fun rememberPhoneStateTick(): Int {
+internal fun rememberPhoneSetupState(context: Context): PhoneSetupHandle {
+    val appContext = remember(context) { context.applicationContext ?: context }
     val lifecycleOwner = LocalLifecycleOwner.current
-    var count by remember { mutableIntStateOf(0) }
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                count++
-                kotlinx.coroutines.delay(PHONE_STATE_TICK_MS)
+    val reader = LocalPhoneSetupReader.current
+    val customDispatcher = LocalPhoneSetupDispatcher.current
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+    var setupState by remember { mutableStateOf(PhoneSetupState()) }
+
+    DisposableEffect(lifecycleOwner) {
+        var skipInitialResume = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (skipInitialResume) {
+                    skipInitialResume = false
+                } else {
+                    refreshTrigger++
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(appContext, reader, customDispatcher, refreshTrigger) {
+        setupState = when {
+            customDispatcher != null -> withContext(customDispatcher) { reader(appContext) }
+            android.os.Build.FINGERPRINT == "robolectric" -> reader(appContext)
+            else -> withContext(Dispatchers.IO) { reader(appContext) }
+        }
+    }
+
+    val refresh: () -> Unit = remember { { refreshTrigger++ } }
+    return remember(setupState, refresh) { PhoneSetupHandle(setupState, refresh) }
+}
+
+/**
+ * Launches a settings/role [Intent] via [ActivityResultContracts.StartActivityForResult] when an activity-result
+ * registry is present so [onReturned] refreshes immediately on return; returns false to fall back to [Context.startActivity].
+ */
+@Composable
+internal fun rememberSettingsActivityLauncher(onReturned: () -> Unit): (Intent) -> Boolean {
+    val currentOnReturned by rememberUpdatedState(onReturned)
+    val hasRegistry = LocalActivityResultRegistryOwner.current != null
+    val launcher = if (hasRegistry) {
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            currentOnReturned()
+        }
+    } else {
+        null
+    }
+    return remember(launcher) {
+        { intent ->
+            if (launcher != null) {
+                runCatching { launcher.launch(intent) }.isSuccess
+            } else {
+                false
             }
         }
     }
-    return count
 }
 
-private const val PHONE_STATE_TICK_MS = 2_000L
+/**
+ * Setup as a path: it grows to the step this phone has reached, read off the main thread on open and each time the
+ * app resumes. The next step pulses and opens where it gets done. Once all are done, [SetupAllSet] shows under them.
+ */
+@Composable
+internal fun SetupPath(context: Context, modifier: Modifier = Modifier) {
+    val hoisted = LocalPhoneSetupState.current
+    val hoistedRefresh = LocalPhoneSetupRefresh.current
+    val own = if (hoisted == null) rememberPhoneSetupState(context) else null
+    val setupState = hoisted ?: own!!.state
+    val refresh = hoistedRefresh ?: own?.refresh ?: {}
+    SetupStatusCard(
+        context = context,
+        step = setupState.step,
+        usbDebugging = setupState.usbDebugging,
+        modifier = modifier,
+        developerOptions = setupState.developerOptions,
+        onRefreshState = refresh
+    )
+}
 
 /** [SetupPath]'s container, with the same rim as the search loop's beside it, at setup step [step]. */
 @Composable
@@ -206,8 +327,11 @@ internal fun SetupStatusCard(
     usbDebugging: Boolean,
     modifier: Modifier = Modifier,
     /** Whether Developer options are on: USB debugging lives there, so the first step says to turn them on first. */
-    developerOptions: Boolean = true
+    developerOptions: Boolean = true,
+    onRefreshState: () -> Unit = {}
 ) {
+    val scope = rememberCoroutineScope()
+    val launchForResult = rememberSettingsActivityLauncher(onRefreshState)
     val animations by rememberAnimationsEnabled()
     val shown by animateFloatAsState(
         targetValue = step.toFloat(),
@@ -244,7 +368,9 @@ internal fun SetupStatusCard(
                     .heightIn(min = 46.dp)
                     .then(
                         if (active) {
-                            Modifier.clickable(role = Role.Button) { openSetupStep(context, index) }
+                            Modifier.clickable(role = Role.Button) {
+                                openSetupStep(context, index, developerOptions, scope, launchForResult, onRefreshState)
+                            }
                         } else {
                             Modifier.semantics(mergeDescendants = true) {}
                         }
@@ -358,16 +484,32 @@ internal fun areDeveloperOptionsOn(context: Context): Boolean =
     }.getOrDefault(true) || isUsbDebuggingOn(context)
 
 /** Takes the user to where step [index] of [SetupPath] gets done. */
-private fun openSetupStep(context: Context, index: Int) {
+private fun openSetupStep(
+    context: Context,
+    index: Int,
+    developerOptions: Boolean,
+    scope: CoroutineScope,
+    launchForResult: (Intent) -> Boolean,
+    onRefreshState: () -> Unit
+) {
     when (index) {
         0 -> {
             // Developer options can't open until they're turned on, which is done on the About Phone page.
-            val opened = areDeveloperOptionsOn(context) && runCatching {
-                context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.isSuccess
+            val opened = developerOptions && (
+                launchForResult(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) ||
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.isSuccess
+                )
             if (!opened) {
-                runCatching {
-                    context.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (!launchForResult(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))) {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
                 }
                 Toast.makeText(context, "Tap Build number 7 times to turn on Developer options.", Toast.LENGTH_LONG).show()
             }
@@ -378,8 +520,16 @@ private fun openSetupStep(context: Context, index: Int) {
             Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
         }
         else -> {
-            SearchRoleManager.syncAllSearchEngineSettings(context)
-            SearchRoleManager.openDefaultSearchEngineSettings(context)
+            scope.launch {
+                val intent = withContext(Dispatchers.IO) {
+                    SearchRoleManager.syncAllSearchEngineSettings(context)
+                    SearchRoleManager.resolveDefaultSearchEngineSettingsIntent(context, newTask = false)
+                }
+                if (!launchForResult(intent)) {
+                    runCatching { context.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+                onRefreshState()
+            }
         }
     }
 }
@@ -705,7 +855,7 @@ private fun LoopBar(time: () -> Float, modifier: Modifier) {
                 .background(scheme.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardReturn, contentDescription = null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(26.dp))
+            Icon(Symbols.AutoMirrored.Filled.KeyboardReturn, contentDescription = null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(26.dp))
         }
     }
 }

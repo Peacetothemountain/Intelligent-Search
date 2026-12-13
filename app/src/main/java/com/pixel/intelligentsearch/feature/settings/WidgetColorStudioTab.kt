@@ -1,23 +1,44 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.CacheDrawModifierNode
@@ -30,12 +51,61 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.selection.selectable
+import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper
 import com.pixel.intelligentsearch.feature.widget.WidgetColorRules
+
+/** One colorable widget element as listed in the unified Colors tab: its color key and display label. */
+@Immutable
+private data class CustomElementTarget(val key: String, val label: String)
+
+private const val HEX_DIGITS = "0123456789ABCDEF"
+
+private fun formatRgbHex(colorInt: Int): String {
+    val rgb = 0xFFFFFF and colorInt
+    val chars = CharArray(7)
+    chars[0] = '#'
+    chars[1] = HEX_DIGITS[(rgb ushr 20) and 0xF]
+    chars[2] = HEX_DIGITS[(rgb ushr 16) and 0xF]
+    chars[3] = HEX_DIGITS[(rgb ushr 12) and 0xF]
+    chars[4] = HEX_DIGITS[(rgb ushr 8) and 0xF]
+    chars[5] = HEX_DIGITS[(rgb ushr 4) and 0xF]
+    chars[6] = HEX_DIGITS[rgb and 0xF]
+    return String(chars)
+}
+
+/**
+ * The Custom G style's Saturation track: from grey to the most colorful at the [hue] and [brightness] (0..360 and
+ * 0..100) the other two sliders have set, so every point on it is the color the slider picks there.
+ */
+internal fun elementSaturationTrack(hue: Float, brightness: Float): List<Color> {
+    val value = (brightness / 100f).coerceIn(0f, 1f)
+    val hsv = FloatArray(3)
+    hsv[0] = hue
+    hsv[2] = value
+    hsv[1] = 0f
+    val low = Color(android.graphics.Color.HSVToColor(hsv))
+    hsv[1] = 1f
+    val high = Color(android.graphics.Color.HSVToColor(hsv))
+    return listOf(low, high)
+}
+
+/** The Custom G style's Brightness track: from black to the brightest at the [hue] and [saturation] set. */
+internal fun elementBrightnessTrack(hue: Float, saturation: Float): List<Color> {
+    val share = (saturation / 100f).coerceIn(0f, 1f)
+    val hsv = FloatArray(3)
+    hsv[0] = hue
+    hsv[1] = share
+    hsv[2] = 0f
+    val low = Color(android.graphics.Color.HSVToColor(hsv))
+    hsv[2] = 1f
+    val high = Color(android.graphics.Color.HSVToColor(hsv))
+    return listOf(low, high)
+}
 
 /** The hue slider's track: the color wheel unrolled, red to red. */
 internal val HUE_GRADIENT = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
@@ -192,32 +262,102 @@ internal fun GradientSliderRow(
 }
 
 /**
- * The Color Studio tab of the widget editor: the search bar's palette (the custom color sliders, Transparency with
- * them, and hex entry) and, on the Material design ([isMaterialDesign]), the Inner Pill & Circle's own palette.
- * [barBackground] is the bar's background as the preview draws it at Transparency 0, for the Transparency track.
+ * The unified Colors tab of the widget editor: holds the search bar palette (when Custom subtheme is active) or
+ * always-available Bar Transparency slider, the Material design's Inner Pill & Circle palette, and Custom Icon Colors
+ * in one place so color controls are never split across tabs or hidden behind a single subtheme.
  */
 @Composable
 internal fun WidgetColorStudioTab(
     fields: WidgetDraftFields,
     ui: WidgetEditorState,
+    colors: WidgetColorSelection,
     computedCustomColorInt: Int,
     isMaterialDesign: Boolean,
-    barBackground: Color
+    barBackground: Color,
+    view: android.view.View,
+    hapticEngine: PixelHapticEngine
 ) {
     val localSubtheme by fields::subtheme
-    val dynamicCustomColor = androidx.compose.ui.graphics.Color(computedCustomColorInt)
+    var localMaterialGIconTheme by fields::materialGIconTheme
+    val dynamicCustomColor = Color(computedCustomColorInt)
 
-    // The search bar's palette on top (the Custom subtheme's own color); the Inner Pill & Circle's under it on the
-    // Material design. Each is named in the accent color.
-    if (localSubtheme == "Custom") SearchBarPalette(
-        fields = fields,
-        ui = ui,
-        computedCustomColorInt = computedCustomColorInt,
-        barBackground = barBackground,
-        dynamicCustomColor = dynamicCustomColor
-    )
+    if (localSubtheme == "Custom") {
+        SearchBarPalette(
+            fields = fields,
+            ui = ui,
+            computedCustomColorInt = computedCustomColorInt,
+            barBackground = barBackground,
+            dynamicCustomColor = dynamicCustomColor
+        )
+    } else {
+        BarTransparencyCard(
+            fields = fields,
+            barBackground = barBackground
+        )
+    }
 
-    if (isMaterialDesign) InnerPillPalette(fields)
+    if (isMaterialDesign) {
+        InnerPillPalette(fields)
+    }
+
+    if (localMaterialGIconTheme == "Custom G Icon") {
+        CustomIconColorsCard(
+            fields = fields,
+            ui = ui,
+            colors = colors,
+            isMaterialYou = isMaterialDesign,
+            view = view,
+            hapticEngine = hapticEngine
+        )
+    } else {
+        SettingsCard(lit = false, title = "Custom Icon Colors") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Switch G Icon Style to Custom to tint the G icon, shortcuts, and action button independently.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = { localMaterialGIconTheme = "Custom G Icon" },
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Text("Use Custom Icon Colors")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Standalone Transparency control shown in the Colors tab whenever a preset subtheme (System, Light, Dark, Material)
+ * is active, keeping Transparency always accessible without requiring the Custom subtheme.
+ */
+@Composable
+private fun BarTransparencyCard(
+    fields: WidgetDraftFields,
+    barBackground: Color
+) {
+    var localTransparency by fields::transparency
+    val transparencyGradient = remember(barBackground) { transparencyTrack(barBackground) }
+    SettingsCard(lit = false, title = "Bar Transparency") {
+        Column(modifier = Modifier.padding(16.dp)) {
+            GradientSliderRow(
+                icon = Symbols.Filled.Opacity,
+                label = "Transparency",
+                valueText = "${localTransparency.toInt()}%",
+                gradient = transparencyGradient,
+                value = localTransparency,
+                onValueChange = { localTransparency = it },
+                valueRange = 0f..100f,
+                checkerboard = true
+            )
+        }
+    }
 }
 
 /** The search bar's palette: the custom color's sliders, Transparency with them, and hex entry. */
@@ -558,6 +698,348 @@ private fun PaletteChoiceRow(
         when {
             selected -> Icon(Symbols.Filled.Check, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(20.dp))
             trailing != null -> Icon(trailing, contentDescription = trailingDescription, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun CustomIconColorsCard(
+    fields: WidgetDraftFields,
+    ui: WidgetEditorState,
+    colors: WidgetColorSelection,
+    isMaterialYou: Boolean,
+    view: android.view.View,
+    hapticEngine: PixelHapticEngine
+) {
+    var localCustomGIconColor by fields::customGIconColor
+    var localCustomMicColor by fields::customMicColor
+    var localCustomShortcut1Color by fields::customShortcut1Color
+    var localCustomShortcut2Color by fields::customShortcut2Color
+    var localCustomShortcut3Color by fields::customShortcut3Color
+    var localCustomActionColor by fields::customActionColor
+    var localCustomSyncColors by fields::customSyncColors
+    val localShowGIcon by fields::showGIcon
+    val localShowVoice by fields::showVoice
+    val localShortcut1 by fields::shortcut1
+    val localShortcut2 by fields::shortcut2
+    val localShortcut3 by fields::shortcut3
+    val localSlotOrderStr by fields::slotOrderStr
+    var localKeepSystemG by fields::keepSystemG
+    val localActionIcon by fields::actionIcon
+    var showCustomHexDialog by ui::showCustomHexDialog
+    var tempCustomHexInput by ui::tempCustomHexInput
+    var activeCustomColorTarget by colors::activeCustomColorTarget
+    val customIconHue by colors::customIconHue
+    val customIconSat by colors::customIconSat
+    val customIconVal by colors::customIconVal
+
+    fun elementColor(key: String): Int = when (key) {
+        "g_icon" -> localCustomGIconColor
+        "mic" -> localCustomMicColor
+        "shortcut1" -> localCustomShortcut1Color
+        "shortcut2" -> localCustomShortcut2Color
+        "shortcut3" -> localCustomShortcut3Color
+        "action" -> localCustomActionColor
+        else -> localCustomGIconColor
+    }
+
+    SettingsCard(lit = false, title = "Custom Icon Colors") {
+        SettingsRowToggle(
+            title = "Default Google Color Palette",
+            subtitle = "Preserve Multi-Colored Google Logo While Customizing Shortcuts and Action Button.",
+            isChecked = localKeepSystemG,
+            onCheckedChange = { keep -> localKeepSystemG = keep },
+            showDivider = true
+        )
+        SettingsRowToggle(
+            title = "Sync All Colors",
+            subtitle = if (localKeepSystemG) "Set Shortcuts and Action Icon to the Same Color." else "Set the G Icon, Shortcuts and Action Icon to the Same Color.",
+            isChecked = localCustomSyncColors,
+            onCheckedChange = { synced ->
+                localCustomSyncColors = synced
+                if (synced) {
+                    localCustomMicColor = localCustomGIconColor
+                    localCustomShortcut1Color = localCustomGIconColor
+                    localCustomShortcut2Color = localCustomGIconColor
+                    localCustomShortcut3Color = localCustomGIconColor
+                    localCustomActionColor = localCustomGIconColor
+                }
+            },
+            showDivider = true
+        )
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            val activeElements = remember(
+                localShowGIcon,
+                localKeepSystemG,
+                localShowVoice,
+                localShortcut1,
+                localShortcut2,
+                localShortcut3,
+                localActionIcon,
+                localSlotOrderStr,
+                isMaterialYou
+            ) {
+                val list = mutableListOf<CustomElementTarget>()
+                if (localShowGIcon && !localKeepSystemG) {
+                    list.add(CustomElementTarget("g_icon", "G Icon"))
+                }
+                val slotOrder = localSlotOrderStr.split(",").filter { it.isNotBlank() }
+                slotOrder.forEach { key ->
+                    when (key) {
+                        "mic" -> if (localShowVoice) list.add(CustomElementTarget("mic", "Voice Search"))
+                        "shortcut1" -> if (localShortcut1 != "None") list.add(CustomElementTarget("shortcut1", shortcutDisplayName(localShortcut1)))
+                        "shortcut2" -> if (localShortcut2 != "None") list.add(CustomElementTarget("shortcut2", shortcutDisplayName(localShortcut2)))
+                        "shortcut3" -> if (localShortcut3 != "None") list.add(CustomElementTarget("shortcut3", shortcutDisplayName(localShortcut3)))
+                    }
+                }
+                if (isMaterialYou && localActionIcon != "None") {
+                    val normalizedAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
+                    list.add(CustomElementTarget("action", "Action: $normalizedAction"))
+                }
+                if (list.isEmpty()) {
+                    if (!localKeepSystemG) {
+                        list.add(CustomElementTarget("g_icon", "G Icon"))
+                    } else {
+                        list.add(CustomElementTarget("mic", "Voice Search"))
+                    }
+                }
+                list
+            }
+
+            LaunchedEffect(activeElements) {
+                if (activeElements.none { it.key == activeCustomColorTarget }) {
+                    activeCustomColorTarget = activeElements.firstOrNull()?.key ?: "g_icon"
+                }
+            }
+
+            if (!localCustomSyncColors) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    "Choose an Icon to Color",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                var elementDropdownExpanded by remember { mutableStateOf(false) }
+                val currentSelectedElement = activeElements.firstOrNull { it.key == activeCustomColorTarget } ?: activeElements.first()
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                            .bouncyClickable(shape = RoundedCornerShape(20.dp)) {
+                                elementDropdownExpanded = true
+                            }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .background(Color(elementColor(currentSelectedElement.key)))
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = currentSelectedElement.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (elementDropdownExpanded) Symbols.Filled.ArrowDropUp else Symbols.Filled.ArrowDropDown,
+                            contentDescription = "Dropdown",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    DropdownMenuPopup(
+                        expanded = elementDropdownExpanded,
+                        onDismissRequest = { elementDropdownExpanded = false },
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties()
+                    ) {
+                        DropdownMenuGroup(
+                            shapes = MenuDefaults.groupShape(0, 1),
+                            containerColor = com.pixel.intelligentsearch.core.ui.MenuStyle.containerColor(),
+                            border = com.pixel.intelligentsearch.core.ui.MenuStyle.border()
+                        ) {
+                            activeElements.forEachIndexed { index, element ->
+                                val isSelected = element.key == activeCustomColorTarget
+                                val dotColor = elementColor(element.key)
+                                val dot: @Composable () -> Unit = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(dotColor))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
+                                    )
+                                }
+                                SelectableDropdownMenuItem(
+                                    selected = isSelected,
+                                    onClick = {
+                                        hapticEngine.performPredictiveBackHaptic(view)
+                                        activeCustomColorTarget = element.key
+                                        elementDropdownExpanded = false
+                                    },
+                                    text = {
+                                        Text(
+                                            text = element.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    shapes = MenuDefaults.itemShape(index, activeElements.size),
+                                    colors = MenuDefaults.selectableItemColors(),
+                                    leadingIcon = dot,
+                                    selectedLeadingIcon = dot,
+                                    trailingContent = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Symbols.Filled.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else null
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            val normalizedAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
+            val activeColor = if (localCustomSyncColors) localCustomGIconColor else elementColor(activeCustomColorTarget)
+            val activeLabel = when {
+                localCustomSyncColors -> "All Icons"
+                activeCustomColorTarget == "g_icon" -> "G Icon"
+                activeCustomColorTarget == "mic" -> "Voice Search"
+                activeCustomColorTarget == "shortcut1" -> shortcutDisplayName(localShortcut1)
+                activeCustomColorTarget == "shortcut2" -> shortcutDisplayName(localShortcut2)
+                activeCustomColorTarget == "shortcut3" -> shortcutDisplayName(localShortcut3)
+                activeCustomColorTarget == "action" -> "Action: $normalizedAction"
+                else -> "G Icon"
+            }
+
+            val updateTargetColor: (Int) -> Unit = { newColor ->
+                if (localCustomSyncColors) {
+                    localCustomGIconColor = newColor
+                    localCustomMicColor = newColor
+                    localCustomShortcut1Color = newColor
+                    localCustomShortcut2Color = newColor
+                    localCustomShortcut3Color = newColor
+                    localCustomActionColor = newColor
+                } else {
+                    when (activeCustomColorTarget) {
+                        "g_icon" -> localCustomGIconColor = newColor
+                        "mic" -> localCustomMicColor = newColor
+                        "shortcut1" -> localCustomShortcut1Color = newColor
+                        "shortcut2" -> localCustomShortcut2Color = newColor
+                        "shortcut3" -> localCustomShortcut3Color = newColor
+                        "action" -> localCustomActionColor = newColor
+                        else -> localCustomGIconColor = newColor
+                    }
+                }
+            }
+
+            LaunchedEffect(colors, activeColor) { colors.show(activeColor) }
+
+            val saturationGradient = remember(customIconHue, customIconVal) {
+                elementSaturationTrack(customIconHue, customIconVal)
+            }
+            val brightnessGradient = remember(customIconHue, customIconSat) {
+                elementBrightnessTrack(customIconHue, customIconSat)
+            }
+
+            GradientSliderRow(
+                icon = Symbols.Filled.Palette,
+                label = "Hue",
+                valueText = "${customIconHue.toInt()}°",
+                gradient = HUE_GRADIENT,
+                value = customIconHue,
+                onValueChange = { updateTargetColor(colors.pick(hue = it)) },
+                valueRange = 0f..360f
+            )
+
+            Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
+
+            GradientSliderRow(
+                icon = Symbols.Filled.WaterDrop,
+                label = "Saturation",
+                valueText = "${customIconSat.toInt()}%",
+                gradient = saturationGradient,
+                value = customIconSat,
+                onValueChange = { updateTargetColor(colors.pick(saturation = it)) },
+                valueRange = 0f..100f
+            )
+
+            Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
+
+            GradientSliderRow(
+                icon = Symbols.Outlined.BrightnessMedium,
+                label = "Brightness",
+                valueText = "${customIconVal.toInt()}%",
+                gradient = brightnessGradient,
+                value = customIconVal,
+                onValueChange = { updateTargetColor(colors.pick(brightness = it)) },
+                valueRange = 0f..100f
+            )
+
+            Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
+
+            val activeHex = remember(activeColor) { formatRgbHex(activeColor) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                    .clickable {
+                        tempCustomHexInput = activeHex
+                        showCustomHexDialog = true
+                    }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(Color(activeColor))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    "$activeLabel  •  $activeHex",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Icon(
+                    Symbols.Filled.Edit,
+                    contentDescription = "Edit Hex",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }

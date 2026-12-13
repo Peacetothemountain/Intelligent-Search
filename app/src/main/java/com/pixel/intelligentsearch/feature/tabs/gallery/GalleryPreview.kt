@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.focus.focusProperties
 import com.pixel.intelligentsearch.feature.search.overlayScrimAlpha
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -37,8 +39,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.key
-import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -136,6 +136,12 @@ internal class PreviewController {
     var bare by mutableStateOf(false)
     var applied by mutableStateOf(false)
     var noHint by mutableStateOf(false)
+    /** Optional override to inspect the other widget design half (System vs Material) of any look. */
+    var designOverride by mutableStateOf<Design?>(null)
+    /** Optional Light / Dark peek override for [ThemeChoice.Keep] looks without altering system dark mode. */
+    var peekDark by mutableStateOf<Boolean?>(null)
+    /** True while holding (or toggling) Compare to flash the user's current active look in-place. */
+    var comparing by mutableStateOf(false)
     /** Where the window grows from (and shrinks back to), in the page's coordinates, and its corner radius in px. */
     var from by mutableStateOf(Rect.Zero)
     var fromRadius by mutableFloatStateOf(0f)
@@ -200,6 +206,7 @@ internal class PreviewController {
     /** Snaps everything to where an opening starts. */
     suspend fun snapClosed() {
         endStack()
+        comparing = false
         bounds.snapTo(0f); barTravel.snapTo(0f); chrome.snapTo(0f); searchReveal.snapTo(0f); pageOffset.snapTo(0f)
         bareHide.snapTo(0f); bareShift.snapTo(0f)
     }
@@ -238,6 +245,7 @@ internal interface PreviewHost {
     /** Asks where to set [look]'s wallpaper on the phone, and sets it on a yes. */
     fun setWallpaper(look: Look)
     fun save(look: Look)
+    fun share(look: Look)
     fun customize()
     fun snack(s: Snack)
     /** The card [look] shrinks back into (scrolled into view first), in page coordinates. */
@@ -265,23 +273,40 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     val density = LocalDensity.current
     val view = LocalView.current
     val context = LocalContext.current
+    val state = host.state
+    val activeLook = if (pv.comparing) state.current else look
+    val canPeekTheme = activeLook.search.theme == ThemeChoice.Keep
+    val effectiveDark = if (canPeekTheme) (pv.peekDark ?: activeLook.appDark(host.phoneDark)) else activeLook.appDark(host.phoneDark)
+    val effectiveDesign = pv.designOverride ?: activeLook.hero
     // The phone's colors for the controls; the look's for its bar and search page (its own wallpaper's, on that).
     val phoneSchemes = rememberGallerySchemes()
     val store = LocalWallpaperStore.current
-    val wallpaper = if (store != null) wallpaperOf(look, look.appDark(host.phoneDark)) else null
+    val wallpaper = if (store != null) wallpaperOf(activeLook, effectiveDark) else null
     // A hole to Android's wallpaper: that is the backdrop, or this look has no wallpaper of its own.
     val realWallpaper = !host.meshBehind && wallpaper == null
     if (store != null) {
-        // This look's wallpaper and its neighbors', so a swipe never waits on one.
+        // Prefetch this look's wallpaper (both light & dark for Keep looks), its neighbors, and current look for Compare.
         val size = pv.list.size
-        val near = listOfNotNull(look, pv.list.getOrNull((pv.index - 1 + size) % size.coerceAtLeast(1)), pv.list.getOrNull((pv.index + 1) % size.coerceAtLeast(1)))
-        for (w in near.mapNotNull { wallpaperOf(it, it.appDark(host.phoneDark)) }.distinctBy { it.id }) {
+        val near = listOfNotNull(
+            look,
+            state.current,
+            pv.list.getOrNull((pv.index - 1 + size) % size.coerceAtLeast(1)),
+            pv.list.getOrNull((pv.index + 1) % size.coerceAtLeast(1))
+        )
+        val prefetched = buildList {
+            for (item in near) {
+                wallpaperOf(item, item.appDark(host.phoneDark))?.let(::add)
+                if (item.id == look.id && item.search.theme == ThemeChoice.Keep) {
+                    wallpaperOf(item, !item.appDark(host.phoneDark))?.let(::add)
+                }
+            }
+        }.distinctBy { it.id }
+        for (w in prefetched) {
             key(w.id) {
                 KeepWallpaper(store, w, "full")
             }
         }
     }
-    val state = host.state
     val tick = rememberTick()
     val fontScale = density.fontScale
     // Large text, or a narrow window (a third of a split screen): the top row and the bottom bar stack their parts, so
@@ -298,6 +323,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     fun close() {
         if (pv.closing) return
         pv.closing = true
+        pv.comparing = false
         pv.endStack()
         scope.launch {
             pv.search = false
@@ -321,6 +347,8 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
             pv.open = false
             pv.closing = false
             pv.applied = false
+            pv.designOverride = null
+            pv.peekDark = null
         }
     }
 
@@ -335,6 +363,8 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         val at = pv.pageOffset.value + dir * pageWidth
         pv.index = j
         pv.applied = false
+        pv.comparing = false
+        pv.peekDark = null
         scope.launch {
             pv.pageOffset.snapTo(at)
             pv.pageOffset.animateTo(0f, Springs.spatial(), initialVelocity = velocity)
@@ -383,6 +413,8 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         if (pv.stack.isEmpty()) pv.stack.add(FpCard(shown, ++pv.fpSeq, clock))
         pv.index = j
         pv.applied = false
+        pv.comparing = false
+        pv.peekDark = null
         val n = FpCard(pv.list[j], ++pv.fpSeq, clock)
         CardHaptics.pass(view)
         if (dir < 0) {
@@ -408,7 +440,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     }
 
     fun apply() {
-        val asBefore = pv.context == "yours" && look === state.before
+        val asBefore = pv.context == "yours" && state.before?.id == look.id
         if (state.isOn(look)) return host.customize()
         if (pv.applied) return
         host.apply(look, asBefore) { result ->
@@ -423,8 +455,9 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         }
     }
 
-    // Back: in search, back to the home screen; otherwise predictive back shrinks the window toward its card.
-    PredictiveBackHandler(enabled = pv.open && !pv.closing && !pv.search && !host.popOpen) { events ->
+    // Back: in bare mode, restore controls first; in search, back to home screen; otherwise predictive back shrinks the window.
+    BackHandler(enabled = pv.open && !pv.closing && pv.bare && !host.popOpen) { pv.bare = false }
+    PredictiveBackHandler(enabled = pv.open && !pv.closing && !pv.search && !pv.bare && !host.popOpen) { events ->
         try {
             events.collect { e -> pv.bounds.snapTo(1f - 0.12f * e.progress) }
             close()
@@ -435,15 +468,15 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
             throw e
         }
     }
-    BackHandler(enabled = pv.open && !pv.closing && pv.search && !host.popOpen) { setSearch(false) }
+    BackHandler(enabled = pv.open && !pv.closing && pv.search && !pv.bare && !host.popOpen) { setSearch(false) }
 
-    val searchDark = look.appDark(host.phoneDark)
-    val q = look.search
+    val searchDark = effectiveDark
+    val q = activeLook.search
 
     // The real wallpaper is blurred by the window, as the real search page blurs it; a look's own wallpaper and
     // Colors only's mesh are drawn by the app, which blurs them itself.
     val window = remember(context) { context.findActivity()?.window }
-    LaunchedEffect(look, pv.search, blurAvailable, host.backdrop, host.meshBehind) {
+    LaunchedEffect(activeLook, pv.search, blurAvailable, host.backdrop, host.meshBehind, effectiveDark) {
         val px = if (q.wallpaper && blurAvailable) q.blur else 0
         snapshotFlow { pv.searchReveal.value }.collect { r ->
             setWindowBlur(window, if (realWallpaper) (px * r).roundToInt() else 0)
@@ -483,11 +516,11 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     val navBottom = WindowInsets.navigationBars.getBottom(density).toFloat()
     var topRowH by remember { mutableFloatStateOf(with(density) { 48.dp.toPx() }) }
     var toolbarH by remember { mutableFloatStateOf(with(density) { 64.dp.toPx() }) }
-    var noteMax by remember { mutableFloatStateOf(with(density) { 28.dp.toPx() }) }
+    var noteMax by remember { mutableFloatStateOf(with(density) { 56.dp.toPx() }) }
     val barScale = ((pageWidth - with(density) { 32.dp.toPx() }) / with(density) { BAR_WIDTH.toPx() }).coerceAtMost(1f)
     val barW = with(density) { BAR_WIDTH.toPx() } * barScale
-    fun barHOf(l: Look) = with(density) { barHeight(l).toPx() } * barScale
-    val barH = barHOf(look)
+    fun barHOf(l: Look, design: Design? = pv.designOverride) = with(density) { barHeight(l, design).toPx() } * barScale
+    val barH = barHOf(activeLook, effectiveDesign)
     val topRowTop = statusTop + with(density) { 8.dp.toPx() }
     val topEnd = topRowTop + topRowH
     SideEffect {
@@ -576,6 +609,20 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                 }
             }
             .then(if (store == null || wallpaper == null) Modifier.drawBehind { drawRect(Color.Black, blendMode = BlendMode.Clear) } else Modifier)
+            // While controls are hidden (bare mode), expose a focusable canvas action so TalkBack and keyboard users can restore them.
+            .then(
+                if (pv.bare) {
+                    Modifier
+                        .focusable()
+                        .semantics {
+                            contentDescription = "Preview controls hidden"
+                            onClick(label = "Show controls") {
+                                pv.bare = false
+                                true
+                            }
+                        }
+                } else Modifier
+            )
             .pointerInput(pv) {
                 detectTapGestures { p ->
                     if (pv.closing) return@detectTapGestures
@@ -637,23 +684,27 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         if (pv.stack.isNotEmpty()) {
             FpStack(
                 pv, host.phoneDark, store, pageWidth, pageHeight, barX, barScale,
-                barTop = { of -> barY.value + barH / 2 - barHOf(of) / 2 + pv.bareShift.value }
+                designOverride = pv.designOverride,
+                barTop = { of -> barY.value + barH / 2 - barHOf(of, pv.designOverride) / 2 + pv.bareShift.value }
             )
         }
         // Each look's own wallpaper on its page. The whole picture grows out of the band its card showed.
         if (store != null && pv.stack.isEmpty()) {
+            val wallBlurCache = remember { GalleryBlurEffectCache() }
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val blurPx = pv.wallBlur
-                        renderEffect = if (blurPx > 0.5f) BlurEffect(blurPx, blurPx, TileMode.Clamp) else null
+                        renderEffect = wallBlurCache.forRadius(pv.wallBlur)
                     }
                     .drawBehind {
                         val grow = pv.bounds.value
                         for ((of, dx) in pages()) clipRect(left = dx, right = dx + size.width) {
                             translate(left = dx) {
-                                val w = wallpaperOf(of, of.appDark(host.phoneDark))
+                                val isCurrent = of.id == look.id
+                                val drawLook = if (isCurrent) activeLook else of
+                                val drawDark = if (isCurrent) effectiveDark else drawLook.appDark(host.phoneDark)
+                                val w = wallpaperOf(drawLook, drawDark)
                                 if (w == null) {
                                     // One of the owner's own looks: it is tried on the owner's wallpaper.
                                     drawRect(Color.Black, blendMode = BlendMode.Clear)
@@ -688,27 +739,30 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
             val roomBottom = tbTop - with(density) { 16.dp.toPx() } - (if (sampleNoLabel) 0f else noteMax)
             for (d in visibleOffsets) {
                 val of = pv.list.getOrNull(pv.index + d) ?: continue
+                val shownLook = if (d == 0) activeLook else of
+                val shownDark = if (d == 0) effectiveDark else null
                 key(of.id) {
                     SearchPagePane(
-                        of, host.phoneDark, blurAvailable,
+                        shownLook, host.phoneDark, blurAvailable,
                         pageX = { d * pageWidth + pv.pageOffset.value },
                         reveal = { pv.searchReveal.value },
                         top = top,
                         bottom = roomBottom,
                         barNeed = sampleBarNeed,
-                        fieldShift = { at -> (barY.value - top - at - with(density) { 8.dp.toPx() }) * (1f - pv.searchReveal.value) }
+                        fieldShift = { at -> (barY.value - top - at - with(density) { 8.dp.toPx() }) * (1f - pv.searchReveal.value) },
+                        darkOverride = shownDark
                     )
                 }
             }
         }
 
         // Controls: solid tonal containers over the wallpaper (nothing in the app can frost it), in the look's theme
-        // when it sets one, so a look that switches dark or light shows it at a glance.
-        val chromeScheme = if (q.theme == ThemeChoice.Keep) MaterialTheme.colorScheme else phoneSchemes.of(searchDark)
+        // when it sets one or while peeking Light/Dark mode.
+        val chromeScheme = if (q.theme == ThemeChoice.Keep && pv.peekDark == null) MaterialTheme.colorScheme else phoneSchemes.of(searchDark)
         MaterialTheme(colorScheme = chromeScheme, typography = MaterialTheme.typography) {
             val hide = { 1f - pv.chrome.value * (1f - pv.bareHide.value) }
             val n = pv.list.size
-            val asBefore = pv.context == "yours" && look === state.before
+            val asBefore = pv.context == "yours" && state.before?.id == look.id
             val name = if (asBefore) "Before" else look.name
             // What TalkBack says as the preview opens or the look changes.
             Box(Modifier.size(1.dp).semantics {
@@ -723,9 +777,9 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                     .offset { IntOffset(0, topRowTop.roundToInt()) }
                     .graphicsLayer { translationY = -hide() * (topRowTop + topRowH + 40.dp.toPx()) }
                     .onSizeChanged { topRowH = it.height.toFloat() },
-                onClose = ::close, onSearch = ::setSearch, onSave = { host.save(look) }
+                onClose = ::close, onSearch = ::setSearch, onShare = { host.share(look) }, onSave = { host.save(look) }
             )
-            // Labels above the toolbar, each on its own opaque container.
+            // Labels and interactive preview controls above the toolbar, each on its own opaque container.
             Column(
                 Modifier
                     .hiddenWhileBare(pv)
@@ -738,6 +792,9 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (pv.comparing) {
+                    Chip(Symbols.Visibility, "Comparing with your current look", chromeScheme.primaryContainer, chromeScheme.onPrimaryContainer)
+                }
                 if (look.switchesTheme(host.phoneDark)) {
                     Chip(if (searchDark) Symbols.DarkMode else Symbols.LightMode, "Switches to ${if (searchDark) "dark" else "light"} theme", chromeScheme.primaryContainer, chromeScheme.onPrimaryContainer)
                 }
@@ -751,7 +808,20 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                         modifier = Modifier.background(chromeScheme.inverseSurface, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 8.dp)
                     )
                 }
-                if (wallpaper != null && !pv.search) SetWallpaperButton { host.setWallpaper(look) }
+                PreviewControlsStrip(
+                    showDesignToggle = !pv.search,
+                    selectedDesign = effectiveDesign,
+                    onSelectDesign = { pv.designOverride = it },
+                    showCompare = !state.isOn(look),
+                    comparing = pv.comparing,
+                    onComparing = { pv.comparing = it },
+                    showThemePeek = look.search.theme == ThemeChoice.Keep,
+                    isDark = effectiveDark,
+                    themePeekActive = pv.peekDark != null,
+                    onToggleThemePeek = { pv.peekDark = !effectiveDark },
+                    showWallpaper = wallpaper != null && !pv.search && !pv.comparing,
+                    onSetWallpaper = { host.setWallpaper(look) }
+                )
             }
             Toolbar(
                 pv, name, n, lg, state, pageWidth,
@@ -770,9 +840,12 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
             for (d in visibleOffsets) {
                 val of = pv.list.getOrNull(pv.index + d) ?: continue
                 key(of.id) {
-                    val current = of === look
+                    val current = d == 0
+                    val barLook = if (current) activeLook else of
+                    val barDesign = if (current) effectiveDesign else pv.designOverride
+                    val barDark = if (current) effectiveDark else null
                     val fb = if (current) pv.fromBar else null
-                    val hk = barHOf(of)
+                    val hk = barHOf(barLook, barDesign)
                     val s0 = if (fb != null) fb.width / barW else 1f
                     Box(
                         Modifier
@@ -837,7 +910,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                                         scope.launch { barY.snapTo(y0.coerceIn(rows[0] - barH / 2, rows[5] - barH / 2)) }
                                     }
                                 })
-                    ) { GalleryBar(of, host.phoneDark, scale = barScale) }
+                    ) { GalleryBar(barLook, host.phoneDark, scale = barScale, designOverride = barDesign, darkOverride = barDark) }
                 }
             }
         }
@@ -848,13 +921,14 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
 @Composable
 private fun SearchPagePane(
     look: Look, phoneDark: Boolean, blurAvailable: Boolean, pageX: () -> Float, reveal: () -> Float, top: Float, bottom: Float,
-    barNeed: Float, fieldShift: (Float) -> Float
+    barNeed: Float, fieldShift: (Float) -> Float, darkOverride: Boolean? = null
 ) {
     val density = LocalDensity.current
     val context = LocalContext.current
     val layout = remember(context) { GalleryLive.pageLayout(context) }
-    val schemes = rememberLookSchemes(look)
-    val searchScheme = schemes.of(look.appDark(phoneDark))
+    val resolvedDark = darkOverride ?: look.appDark(phoneDark)
+    val schemes = rememberLookSchemes(look, darkOverride = resolvedDark)
+    val searchScheme = schemes.of(resolvedDark)
     val q = look.search
     val scrim = if (q.wallpaper) overlayScrimColor(searchScheme).copy(alpha = overlayScrimAlpha(q.transparency, q.blur, blurAvailable)) else searchScheme.background
     Box(
@@ -894,7 +968,7 @@ private fun SearchPagePane(
                 )
                 .semantics(mergeDescendants = true) { contentDescription = "Sample results. Nothing here is searched or saved." }
         ) {
-            SearchPageContent(look, reveal = reveal, fieldShift = fieldShift, layout = layout)
+            SearchPageContent(look, reveal = reveal, fieldShift = fieldShift, layout = layout, darkOverride = resolvedDark)
         }
     }
 }
@@ -939,6 +1013,135 @@ private fun CardDecor(decor: Decor, look: Look, phoneDark: Boolean, wallMain: Co
     }
 }
 
+/**
+ * Interactive preview strip above the toolbar: System / Material widget toggle, Press-and-Hold Compare,
+ * Light / Dark theme peek (for Keep looks), and Set Wallpaper. Every control has a >= 48 dp touch target.
+ */
+@Composable
+private fun PreviewControlsStrip(
+    showDesignToggle: Boolean,
+    selectedDesign: Design,
+    onSelectDesign: (Design) -> Unit,
+    showCompare: Boolean,
+    comparing: Boolean,
+    onComparing: (Boolean) -> Unit,
+    showThemePeek: Boolean,
+    isDark: Boolean,
+    themePeekActive: Boolean,
+    onToggleThemePeek: () -> Unit,
+    showWallpaper: Boolean,
+    onSetWallpaper: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val tick = rememberTick()
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (showDesignToggle) {
+            Row(
+                Modifier
+                    .selectableGroup()
+                    .semantics { contentDescription = "Widget design" }
+                    .shadow(8.dp, RoundedCornerShape(24.dp))
+                    .background(scheme.surfaceContainerHigh, RoundedCornerShape(24.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val options = listOf(Design.SYSTEM to "System", Design.MATERIAL to "Material")
+                options.forEachIndexed { idx, (design, label) ->
+                    val on = selectedDesign == design
+                    val inner by animateDpAsState(if (on) 20.dp else 8.dp, Springs.morph(), label = "designToggle")
+                    val shape = if (idx == 0) RoundedCornerShape(21.dp, inner, inner, 21.dp)
+                    else RoundedCornerShape(inner, 21.dp, 21.dp, inner)
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .bouncyClickable(shape, role = Role.RadioButton) { onSelectDesign(design) }
+                            .background(if (on) scheme.secondaryContainer else Color.Transparent, shape)
+                            .semantics {
+                                selected = on
+                                contentDescription = "$label widget design"
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+        if (showCompare) {
+            val compareBg = if (comparing) scheme.primaryContainer else scheme.surfaceContainerHigh
+            val compareFg = if (comparing) scheme.onPrimaryContainer else scheme.onSurface
+            Row(
+                Modifier
+                    .shadow(8.dp, RoundedCornerShape(24.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(compareBg)
+                    .focusable()
+                    .semantics {
+                        contentDescription = if (comparing) "Comparing with current look" else "Hold to compare with current look"
+                        onClick(label = if (comparing) "Stop comparing" else "Compare with current look") {
+                            onComparing(!comparing)
+                            true
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onPress = {
+                                tick()
+                                onComparing(true)
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    onComparing(false)
+                                }
+                            }
+                        )
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Symbols.Visibility, null, tint = compareFg, modifier = Modifier.size(18.dp))
+                Text("Compare", style = MaterialTheme.typography.labelLarge, color = compareFg)
+            }
+        }
+        if (showThemePeek) {
+            val peekBg = if (themePeekActive) scheme.tertiaryContainer else scheme.surfaceContainerHigh
+            val peekFg = if (themePeekActive) scheme.onTertiaryContainer else scheme.onSurface
+            Row(
+                Modifier
+                    .shadow(8.dp, RoundedCornerShape(24.dp))
+                    .heightIn(min = 48.dp)
+                    .bouncyClickable(RoundedCornerShape(24.dp), onClick = onToggleThemePeek)
+                    .background(peekBg)
+                    .semantics {
+                        contentDescription = if (isDark) "Preview in light mode" else "Preview in dark mode"
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(if (isDark) Symbols.LightMode else Symbols.DarkMode, null, tint = peekFg, modifier = Modifier.size(18.dp))
+                Text(if (isDark) "Light" else "Dark", style = MaterialTheme.typography.labelLarge, color = peekFg)
+            }
+        }
+        if (showWallpaper) {
+            SetWallpaperButton(onSetWallpaper)
+        }
+    }
+}
+
 /** The one control here that changes the phone itself. It only opens the sheet that asks where, and says what happens. */
 @Composable
 private fun SetWallpaperButton(onClick: () -> Unit) {
@@ -973,12 +1176,18 @@ private fun Chip(icon: androidx.compose.ui.graphics.vector.ImageVector?, text: S
 @Composable
 private fun TopRow(
     pv: PreviewController, look: Look, state: GalleryState, lg: Boolean, modifier: Modifier,
-    onClose: () -> Unit, onSearch: (Boolean) -> Unit, onSave: () -> Unit
+    onClose: () -> Unit, onSearch: (Boolean) -> Unit, onShare: () -> Unit, onSave: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val saved = state.isSaved(look)
     val close = @Composable {
         PreviewIconButton(Symbols.ArrowBack, "Back", Modifier.shadow(8.dp, RoundedCornerShape(24.dp)), tint = scheme.onSecondaryContainer, container = scheme.secondaryContainer, size = 48.dp, onClick = onClose)
+    }
+    val share = @Composable {
+        PreviewIconButton(
+            Symbols.IosShare, "Share ${look.name}",
+            Modifier.shadow(8.dp, RoundedCornerShape(24.dp)), tint = scheme.onSurface, container = scheme.surfaceContainerHigh, size = 48.dp, onClick = onShare
+        )
     }
     val save = @Composable {
         PreviewIconButton(
@@ -1003,13 +1212,19 @@ private fun TopRow(
     }
     if (lg) {
         Column(modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { close(); Spacer(Modifier.weight(1f)); save() }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                close()
+                Spacer(Modifier.weight(1f))
+                share()
+                save()
+            }
             segments(Modifier.fillMaxWidth())
         }
     } else {
         Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             close()
-            segments(Modifier.weight(1f).padding(horizontal = 4.dp))
+            segments(Modifier.weight(1f).padding(horizontal = 2.dp))
+            share()
             save()
         }
     }
@@ -1063,7 +1278,7 @@ private fun Toolbar(
             for (d in -1..1) {
                 val l = pv.list.getOrNull(pv.index + d) ?: continue
                 val shown = d == 0
-                val label = if (shown) name else if (pv.context == "yours" && l === state.before) "Before" else l.name
+                val label = if (shown) name else if (pv.context == "yours" && state.before?.id == l.id) "Before" else l.name
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -1171,6 +1386,7 @@ private const val FP_PIVOT_Y = 1480f
 @Composable
 private fun FpStack(
     pv: PreviewController, phoneDark: Boolean, store: WallpaperStore?, w: Float, h: Float, barX: Float, barScale: Float,
+    designOverride: Design? = null,
     barTop: (Look) -> Float
 ) {
     val density = LocalDensity.current
@@ -1219,7 +1435,7 @@ private fun FpStack(
                     }
             ) {
                 Box(Modifier.offset { IntOffset(barX.roundToInt(), barTop(c.look).roundToInt()) }) {
-                    GalleryBar(c.look, phoneDark, scale = barScale)
+                    GalleryBar(c.look, phoneDark, scale = barScale, designOverride = designOverride)
                 }
             }
         }
@@ -1244,4 +1460,4 @@ private val INLINE_LARGE_TEXT_WIDTH = 480.dp
 private const val MIN_SAMPLE_SCALE = 0.6f
 
 /** Below this page width the preview's top row and bottom bar stack their parts, as they do with large text. */
-private val STACKED_BELOW_WIDTH = 360.dp
+private val STACKED_BELOW_WIDTH = 400.dp

@@ -16,12 +16,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -269,7 +269,8 @@ internal fun wallpaperOf(look: Look, dark: Boolean = true): Wallpaper? {
 internal class WallpaperStore(
     private val dir: File,
     val size: WallpaperSize,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val resolveFullWidth: (WallpaperSize, Context?) -> Int = { s, c -> c?.let { s.resolveFullWidth(it) } ?: s.width }
 ) {
     val thumbs = mutableStateMapOf<String, ImageBitmap>()
     val cards = mutableStateMapOf<String, ImageBitmap>()
@@ -336,7 +337,8 @@ internal class WallpaperStore(
 
     private fun pngFile(id: String, kind: String) = File(dir, "v$WALLPAPER_VERSION-$id-${size.width}x${size.height}-$kind.png")
 
-    private fun paletteCacheFile() = File(dir, "v$WALLPAPER_VERSION-palettes-${size.width}x${size.height}-${size.fullWidth}.json")
+    private fun paletteCacheFile(fullWidth: Int = exportFullWidth()) =
+        File(dir, "v$WALLPAPER_VERSION-palettes-${size.width}x${size.height}-$fullWidth.json")
 
     private fun readPalettes(): MutableMap<String, WallpaperPalette> {
         val f = paletteCacheFile()
@@ -641,9 +643,10 @@ internal class WallpaperStore(
      * all, drawn small (Android shrinks what it is given before it looks).
      */
     fun palette(wallpaper: Wallpaper): WallpaperPalette {
-        val small = draw(wallpaper, null, 256f / size.height, size.fullWidth)
+        val fullWidth = exportFullWidth()
+        val small = draw(wallpaper, null, 256f / size.height, fullWidth)
         return try {
-            WallpaperColorMath.palette(small, size.width.toFloat() / size.fullWidth)
+            WallpaperColorMath.palette(small, size.width.toFloat() / fullWidth)
         } finally {
             small.recycle()
         }
@@ -717,6 +720,9 @@ internal class WallpaperStore(
         }
     }
 
+    /** Whether [kind] of [id] is currently retained by at least one started UI consumer. */
+    internal fun isRetained(kind: String, id: String): Boolean = users.containsKey("$kind:$id")
+
     /** Whether [kind] of [id] is already in the cache folder. */
     fun cached(kind: String, id: String): Boolean = file(id, kind).isFile
 
@@ -728,7 +734,7 @@ internal class WallpaperStore(
         if (size.fullWidth > size.width) return size.fullWidth
         val cached = resolvedFullWidth
         if (cached > 0) return cached
-        val full = context?.let { size.resolveFullWidth(it) } ?: size.width
+        val full = resolveFullWidth(size, context).coerceAtLeast(size.width)
         resolvedFullWidth = full
         return full
     }
@@ -813,12 +819,12 @@ internal fun rememberWallpaperStore(): WallpaperStore {
     }
 }
 
-/** Keeps [kind] of [wallpaper] in memory while this is on screen. */
+/** Keeps [kind] of [wallpaper] in memory while this is on screen and started (releases on ON_STOP so [WallpaperStore.trimIdle] can reclaim). */
 @Composable
 internal fun KeepWallpaper(store: WallpaperStore, wallpaper: Wallpaper, kind: String) {
-    DisposableEffect(store, wallpaper.id, kind) {
+    LifecycleStartEffect(store, wallpaper.id, kind) {
         store.retain(kind, wallpaper.id)
-        onDispose { store.release(kind, wallpaper.id) }
+        onStopOrDispose { store.release(kind, wallpaper.id) }
     }
 }
 
@@ -827,9 +833,10 @@ internal fun KeepWallpaper(store: WallpaperStore, wallpaper: Wallpaper, kind: St
  * wallpaper, through the same rules the phone uses; otherwise the phone's colors as they are now.
  */
 @Composable
-internal fun rememberLookSchemes(look: Look): GallerySchemes {
+internal fun rememberLookSchemes(look: Look, darkOverride: Boolean? = null): GallerySchemes {
     val store = LocalWallpaperStore.current
-    val wallpaper = if (store != null) wallpaperOf(look, look.appDark(MaterialTheme.colorScheme.dark)) else null
+    val effectiveDark = darkOverride ?: look.appDark(MaterialTheme.colorScheme.dark)
+    val wallpaper = if (store != null) wallpaperOf(look, effectiveDark) else null
     if (store == null || wallpaper == null) return rememberGallerySchemes()
     return store.schemes(wallpaper)
 }

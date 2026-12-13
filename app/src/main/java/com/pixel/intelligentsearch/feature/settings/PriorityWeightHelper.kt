@@ -1,22 +1,20 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.data.settings.SettingKey
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.animation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.animation.core.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.draw.*
-import androidx.compose.ui.semantics.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 // -----------------------------------------------------------------------------------------
 // PRIORITY WEIGHT HELPER
@@ -37,7 +35,7 @@ object PriorityWeightHelper {
         var closestIdx = 1 // default to Medium
         var minDiff = Int.MAX_VALUE
         for (i in LEVELS.indices) {
-            val diff = Math.abs(LEVELS[i].weight - weight)
+            val diff = kotlin.math.abs(LEVELS[i].weight - weight)
             if (diff < minDiff) {
                 minDiff = diff
                 closestIdx = i
@@ -63,11 +61,14 @@ object PriorityWeightHelper {
  */
 @Composable
 fun PrioritySetting(key: SettingKey<Int>, label: String) {
-    val context = LocalContext.current
     var weight by rememberSetting(key)
     val levelIndex = remember(weight) { PriorityWeightHelper.weightToLevelIndex(weight) }
     val levelLabel = PriorityWeightHelper.levelLabel(levelIndex)
-    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(
+        modifier = Modifier
+            .settingHighlightPulse("$label Priority Weight")
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
         TitleWithTrailing {
             Text(
                 text = "$label Priority Weight",
@@ -82,22 +83,10 @@ fun PrioritySetting(key: SettingKey<Int>, label: String) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
-                // Material's own IconButton: the click haptic below is this button's one haptic.
-                androidx.compose.material3.IconButton(
-                    onClick = {
-                        performClickHaptic(context)
-                        weight = PriorityWeightHelper.DEFAULT_WEIGHT
-                    },
-                    shapes = androidx.compose.material3.IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Symbols.Outlined.RestartAlt,
-                        contentDescription = "Reset $label Priority Weight",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                ResetSettingIconButton(
+                    contentDescription = "Reset $label Priority Weight",
+                    onClick = { weight = PriorityWeightHelper.DEFAULT_WEIGHT }
+                )
             }
         }
         Text(

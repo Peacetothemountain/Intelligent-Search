@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -96,7 +99,10 @@ import androidx.graphics.shapes.toPath
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -550,19 +556,60 @@ private fun InfoLine(icon: ImageVector, title: String, text: String, shape: Shap
     }
 }
 
-/** Share a look as a code, through Android's share sheet as plain text (no file or storage access needed). */
+/**
+ * Share a look as an `IS2.` text code OR as a shareable visual Look Card + scannable QR code image.
+ */
 @Composable
 private fun ColumnScope.ShareSheet(look: Look, phoneDark: Boolean, onClose: () -> Unit, snack: (Snack) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val code = remember(look) { LookCode.encode(look) }
+    val qr = remember(code) { runCatching { GalleryQrCode.encode(code) }.getOrNull() }
+    val schemes = rememberLookSchemes(look)
+    val isDynamicActive = rememberIsDynamicColorActive()
+    var sharingCard by remember { mutableStateOf(false) }
+
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
         SheetTitle(look.name)
-        SheetText("Share this look as a code.", Modifier.padding(bottom = 12.dp))
+        SheetText("Share this look as a visual card with a QR code, or copy its code.", Modifier.padding(bottom = 12.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val barScale = ((maxWidth.value - 16f) / BAR_WIDTH.value).coerceAtMost(0.86f)
             Box(Modifier.fillMaxWidth().height(84.dp).lookWindow(look, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
                 GalleryBar(look, phoneDark, scale = barScale)
+            }
+        }
+        if (qr != null) {
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(176.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color.White)
+                        .border(1.dp, scheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
+                        .padding(14.dp)
+                        .semantics { contentDescription = "QR code for ${look.name}" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val cell = size.minDimension / qr.size.toFloat()
+                        val ox = (size.width - cell * qr.size) / 2f
+                        val oy = (size.height - cell * qr.size) / 2f
+                        val ink = Color(0xFF141218)
+                        for (row in 0 until qr.size) {
+                            for (col in 0 until qr.size) {
+                                if (qr[row, col]) {
+                                    drawRect(
+                                        color = ink,
+                                        topLeft = Offset(ox + col * cell, oy + row * cell),
+                                        size = Size(cell + 0.5f, cell + 0.5f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -573,7 +620,7 @@ private fun ColumnScope.ShareSheet(look: Look, phoneDark: Boolean, onClose: () -
             style = androidx.compose.ui.text.TextStyle(
                 fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex, fontSize = 11.5.sp, lineHeight = 17.sp, fontFeatureSettings = "tnum"
             ),
-            modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp).clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerHighest)
+            modifier = Modifier.fillMaxWidth().heightIn(max = 104.dp).clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerHighest)
                 .semantics { contentDescription = "Look code" }.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp)
         )
         SheetText(
@@ -587,10 +634,66 @@ private fun ColumnScope.ShareSheet(look: Look, phoneDark: Boolean, onClose: () -
             onClose()
             snack(Snack("Code copied."))
         }
-        PreviewButton("Share", ButtonKind.Filled, icon = Symbols.IosShare) {
+        PreviewButton("Share Code", ButtonKind.Tonal, icon = Symbols.IosShare) {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, code)
             runCatching { context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             onClose()
+        }
+        PreviewButton(
+            if (sharingCard) "Preparing…" else "Share Card",
+            ButtonKind.Filled,
+            icon = Symbols.QrCode,
+            enabled = !sharingCard
+        ) {
+            sharingCard = true
+            val isMaterial = look.hero == Design.MATERIAL
+            val style = look.heroStyle
+            val appDark = look.appDark(phoneDark)
+            val lookScheme = schemes.of(appDark)
+            val resolvedBarColors = barColors(
+                draft = style,
+                isMaterialDesign = isMaterial,
+                theme = PreviewTheme(lookScheme.primary, lookScheme.primaryContainer, lookScheme.surfaceContainer, appDark),
+                iconAccents = schemes::accents,
+                widgetColors = schemes::widget,
+                isDynamicColorActive = isDynamicActive
+            )
+            val resolvedShape = BarShape.of(style, isMaterial)
+            val safeName = look.name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "look" }
+            scope.launch {
+                val ok = withContext(Dispatchers.Default) {
+                    val cardTypeface = runCatching {
+                        context.applicationContext.resources.getFont(com.pixel.intelligentsearch.R.font.google_sans_flex)
+                    }.getOrNull()
+                    val bmp = GalleryLookCardExport.renderLookCard(
+                        look = look,
+                        code = code,
+                        surfaceColor = lookScheme.background,
+                        containerColor = if (appDark) lookScheme.surfaceContainerHigh else lookScheme.surfaceContainerLowest,
+                        onSurfaceColor = lookScheme.onSurface,
+                        onSurfaceVariantColor = lookScheme.onSurfaceVariant,
+                        primaryColor = lookScheme.primary,
+                        barColors = resolvedBarColors,
+                        barShape = resolvedShape,
+                        isMaterial = isMaterial,
+                        typeface = cardTypeface
+                    )
+                    try {
+                        shareRenderedCard(
+                            context = context,
+                            bitmap = bmp,
+                            fileBaseName = "look_card_$safeName",
+                            fallbackText = code,
+                            chooserTitle = "Share ${look.name}"
+                        )
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+                sharingCard = false
+                onClose()
+                if (!ok) snack(Snack("Couldn't share look card."))
+            }
         }
     }
 }

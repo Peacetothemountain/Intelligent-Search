@@ -5,53 +5,77 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.util.LruCache
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import android.content.Intent
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.core.*
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.draw.*
 import androidx.compose.foundation.Image
-import androidx.compose.ui.semantics.*
 
 // -----------------------------------------------------------------------------------------
 // SEARCH APP COLORFUL ICON HELPERS
 // -----------------------------------------------------------------------------------------
+
+private val searchEngineIconCache = LruCache<String, ImageBitmap>(16)
+
+@Composable
+private fun rememberInstalledAppIcon(vararg packages: String): ImageBitmap? {
+    val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val cacheKey = remember(packages.contentHashCode()) { packages.joinToString("|") }
+    val ioDispatcher = remember { if (Build.FINGERPRINT == "robolectric") Dispatchers.Unconfined else Dispatchers.IO }
+    val cached = remember(cacheKey) { searchEngineIconCache.get(cacheKey) }
+    val bitmap by produceState<ImageBitmap?>(initialValue = cached, appContext, cacheKey) {
+        if (value != null) return@produceState
+        val loaded = withContext(ioDispatcher) {
+            val pm = appContext.packageManager
+            val drawable = packages.firstNotNullOfOrNull { pkg ->
+                runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
+            }
+            drawable?.let { d ->
+                runCatching { d.toBitmap(width = 96, height = 96).asImageBitmap() }.getOrNull()
+            }
+        }
+        if (loaded != null) {
+            searchEngineIconCache.put(cacheKey, loaded)
+        }
+        value = loaded
+    }
+    return bitmap
+}
+
 @Composable
 fun GoogleOfficialAppIcon(modifier: Modifier = Modifier) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val googleDrawable = remember(context) {
-        runCatching {
-            context.packageManager.getApplicationIcon(com.pixel.intelligentsearch.core.system.GoogleApps.GOOGLE_APP)
-        }.getOrNull()
-    }
-    if (googleDrawable != null) {
-        val bitmap = remember(googleDrawable) {
-            runCatching { googleDrawable.toBitmap(width = 96, height = 96).asImageBitmap() }.getOrNull()
-        }
-        if (bitmap != null) {
-            Image(bitmap = bitmap, contentDescription = "Google", modifier = modifier.clip(RoundedCornerShape(6.dp)))
-            return
-        }
+    val bitmap = rememberInstalledAppIcon(com.pixel.intelligentsearch.core.system.GoogleApps.GOOGLE_APP)
+    if (bitmap != null) {
+        Image(bitmap = bitmap, contentDescription = "Google", modifier = modifier.clip(RoundedCornerShape(6.dp)))
+        return
     }
     Box(
         modifier = modifier
@@ -61,7 +85,7 @@ fun GoogleOfficialAppIcon(modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            painter = androidx.compose.ui.res.painterResource(id = com.pixel.intelligentsearch.R.drawable.ic_g_logo_colored),
+            painter = painterResource(id = com.pixel.intelligentsearch.R.drawable.ic_g_logo_colored),
             contentDescription = "Google",
             modifier = Modifier.padding(2.dp),
             tint = Color.Unspecified
@@ -71,31 +95,21 @@ fun GoogleOfficialAppIcon(modifier: Modifier = Modifier) {
 
 @Composable
 fun DuckDuckGoOfficialAppIcon(modifier: Modifier = Modifier) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val ddgDrawable = remember(context) {
-        runCatching {
-            context.packageManager.getApplicationIcon("com.duckduckgo.mobile.android")
-        }.getOrNull()
-    }
-    if (ddgDrawable != null) {
-        val bitmap = remember(ddgDrawable) {
-            runCatching { ddgDrawable.toBitmap(width = 96, height = 96).asImageBitmap() }.getOrNull()
-        }
-        if (bitmap != null) {
-            Image(bitmap = bitmap, contentDescription = "DuckDuckGo", modifier = modifier.clip(RoundedCornerShape(6.dp)))
-            return
-        }
+    val bitmap = rememberInstalledAppIcon("com.duckduckgo.mobile.android")
+    if (bitmap != null) {
+        Image(bitmap = bitmap, contentDescription = "DuckDuckGo", modifier = modifier.clip(RoundedCornerShape(6.dp)))
+        return
     }
     Box(
         modifier = modifier
-            .clip(androidx.compose.foundation.shape.CircleShape)
+            .clip(CircleShape)
             .background(MaterialTheme.colorScheme.error),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
             val w = size.width
             val h = size.height
-            val headPath = androidx.compose.ui.graphics.Path().apply {
+            val headPath = Path().apply {
                 moveTo(w * 0.5f, h * 0.15f)
                 cubicTo(w * 0.25f, h * 0.15f, w * 0.15f, h * 0.45f, w * 0.28f, h * 0.72f)
                 cubicTo(w * 0.35f, h * 0.86f, w * 0.65f, h * 0.86f, w * 0.72f, h * 0.72f)
@@ -103,7 +117,7 @@ fun DuckDuckGoOfficialAppIcon(modifier: Modifier = Modifier) {
                 close()
             }
             drawPath(headPath, Color.White)
-            val beakPath = androidx.compose.ui.graphics.Path().apply {
+            val beakPath = Path().apply {
                 moveTo(w * 0.5f, h * 0.48f)
                 lineTo(w * 0.78f, h * 0.55f)
                 lineTo(w * 0.5f, h * 0.68f)
@@ -112,7 +126,7 @@ fun DuckDuckGoOfficialAppIcon(modifier: Modifier = Modifier) {
             drawPath(beakPath, Color(0xFFF9A825))
             drawCircle(Color(0xFF212121), radius = w * 0.055f, center = Offset(w * 0.42f, h * 0.38f))
             drawCircle(Color.White, radius = w * 0.02f, center = Offset(w * 0.405f, h * 0.365f))
-            val bowPath = androidx.compose.ui.graphics.Path().apply {
+            val bowPath = Path().apply {
                 moveTo(w * 0.36f, h * 0.82f)
                 lineTo(w * 0.64f, h * 0.94f)
                 lineTo(w * 0.64f, h * 0.82f)
@@ -126,28 +140,16 @@ fun DuckDuckGoOfficialAppIcon(modifier: Modifier = Modifier) {
 
 @Composable
 fun BingOfficialAppIcon(modifier: Modifier = Modifier) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val bingDrawable = remember(context) {
-        runCatching {
-            context.packageManager.getApplicationIcon("com.microsoft.bing")
-        }.getOrNull() ?: runCatching {
-            context.packageManager.getApplicationIcon("com.microsoft.copilot")
-        }.getOrNull()
-    }
-    if (bingDrawable != null) {
-        val bitmap = remember(bingDrawable) {
-            runCatching { bingDrawable.toBitmap(width = 96, height = 96).asImageBitmap() }.getOrNull()
-        }
-        if (bitmap != null) {
-            Image(bitmap = bitmap, contentDescription = "Bing", modifier = modifier.clip(RoundedCornerShape(6.dp)))
-            return
-        }
+    val bitmap = rememberInstalledAppIcon("com.microsoft.bing", "com.microsoft.copilot")
+    if (bitmap != null) {
+        Image(bitmap = bitmap, contentDescription = "Bing", modifier = modifier.clip(RoundedCornerShape(6.dp)))
+        return
     }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(
-                androidx.compose.ui.graphics.Brush.linearGradient(
+                Brush.linearGradient(
                     colors = listOf(MaterialTheme.colorScheme.primary, Color(0xFF00A4EF))
                 )
             ),
@@ -155,7 +157,7 @@ fun BingOfficialAppIcon(modifier: Modifier = Modifier) {
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(4.dp)) {
             val scale = size.minDimension / 24f
-            val path = androidx.compose.ui.graphics.Path().apply {
+            val path = Path().apply {
                 moveTo(3.605f * scale, 0f)
                 lineTo(8.4f * scale, 1.686f * scale)
                 lineTo(8.4f * scale, 18.56f * scale)
@@ -175,22 +177,10 @@ fun BingOfficialAppIcon(modifier: Modifier = Modifier) {
 
 @Composable
 fun TorOfficialAppIcon(modifier: Modifier = Modifier) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val torDrawable = remember(context) {
-        runCatching {
-            context.packageManager.getApplicationIcon("org.torproject.torbrowser")
-        }.getOrNull() ?: runCatching {
-            context.packageManager.getApplicationIcon("org.torproject.torbrowser_alpha")
-        }.getOrNull()
-    }
-    if (torDrawable != null) {
-        val bitmap = remember(torDrawable) {
-            runCatching { torDrawable.toBitmap(width = 96, height = 96).asImageBitmap() }.getOrNull()
-        }
-        if (bitmap != null) {
-            Image(bitmap = bitmap, contentDescription = "Tor Project", modifier = modifier.clip(RoundedCornerShape(6.dp)))
-            return
-        }
+    val bitmap = rememberInstalledAppIcon("org.torproject.torbrowser", "org.torproject.torbrowser_alpha")
+    if (bitmap != null) {
+        Image(bitmap = bitmap, contentDescription = "Tor Project", modifier = modifier.clip(RoundedCornerShape(6.dp)))
+        return
     }
     Box(
         modifier = modifier
@@ -204,7 +194,7 @@ fun TorOfficialAppIcon(modifier: Modifier = Modifier) {
             val cx = w * 0.5f
             val cy = h * 0.55f
 
-            val stemPath = androidx.compose.ui.graphics.Path().apply {
+            val stemPath = Path().apply {
                 moveTo(cx - w * 0.08f, cy - h * 0.35f)
                 cubicTo(cx - w * 0.04f, cy - h * 0.48f, cx + w * 0.04f, cy - h * 0.48f, cx + w * 0.08f, cy - h * 0.35f)
                 close()
@@ -214,19 +204,19 @@ fun TorOfficialAppIcon(modifier: Modifier = Modifier) {
             drawCircle(
                 color = Color.White.copy(alpha = 0.95f),
                 radius = w * 0.34f,
-                center = androidx.compose.ui.geometry.Offset(cx, cy),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.07f)
+                center = Offset(cx, cy),
+                style = Stroke(width = w * 0.07f)
             )
             drawCircle(
                 color = Color.White.copy(alpha = 0.85f),
                 radius = w * 0.22f,
-                center = androidx.compose.ui.geometry.Offset(cx, cy),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.06f)
+                center = Offset(cx, cy),
+                style = Stroke(width = w * 0.06f)
             )
             drawCircle(
                 color = Color.White,
                 radius = w * 0.10f,
-                center = androidx.compose.ui.geometry.Offset(cx, cy)
+                center = Offset(cx, cy)
             )
         }
     }

@@ -62,7 +62,8 @@ internal object GalleryLive {
     var now by androidx.compose.runtime.mutableStateOf(Look(NOW_ID, NOW_NAME, NOW_DESC, origin = Origin.Mine))
         private set
 
-    fun refreshG(context: Context, snapshot: Live = snapshot(context)): Look {
+    /** Applies a pre-loaded [Live] snapshot to Compose UI state; call on the main thread. */
+    fun applySnapshotToUiState(snapshot: Live): Look {
         liveG[Design.SYSTEM] = snapshot.system.gIconTheme
         liveG[Design.MATERIAL] = snapshot.material.gIconTheme
         snapshot.system.buttons().let { if (liveButtons[Design.SYSTEM] != it) liveButtons[Design.SYSTEM] = it }
@@ -72,6 +73,8 @@ internal object GalleryLive {
         if (look != now) now = look
         return liveLook
     }
+
+    fun refreshG(context: Context, snapshot: Live = snapshot(context)): Look = applySnapshotToUiState(snapshot)
 
     private fun WidgetDesignSettings.buttons() = BarButtons(
         showG = showGIcon, keepSystemG = keepSystemG, colors = elementColors, syncColors = syncColors,
@@ -203,31 +206,48 @@ internal object GalleryLive {
     /** Whether [look] is what the settings have now: applying it would change nothing. */
     fun isOn(context: Context, look: Look): Boolean = isOn(live(context, prefs(context)), look)
 
+    /** Pre- and post-apply snapshots returned by [applyOffMain] so UI state updates cleanly back on the main thread. */
+    internal class ApplyResult(val before: Look, val after: Live)
+
+    /**
+     * Makes [look] the widget's and the search page's look off the main thread: reads the pre-apply snapshot once,
+     * writes both designs' style and search appearance in one edit, refreshes doodles and placed widgets, and returns
+     * both snapshots without mutating Compose state from a background thread.
+     */
+    fun applyOffMain(context: Context, look: Look): ApplyResult {
+        val app = context.applicationContext ?: context
+        val prefs = prefs(app)
+        val l = live(app, prefs)
+        val beforeLook = l.toLook()
+        val store = WidgetSettingsStore(prefs)
+        val s = look.search
+        prefs.edit {
+            val editor = this
+            store.save(WidgetDesign.SYSTEM, styled(Design.SYSTEM, l.system, look.system), editor)
+            store.save(WidgetDesign.MATERIAL, styled(Design.MATERIAL, l.material, look.material), editor)
+            editor.put(SettingsManager.WIDGET_THEME_STYLE, if (look.hero == Design.MATERIAL) WidgetDesign.MATERIAL.themeStyle else WidgetDesign.SYSTEM.themeStyle)
+            editor.put(SettingsManager.THEME, themeValue(s, ThemeMode.resolve(prefs).storedValue))
+            editor.put(SettingsManager.SHOW_WALLPAPER, s.wallpaper)
+            editor.put(SettingsManager.BACKGROUND_BLUR, s.blur.coerceIn(0, 100))
+            editor.put(SettingsManager.BACKGROUND_TRANSPARENCY, s.transparency.coerceIn(0, 100))
+            editor.put(SettingsManager.PILL_OPACITY, s.pillOpacity.coerceIn(0, 100))
+            editor.put(SettingsManager.MATRIX_ANIMATION_ENABLED, s.stars)
+            s.clock?.let { editor.put(SettingsManager.GLANCE_CLOCK_STYLE, it) }
+        }
+        val after = live(app, prefs)
+        runCatching { com.pixel.intelligentsearch.feature.widget.WidgetDoodles.onSettingsChanged(app) }
+        // Leaving Settings redraws the widgets too (SettingsActivity.onPause); this shows the look at once.
+        runCatching { com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.updateAllWidgets(app, null) }
+        return ApplyResult(before = beforeLook, after = after)
+    }
+
     /**
      * Makes [look] the widget's and the search page's look: both designs' style, the Search Box bar's design and the
      * search page's appearance, in one edit, then redraws every placed widget. The search page takes it the next
      * time it opens.
      */
     fun apply(context: Context, look: Look) {
-        val prefs = prefs(context)
-        val l = live(context, prefs)
-        val store = WidgetSettingsStore(prefs)
-        val s = look.search
-        prefs.edit {
-        val editor = this
-        store.save(WidgetDesign.SYSTEM, styled(Design.SYSTEM, l.system, look.system), editor)
-        store.save(WidgetDesign.MATERIAL, styled(Design.MATERIAL, l.material, look.material), editor)
-        editor.put(SettingsManager.WIDGET_THEME_STYLE, if (look.hero == Design.MATERIAL) WidgetDesign.MATERIAL.themeStyle else WidgetDesign.SYSTEM.themeStyle)
-        editor.put(SettingsManager.THEME, themeValue(s, ThemeMode.resolve(prefs).storedValue))
-        editor.put(SettingsManager.SHOW_WALLPAPER, s.wallpaper)
-        editor.put(SettingsManager.BACKGROUND_BLUR, s.blur.coerceIn(0, 100))
-        editor.put(SettingsManager.BACKGROUND_TRANSPARENCY, s.transparency.coerceIn(0, 100))
-        editor.put(SettingsManager.PILL_OPACITY, s.pillOpacity.coerceIn(0, 100))
-        editor.put(SettingsManager.MATRIX_ANIMATION_ENABLED, s.stars)
-        s.clock?.let { editor.put(SettingsManager.GLANCE_CLOCK_STYLE, it) }
-        }
-        refreshG(context)
-        // Leaving Settings redraws the widgets too (SettingsActivity.onPause); this shows the look at once.
-        runCatching { com.pixel.intelligentsearch.feature.widget.SearchWidgetProvider.updateAllWidgets(context.applicationContext, null) }
+        val res = applyOffMain(context, look)
+        applySnapshotToUiState(res.after)
     }
 }

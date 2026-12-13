@@ -23,13 +23,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.DeleteSweep
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,12 +47,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
 fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     val context = LocalContext.current
+    var searchFiles by rememberSetting(SettingsManager.SEARCH_FILES)
+    val snackbarHostState = remember { SnackbarHostState() }
     // File search only reads what the user picks with the system folder picker and photo picker, so it
     // needs no storage or media permission (see UserGrantedFiles for the Play policy background).
     var folderUris by remember { mutableStateOf(UserGrantedFiles.folderUris(prefs)) }
@@ -198,14 +200,22 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
         derivedStateOf { excludedFolders.sortedBy { excludedNames[it] ?: it } }
     }
 
-    Scaffold(containerColor = Color.Transparent, topBar = {
+    Scaffold(
+        containerColor = Color.Transparent,
+        topBar = {
             SettingsTopBar("File Search", onBack)
-        }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         Column(
             modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            PausedSourceBanner(
+                sourceName = "File",
+                isChecked = searchFiles,
+                onCheckedChange = { searchFiles = it }
+            )
             SegmentedSettingsCard {
                 item { FileSearchScopeNote() }
                 sortedFolderUris.forEach { uri ->
@@ -219,7 +229,10 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                             },
                             icon = Symbols.Outlined.Folder,
                             onClick = { folderPendingRemoval = uri },
-                            showDivider = false
+                            showDivider = false,
+                            showChevron = false,
+                            trailingIcon = Symbols.Outlined.Close,
+                            trailingIconDescription = "Remove folder"
                         )
                     }
                 }
@@ -229,8 +242,24 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                             title = excludedNames[uri] ?: "Subfolder",
                             subtitle = "Skipped in Search. Tap to Search It Again.",
                             icon = Symbols.Outlined.FolderOff,
-                            onClick = { UserGrantedFiles.removeExcludedFolder(prefs, uri) },
-                            showDivider = false
+                            onClick = {
+                                UserGrantedFiles.removeExcludedFolder(prefs, uri)
+                                scope.launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "Subfolder included in search again.",
+                                        actionLabel = "Undo",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        UserGrantedFiles.addExcludedFolder(prefs, uri)
+                                    }
+                                }
+                            },
+                            showDivider = false,
+                            showChevron = false,
+                            trailingIcon = Symbols.Outlined.Close,
+                            trailingIconDescription = "Search subfolder again"
                         )
                     }
                 }
@@ -284,7 +313,11 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                 else "Stop Searching the $mediaCount Photos and Videos Chosen Above.",
                             icon = Symbols.Outlined.DeleteSweep,
                             onClick = { confirmClearMedia = true },
-                            showDivider = false
+                            showDivider = false,
+                            showChevron = false,
+                            trailingIcon = Symbols.Outlined.Close,
+                            trailingIconTint = MaterialTheme.colorScheme.error,
+                            trailingIconDescription = "Clear chosen photos and videos"
                         )
                     }
                 }
@@ -307,6 +340,18 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         icon = Symbols.Outlined.Image,
                         isChecked = thumbnails,
                         onCheckedChange = { thumbnails = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    // Explicit, off-by-default opt-in before on-device assistants may query indexed file metadata.
+                    var shareWithAssistants by rememberSetting(SettingsManager.APP_FUNCTIONS_SHARE_FILES)
+                    SettingsRowToggle(
+                        title = "Share with Assistants",
+                        subtitle = "Let On-Device Assistants Search Your Indexed Files Through Intelligent Search.",
+                        icon = Symbols.Outlined.Assistant,
+                        isChecked = shareWithAssistants,
+                        onCheckedChange = { shareWithAssistants = it },
                         showDivider = false
                     )
                 }

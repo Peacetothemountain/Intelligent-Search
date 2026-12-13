@@ -3,6 +3,8 @@ package com.pixel.intelligentsearch.feature.tabs.gallery
 import android.content.SharedPreferences
 import android.graphics.BlurMaskFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.RadialGradient
 import android.graphics.Shader
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -269,13 +271,14 @@ private val HINT_E1 = arcPoint(FanDims.HINT_A1)
 private val HINT_CTL = arcPoint((FanDims.HINT_A0 + FanDims.HINT_A1) / 2f, FanDims.HINT_BOW_R)
 private val COMET_STOPS = floatArrayOf(0f, 0.55f, 1f)
 private val CLEAR_COLORS = intArrayOf(android.graphics.Color.BLACK, android.graphics.Color.BLACK, android.graphics.Color.TRANSPARENT)
+private val CLEAR_STOPS = floatArrayOf(0f, 12f / 20f, 1f)
 private val WING_COS = cos(Math.toRadians(32.0)).toFloat()
 private val WING_SIN = sin(Math.toRadians(32.0)).toFloat()
 
 /** The hint's colors: the arrow (solid, so the light can't tint its heads), the light's glow and its bright core. */
 internal class HintColors(val arrow: Color, val glow: Color, val core: Color)
 
-/** What the light is painted with: made once, its gradients and scratch paths reused each frame the light moves. */
+/** What the light is painted with: made once, its shaders, matrices and scratch paths reused each frame the light moves. */
 internal class HintPaints {
     val glow = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.STROKE
@@ -284,43 +287,163 @@ internal class HintPaints {
     }
     val core = android.graphics.Paint(glow)
     var blur = 0f
+    private val clearShader = RadialGradient(0f, 0f, 1f, CLEAR_COLORS, CLEAR_STOPS, Shader.TileMode.CLAMP)
     /** Wipes the light away around each head, softly, so its glow never tints them. */
     val clear = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT)
+        shader = clearShader
     }
     val bounds = android.graphics.RectF()
     val shaftPath = Path()
     val cometPath = Path()
     val headsPath = Path()
-    val cometColors = IntArray(3)
-    val clearStops = FloatArray(3)
+    private val cometMatrix = Matrix()
+    private val cometMatrixValues = FloatArray(9)
+    private val clearMatrix = Matrix()
+    private val cometColors = IntArray(3)
+    private var cachedGlowArgb = 0
+    private var cachedCoreArgb = 0
+    private var hasCometShaders = false
+    private var glowShader: LinearGradient? = null
+    private var coreShader: LinearGradient? = null
+    var lastPlane: FloatArray? = null
+    var lastUnit = Float.NaN
+    var lastScale = Float.NaN
+    var tip0X = 0f
+    var tip0Y = 0f
+    var tip1X = 0f
+    var tip1Y = 0f
     var strokeWidth = -1f
     var stroke = Stroke(width = 0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+    /** Creates unit-space comet shaders once per theme color pair; frames only update their local matrix. */
+    fun ensureCometShaders(glowColor: Color, coreColor: Color) {
+        val gArgb = glowColor.toArgb()
+        val cArgb = coreColor.toArgb()
+        if (hasCometShaders && cachedGlowArgb == gArgb && cachedCoreArgb == cArgb) return
+        cachedGlowArgb = gArgb
+        cachedCoreArgb = cArgb
+        hasCometShaders = true
+        glowShader = unitCometGradient(glowColor, 0.62f).also { glow.shader = it }
+        coreShader = unitCometGradient(coreColor, 1f).also { core.shader = it }
+    }
+
+    /** Maps unit-space (0,0)->(1,0) comet gradients onto (x0,y0)->(x1,y1) without per-frame shader allocations. */
+    fun positionCometShaders(x0: Float, y0: Float, x1: Float, y1: Float) {
+        var dx = x1 - x0
+        var dy = y1 - y0
+        if (dx * dx + dy * dy < 1e-6f) {
+            dx = 0.01f
+            dy = 0f
+        }
+        val v = cometMatrixValues
+        v[0] = dx; v[1] = -dy; v[2] = x0
+        v[3] = dy; v[4] = dx;  v[5] = y0
+        v[6] = 0f; v[7] = 0f;  v[8] = 1f
+        cometMatrix.setValues(v)
+        glowShader?.let {
+            it.setLocalMatrix(cometMatrix)
+            glow.shader = it
+        }
+        coreShader?.let {
+            it.setLocalMatrix(cometMatrix)
+            core.shader = it
+        }
+    }
+
+    /** Maps the single cached unit-space radial clear gradient onto (cx,cy) with [radius]. */
+    fun positionClearShader(cx: Float, cy: Float, radius: Float) {
+        clearMatrix.setScale(radius, radius)
+        clearMatrix.postTranslate(cx, cy)
+        clearShader.setLocalMatrix(clearMatrix)
+        clear.shader = clearShader
+    }
+
+    private fun unitCometGradient(c: Color, o: Float): LinearGradient {
+        val cc = cometColors
+        cc[0] = c.copy(alpha = 0f).toArgb()
+        cc[1] = c.copy(alpha = o * 0.45f).toArgb()
+        cc[2] = c.copy(alpha = o).toArgb()
+        return LinearGradient(0f, 0f, 1f, 0f, cc, COMET_STOPS, Shader.TileMode.CLAMP)
+    }
 }
 
 /** The hint, drawn through the lens ([FanEngine.hintPlane]) at [unit] px per mockup px. */
 internal fun DrawScope.drawFanHint(engine: FanEngine, hint: FanHint, unit: Float, colors: HintColors, paints: HintPaints) {
     val s = hint.size.value
-    if (s < 0.004f) return
+    if (s < 0.004f || unit <= 0f) return
+    val hp = engine.hintPlane
     // It grows and shrinks about a point in the wedge, as the mockup's does.
-    val origin = Offset(88f, -109f)
-    fun map(p: Offset): Offset {
-        val q = origin + (p - origin) * s
-        val (x, y) = M3.ap(engine.hintPlane, q.x, q.y)
-        return Offset(x * unit, y * unit)
+    val originX = 88f
+    val originY = -109f
+    val e0x = HINT_E0.x
+    val e0y = HINT_E0.y
+    val e1x = HINT_E1.x
+    val e1y = HINT_E1.y
+    val ctlX = HINT_CTL.x
+    val ctlY = HINT_CTL.y
+
+    fun mapX(px: Float, py: Float): Float {
+        val qx = originX + (px - originX) * s
+        val qy = originY + (py - originY) * s
+        val w = hp[6] * qx + hp[7] * qy + hp[8]
+        return (hp[0] * qx + hp[1] * qy + hp[2]) / w * unit
     }
-    // A curve around the rivet, bowed out more than the circle through its ends, so it reads as a turn.
-    val e0 = HINT_E0
-    val e1 = HINT_E1
-    val ctl = HINT_CTL
-    fun at(t: Float): Offset = e0 * ((1 - t) * (1 - t)) + ctl * (2 * t * (1 - t)) + e1 * (t * t)
+    fun mapY(px: Float, py: Float): Float {
+        val qx = originX + (px - originX) * s
+        val qy = originY + (py - originY) * s
+        val w = hp[6] * qx + hp[7] * qy + hp[8]
+        return (hp[3] * qx + hp[4] * qy + hp[5]) / w * unit
+    }
+    fun curveX(t: Float): Float {
+        val inv = 1f - t
+        return e0x * inv * inv + ctlX * (2f * t * inv) + e1x * t * t
+    }
+    fun curveY(t: Float): Float {
+        val inv = 1f - t
+        return e0y * inv * inv + ctlY * (2f * t * inv) + e1y * t * t
+    }
     fun fillRun(path: Path, from: Float, to: Float, steps: Int): Path {
         path.rewind()
         for (j in 0..steps) {
-            val pt = map(at(from + (to - from) * j / steps))
-            if (j == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+            val u = from + (to - from) * j / steps
+            val cx = curveX(u)
+            val cy = curveY(u)
+            val mx = mapX(cx, cy)
+            val my = mapY(cx, cy)
+            if (j == 0) path.moveTo(mx, my) else path.lineTo(mx, my)
         }
         return path
+    }
+    // Cache static shaft, arrowheads, and tip positions across 120Hz comet frames while plane/unit/scale hold steady.
+    if (paints.lastPlane !== hp || paints.lastUnit != unit || paints.lastScale != s) {
+        paints.lastPlane = hp
+        paints.lastUnit = unit
+        paints.lastScale = s
+        fillRun(paints.shaftPath, 0f, 1f, 24)
+        paints.tip0X = mapX(e0x, e0y)
+        paints.tip0Y = mapY(e0x, e0y)
+        paints.tip1X = mapX(e1x, e1y)
+        paints.tip1Y = mapY(e1x, e1y)
+        val heads = paints.headsPath
+        heads.rewind()
+        fun addHead(tipX: Float, tipY: Float, backX: Float, backY: Float) {
+            val len = sqrt(backX * backX + backY * backY).coerceAtLeast(0.001f)
+            val tx = backX / len
+            val ty = backY / len
+            val ax = mapX(tipX, tipY)
+            val ay = mapY(tipX, tipY)
+            val posX = tipX + 9f * (tx * WING_COS - ty * WING_SIN)
+            val posY = tipY + 9f * (tx * WING_SIN + ty * WING_COS)
+            heads.moveTo(ax, ay)
+            heads.lineTo(mapX(posX, posY), mapY(posX, posY))
+            val negX = tipX + 9f * (tx * WING_COS + ty * WING_SIN)
+            val negY = tipY + 9f * (-tx * WING_SIN + ty * WING_COS)
+            heads.moveTo(ax, ay)
+            heads.lineTo(mapX(negX, negY), mapY(negX, negY))
+        }
+        addHead(e0x, e0y, ctlX - e0x, ctlY - e0y)
+        addHead(e1x, e1y, ctlX - e1x, ctlY - e1y)
     }
     val sw = 3.2f * unit * s
     if (paints.strokeWidth != sw) {
@@ -328,31 +451,37 @@ internal fun DrawScope.drawFanHint(engine: FanEngine, hint: FanHint, unit: Float
         paints.stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
     }
     val stroke = paints.stroke
-    drawPath(fillRun(paints.shaftPath, 0f, 1f, 24), colors.arrow, style = stroke)
+    drawPath(paints.shaftPath, colors.arrow, style = stroke)
     // The light on the shaft: a soft glow and a bright core along the same stretch of the curve, each painted from
     // nothing at its tail to full at its head, so it is one smooth comet.
     val lz = hint.light
     if (lz >= 0.01f) {
         val h = hint.head / 100f
         val t = hint.tail / 100f
-        val p1 = map(at(h))
-        val p0 = if (abs(h - t) < 0.006f) p1 - Offset(0.01f, 0f) else map(at(t))
-        val path = fillRun(paints.cometPath, t, h, 12).asAndroidPath()
-        fun shade(c: Color, o: Float): LinearGradient {
-            val cc = paints.cometColors
-            cc[0] = c.copy(alpha = 0f).toArgb()
-            cc[1] = c.copy(alpha = o * 0.45f).toArgb()
-            cc[2] = c.copy(alpha = o).toArgb()
-            return LinearGradient(p0.x, p0.y, p1.x, p1.y, cc, COMET_STOPS, Shader.TileMode.CLAMP)
+        val c1x = curveX(h)
+        val c1y = curveY(h)
+        val p1x = mapX(c1x, c1y)
+        val p1y = mapY(c1x, c1y)
+        val p0x: Float
+        val p0y: Float
+        if (abs(h - t) < 0.006f) {
+            p0x = p1x - 0.01f
+            p0y = p1y
+        } else {
+            val c0x = curveX(t)
+            val c0y = curveY(t)
+            p0x = mapX(c0x, c0y)
+            p0y = mapY(c0x, c0y)
         }
+        val path = fillRun(paints.cometPath, t, h, 12).asAndroidPath()
         val blur = 2.4f * unit
-        if (paints.blur != blur) {
+        if (paints.blur != blur && blur > 0f) {
             paints.blur = blur
             paints.glow.maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
         }
-        paints.glow.shader = shade(colors.glow, 0.62f)
+        paints.ensureCometShaders(colors.glow, colors.core)
+        paints.positionCometShaders(p0x, p0y, p1x, p1y)
         paints.glow.strokeWidth = 13f * unit * s * lz
-        paints.core.shader = shade(colors.core, 1f)
         paints.core.strokeWidth = 3.4f * unit * s * lz
         val nc = drawContext.canvas.nativeCanvas
         // In a layer of its own, wiped away around the heads: the glow is wider than the gap the run leaves them.
@@ -362,35 +491,15 @@ internal fun DrawScope.drawFanHint(engine: FanEngine, hint: FanHint, unit: Float
         val layer = nc.saveLayer(paints.bounds, null)
         nc.drawPath(path, paints.glow)
         nc.drawPath(path, paints.core)
-        val clearR = 12f * unit * s
-        val fadeR = clearR + 8f * unit * s
-        paints.clearStops[0] = 0f
-        paints.clearStops[1] = clearR / fadeR
-        paints.clearStops[2] = 1f
-        val tip0 = map(e0)
-        paints.clear.shader = android.graphics.RadialGradient(tip0.x, tip0.y, fadeR, CLEAR_COLORS, paints.clearStops, Shader.TileMode.CLAMP)
-        nc.drawCircle(tip0.x, tip0.y, fadeR, paints.clear)
-        val tip1 = map(e1)
-        paints.clear.shader = android.graphics.RadialGradient(tip1.x, tip1.y, fadeR, CLEAR_COLORS, paints.clearStops, Shader.TileMode.CLAMP)
-        nc.drawCircle(tip1.x, tip1.y, fadeR, paints.clear)
+        val fadeR = 20f * unit * s
+        if (fadeR > 0f) {
+            paints.positionClearShader(paints.tip0X, paints.tip0Y, fadeR)
+            nc.drawCircle(paints.tip0X, paints.tip0Y, fadeR, paints.clear)
+            paints.positionClearShader(paints.tip1X, paints.tip1Y, fadeR)
+            nc.drawCircle(paints.tip1X, paints.tip1Y, fadeR, paints.clear)
+        }
         nc.restoreToCount(layer)
     }
     // The two heads, over the light: wings trailing back along the curve's own direction at each end.
-    val heads = paints.headsPath
-    heads.rewind()
-    fun head(tip: Offset, back: Offset) {
-        val len = back.getDistance().coerceAtLeast(0.001f)
-        val tx = back.x / len
-        val ty = back.y / len
-        val a = map(tip)
-        val wingPos = map(Offset(tip.x + 9f * (tx * WING_COS - ty * WING_SIN), tip.y + 9f * (tx * WING_SIN + ty * WING_COS)))
-        heads.moveTo(a.x, a.y)
-        heads.lineTo(wingPos.x, wingPos.y)
-        val wingNeg = map(Offset(tip.x + 9f * (tx * WING_COS + ty * WING_SIN), tip.y + 9f * (-tx * WING_SIN + ty * WING_COS)))
-        heads.moveTo(a.x, a.y)
-        heads.lineTo(wingNeg.x, wingNeg.y)
-    }
-    head(e0, ctl - e0)
-    head(e1, ctl - e1)
-    drawPath(heads, colors.arrow, style = stroke)
+    drawPath(paints.headsPath, colors.arrow, style = stroke)
 }

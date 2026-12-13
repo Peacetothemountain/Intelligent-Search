@@ -46,49 +46,69 @@ class PageSwap<T : Any>(initial: T) {
     /** 0 shows [behind] where the page sits, 1 shows [front] there. */
     val progress = Animatable(1f)
 
+    /** Monotonic transition token bumped on every new transition so a superseded settle/revert cannot corrupt state. */
+    private var generation = 0L
+
     /** Slides to [to]. Going back to the page that is leaving turns the slide around where it is. */
     suspend fun go(to: T, direction: Int) {
         if (behind == null && to == front) return
-        begin(to, direction)
-        settle()
+        val token = begin(to, direction)
+        settle(token)
     }
 
     /** The page mostly on screen now: [behind] early in a slide, otherwise [front]. */
     val visible: T get() = behind?.takeIf { progress.value < 0.5f } ?: front
 
-    /** Starts a slide to [to] without moving yet (a back gesture's start). */
-    suspend fun begin(to: T, direction: Int) {
+    /**
+     * Starts a slide to [to] without moving yet (a back gesture's start) and returns its generation token.
+     * Callers should pass that token to [seek], [settle], and [revert] so a superseded gesture cannot affect a newer slide.
+     */
+    suspend fun begin(to: T, direction: Int): Long {
         val leaving = behind
         if (leaving != null && to == leaving) {
             // Turn around mid-slide: the same picture, seen from the other side.
+            val token = ++generation
             behind = front
             front = to
             this.direction = -this.direction
             progress.snapTo((1f - progress.value).coerceIn(0f, 1f))
-            return
+            return token
         }
-        if (to == front) return
+        if (to == front) {
+            // If a slide to [to] is already underway, claim a fresh token so the prior settle backs off.
+            return if (behind != null) ++generation else generation
+        }
         // Mid-slide jump to a third page: slide from whichever page is mostly on screen rather than snapping a
         // barely-entered page into place.
+        val token = ++generation
         behind = visible
         front = to
         this.direction = direction
         progress.snapTo(0f)
+        return token
     }
 
     /** Holds the slide at [fraction] of the way (a back gesture in progress). */
-    suspend fun seek(fraction: Float) = progress.snapTo(fraction)
+    suspend fun seek(fraction: Float, token: Long = generation) {
+        if (token != generation) return
+        progress.snapTo(fraction)
+    }
 
     /** Finishes the slide on the spring; the page behind leaves composition once it is out of sight. */
-    suspend fun settle() {
+    suspend fun settle(token: Long = generation) {
+        if (token != generation) return
         progress.animateTo(1f, Springs.spatial())
-        behind = null
+        if (token == generation) {
+            behind = null
+        }
     }
 
     /** Puts the slide back (a cancelled back gesture): the page behind is the one shown again. */
-    suspend fun revert() {
+    suspend fun revert(token: Long = generation) {
+        if (token != generation) return
         val back = behind ?: return
         progress.animateTo(0f, Springs.spatial())
+        if (token != generation) return
         front = back
         behind = null
         progress.snapTo(1f)
@@ -151,13 +171,18 @@ fun <T : Any> PredictiveBackSwap(swap: PageSwap<T>, to: () -> T, enabled: Boolea
     val committed by rememberUpdatedState(onCommitted)
     PredictiveBackHandler(enabled = enabled) { events ->
         val target = currentTo()
+        var token: Long? = null
         try {
-            swap.begin(target, direction = -1)
-            events.collect { event: BackEventCompat -> swap.seek(PEEK * event.progress) }
+            val activeToken = swap.begin(target, direction = -1)
+            token = activeToken
+            events.collect { event: BackEventCompat -> swap.seek(PEEK * event.progress, activeToken) }
             committed()
-            scope.launch { swap.settle() }
+            scope.launch { swap.settle(activeToken) }
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { swap.revert() }
+            val activeToken = token
+            if (activeToken != null) {
+                withContext(NonCancellable) { swap.revert(activeToken) }
+            }
             throw e
         }
     }

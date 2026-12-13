@@ -8,10 +8,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -24,6 +21,16 @@ import com.pixel.intelligentsearch.core.theme.SearchIconColors
 import com.pixel.intelligentsearch.core.occasion.Occasion
 import com.pixel.intelligentsearch.feature.search.SearchIconPaths
 import com.pixel.intelligentsearch.feature.search.SearchLensDrawing
+import com.pixel.intelligentsearch.feature.widget.DISCOVER_STROKE_WIDTH
+import com.pixel.intelligentsearch.feature.widget.PATH_DATA_DISCOVER_ARC
+import com.pixel.intelligentsearch.feature.widget.PATH_DATA_DISCOVER_DOT_1
+import com.pixel.intelligentsearch.feature.widget.PATH_DATA_DISCOVER_DOT_2
+import com.pixel.intelligentsearch.feature.widget.PATH_DATA_DISCOVER_HORIZON
+import com.pixel.intelligentsearch.feature.widget.PATH_DATA_DISCOVER_SUN
+import com.pixel.intelligentsearch.feature.widget.PATH_DATA_VOICE_NEBULA_CENTER
+import com.pixel.intelligentsearch.feature.widget.PATH_DATA_VOICE_NEBULA_LEFT
+import com.pixel.intelligentsearch.feature.widget.PATH_DATA_VOICE_NEBULA_RIGHT
+import com.pixel.intelligentsearch.feature.widget.PATH_DATA_VOICE_NEBULA_SPARKLE
 import androidx.core.net.toUri
 
 internal val PACKAGE_NAME_REGEX = com.pixel.intelligentsearch.core.security.CustomSearchUrl.PACKAGE_NAME_REGEX
@@ -54,11 +61,44 @@ private val nowPlayingActionPath2 by lazy { androidx.compose.ui.graphics.vector.
 private val nowPlayingActionPath3 by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString("M 10,7 L 10,16").toPath() }
 private val nowPlayingActionPath4 by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString("M 11.6,16.5 C 11.6,19.26 9.36,21.5 6.6,21.5 C 3.84,21.5 1.6,19.26 1.6,16.5 C 1.6,13.74 3.84,11.5 6.6,11.5 C 8.6,11.5 10.3,12.7 11.1,14.4 Z").toPath() }
 
+private val discoverHorizonPath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(PATH_DATA_DISCOVER_HORIZON).toPath() }
+private val discoverArcPath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(PATH_DATA_DISCOVER_ARC).toPath() }
+private val discoverSunPath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(PATH_DATA_DISCOVER_SUN).toPath() }
+private val discoverDot1Path by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(PATH_DATA_DISCOVER_DOT_1).toPath() }
+private val discoverDot2Path by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(PATH_DATA_DISCOVER_DOT_2).toPath() }
+
+private val voiceNebulaLeftPath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(PATH_DATA_VOICE_NEBULA_LEFT).toPath() }
+private val voiceNebulaCenterPath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(PATH_DATA_VOICE_NEBULA_CENTER).toPath() }
+private val voiceNebulaRightPath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(PATH_DATA_VOICE_NEBULA_RIGHT).toPath() }
+private val voiceNebulaSparklePath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(PATH_DATA_VOICE_NEBULA_SPARKLE).toPath() }
+
 // The action icon's strokes, made once rather than on every frame of its selection animation.
 private val lensRimStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = SearchIconPaths.LENS_RIM_WIDTH, cap = androidx.compose.ui.graphics.StrokeCap.Round)
 private val lensHandleStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = SearchIconPaths.LENS_HANDLE_WIDTH, cap = androidx.compose.ui.graphics.StrokeCap.Round)
 private val nowPlayingStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
 private val shortcutMusicStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+private val discoverStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = DISCOVER_STROKE_WIDTH, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+
+/** Gentle sunrise lift & sparkle pop for the Material Circle Action "Discover Page" picker animation. */
+internal fun applyDiscoverIconPose(progress: Float, pose: ActionIconPose) {
+    pose.body.reset()
+    pose.accentA.reset()
+    pose.accentB.reset()
+    if (progress <= 0f || progress >= 1f) return
+    val rise = ActionIconMotion.bell(progress)
+    pose.body.pivot(12f, 15.5f)
+    pose.body.dy = -0.5f * rise
+    pose.accentA.pivot(12f, 11.2f)
+    pose.accentA.dy = -1.2f * rise
+    val sunScale = 1f + 0.14f * rise
+    pose.accentA.scaleX = sunScale
+    pose.accentA.scaleY = sunScale
+    val dotPulse = ActionIconMotion.bell(ActionIconMotion.segment(progress, 0.2f, 0.9f))
+    pose.accentB.pivot(12f, 7.2f)
+    val dotScale = 1f + 0.12f * dotPulse
+    pose.accentB.scaleX = dotScale
+    pose.accentB.scaleY = dotScale
+}
 
 /** The search overlay's icon colours ([SearchIconColors]) from [primary], [secondary] and [tertiary] on a light or dark pill. */
 @Composable
@@ -120,7 +160,11 @@ fun ComposeActionIcon(
     }
     val pose = remember { ActionIconPose() }
     androidx.compose.foundation.Canvas(modifier = modifier) {
-        ActionIconMotion.pose(iconType, motion?.invoke() ?: 1f, pose)
+        if (iconType == "Discover Page") {
+            applyDiscoverIconPose(motion?.invoke() ?: 1f, pose)
+        } else {
+            ActionIconMotion.pose(iconType, motion?.invoke() ?: 1f, pose)
+        }
         val scaleX = size.width / 24f
         val scaleY = size.height / 24f
         scale(scaleX, scaleY, pivot = androidx.compose.ui.geometry.Offset.Zero) {
@@ -153,6 +197,24 @@ fun ComposeActionIcon(
                     withPart(pose.body) {
                         drawPath(path = nowPlayingActionPath3, color = wave3Color, style = nowPlayingStroke)
                         drawPath(path = nowPlayingActionPath4, color = noteHeadColor)
+                    }
+                }
+                "Discover Page" -> {
+                    val horizonColor = if (isMaterialTheme) tLighter else primaryColor
+                    val arcColor = if (isMaterialTheme) sLighter else tertiaryColor
+                    val sunColor = if (isMaterialTheme) pDarker else primaryColor
+                    val dot1Color = if (isMaterialTheme) tLighter else secondaryColor
+                    val dot2Color = if (isMaterialTheme) sLighter else secondaryColor
+                    withPart(pose.body) {
+                        drawPath(path = discoverHorizonPath, color = horizonColor, style = discoverStroke)
+                        drawPath(path = discoverArcPath, color = arcColor, style = discoverStroke)
+                    }
+                    withPart(pose.accentA) {
+                        drawPath(path = discoverSunPath, color = sunColor)
+                    }
+                    withPart(pose.accentB) {
+                        drawPath(path = discoverDot1Path, color = dot1Color)
+                        drawPath(path = discoverDot2Path, color = dot2Color)
                     }
                 }
                 else -> {
@@ -223,6 +285,29 @@ fun ComposeThemedShortcutIcon(
                 drawPath(path = nowPlayingActionPath2, color = sLighter, style = shortcutMusicStroke)
                 drawPath(path = nowPlayingActionPath3, color = pDarker, style = shortcutMusicStroke)
                 drawPath(path = nowPlayingActionPath4, color = tLighter)
+            }
+        }
+    } else if (isMaterialTheme && resId == com.pixel.intelligentsearch.R.drawable.ic_discover_page) {
+        androidx.compose.foundation.Canvas(modifier = modifier) {
+            val scaleX = size.width / 24f
+            val scaleY = size.height / 24f
+            scale(scaleX, scaleY, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                drawPath(path = discoverHorizonPath, color = tLighter, style = discoverStroke)
+                drawPath(path = discoverArcPath, color = sLighter, style = discoverStroke)
+                drawPath(path = discoverSunPath, color = pDarker)
+                drawPath(path = discoverDot1Path, color = tLighter)
+                drawPath(path = discoverDot2Path, color = sLighter)
+            }
+        }
+    } else if (isMaterialTheme && resId == com.pixel.intelligentsearch.R.drawable.ic_voice_nebula) {
+        androidx.compose.foundation.Canvas(modifier = modifier) {
+            val scaleX = size.width / 24f
+            val scaleY = size.height / 24f
+            scale(scaleX, scaleY, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                drawPath(path = voiceNebulaLeftPath, color = sLighter)
+                drawPath(path = voiceNebulaCenterPath, color = tLighter)
+                drawPath(path = voiceNebulaRightPath, color = sLighter)
+                drawPath(path = voiceNebulaSparklePath, color = pDarker)
             }
         }
     } else {

@@ -1,10 +1,10 @@
 package com.pixel.intelligentsearch.feature.tabs
 
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.foundation.focusGroup
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,14 +33,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -48,11 +50,10 @@ import com.pixel.intelligentsearch.core.theme.LARGE_TEXT_SCALE
 import com.pixel.intelligentsearch.core.ui.pageGlow
 import com.pixel.intelligentsearch.feature.tabs.gallery.GalleryPage
 import com.pixel.intelligentsearch.feature.tabs.ui.BLUR_SHARP_GAP
-import com.pixel.intelligentsearch.feature.tabs.ui.GlassBackdrop
 import com.pixel.intelligentsearch.feature.tabs.ui.LocalPillBlur
 import com.pixel.intelligentsearch.feature.tabs.ui.PillBlur
-import com.pixel.intelligentsearch.feature.tabs.ui.rememberProgressiveBlurOn
 import com.pixel.intelligentsearch.feature.tabs.ui.Springs
+import com.pixel.intelligentsearch.feature.tabs.ui.rememberProgressiveBlurOn
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.WellbeingPage
 import kotlin.math.sign
 
@@ -173,7 +174,27 @@ fun SettingsTabs(
         }
     }
 
-    val hidden = hidePill || covered[current] == true || scrolledAway
+    // Keep the floating pill reachable for TalkBack/Switch Access (touch exploration) and keyboard focus:
+    // scrolling never permanently traps accessibility or keyboard users out of tab navigation.
+    val context = LocalContext.current
+    val accessibilityManager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var touchExplorationOn by remember(accessibilityManager) {
+        mutableStateOf(accessibilityManager?.isTouchExplorationEnabled == true)
+    }
+    DisposableEffect(accessibilityManager) {
+        if (accessibilityManager == null) return@DisposableEffect onDispose {}
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { enabled ->
+            touchExplorationOn = enabled
+        }
+        accessibilityManager.addTouchExplorationStateChangeListener(listener)
+        touchExplorationOn = accessibilityManager.isTouchExplorationEnabled
+        onDispose { accessibilityManager.removeTouchExplorationStateChangeListener(listener) }
+    }
+    LaunchedEffect(touchExplorationOn) { if (touchExplorationOn) scrolledAway = false }
+    var pillHasFocus by remember { mutableStateOf(false) }
+
+    val blocked = hidePill || covered[current] == true
+    val hidden = blocked || (scrolledAway && !touchExplorationOn && !pillHasFocus)
     val hide = remember { Animatable(0f) }
     LaunchedEffect(hidden) { hide.animateTo(if (hidden) 1f else 0f, Springs.spatial()) }
     // Far enough that the pill and its shadow are out of sight.
@@ -241,9 +262,6 @@ fun SettingsTabs(
                 if (behind == null) front else behind.ordinal + (front - behind.ordinal) * swap.progress.value
             },
             onSelect = { select(SettingsTab.entries[it]) },
-            frosted = false,
-            backdrop = NO_BACKDROP,
-            positionInBackdrop = { Offset.Zero },
             largeText = largeText,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -254,14 +272,15 @@ fun SettingsTabs(
                 .fillMaxWidth()
                 .height(PILL_HEIGHT)
                 .graphicsLayer { translationY = hide.value * hideDistance }
-                // Out of TalkBack's reach while it is away, and out of a keyboard's: Tab skips its tabs then (it was
-                // moved off screen only, so Tab stopped on tabs no one could see, and Enter switched tab unseen).
-                .then(if (hidden) Modifier.clearAndSetSemantics {} else Modifier)
-                .focusProperties { onEnter = { if (hidden) cancelFocusChange() } }
+                .onFocusChanged { state ->
+                    pillHasFocus = state.hasFocus
+                    if (state.hasFocus && !blocked) scrolledAway = false
+                }
+                // Only exclude from TalkBack and keyboard traversal while truly covered (preview, sheet, tutorial);
+                // when merely scrolled down, Tab/TalkBack can still reach the pill and immediately reveal it.
+                .then(if (blocked) Modifier.clearAndSetSemantics {} else Modifier)
+                .focusProperties { onEnter = { if (blocked) cancelFocusChange() } }
                 .focusGroup()
         )
     }
 }
-
-/** The pill is solid, so it never blurs what is under it. */
-private val NO_BACKDROP = GlassBackdrop(size = { Size.Zero }, draw = {})

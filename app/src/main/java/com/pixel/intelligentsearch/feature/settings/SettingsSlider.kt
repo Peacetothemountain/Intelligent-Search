@@ -74,8 +74,16 @@ import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.util.clampSafely
 
+/**
+ * Shared 48dp reset icon button for slider and preference controls across Settings.
+ * Uses Material's raw IconButton so [performClickHaptic] is the single haptic per tap.
+ */
 @Composable
-private fun ResetSettingIconButton(contentDescription: String, onClick: () -> Unit) {
+internal fun ResetSettingIconButton(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
     // Material's own IconButton: the click haptic below is this button's one haptic.
     IconButton(
@@ -84,7 +92,7 @@ private fun ResetSettingIconButton(contentDescription: String, onClick: () -> Un
             onClick()
         },
         shapes = IconButtonDefaults.shapes(),
-        modifier = Modifier.size(32.dp)
+        modifier = modifier.size(48.dp)
     ) {
         Icon(
             imageVector = Symbols.Outlined.RestartAlt,
@@ -114,6 +122,7 @@ fun SettingsSliderRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .settingHighlightPulse(title)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

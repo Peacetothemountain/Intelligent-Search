@@ -3,37 +3,36 @@ package com.pixel.intelligentsearch.feature.tabs.wellbeing.ui
 import androidx.compose.runtime.mutableIntStateOf
 import com.pixel.intelligentsearch.feature.tabs.ui.*
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.gestures.animateScrollBy
 import com.pixel.intelligentsearch.feature.settings.TutorialManager
 import com.pixel.intelligentsearch.feature.settings.tutorialSpot
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -58,33 +57,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.core.wellbeing.WellbeingPrefs
 import com.pixel.intelligentsearch.feature.tabs.PageChrome
-import com.pixel.intelligentsearch.feature.tabs.ui.Snack
-import com.pixel.intelligentsearch.feature.tabs.ui.pageContainer
+import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Fmt
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Period
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Range
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.WellbeingModel
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /** Where the page is: waiting for its first look, no Usage Access, reading, or ready. */
 @Stable
@@ -105,10 +106,11 @@ data class WellbeingActions(
     val openDigitalWellbeing: (() -> Unit)? = {},
     val openTimer: ((String) -> Unit)? = {},
     val openNotifications: (String) -> Unit = {},
-    val clearHistory: () -> Unit = {}
+    val clearHistory: () -> Unit = {},
+    val setDailyGoal: (Int?) -> Unit = {}
 )
 
-enum class Sheet { About, Clear }
+enum class Sheet { About, Clear, Goal }
 
 /**
  * The page's own state: the period, the selected bar, the open app row, the list's toggles, what is shown over the page
@@ -119,7 +121,8 @@ enum class Sheet { About, Clear }
 class ViewState(
     range: Range = Range.Day, day: java.time.LocalDate? = null, sel: Int? = null, open: String? = null, recap: Boolean = false,
     recapSlide: Int = 0, sheet: Sheet? = null, showAll: Boolean = false, leastFollowed: Boolean = false,
-    lastToday: java.time.LocalDate? = null, scrollTo: Int? = null, scrollToIndex: Int? = null
+    lastToday: java.time.LocalDate? = null, scrollTo: Int? = null, scrollToIndex: Int? = null,
+    showGoalLine: Boolean = false, recapWeekStart: java.time.LocalDate? = null
 ) {
     var period by mutableStateOf<Period?>(day?.let { Period(range, it) })
     private var selected by mutableStateOf(sel)
@@ -135,6 +138,10 @@ class ViewState(
     var leastFollowed by mutableStateOf(leastFollowed)
     var recap by mutableStateOf(recap)
     var recapSlide by mutableIntStateOf(recapSlide)
+    /** Start date of the specific completed week open in [RecapLayer], or null for the latest full week. */
+    var recapWeekStart by mutableStateOf(recapWeekStart)
+    /** On Week view, whether the dashed reference line shows the Daily Goal instead of Your Usual Day. */
+    var showGoalLine by mutableStateOf(showGoalLine)
     var sheet by mutableStateOf(sheet)
     /** The day that was today when the page last showed; when the date moves on, a page on that day follows it. */
     var lastToday: java.time.LocalDate? = lastToday
@@ -154,7 +161,9 @@ class ViewState(
                     v.period?.range?.name, v.period?.day?.toString(), v.sel, v.open, v.recap, v.recapSlide, v.sheet?.name,
                     v.showAll, v.leastFollowed, v.lastToday?.toString(),
                     v.scrollTo ?: v.listState.firstVisibleItemScrollOffset,
-                    v.scrollToIndex ?: v.listState.firstVisibleItemIndex
+                    v.scrollToIndex ?: v.listState.firstVisibleItemIndex,
+                    v.showGoalLine,
+                    v.recapWeekStart?.toString()
                 )
             },
             restore = { l ->
@@ -167,7 +176,9 @@ class ViewState(
                     sheet = (l[6] as String?)?.let { Sheet.valueOf(it) }, showAll = l[7] as Boolean, leastFollowed = l[8] as Boolean,
                     lastToday = (l[9] as String?)?.let { java.time.LocalDate.parse(it) },
                     scrollTo = if (savedOffset != null || savedIndex != null) (savedOffset ?: 0) else null,
-                    scrollToIndex = savedIndex
+                    scrollToIndex = savedIndex,
+                    showGoalLine = (l.getOrNull(12) as? Boolean) ?: false,
+                    recapWeekStart = (l.getOrNull(13) as? String)?.let { java.time.LocalDate.parse(it) }
                 )
             }
         )
@@ -205,6 +216,13 @@ fun WellbeingScreen(
         rawPeriod.day.isAfter(model.today) || (rawPeriod.range == Range.Day && !model.h.has(rawPeriod.day)) ->
             Period(Range.Day, model.today)
         else -> rawPeriod
+    }
+    // Validate the selection synchronously against the resolved period so a midnight rollover or clearHistory()
+    // fallback never hands an out-of-range bar/day index to Chart or Lists before LaunchedEffect clears view.sel.
+    val effectiveSel = if (model != null && period != null && period == rawPeriod) {
+        model.validSel(period, view.sel)
+    } else {
+        null
     }
     LaunchedEffect(model, rawPeriod) {
         if (model == null) return@LaunchedEffect
@@ -250,106 +268,192 @@ fun WellbeingScreen(
     LaunchedEffect(covered) { if (covered) focusManager.clearFocus(force = true) }
     BackHandler(view.recap && view.sheet == null) { view.recap = false }
 
+    val blurOn = rememberProgressiveBlurOn()
+    val statusTop = pad.calculateTopPadding()
+    val appBarHeight = statusTop + 64.dp
+    val headerGonePx = with(density) { 64.dp.toPx() }
+    val headerGone by remember(listState, headerGonePx) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > headerGonePx
+        }
+    }
+    val topBlurState = remember(density, listState) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / with(density) { TOP_BLUR_RAMP.toPx() }).coerceIn(0f, 1f)
+        }
+    }
+    val titleIn = remember { Animatable(if (headerGone) 1f else 0f) }
+    LaunchedEffect(headerGone) { titleIn.animateTo(if (headerGone) 1f else 0f, Springs.spatial()) }
+
+    val topBar = @Composable { barModifier: Modifier ->
+        PageTopBar(
+            if (headerGone && model != null && period != null) model.title(period) else "Wellbeing",
+            onBack = chrome.onBack,
+            modifier = barModifier.padding(top = statusTop),
+            onTitleClick = {
+                scope.launch {
+                    if (listState.firstVisibleItemIndex > 6) listState.scrollToItem(6)
+                    listState.animateScrollToItem(0)
+                }
+            },
+            paneTitle = "Wellbeing"
+        ) {
+            TopBarAction(Symbols.Info, "About These Numbers", { view.sheet = Sheet.About })
+        }
+    }
+
+    val listContent = @Composable { listModifier: Modifier, topPad: Dp ->
+        LazyColumn(
+            state = listState,
+            modifier = listModifier.fillMaxWidth(),
+            contentPadding = PaddingValues(
+                start = PageGutter,
+                end = PageGutter,
+                top = topPad,
+                bottom = pad.calculateBottomPadding() + 24.dp
+            )
+        ) {
+            when (load) {
+                Load.Waiting -> {}
+                Load.NoAccess -> {
+                    item(key = "firstRun", contentType = "firstRun") { FirstRunCard(actions.grantAccess) }
+                    if (actions.openDigitalWellbeing != null) {
+                        item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
+                    }
+                    item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
+                }
+                is Load.Loading -> {
+                    item(key = "loading", contentType = "loading") { LoadingCard(load) }
+                    if (actions.openDigitalWellbeing != null) {
+                        item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
+                    }
+                    item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
+                }
+                is Load.Ready -> if (period != null) {
+                    val readyModel = load.model
+                    val stepPeriod: (Int) -> Unit = { dir ->
+                        readyModel.stepTarget(period, dir)?.let { target -> view.go(Period(period.range, target)) }
+                    }
+                    item(key = "header", contentType = "header") {
+                        Column(Modifier.fillMaxWidth()) { PeriodHeader(readyModel, period, view, onStepPeriod = stepPeriod) }
+                    }
+                    item(key = "hero", contentType = "hero") {
+                        Column(Modifier.fillMaxWidth()) {
+                            Box(Modifier.tutorialSpot(TutorialManager.WELLBEING_STEP)) {
+                                HeroCard(readyModel, period, load.fresh, onEditGoal = { view.sheet = Sheet.Goal })
+                            }
+                            Gap(2.dp)
+                        }
+                    }
+                    item(key = "chart", contentType = "chart") {
+                        Column(Modifier.fillMaxWidth()) {
+                            ChartCard(readyModel, period, view, load.fresh, effectiveSel, onStepPeriod = stepPeriod)
+                            Gap(12.dp)
+                        }
+                    }
+                    val showLatestRecap = readyModel.isCurrent(period) && period.range != Range.Month
+                    val pastWeekStart = if (period.range == Range.Week && !readyModel.isCurrent(period) && readyModel.isWeekRecapReady(period.day)) {
+                        readyModel.weekStart(period.day)
+                    } else null
+                    if (showLatestRecap || pastWeekStart != null) {
+                        item(key = "recap", contentType = "recap") {
+                            Column(Modifier.fillMaxWidth()) {
+                                RecapEntry(readyModel, weekStart = pastWeekStart) {
+                                    view.recapWeekStart = pastWeekStart
+                                    view.recapSlide = 0
+                                    view.recap = true
+                                }
+                                Gap(12.dp)
+                            }
+                        }
+                    }
+                    appsCardItems(readyModel, period, view, actions, effectiveSel)
+                    item(key = "ai", contentType = "ai") {
+                        Column(Modifier.fillMaxWidth()) {
+                            Gap(12.dp)
+                            AiCard(readyModel, period, view, actions)
+                        }
+                    }
+                    item(key = "interruptions", contentType = "interruptions") {
+                        Column(Modifier.fillMaxWidth()) {
+                            Gap(12.dp)
+                            InterruptionsCard(readyModel, period, view, actions)
+                        }
+                    }
+                    if (actions.openDigitalWellbeing != null) {
+                        item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
+                    }
+                    item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
+                }
+            }
+        }
+    }
+
     Box(modifier.fillMaxSize()) {
-        Column(
+        Box(
             Modifier
                 .fillMaxSize()
                 .then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)
                 .focusProperties { onEnter = { if (covered) cancelFocusChange() } }
                 .focusGroup()
         ) {
-            val headerGonePx = with(density) { 64.dp.toPx() }
-            val headerGone by remember(listState, headerGonePx) {
-                derivedStateOf {
-                    listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > headerGonePx
+            if (blurOn) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .blurBands(
+                            top = appBarHeight + BLUR_SHARP_GAP,
+                            topStrength = { topBlurState.value },
+                            bottom = LocalPillBlur.current
+                        )
+                ) {
+                    listContent(Modifier.fillMaxSize(), appBarHeight)
                 }
-            }
-            PageTopBar(
-                if (headerGone && model != null && period != null) model.title(period) else "Wellbeing",
-                onBack = chrome.onBack,
-                modifier = Modifier.padding(top = pad.calculateTopPadding()),
-                onTitleClick = {
-                    scope.launch {
-                        if (listState.firstVisibleItemIndex > 6) listState.scrollToItem(6)
-                        listState.animateScrollToItem(0)
-                    }
-                },
-                paneTitle = "Wellbeing"
-            ) {
-                TopBarAction(Symbols.Info, "About These Numbers", { view.sheet = Sheet.About })
-            }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .blurBands(bottom = LocalPillBlur.current),
-                contentPadding = PaddingValues(
-                    start = PageGutter,
-                    end = PageGutter,
-                    bottom = pad.calculateBottomPadding() + 24.dp
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(appBarHeight + BLUR_SHARP_GAP)
+                        .topBarTint(appBarHeight, appBarHeight + BLUR_SHARP_GAP, { titleIn.value }, slide = true)
                 )
-            ) {
-                when (load) {
-                    Load.Waiting -> {}
-                    Load.NoAccess -> {
-                        item(key = "firstRun", contentType = "firstRun") { FirstRunCard(actions.grantAccess) }
-                        if (actions.openDigitalWellbeing != null) {
-                            item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
-                        }
-                        item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
-                    }
-                    is Load.Loading -> {
-                        item(key = "loading", contentType = "loading") { LoadingCard(load) }
-                        if (actions.openDigitalWellbeing != null) {
-                            item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
-                        }
-                        item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
-                    }
-                    is Load.Ready -> if (period != null) {
-                        val readyModel = load.model
-                        item(key = "header", contentType = "header") {
-                            Column(Modifier.fillMaxWidth()) { PeriodHeader(readyModel, period, view) }
-                        }
-                        item(key = "hero", contentType = "hero") {
-                            Column(Modifier.fillMaxWidth()) {
-                                Box(Modifier.tutorialSpot(TutorialManager.WELLBEING_STEP)) { HeroCard(readyModel, period, load.fresh) }
-                                Gap(2.dp)
-                            }
-                        }
-                        item(key = "chart", contentType = "chart") {
-                            Column(Modifier.fillMaxWidth()) {
-                                ChartCard(readyModel, period, view, load.fresh)
-                                Gap(12.dp)
-                            }
-                        }
-                        if (readyModel.isCurrent(period) && period.range != Range.Month) {
-                            item(key = "recap", contentType = "recap") {
-                                Column(Modifier.fillMaxWidth()) {
-                                    RecapEntry(readyModel) { view.recapSlide = 0; view.recap = true }
-                                    Gap(12.dp)
-                                }
-                            }
-                        }
-                        appsCardItems(readyModel, period, view, actions)
-                        item(key = "ai", contentType = "ai") {
-                            Column(Modifier.fillMaxWidth()) {
-                                Gap(12.dp)
-                                AiCard(readyModel, period, view, actions)
-                            }
-                        }
-                        item(key = "interruptions", contentType = "interruptions") {
-                            Column(Modifier.fillMaxWidth()) {
-                                Gap(12.dp)
-                                InterruptionsCard(readyModel, period, view, actions)
-                            }
-                        }
-                        if (actions.openDigitalWellbeing != null) {
-                            item(key = "limits", contentType = "limits") { Column(Modifier.fillMaxWidth()) { LimitsCard(actions) } }
-                        }
-                        item(key = "footer", contentType = "footer") { Column(Modifier.fillMaxWidth()) { Footer(view) } }
-                    }
+                topBar(Modifier)
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    topBar(Modifier)
+                    listContent(Modifier.weight(1f).blurBands(bottom = LocalPillBlur.current), 0.dp)
                 }
+            }
+        }
+        // Floating "Today" return chip whenever browsing a historical Day, Week, or Month.
+        val showTodayChip = model != null && period != null && !model.isCurrent(period) && !covered
+        AnimatedVisibility(
+            visible = showTodayChip,
+            enter = scaleIn(Springs.spatial(), initialScale = 0.85f) + fadeIn(),
+            exit = scaleOut(Springs.effects(), targetScale = 0.85f) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = PageGutter, bottom = pad.calculateBottomPadding() + 12.dp)
+        ) {
+            val c = MaterialTheme.colorScheme
+            val chipShape = RoundedCornerShape(24.dp)
+            Row(
+                Modifier
+                    .shadow(6.dp, chipShape)
+                    .heightIn(min = 48.dp)
+                    .clip(chipShape)
+                    .background(c.primaryContainer)
+                    .bouncyClickable(chipShape, role = Role.Button, onClickLabel = "Jump to today") {
+                        if (model != null && period != null) {
+                            view.go(Period(period.range, model.today))
+                        }
+                    }
+                    .semantics { contentDescription = "Return to today" }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Symbols.Today, null, tint = c.onPrimaryContainer, modifier = Modifier.size(18.dp))
+                Text("Today", style = WbType.label14, color = c.onPrimaryContainer)
             }
         }
         if (model != null) {
@@ -363,16 +467,40 @@ fun WellbeingScreen(
                 RecapLayer(model, view, actions, pad)
             }
         }
-        SheetLayer(view, actions)
+        SheetLayer(view, model, actions)
         PreviewSnackbar(snack, bottom = pad.calculateBottomPadding() + 8.dp, onDismiss = onSnackDone, modifier = Modifier.align(Alignment.BottomCenter))
     }
 }
 
 // ---------------------------------------------------------------------- header
 @Composable
-private fun PeriodHeader(m: WellbeingModel, p: Period, view: ViewState) {
+private fun PeriodHeader(m: WellbeingModel, p: Period, view: ViewState, onStepPeriod: (Int) -> Unit) {
     val noun = p.range.name.lowercase()
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 4.dp, bottom = 10.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .pointerInput(p, isRtl, onStepPeriod) {
+                var dragX = 0f
+                val threshold = 48.dp.toPx()
+                detectHorizontalDragGestures(
+                    onDragStart = { dragX = 0f },
+                    onDragEnd = {
+                        if (abs(dragX) >= threshold) {
+                            val dir = if (dragX > 0f) (if (isRtl) 1 else -1) else (if (isRtl) -1 else 1)
+                            onStepPeriod(dir)
+                        }
+                        dragX = 0f
+                    },
+                    onDragCancel = { dragX = 0f }
+                ) { _, delta ->
+                    dragX += delta
+                }
+            }
+            .padding(top = 4.dp, bottom = 10.dp, start = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(m.title(p), style = WbType.title30, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).semantics { heading() })
         val prev = m.stepTarget(p, -1)
         val next = m.stepTarget(p, 1)
@@ -434,6 +562,7 @@ private fun Footer(view: ViewState) {
         Text("Worked out on your phone. Nothing leaves it.", style = WbType.body12, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        PreviewButton("Daily Screen Time Goal", ButtonKind.Text, textStyle = WbType.label12, onClick = { view.sheet = Sheet.Goal })
         PreviewButton("About These Numbers", ButtonKind.Text, textStyle = WbType.label12, onClick = { view.sheet = Sheet.About })
         PreviewButton("Clear Wellbeing History", ButtonKind.Text, textStyle = WbType.label12, onClick = { view.sheet = Sheet.Clear })
     }
@@ -494,43 +623,141 @@ private val ABOUT = listOf(
     "Screen time" to "Time with an app on screen. The home screen, lock screen, and music or calls with the screen off don't count. Two apps side by side count once.",
     "Digital Wellbeing" to "It can show more. It may count time on the home screen, and apps in a work profile or Private Space, which aren't counted here.",
     "Your usual day" to "Your average full day over the 4 weeks before. Until there are 4 weeks, it's from the days so far.",
+    "Daily goal" to "An optional on-device target you set. It stays on this phone and shows on your gauge, Week chart, Month heatmap, and Weekly Recap.",
     "Phone down" to "Your longest break of 3 hours or more that ends in the morning. A quick look at night counts as a pick-up.",
     "AI apps" to "Apps made for AI chat, plus Gemini wherever it opens. AI built into other apps isn't counted.",
     "Notifications" to "“Opened” means you went to the app within 10 minutes. “After a notification” means one arrived just before you unlocked.",
     "Your history" to "Kept only on this phone, for up to 400 days. Clear it any time at the bottom of the page."
 )
 
-/** About these numbers, and Clear Wellbeing history: the preview's one sheet ([PreviewSheet]). */
+/** About these numbers, Daily Screen Time Goal, and Clear Wellbeing history: the preview's one sheet ([PreviewSheet]). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SheetLayer(view: ViewState, actions: WellbeingActions) {
+private fun SheetLayer(view: ViewState, model: WellbeingModel?, actions: WellbeingActions) {
     val c = MaterialTheme.colorScheme
     PreviewSheet(
         view.sheet,
         onDismiss = { view.sheet = null },
-        paneTitle = { if (it == Sheet.About) "About These Numbers" else "Clear Wellbeing History" }
+        paneTitle = {
+            when (it) {
+                Sheet.About -> "About These Numbers"
+                Sheet.Goal -> "Daily Screen Time Goal"
+                Sheet.Clear -> "Clear Wellbeing History"
+            }
+        }
     ) { s ->
-        if (s == Sheet.About) {
-            SheetTitle("About These Numbers")
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ABOUT.forEach { (name, line) ->
-                    Text(
-                        androidx.compose.ui.text.buildAnnotatedString {
-                            withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = c.onSurface)) { append("$name. ") }
-                            append(line)
-                        },
-                        style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant
-                    )
+        when (s) {
+            Sheet.About -> {
+                SheetTitle("About These Numbers")
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ABOUT.forEach { (name, line) ->
+                        Text(
+                            androidx.compose.ui.text.buildAnnotatedString {
+                                withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = c.onSurface)) { append("$name. ") }
+                                append(line)
+                            },
+                            style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant
+                        )
+                    }
+                }
+                SheetButtons { PreviewButton("Done", ButtonKind.Filled, onClick = { view.sheet = null }) }
+            }
+            Sheet.Goal -> {
+                val existing = model?.h?.dailyGoalMin
+                var draftMin by remember(existing) { mutableIntStateOf(existing ?: WellbeingPrefs.DEFAULT_DAILY_GOAL_MIN) }
+                SheetTitle("Daily Screen Time Goal")
+                SheetText(
+                    "Set an optional on-device daily target. It appears on your gauge, Week bars, Month heatmap, and Weekly Recap.",
+                    Modifier.padding(bottom = 14.dp)
+                )
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(c.surfaceContainerHighest)
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        PreviewIconButton(
+                            Symbols.Remove,
+                            "Decrease goal by 15 minutes",
+                            enabled = draftMin > WellbeingPrefs.MIN_DAILY_GOAL_MIN,
+                            tint = c.onSurface,
+                            container = c.surfaceContainerHigh
+                        ) {
+                            draftMin = (draftMin - 15).coerceAtLeast(WellbeingPrefs.MIN_DAILY_GOAL_MIN)
+                        }
+                        Text(
+                            Fmt.dur(draftMin * 60),
+                            style = WbType.headline28,
+                            color = c.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        PreviewIconButton(
+                            Symbols.Add,
+                            "Increase goal by 15 minutes",
+                            enabled = draftMin < WellbeingPrefs.MAX_DAILY_GOAL_MIN,
+                            tint = c.onSurface,
+                            container = c.surfaceContainerHigh
+                        ) {
+                            draftMin = (draftMin + 15).coerceAtMost(WellbeingPrefs.MAX_DAILY_GOAL_MIN)
+                        }
+                    }
+                    Gap(12.dp)
+                    val presets = listOf(60, 120, 180, 240, 300, 360)
+                    FlowRow(
+                        Modifier.fillMaxWidth().selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (preset in presets) {
+                            val on = draftMin == preset
+                            val chipShape = RoundedCornerShape(20.dp)
+                            Box(
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(chipShape)
+                                    .background(if (on) c.secondaryContainer else c.surfaceContainerHighest)
+                                    .bouncyClickable(chipShape, role = Role.RadioButton) { draftMin = preset }
+                                    .semantics { selected = on }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    Fmt.dur(preset * 60),
+                                    style = if (on) WbType.value14 else WbType.label14,
+                                    color = if (on) c.onSecondaryContainer else c.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                SheetButtonGroup {
+                    if (existing != null) {
+                        PreviewButton("Remove Goal", ButtonKind.Text) {
+                            view.sheet = null
+                            actions.setDailyGoal(null)
+                        }
+                    } else {
+                        PreviewButton("Cancel", ButtonKind.Text, onClick = { view.sheet = null })
+                    }
+                    PreviewButton("Save Goal", ButtonKind.Filled) {
+                        view.sheet = null
+                        actions.setDailyGoal(draftMin)
+                    }
                 }
             }
-            SheetButtons { PreviewButton("Done", ButtonKind.Filled, onClick = { view.sheet = null }) }
-        } else {
-            SheetTitle("Clear Wellbeing History?")
-            SheetText(
-                "This deletes your Wellbeing history from this phone. About the last 10 days come back from your phone's own records. Older days are gone for good."
-            )
-            SheetButtons {
-                PreviewButton("Cancel", ButtonKind.Text, onClick = { view.sheet = null })
-                PreviewButton("Clear History", ButtonKind.Filled, onClick = { view.sheet = null; actions.clearHistory() })
+            Sheet.Clear -> {
+                SheetTitle("Clear Wellbeing History?")
+                SheetText(
+                    "This deletes your Wellbeing history from this phone. About the last 10 days come back from your phone's own records. Older days are gone for good."
+                )
+                SheetButtons {
+                    PreviewButton("Cancel", ButtonKind.Text, onClick = { view.sheet = null })
+                    PreviewButton("Clear History", ButtonKind.Filled, onClick = { view.sheet = null; actions.clearHistory() })
+                }
             }
         }
     }

@@ -7,6 +7,9 @@ import com.pixel.intelligentsearch.core.wellbeing.AppDay
 import com.pixel.intelligentsearch.core.wellbeing.DaySummary
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -36,7 +39,11 @@ class History(
     val labels: Map<String, String>,
     val is24: Boolean = false,
     /** The phone's first day of the week (its region, or its own first-day setting): weeks and the recap start on it. */
-    val weekStart: DayOfWeek = DayOfWeek.MONDAY
+    val weekStart: DayOfWeek = DayOfWeek.MONDAY,
+    /** Time zone for calendar-day and wall-clock DST calculations. */
+    val zone: ZoneId = ZoneId.systemDefault(),
+    /** Optional on-device daily screen time goal in minutes, or null when unset. */
+    val dailyGoalMin: Int? = null
 ) {
     val first: LocalDate = days.keys.minOrNull() ?: today
     fun has(d: LocalDate) = !d.isAfter(today) && days.containsKey(d)
@@ -45,9 +52,18 @@ class History(
 }
 
 /** The gauge's marks and captions. */
-enum class Glyph { Mark, Stop }
+enum class Glyph { Mark, Stop, Goal }
 @Immutable
 class Caption(val label: String, val value: String, val glyph: Glyph?, val note: String = "")
+
+/** Under-goal summary over a span of full recorded days. */
+@Immutable
+data class GoalStreak(
+    val underDays: Int,
+    val totalFullDays: Int,
+    val currentStreak: Int,
+    val bestStreak: Int
+)
 
 /**
  * The usual day: the average whole day over the 4 weeks before a date, and what it was worked out from, in words.
@@ -68,7 +84,9 @@ class HeroModel(
     val wavy: Boolean,
     val captions: List<Caption>,
     /** False for a past period with nothing to compare with: it has no pace to show, only its own figure. */
-    val gauge: Boolean = true
+    val gauge: Boolean = true,
+    /** Optional daily screen time goal in seconds, shown as a target marker on the Hero gauge. */
+    val goalSec: Double? = null
 )
 
 /**
@@ -76,10 +94,17 @@ class HeroModel(
  * hero's average day is from), [totalSec] its time in all.
  */
 @Immutable
-class AppRow(val key: String, val sec: Int, val delta: Comparison? = null, val perDay: Boolean = false, val totalSec: Int = sec)
+class AppRow(
+    val key: String,
+    val sec: Int,
+    val delta: Comparison? = null,
+    val perDay: Boolean = false,
+    val totalSec: Int = sec,
+    val barSec: Int = sec
+)
 @Immutable
 class AppsModel(val head: String, val rows: List<AppRow>, val scoped: Boolean) {
-    val max: Int get() = rows.firstOrNull()?.sec ?: 1
+    val max: Int get() = rows.firstOrNull()?.barSec ?: 1
 }
 
 @Immutable
@@ -108,7 +133,10 @@ class WellbeingModel(val h: History) {
     private val appsCache = ConcurrentHashMap<AppsKey, AppsModel>()
     private val aiCache = ConcurrentHashMap<Period, Cached<Ai?>>()
     private val interruptionsCache = ConcurrentHashMap<InterruptionsKey, Interruptions>()
-    @Volatile private var recapCache: Recap? = null
+    private val recapByWeekCache = ConcurrentHashMap<LocalDate, Recap>()
+
+    /** Daily screen time goal in seconds, or null when unset. */
+    val dailyGoalSec: Int? get() = h.dailyGoalMin?.takeIf { it > 0 }?.times(60)
 
     /**
      * Copies cached computations from [previous] that cannot be affected by changes to [today] or [History.nowMin].
@@ -126,15 +154,19 @@ class WellbeingModel(val h: History) {
         for ((before, cached) in previous.usualCache) {
             if (!before.isAfter(today)) usualCache[before] = cached
         }
-        for ((p, hero) in previous.heroCache) {
-            if (isHistoricalPeriod(p)) heroCache[p] = hero
+        if (prevH.dailyGoalMin == h.dailyGoalMin) {
+            for ((p, hero) in previous.heroCache) {
+                if (isHistoricalPeriod(p)) heroCache[p] = hero
+            }
         }
         for ((p, weekUsual) in previous.weekUsualCache) {
             if (!p.day.isAfter(today)) weekUsualCache[p] = weekUsual
         }
         if (prevH.is24 != h.is24) return
-        for ((p, moments) in previous.momentsCache) {
-            if (isHistoricalPeriod(p)) momentsCache[p] = moments
+        if (prevH.zone == h.zone) {
+            for ((p, moments) in previous.momentsCache) {
+                if (isHistoricalPeriod(p)) momentsCache[p] = moments
+            }
         }
         for ((p, ai) in previous.aiCache) {
             if (isHistoricalPeriod(p)) aiCache[p] = ai
@@ -142,7 +174,9 @@ class WellbeingModel(val h: History) {
         for ((key, interruptions) in previous.interruptionsCache) {
             if (isHistoricalPeriod(key.period)) interruptionsCache[key] = interruptions
         }
-        previous.recapCache?.let { recapCache = it }
+        if (prevH.dailyGoalMin == h.dailyGoalMin) {
+            recapByWeekCache.putAll(previous.recapByWeekCache)
+        }
         if (prevH.labels == h.labels) {
             for ((key, apps) in previous.appsCache) {
                 if (isHistoricalPeriod(key.period)) appsCache[key] = apps
@@ -158,11 +192,22 @@ class WellbeingModel(val h: History) {
         if (h.today != other.today ||
             h.is24 != other.is24 ||
             h.weekStart != other.weekStart ||
+            h.zone != other.zone ||
+            h.dailyGoalMin != other.dailyGoalMin ||
             h.nowMin.toInt() != other.nowMin.toInt() ||
             h.labels != other.labels
         ) return false
         if (!sameHistoricalDays(h, other)) return false
         return sameDaySummary(h.days[h.today], other.days[other.today])
+    }
+
+    /** Returns [sel] if it is a valid bar/day index for [p], or null when out of range. */
+    fun validSel(p: Period, sel: Int?): Int? = sel?.takeIf {
+        when (p.range) {
+            Range.Day -> it in 0..23
+            Range.Week -> it in 0..6
+            Range.Month -> it in 0 until p.day.lengthOfMonth()
+        }
     }
 
     /** Pre-warms caches read during composition for [p] so the UI thread only reads memoized results. */
@@ -172,14 +217,8 @@ class WellbeingModel(val h: History) {
         if (p.range == Range.Week) weekUsual(p)
         moments(p)
         if (isCurrent(p) && p.range != Range.Month && recapReady) recap()
-        val validSel = sel?.takeIf {
-            when (p.range) {
-                Range.Day -> it in 0..23
-                Range.Week -> it in 0..6
-                Range.Month -> it in 0 until p.day.lengthOfMonth()
-            }
-        }
-        apps(p, validSel)
+        else if (p.range == Range.Week && !isCurrent(p) && isWeekRecapReady(p.day)) recap(p.day)
+        apps(p, validSel(p, sel))
         ai(p)
         interruptions(p, leastFollowed)
     }
@@ -351,8 +390,56 @@ class WellbeingModel(val h: History) {
         return result
     }
 
+    /** Computes under-goal day counts and consecutive-day streaks across full recorded days in [days]. */
+    fun goalStreak(days: List<LocalDate>): GoalStreak? {
+        val goal = dailyGoalSec ?: return null
+        val full = complete(days).sorted()
+        if (full.isEmpty()) return GoalStreak(0, 0, 0, 0)
+        var underDays = 0
+        var run = 0
+        var best = 0
+        var prevDate: LocalDate? = null
+        for (day in full) {
+            val under = d(day).totalSec <= goal
+            if (under) {
+                underDays++
+                run = if (prevDate != null && day == prevDate.plusDays(1)) run + 1 else 1
+                if (run > best) best = run
+            } else {
+                run = 0
+            }
+            prevDate = day
+        }
+        return GoalStreak(underDays = underDays, totalFullDays = full.size, currentStreak = run, bestStreak = best)
+    }
+
     private fun computeHero(p: Period): HeroModel {
         val wavy = isCurrent(p)
+        val goal = dailyGoalSec?.toDouble()
+        fun withGoal(base: HeroModel, isToday: Boolean, hasValue: Boolean): HeroModel {
+            if (goal == null) return base
+            val goalNote = when {
+                !hasValue -> ""
+                isToday -> if (base.valueSec <= goal) "${Fmt.dur(goal - base.valueSec)} left" else "${Fmt.dur(base.valueSec - goal)} over"
+                else -> if (base.valueSec <= goal) "Under goal" else "${Fmt.dur(base.valueSec - goal)} over"
+            }
+            val nextCaps = base.captions + Caption("Daily Goal", Fmt.dur(goal), Glyph.Goal, goalNote)
+            val nextGauge = base.gauge || hasValue
+            val nextMax = max(base.maxSec, max(goal, base.valueSec.toDouble()) * 1.1)
+            return HeroModel(
+                label = base.label,
+                valueSec = base.valueSec,
+                verdict = base.verdict,
+                dir = base.dir,
+                markSec = base.markSec,
+                stopSec = base.stopSec,
+                maxSec = max(nextMax, 60.0),
+                wavy = base.wavy,
+                captions = nextCaps,
+                gauge = nextGauge,
+                goalSec = goal
+            )
+        }
         fun none(label: String, v: Int, text: String, mark: Double? = null, caps: List<Caption> = emptyList(), gauge: Boolean = true): HeroModel {
             val maxS = if (mark != null) max(mark, v.toDouble()) * 1.1 else max(3600.0, ceil((v + 60) / 3600.0) * 3600.0)
             return HeroModel(label, v, text, Dir.None, mark, null, maxS, wavy, caps, gauge)
@@ -362,8 +449,11 @@ class WellbeingModel(val h: History) {
             val s = d(p.day)
             val isToday = p.day == today
             val label = if (isToday) "So Far Today" else Fmt.weekday(p.day)
-            if (isToday && s.totalSec < 60) return none(label, s.totalSec, "Nothing yet today.")
-            if (u == null) return if (isToday) none(label, s.totalSec, usualSoon(p)) else none(label, s.totalSec, onRecord(p.day), gauge = false)
+            if (isToday && s.totalSec < 60) return withGoal(none(label, s.totalSec, "Nothing yet today."), isToday = true, hasValue = false)
+            if (u == null) {
+                val base = if (isToday) none(label, s.totalSec, usualSoon(p)) else none(label, s.totalSec, onRecord(p.day), gauge = false)
+                return withGoal(base, isToday = isToday, hasValue = s.totalSec >= 60)
+            }
             val full = u.sec
             val now = if (isToday) avg(u.days.map { byNow(d(it)) }) else full
             val tail = if (isToday) " by now" else ""
@@ -371,7 +461,7 @@ class WellbeingModel(val h: History) {
             val maxS = if (isToday) (if (full >= s.totalSec) full else s.totalSec * 1.1) else max(full, s.totalSec.toDouble()) * 1.1
             val caps = if (isToday) listOf(Caption("Usual by Now", Fmt.dur(now), Glyph.Mark), Caption("Your Usual Day", Fmt.dur(full), Glyph.Stop, basisNote(u)))
             else listOf(Caption("Your Usual Day", Fmt.dur(full), Glyph.Mark, basisNote(u)))
-            return HeroModel(label, s.totalSec, c.text, c.dir, now, if (isToday) full else null, max(maxS, 60.0), wavy, caps)
+            return withGoal(HeroModel(label, s.totalSec, c.text, c.dir, now, if (isToday) full else null, max(maxS, 60.0), wavy, caps), isToday = isToday, hasValue = true)
         }
         val unit = p.range.name.lowercase()
         val cur = isCurrent(p)
@@ -381,29 +471,29 @@ class WellbeingModel(val h: History) {
         val usualCap = u?.let { listOf(Caption("Your Usual Day", Fmt.dur(it.sec), Glyph.Mark, basisNote(it))) }.orEmpty()
         if (cur && full == 0) {
             val v = ids.sumOf { d(it).totalSec }
-            return none("So Far", v, "Your $unit has just started.", u?.sec, usualCap)
+            return withGoal(none("So Far", v, "Your $unit has just started.", u?.sec, usualCap), isToday = true, hasValue = v >= 60)
         }
         val v = (dayAvg(ids) ?: 0.0).roundToInt()
         if (u == null) {
-            if (cur) return none("Average Day", v, usualSoon(p))
+            if (cur) return withGoal(none("Average Day", v, usualSoon(p)), isToday = false, hasValue = full > 0)
             // A past week or month from before there was a usual day: what it holds, not how the comparison works.
-            if (full == 0) return none("Average Day", 0, "No full days on record ${whenWords(p)}.", gauge = false)
+            if (full == 0) return withGoal(none("Average Day", 0, "No full days on record ${whenWords(p)}.", gauge = false), isToday = false, hasValue = false)
             if (full == 1) {
                 val one = fullDays[0]
-                return none(Fmt.weekday(one) + if (p.range == Range.Month) ", ${Fmt.shortDate(one)}" else "", v, "The only full day on record ${whenWords(p)}.", gauge = false)
+                return withGoal(none(Fmt.weekday(one) + if (p.range == Range.Month) ", ${Fmt.shortDate(one)}" else "", v, "The only full day on record ${whenWords(p)}.", gauge = false), isToday = false, hasValue = true)
             }
             val total = fullDays.sumOf { d(it).totalSec }
             val text = if (full == allDays(p).size) "${Fmt.dur(total)} in all." else "${Fmt.dur(total)} over ${Fmt.pl(full, "full day")} on record."
-            return none("Average Day", v, text, gauge = false)
+            return withGoal(none("Average Day", v, text, gauge = false), isToday = false, hasValue = true)
         }
         val caps = usualCap + listOfNotNull(if (cur) Caption("So Far", Fmt.pl(full, "full day"), null) else null)
         if (ownUsual(p)) {
             // What the month holds so far, with your usual day beside it.
             val total = fullDays.sumOf { d(it).totalSec }
-            return HeroModel("Average Day", v, "${Fmt.dur(total)} in all so far.", Dir.None, u.sec, null, max(u.sec, v.toDouble()) * 1.1, wavy, caps)
+            return withGoal(HeroModel("Average Day", v, "${Fmt.dur(total)} in all so far.", Dir.None, u.sec, null, max(u.sec, v.toDouble()) * 1.1, wavy, caps), isToday = false, hasValue = full > 0)
         }
         val c = compare(v.toDouble(), u.sec, { "$it a day less than your usual day." }, { "$it a day more than your usual day." }, "About your usual day.")
-        return HeroModel("Average Day", v, c.text, c.dir, u.sec, null, max(u.sec, v.toDouble()) * 1.1, wavy, caps)
+        return withGoal(HeroModel("Average Day", v, c.text, c.dir, u.sec, null, max(u.sec, v.toDouble()) * 1.1, wavy, caps), isToday = false, hasValue = full > 0)
     }
 
     // ------------------------------------------------------------------ chart
@@ -512,8 +602,14 @@ class WellbeingModel(val h: History) {
                     "${Fmt.dur(s.nightUseSec)} on screen"
                 )
                 if (!isToday && s.totalSec > 0) { val b = busiest(s.hours); out += Moment("Busiest Hour", Fmt.span(b, 1, h.is24), Fmt.dur(s.hours[b])) }
-                if (s.longestOnStartMin != null && s.longestOnLenMin != null && s.longestOnLenMin >= 10) out += Moment("Longest Stretch on Screen", Fmt.durMin(s.longestOnLenMin.toDouble()), Fmt.clockRange(s.longestOnStartMin, s.longestOnStartMin + s.longestOnLenMin, h.is24))
-                if (s.awayStartMin != null && s.awayLenMin != null && s.awayLenMin >= 15) out += Moment("Longest Stretch Away", Fmt.durMin(s.awayLenMin.toDouble()), Fmt.clockRange(s.awayStartMin, s.awayStartMin + s.awayLenMin, h.is24))
+                if (s.longestOnStartMin != null && s.longestOnLenMin != null && s.longestOnLenMin >= 10) {
+                    val endMin = s.longestOnEndMin ?: endClockMinute(p.day, s.longestOnStartMin, s.longestOnLenMin, h.zone)
+                    out += Moment("Longest Stretch on Screen", Fmt.durMin(s.longestOnLenMin.toDouble()), Fmt.clockRange(s.longestOnStartMin, endMin, h.is24))
+                }
+                if (s.awayStartMin != null && s.awayLenMin != null && s.awayLenMin >= 15) {
+                    val endMin = s.awayEndMin ?: endClockMinute(p.day, s.awayStartMin, s.awayLenMin, h.zone)
+                    out += Moment("Longest Stretch Away", Fmt.durMin(s.awayLenMin.toDouble()), Fmt.clockRange(s.awayStartMin, endMin, h.is24))
+                }
                 // A day still in use as it ended has no last use to name: the next day begins "in use since before midnight".
                 if (!isToday && s.lastUseMin != null) out += if (s.lastUseMin >= 1440) Moment("Last Use", "Past Midnight", "Still on screen as the day ended") else Moment("Last Use", Fmt.clock(s.lastUseMin, h.is24))
             }
@@ -562,10 +658,17 @@ class WellbeingModel(val h: History) {
             if (v >= 60 && u.days.all { (appOf(it, k)?.totalSec ?: 0) < 60 }) return Comparison(Dir.New, 0, newText)
             return compare(v, avg(u.days.map { secOf(it, isToday) }), { "$it less than your usual day$tail." }, { "$it more than your usual day$tail." }, "About your usual day$tail.")
         }
-        val ids = complete(periodDays(p))
+        val allIds = periodDays(p)
+        val ids = complete(allIds)
         if (ids.isEmpty()) return Comparison(Dir.None, 0, usualSoon(p))
-        val a = avg(ids.map { secOf(it, false) / 60 })
+        val fullAvgMin = avg(ids.map { secOf(it, false) / 60 })
+        val allAvgMin = avg(allIds.map { secOf(it, false) / 60 })
+        val a = max(fullAvgMin, allAvgMin)
         val b = avg(u.days.map { secOf(it, false) / 60 })
+        if (a < 1) {
+            val total = appSec(allIds, k)
+            return if (b < 1 && total >= 60) Comparison(Dir.New, 0, newText) else Comparison(Dir.None, 0, "")
+        }
         if (b < 1 && a >= 1) return Comparison(Dir.New, 0, newText, perDay = true)
         // Whole minutes, as shown; an app's day has to move by 30 minutes a week and a quarter before it is worth a word.
         val diff = kotlin.math.floor(a).toInt() - kotlin.math.floor(b).toInt()
@@ -578,9 +681,10 @@ class WellbeingModel(val h: History) {
 
     /** Most used: the period's apps, or with a bar selected, that hour's or that day's. */
     fun apps(p: Period, sel: Int?): AppsModel {
-        val key = AppsKey(p, sel)
+        val valid = validSel(p, sel)
+        val key = AppsKey(p, valid)
         appsCache[key]?.let { return it }
-        val result = computeApps(p, sel)
+        val result = computeApps(p, valid)
         appsCache[key] = result
         return result
     }
@@ -615,14 +719,30 @@ class WellbeingModel(val h: History) {
                 }
             } else null
 
-            // Filter to >= 60 s BEFORE computing deltas, and hoist usual/period aggregations out of the per-app loop.
+            // Filter to >= 60 s BEFORE computing deltas, merging live/today totals so today-only apps never vanish.
             val eligibleKeys = HashSet<String>()
             val secByKey = HashMap<String, Int>()
+            val barSecByKey = HashMap<String, Int>()
+            val perDayKeys = HashSet<String>()
             for ((k, total) in totalByKey) {
-                val sec = if (perDayMode) ((fullSecByKey?.get(k) ?: 0).toDouble() / full.size).roundToInt() else total
-                if (sec >= 60) {
+                if (perDayMode) {
+                    val fullAvg = ((fullSecByKey?.get(k) ?: 0).toDouble() / full.size).roundToInt()
+                    val allAvg = (total.toDouble() / ids.size).roundToInt()
+                    val effectivePerDay = max(fullAvg, allAvg)
+                    if (effectivePerDay >= 60) {
+                        eligibleKeys.add(k)
+                        secByKey[k] = effectivePerDay
+                        barSecByKey[k] = effectivePerDay
+                        perDayKeys.add(k)
+                    } else if (total >= 60) {
+                        eligibleKeys.add(k)
+                        secByKey[k] = total
+                        barSecByKey[k] = effectivePerDay
+                    }
+                } else if (total >= 60) {
                     eligibleKeys.add(k)
-                    secByKey[k] = sec
+                    secByKey[k] = total
+                    barSecByKey[k] = total
                 }
             }
 
@@ -640,8 +760,10 @@ class WellbeingModel(val h: History) {
                 if (sharedDelta != null) {
                     rows = eligibleKeys.map { k ->
                         val sec = secByKey.getValue(k)
-                        if (perDayMode) AppRow(k, sec, sharedDelta, perDay = true, totalSec = totalByKey.getValue(k))
-                        else AppRow(k, sec, sharedDelta)
+                        val total = totalByKey.getValue(k)
+                        val barSec = barSecByKey.getValue(k)
+                        if (k in perDayKeys) AppRow(k, sec, sharedDelta, perDay = true, totalSec = total, barSec = barSec)
+                        else AppRow(k, sec, sharedDelta, perDay = false, totalSec = total, barSec = barSec)
                     }
                 } else {
                     val usualPool = u!!
@@ -694,12 +816,18 @@ class WellbeingModel(val h: History) {
                             }
                         }
                         val fCount = full.size
+                        val idCount = ids.size
                         val uCount = usualPool.days.size
                         rows = eligibleKeys.map { k ->
                             val sec = secByKey.getValue(k)
-                            val a = (fullMinSum[k] ?: 0.0) / fCount
+                            val total = totalByKey.getValue(k)
+                            val barSec = barSecByKey.getValue(k)
+                            val isPerDay = k in perDayKeys
+                            val a = max((fullMinSum[k] ?: 0.0) / fCount, total / 60.0 / idCount)
                             val b = (usualMinSum[k] ?: 0.0) / uCount
-                            val delta = if (b < 1 && a >= 1) {
+                            val delta = if (!isPerDay) {
+                                if (b < 1) Comparison(Dir.New, 0, newText) else Comparison(Dir.None, 0, "")
+                            } else if (b < 1 && a >= 1) {
                                 Comparison(Dir.New, 0, newText, perDay = true)
                             } else {
                                 val diff = kotlin.math.floor(a).toInt() - kotlin.math.floor(b).toInt()
@@ -707,13 +835,13 @@ class WellbeingModel(val h: History) {
                                 val dir = if (!big) Dir.Same else if (diff < 0) Dir.Less else Dir.More
                                 Comparison(dir, diff, if (!big) "About your usual day." else "${Fmt.durMin(abs(diff).toDouble())} a day ${if (diff < 0) "less" else "more"} than your usual day.", perDay = true)
                             }
-                            AppRow(k, sec, delta, perDay = true, totalSec = totalByKey.getValue(k))
+                            AppRow(k, sec, delta, perDay = isPerDay, totalSec = total, barSec = barSec)
                         }
                     }
                 }
             }
         }
-        return AppsModel(head, rows.sortedWith(compareByDescending<AppRow> { it.sec }.thenBy { h.label(it.key) }), sel != null)
+        return AppsModel(head, rows.sortedWith(compareByDescending<AppRow> { it.barSec }.thenByDescending { it.totalSec }.thenBy { h.label(it.key) }), sel != null)
     }
 
     @Immutable
@@ -915,7 +1043,13 @@ class WellbeingModel(val h: History) {
     // ------------------------------------------------------------------ weekly recap
     /** The last full week, from the phone's first day of the week. */
     val recapWeek: List<LocalDate> get() = weekDays(weekStart(today).minusDays(7))
-    val recapReady: Boolean get() = recapWeek.all { h.days[it]?.complete == true }
+    val recapReady: Boolean get() = isWeekRecapReady(recapWeek[0])
+
+    /** Whether any completed past week containing [date] has 7 full recorded days for a Weekly Recap. */
+    fun isWeekRecapReady(date: LocalDate): Boolean {
+        val ws = weekStart(date)
+        return ws.isBefore(weekStart(today)) && weekDays(ws).all { h.days[it]?.complete == true }
+    }
 
     /** When the next full-week recap comes, when one isn't ready yet. Never returns a date in the past. */
     fun recapReadyOn(): LocalDate {
@@ -930,22 +1064,32 @@ class WellbeingModel(val h: History) {
         return if (thisWeekIntact) thisWeek.plusDays(7) else thisWeek.plusDays(14)
     }
 
-    fun recapName(): String { val w = recapWeek; return title(Period(Range.Week, w[0])).let { if (it == "Last Week") "${Fmt.shortDate(w[0])} – ${w[6].dayOfMonth}".let { s -> if (w[0].month == w[6].month) s else "${Fmt.shortDate(w[0])} – ${Fmt.shortDate(w[6])}" } else it } }
+    fun recapName(weekStartDate: LocalDate = recapWeek[0]): String {
+        val w = weekDays(weekStartDate)
+        return if (w[0].month == w[6].month) "${Fmt.shortDate(w[0])} – ${w[6].dayOfMonth}"
+        else "${Fmt.shortDate(w[0])} – ${Fmt.shortDate(w[6])}"
+    }
 
     @Immutable
     class Recap(
         val name: String, val avgSec: Int, val totalSec: Int, val cmp: Comparison, val daysSec: List<Int>, val lightest: LocalDate,
         val lightest4: Boolean, val lightestDay: DaySummary, val topOpen: String?, val opens: Map<String, Int>, val time: Map<String, Int>, val topTime: String?,
         val aiSec: Int, val aiPct: Int, val aiRows: List<AppRow>, val aiVisits: Int, val aiMostly: String, val aiVsUsual: String,
-        val received: Int, val followed: Int, val senders: List<Sender>, val never: Sender?, val nextOn: LocalDate
+        val received: Int, val followed: Int, val senders: List<Sender>, val never: Sender?, val nextOn: LocalDate,
+        val weekDays: List<LocalDate> = emptyList(),
+        val goalSec: Int? = null,
+        val underGoalDays: Int? = null,
+        val goalStreak: Int? = null
     )
 
-    fun recap(): Recap = recapCache ?: synchronized(this) {
-        recapCache ?: computeRecap().also { recapCache = it }
+    /** Builds (and caches) a Weekly Recap for any completed week starting at (or containing) [weekStartDate]. */
+    fun recap(weekStartDate: LocalDate = recapWeek[0]): Recap {
+        val ws = weekStart(weekStartDate)
+        return recapByWeekCache.computeIfAbsent(ws) { computeRecap(it) }
     }
 
-    private fun computeRecap(): Recap {
-        val w = recapWeek
+    private fun computeRecap(weekStartDate: LocalDate): Recap {
+        val w = weekDays(weekStartDate)
         val avgW = dayAvg(w) ?: 0.0
         val avgP = dayAvg(weekDays(w[0].minusDays(7))).takeIf { complete(weekDays(w[0].minusDays(7))).size >= 3 }
         val cmp = if (avgP == null) Comparison(Dir.None, 0, "Your first full week.")
@@ -967,17 +1111,36 @@ class WellbeingModel(val h: History) {
         var vs = ""
         if (prev.size >= 2) { val base = avg(prev); val df = ai / 60.0 - base; vs = if (abs(df) >= 20 && abs(df) >= 0.3 * base) "${Fmt.durMin(abs(df))} ${if (df > 0) "more" else "less"} than your usual week." else "About your usual week." }
         val send = senders(w).values.sortedByDescending { it.received }
+        val gs = goalStreak(w)
         return Recap(
-            recapName(), avgW.roundToInt(), total, cmp, w.map { d(it).totalSec }, lo, lightest4(lo), d(lo),
+            recapName(w[0]), avgW.roundToInt(), total, cmp, w.map { d(it).totalSec }, lo, lightest4(lo), d(lo),
             opens.filterValues { it > 0 }.maxByOrNull { it.value }?.key, opens, time, time.maxByOrNull { it.value }?.key,
             ai, (ai * 100.0 / max(1, total)).roundToInt().coerceIn(0, 100), aiRows.take(3), visits, mostly, vs,
             send.sumOf { it.received }, send.sumOf { it.followed }, send.take(3), send.firstOrNull { it.received >= 20 && it.followed == 0 },
-            weekStart(today).plusDays(7)
+            weekStart(today).plusDays(7),
+            weekDays = w,
+            goalSec = dailyGoalSec,
+            underGoalDays = gs?.underDays,
+            goalStreak = gs?.bestStreak
         )
     }
 
     companion object {
         private val CLEAN_MIN = intArrayOf(5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 360, 480, 600, 720, 960, 1200, 1440)
+
+        /**
+         * Wall-clock end minute (relative to [date]'s midnight) for a stretch starting at wall-clock minute [startMin]
+         * and lasting [lenMin] real elapsed minutes in [zone]. Uses [ZonedDateTime] so DST spring-forward and fall-back
+         * transitions never drift the formatted clock range by an hour.
+         */
+        internal fun endClockMinute(date: LocalDate, startMin: Int, lenMin: Int, zone: ZoneId): Int {
+            val startDay = date.plusDays(Math.floorDiv(startMin.toLong(), 1440L))
+            val modMin = Math.floorMod(startMin, 1440)
+            val startZdt = ZonedDateTime.of(startDay, LocalTime.of(modMin / 60, modMin % 60), zone)
+            val endZdt = startZdt.toInstant().plusSeconds(lenMin.toLong() * 60L).atZone(zone)
+            val dayDiff = endZdt.toLocalDate().toEpochDay() - date.toEpochDay()
+            return (dayDiff * 1440L + endZdt.hour * 60L + endZdt.minute).toInt()
+        }
 
         /** [sec] rounded up to a clean chart top: 5, 10, 15, 20, 30 or 45 min, 1 hr, 1 hr 30 min, 2, 3, 4 hr and so on. */
         fun niceTop(sec: Int): Int {
@@ -1021,6 +1184,8 @@ class WellbeingModel(val h: History) {
                 a.nightUseSec != b.nightUseSec ||
                 a.longestOnStartMin != b.longestOnStartMin ||
                 a.longestOnLenMin != b.longestOnLenMin ||
+                a.longestOnEndMin != b.longestOnEndMin ||
+                a.awayEndMin != b.awayEndMin ||
                 a.rules != b.rules ||
                 a.apps.size != b.apps.size ||
                 a.firstAfterOwnUnlock != b.firstAfterOwnUnlock ||

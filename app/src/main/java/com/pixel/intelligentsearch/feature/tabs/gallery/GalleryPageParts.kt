@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.feature.tabs.gallery
 
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -22,6 +23,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLengthTrim
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,10 +45,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,20 +61,27 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.ui.expressive.MatteGrain
 import com.pixel.intelligentsearch.core.ui.pageGlowTones
+import com.pixel.intelligentsearch.feature.tabs.ui.ButtonKind
+import com.pixel.intelligentsearch.feature.tabs.ui.PreviewButton
 import com.pixel.intelligentsearch.feature.tabs.ui.PreviewIconButton
 import com.pixel.intelligentsearch.feature.tabs.ui.Springs
 import com.pixel.intelligentsearch.feature.tabs.ui.Symbols
@@ -143,21 +161,22 @@ internal fun SectionTitle(
     }
 }
 
-/** A tonal button with its icon (Paste a Code). */
+/** A tonal button with its icon (Paste a Code), enforcing a 48 dp touch target. */
 @Composable
 internal fun TonalIconButton(text: String, icon: ImageVector, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     MorphButton(
         GroupButton(text, icon, scheme.secondaryContainer, scheme.onSecondaryContainer, onClick = onClick),
-        40.dp, listOf(20.dp, 20.dp, 20.dp, 20.dp), fontSize = 14f, pressed = 10.dp
+        48.dp, listOf(24.dp, 24.dp, 24.dp, 24.dp), fontSize = 14f, pressed = 12.dp
     )
 }
 
-/** The week the look of the week is for, "Nov 16 to 22" (or "Nov 30 to Dec 6"). */
+/** The week the look of the week is for, formatted in the user's active locale. */
 internal fun weekLabel(today: LocalDate): String {
     val mon = today.with(DayOfWeek.MONDAY)
     val sun = mon.plusDays(6)
-    fun m(d: LocalDate) = d.month.getDisplayName(TextStyle.SHORT, Locale.US)
+    val locale = Locale.getDefault()
+    fun m(d: LocalDate) = d.month.getDisplayName(TextStyle.SHORT, locale)
     return if (mon.month == sun.month) "${m(mon)} ${mon.dayOfMonth} to ${sun.dayOfMonth}" else "${m(mon)} ${mon.dayOfMonth} to ${m(sun)} ${sun.dayOfMonth}"
 }
 
@@ -184,14 +203,20 @@ internal fun HeroB(
             .fillMaxWidth()
             .clip(RoundedCornerShape(32.dp))
             .background(scheme.primaryContainer)
-            .drawBehind {
-                // The mesh: the glow's tones pooled at the bottom corners and the tertiary at the top.
-                fun pool(cx: Float, cy: Float, rx: Float, c: Color) = drawRect(
-                    Brush.radialGradient(0f to c, 1f to c.copy(alpha = 0f), center = Offset(cx, cy), radius = rx)
+            .drawWithCache {
+                // Hoisted glow mesh: built once per card size/palette instead of allocating radial gradients per frame.
+                fun pool(cx: Float, cy: Float, rx: Float, c: Color) = Brush.radialGradient(
+                    0f to c, 1f to c.copy(alpha = 0f),
+                    center = Offset(cx, cy), radius = rx.coerceAtLeast(1f)
                 )
-                pool(0f, size.height, size.width * 0.75f, tones[0].copy(alpha = 0.7f * strength))
-                pool(size.width, size.height * 0.8f, size.width * 0.65f, tones[2].copy(alpha = 0.6f * strength))
-                pool(size.width * 0.7f, 0f, size.width * 0.6f, scheme.tertiary.copy(alpha = 0.22f * strength))
+                val b0 = pool(0f, size.height, size.width * 0.75f, tones[0].copy(alpha = 0.7f * strength))
+                val b1 = pool(size.width, size.height * 0.8f, size.width * 0.65f, tones[2].copy(alpha = 0.6f * strength))
+                val b2 = pool(size.width * 0.7f, 0f, size.width * 0.6f, scheme.tertiary.copy(alpha = 0.22f * strength))
+                onDrawBehind {
+                    drawRect(b0)
+                    drawRect(b1)
+                    drawRect(b2)
+                }
             }
             .grain(dark)
             .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 14.dp)
@@ -240,7 +265,8 @@ internal fun YoursRowB(
     state: GalleryState, phoneDark: Boolean,
     register: (String, LayoutCoordinates) -> Unit, registerBar: (String, LayoutCoordinates) -> Unit,
     onOpen: (Look) -> Unit, onMenu: (Rect, String, Look) -> Unit, onSaveCurrent: () -> Unit,
-    rootCoords: () -> LayoutCoordinates?
+    rootCoords: () -> LayoutCoordinates?,
+    onMoveSaved: ((String, Int) -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val tiles = buildList {
@@ -265,8 +291,17 @@ internal fun YoursRowB(
                 "before" -> "Your look before"
                 else -> "Saved"
             }
+            val savedIdx = if (kind == "saved") state.saved.indexOfFirst { it.id == look.id } else -1
+            val reorderModifier = if (savedIdx >= 0 && onMoveSaved != null && state.saved.size > 1) {
+                Modifier.semantics {
+                    customActions = listOfNotNull(
+                        if (savedIdx > 0) CustomAccessibilityAction("Move earlier") { onMoveSaved(look.id, -1); true } else null,
+                        if (savedIdx < state.saved.lastIndex) CustomAccessibilityAction("Move later") { onMoveSaved(look.id, 1); true } else null
+                    )
+                }
+            } else Modifier
             var more by remember { mutableStateOf<LayoutCoordinates?>(null) }
-            Column(Modifier.width(150.dp).semantics(mergeDescendants = false) { }) {
+            Column(Modifier.width(150.dp).then(reorderModifier).semantics(mergeDescendants = false) { }) {
                 LookWindowBox(
                     look, phoneDark, 150.dp, 84.dp, RoundedCornerShape(20.dp),
                     register = { register(look.id, it) }, registerBar = { registerBar(look.id, it) },
@@ -365,6 +400,7 @@ internal fun SeasonSection(
                         register = { register(key, it) }, registerBar = { registerBar(key, it) }, badge = on, onClick = { onOpen(look) }
                     ) {
                         Box(Modifier.fillMaxWidth().height(maxWidth * (96f / 304f))) {
+                            // Decorative visual badge inside LookWindowBox; the window itself owns the tap & semantics.
                             Row(
                                 Modifier
                                     .align(Alignment.TopEnd)
@@ -372,7 +408,7 @@ internal fun SeasonSection(
                                     .height(32.dp)
                                     .background(Color(0xA61E181A), RoundedCornerShape(16.dp))
                                     .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
-                                    .bouncyClickable(RoundedCornerShape(16.dp), onClickLabel = "try ${look.name}") { onOpen(look) }
+                                    .clearAndSetSemantics { }
                                     .padding(start = 9.dp, end = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -418,12 +454,11 @@ internal fun SeasonSection(
 }
 
 /**
- * The chips over the fan: each turns it to its kind's first look. The selected one is the kind of the look the fan
- * stands on, so the row is always a "you are here": it morphs pill to squircle, its icon to a check, and the row scrolls
- * it into view.
+ * The chips over the fan or grid: in Fan mode each turns the fan to its kind's first look; in Grid mode each filters
+ * by category (tapping the active category clears it). Every chip enforces a 48 dp minimum interactive touch target.
  */
 @Composable
-internal fun FanChips(selected: String, onPick: (String) -> Unit) {
+internal fun FanChips(selected: String?, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
     val chips = FAN_GROUPS.map { Triple(it.f, it.name, it.icon) }
     val scroll = rememberScrollState()
     // Each chip's span in the row (px), for bringing the selected one into view.
@@ -431,7 +466,8 @@ internal fun FanChips(selected: String, onPick: (String) -> Unit) {
     var rowWidth by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     LaunchedEffect(selected, rowWidth) {
-        val (start, end) = spans[selected] ?: return@LaunchedEffect
+        val key = selected ?: return@LaunchedEffect
+        val (start, end) = spans[key] ?: return@LaunchedEffect
         if (rowWidth <= 0) return@LaunchedEffect
         val margin = with(density) { (GalleryGutter + 8.dp).roundToPx() }
         val to = when {
@@ -442,14 +478,14 @@ internal fun FanChips(selected: String, onPick: (String) -> Unit) {
         scroll.animateScrollTo(to.coerceIn(0, scroll.maxValue), Springs.spatial())
     }
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .bleed(GalleryGutter)
             .selectableGroup()
-            .semantics { contentDescription = "Jump to" }
+            .semantics { contentDescription = "Categories" }
             .onSizeChanged { rowWidth = it.width }
             .horizontalScroll(scroll)
-            .padding(start = GalleryGutter, end = GalleryGutter, top = 2.dp, bottom = 16.dp),
+            .padding(start = GalleryGutter, end = GalleryGutter, top = 0.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         for ((f, label, icon) in chips) BoxChip(
@@ -464,39 +500,450 @@ private fun BoxChip(label: String, icon: ImageVector, selected: Boolean, modifie
     val scheme = MaterialTheme.colorScheme
     val u = remember { Animatable(if (selected) 1f else 0f) }
     LaunchedEffect(selected) { u.animateTo(if (selected) 1f else 0f, Springs.fast()) }
-    Row(
+    Box(
         modifier
-            .heightIn(min = 36.dp)
-            .graphicsLayer {
-                shape = RoundedCornerShape((18f + (10f - 18f) * u.value).coerceAtLeast(0f).dp)
-                clip = true
-            }
-            .background(if (selected) scheme.secondaryContainer else Color.Transparent)
-            .drawBehind {
-                if (!selected) drawRoundRect(
-                    scheme.outlineVariant, cornerRadius = androidx.compose.ui.geometry.CornerRadius(18.dp.toPx()),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+            .heightIn(min = 48.dp)
+            .bouncyClickable(RoundedCornerShape(18.dp), role = Role.RadioButton, ripple = false, onClick = onClick)
+            .semantics { this.selected = selected },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            Modifier
+                .heightIn(min = 36.dp)
+                .graphicsLayer {
+                    shape = RoundedCornerShape((18f + (10f - 18f) * u.value).coerceAtLeast(0f).dp)
+                    clip = true
+                }
+                .background(if (selected) scheme.secondaryContainer else Color.Transparent)
+                .drawBehind {
+                    if (!selected) drawRoundRect(
+                        scheme.outlineVariant, cornerRadius = androidx.compose.ui.geometry.CornerRadius(18.dp.toPx()),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+                    )
+                }
+                .padding(start = 10.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(18.dp)) {
+                Icon(
+                    icon, null, tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp).graphicsLayer { val k = (1f - u.value).coerceIn(0f, 1f); scaleX = k; scaleY = k }
+                )
+                Icon(
+                    Symbols.Check, null, tint = scheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp).graphicsLayer { val k = u.value.coerceIn(0f, 1.2f); scaleX = k; scaleY = k; rotationZ = (1f - u.value) * -90f }
                 )
             }
-            .bouncyClickable(null, role = Role.RadioButton, ripple = true, onClick = onClick)
-            .semantics { this.selected = selected }
-            .padding(start = 10.dp, end = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.size(18.dp)) {
-            Icon(
-                icon, null, tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp).graphicsLayer { val k = (1f - u.value).coerceIn(0f, 1f); scaleX = k; scaleY = k }
-            )
-            Icon(
-                Symbols.Check, null, tint = scheme.onSecondaryContainer,
-                modifier = Modifier.size(18.dp).graphicsLayer { val k = u.value.coerceIn(0f, 1.2f); scaleX = k; scaleY = k; rotationZ = (1f - u.value) * -90f }
+            Text(
+                label, color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant, maxLines = 1,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.padding(start = 6.dp)
             )
         }
-        Text(
-            label, color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant, maxLines = 1,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
-            modifier = Modifier.padding(start = 6.dp)
+    }
+}
+
+/**
+ * Connected Fan / Grid view mode toggle placed alongside All Looks and [FanChips].
+ * Each segment has a full 48 dp interactive touch target with M3 Expressive morphing corners.
+ */
+@Composable
+internal fun GalleryBrowseModeToggle(
+    mode: GalleryBrowseMode,
+    onMode: (GalleryBrowseMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .selectableGroup()
+            .semantics { contentDescription = "Browse layout" },
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val entries = listOf(
+            Triple(GalleryBrowseMode.Fan, "Fan", Symbols.ViewCarousel),
+            Triple(GalleryBrowseMode.Grid, "Grid", Symbols.GridView)
         )
+        entries.forEachIndexed { index, (choice, label, icon) ->
+            val on = mode == choice
+            val inner by animateDpAsState(if (on) 20.dp else 6.dp, Springs.morph(), label = "browseMode")
+            val outer = 20.dp
+            val shape = if (index == 0) RoundedCornerShape(outer, inner, inner, outer)
+            else RoundedCornerShape(inner, outer, outer, inner)
+            Row(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
+                    .bouncyClickable(shape, role = Role.RadioButton) { onMode(choice) }
+                    .background(if (on) scheme.secondaryContainer else scheme.surfaceContainerHigh, shape)
+                    .semantics {
+                        selected = on
+                        contentDescription = "$label view"
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    icon, null,
+                    tint = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    label,
+                    color = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Search field + multi-facet filter pills (Dynamic/Fixed, Dark/Light/Glass, System/Material) for scanning the look
+ * catalog quickly. Activating any facet or typing a search switches smoothly into Grid view.
+ */
+@Composable
+internal fun GallerySearchAndFacets(
+    filter: GalleryFilterState,
+    resultCount: Int,
+    totalCount: Int,
+    onChange: (GalleryFilterState) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    Column(modifier.fillMaxWidth()) {
+        // Matte search pill (48 dp tall)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(if (scheme.dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest)
+                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(24.dp))
+                .padding(start = 14.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Symbols.Search, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            Box(
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val searchState = rememberTextFieldState(filter.query)
+                LaunchedEffect(filter.query) {
+                    if (searchState.text.toString() != filter.query) {
+                        searchState.setTextAndPlaceCursorAtEnd(filter.query)
+                    }
+                }
+                LaunchedEffect(searchState) {
+                    snapshotFlow { searchState.text.toString() }.collect { q ->
+                        if (q != filter.query) onChange(filter.copy(query = q.take(48)))
+                    }
+                }
+                if (filter.query.isEmpty()) {
+                    Text(
+                        "Search looks, tags, colors…",
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                BasicTextField(
+                    state = searchState,
+                    inputTransformation = InputTransformation.maxLengthTrim(48),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+                    cursorBrush = SolidColor(scheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    onKeyboardAction = { focusManager.clearFocus() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Search looks" }
+                )
+            }
+            if (filter.query.isNotEmpty()) {
+                PreviewIconButton(
+                    Symbols.Close, "Clear search",
+                    tint = scheme.onSurfaceVariant, size = 48.dp
+                ) { onChange(filter.copy(query = "")) }
+            }
+        }
+        // Multi-facet filter pills: Dynamic vs Fixed, Dark / Light / Glass, System vs Material
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .bleed(GalleryGutter)
+                .horizontalScroll(rememberScrollState())
+                .padding(start = GalleryGutter, end = GalleryGutter, top = 4.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FacetTogglePill(
+                label = "Dynamic",
+                selected = filter.colorMode == ColorModeFilter.Dynamic,
+                onClick = {
+                    onChange(filter.copy(colorMode = if (filter.colorMode == ColorModeFilter.Dynamic) ColorModeFilter.Any else ColorModeFilter.Dynamic))
+                }
+            )
+            FacetTogglePill(
+                label = "Fixed",
+                selected = filter.colorMode == ColorModeFilter.Fixed,
+                onClick = {
+                    onChange(filter.copy(colorMode = if (filter.colorMode == ColorModeFilter.Fixed) ColorModeFilter.Any else ColorModeFilter.Fixed))
+                }
+            )
+            FacetTogglePill(
+                label = "Dark",
+                selected = filter.surfaceTone == SurfaceToneFilter.Dark,
+                onClick = {
+                    onChange(filter.copy(surfaceTone = if (filter.surfaceTone == SurfaceToneFilter.Dark) SurfaceToneFilter.Any else SurfaceToneFilter.Dark))
+                }
+            )
+            FacetTogglePill(
+                label = "Light",
+                selected = filter.surfaceTone == SurfaceToneFilter.Light,
+                onClick = {
+                    onChange(filter.copy(surfaceTone = if (filter.surfaceTone == SurfaceToneFilter.Light) SurfaceToneFilter.Any else SurfaceToneFilter.Light))
+                }
+            )
+            FacetTogglePill(
+                label = "Glass",
+                selected = filter.surfaceTone == SurfaceToneFilter.Glass,
+                onClick = {
+                    onChange(filter.copy(surfaceTone = if (filter.surfaceTone == SurfaceToneFilter.Glass) SurfaceToneFilter.Any else SurfaceToneFilter.Glass))
+                }
+            )
+            FacetTogglePill(
+                label = "System",
+                selected = filter.design == DesignFilter.System,
+                onClick = {
+                    onChange(filter.copy(design = if (filter.design == DesignFilter.System) DesignFilter.Any else DesignFilter.System))
+                }
+            )
+            FacetTogglePill(
+                label = "Material",
+                selected = filter.design == DesignFilter.Material,
+                onClick = {
+                    onChange(filter.copy(design = if (filter.design == DesignFilter.Material) DesignFilter.Any else DesignFilter.Material))
+                }
+            )
+            if (filter.isActive) {
+                FacetTogglePill(
+                    label = "Clear",
+                    selected = false,
+                    accent = true,
+                    onClick = { onChange(filter.clear()) }
+                )
+            }
+        }
+        if (filter.isActive) {
+            Text(
+                "$resultCount of $totalCount looks",
+                color = scheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FacetTogglePill(
+    label: String,
+    selected: Boolean,
+    accent: Boolean = false,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val corner by animateDpAsState(if (selected) 10.dp else 17.dp, Springs.fast(), label = "facetCorner")
+    val bg = when {
+        selected -> scheme.primaryContainer
+        accent -> scheme.tertiaryContainer
+        else -> Color.Transparent
+    }
+    val fg = when {
+        selected -> scheme.onPrimaryContainer
+        accent -> scheme.onTertiaryContainer
+        else -> scheme.onSurfaceVariant
+    }
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .bouncyClickable(RoundedCornerShape(18.dp), role = if (accent) Role.Button else Role.Checkbox, ripple = false, onClick = onClick)
+            .semantics { if (!accent) this.selected = selected },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            Modifier
+                .heightIn(min = 34.dp)
+                .clip(RoundedCornerShape(corner))
+                .background(bg)
+                .then(
+                    if (!selected && !accent) Modifier.border(1.dp, scheme.outlineVariant, RoundedCornerShape(corner))
+                    else Modifier
+                )
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (selected) {
+                Icon(Symbols.Check, null, tint = fg, modifier = Modifier.size(15.dp))
+            }
+            Text(
+                label,
+                color = fg,
+                maxLines = 1,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            )
+        }
+    }
+}
+
+/** One row of crisp matte look cards in Grid view. */
+@Composable
+internal fun GalleryGridRow(
+    rowLooks: List<Look>,
+    columns: Int,
+    state: GalleryState,
+    phoneDark: Boolean,
+    register: (String, LayoutCoordinates) -> Unit,
+    registerBar: (String, LayoutCoordinates) -> Unit,
+    onOpen: (Look) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier.fillMaxWidth().padding(bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        for (look in rowLooks) {
+            GridLookCard(
+                look = look,
+                on = look.id == state.current.id,
+                phoneDark = phoneDark,
+                register = { register("grid:${look.id}", it) },
+                registerBar = { registerBar("grid:${look.id}", it) },
+                onOpen = { onOpen(look) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        repeat((columns - rowLooks.size).coerceAtLeast(0)) {
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun GridLookCard(
+    look: Look,
+    on: Boolean,
+    phoneDark: Boolean,
+    register: (LayoutCoordinates) -> Unit,
+    registerBar: (LayoutCoordinates) -> Unit,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val cardBg = if (scheme.dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
+    val facetLabel = if (look.dyn) "Dynamic" else "Fixed"
+    val designLabel = if (look.hero == Design.MATERIAL) "Material" else "System"
+    Column(
+        modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(cardBg)
+            .grain(scheme.dark)
+            .padding(6.dp)
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            LookWindowBox(
+                look = look,
+                phoneDark = phoneDark,
+                w = maxWidth,
+                h = maxWidth * 0.58f,
+                shape = RoundedCornerShape(18.dp),
+                register = register,
+                registerBar = registerBar,
+                badge = on,
+                onClick = onOpen,
+                label = look.name
+            )
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)
+                .semantics(mergeDescendants = true) { }
+        ) {
+            Text(
+                look.name,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            )
+            Text(
+                look.desc,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                modifier = Modifier.padding(top = 1.dp, bottom = 6.dp)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                GridBadge(facetLabel, scheme.secondaryContainer, scheme.onSecondaryContainer)
+                GridBadge(designLabel, scheme.surfaceContainerHighest, scheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridBadge(text: String, bg: Color, fg: Color) {
+    Text(
+        text,
+        color = fg,
+        maxLines = 1,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+    )
+}
+
+/** Empty state when search/filters return zero looks. */
+@Composable
+internal fun GalleryEmptyGrid(onClear: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(if (scheme.dark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest)
+            .grain(scheme.dark)
+            .padding(horizontal = 24.dp, vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(Symbols.Search, null, tint = scheme.primary, modifier = Modifier.size(28.dp))
+        Text(
+            "No matching looks",
+            color = scheme.onSurface,
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            "Try clearing a filter or searching by a different name or color.",
+            color = scheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(4.dp))
+        PreviewButton("Reset Filters", ButtonKind.Tonal, onClick = onClear)
     }
 }

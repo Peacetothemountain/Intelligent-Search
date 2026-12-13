@@ -1,138 +1,78 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.core.ui.expressive.MatteShell
 import com.pixel.intelligentsearch.core.ui.expressive.matteShell
-import androidx.compose.ui.draw.clip
 import android.content.Context
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import android.widget.Toast
-import android.content.pm.PackageManager
-import androidx.compose.animation.*
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.animation.core.*
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.filled.*
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.*
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.draw.*
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.*
 
 /**
- * The "Developer Note" dialog of the main settings page: how the search engine role works, the
- * device's current state, and the one-time ADB steps that put this app on the device's search engine list.
+ * The "Developer Note" dialog of the main settings page: focused cleanly on how the default search engine role
+ * works, the device's current setup state, and the one-time ADB steps, with a quick link to the full
+ * [DeviceHealthScreen] for Diagnostics and Hardware Security.
  */
 @Composable
-internal fun SearchRoleInfoDialog(context: Context, onDismiss: () -> Unit) {
-    val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 3 })
-    val coroutineScope = rememberCoroutineScope()
-    val keystore = remember { context.appEntryPoint.strongBoxSecurityManager() }
-    val attestationVerifier = remember { com.pixel.intelligentsearch.core.security.KeyAttestationVerifier(context) }
-    val hardwareLevel by androidx.compose.runtime.produceState(initialValue = if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) com.pixel.intelligentsearch.core.security.HardwareSecurityLevel.STRONGBOX else com.pixel.intelligentsearch.core.security.HardwareSecurityLevel.TEE) {
-        // A Keystore failure keeps the feature-flag estimate instead of crashing Settings.
-        value = try {
-            withContext(Dispatchers.IO) { keystore.deviceKeySecurityLevel() }
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            android.util.Log.w("SettingsScreens", "Could not read hardware security level", e)
-            value
-        }
-    }
-    val hardwareInfo = remember(hardwareLevel) {
-        com.pixel.intelligentsearch.core.security.HardwareSecurityDetector.detectSecurityHardware(context, hardwareLevel)
-    }
-    val attestationResult by androidx.compose.runtime.produceState<com.pixel.intelligentsearch.core.security.AttestationResult?>(initialValue = null) {
-        value = withContext(Dispatchers.IO) {
-            attestationVerifier.generateAndVerifyAttestation()
-        }
-    }
-    // Read again as the screen comes back: the page's own Set Screen Lock button leaves for Android's
-    // settings with this dialog still open, and the lock set there has to show on return.
-    val resumes = rememberPhoneStateTick()
-    val deviceSecure = remember(resumes) {
-        (context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)?.isDeviceSecure == true
-    }
-    val advancedProtectionEnabled = remember(resumes) {
-        if (android.os.Build.VERSION.SDK_INT >= 36) {
-            runCatching {
-                context.getSystemService(android.security.advancedprotection.AdvancedProtectionManager::class.java)
-                    ?.isAdvancedProtectionEnabled
-            }.getOrNull()
-        } else null
-    }
-    val posture = remember(hardwareLevel, attestationResult, deviceSecure) {
-        com.pixel.intelligentsearch.core.security.SecurityPosture.score(
-            keyLevel = hardwareLevel,
-            attestation = attestationResult,
-            securityPatch = android.os.Build.VERSION.SECURITY_PATCH,
-            today = java.time.LocalDate.now(),
-            deviceSecure = deviceSecure
-        )
-    }
+internal fun SearchRoleInfoDialog(
+    context: Context,
+    onOpenDeviceHealth: ((Int) -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    // Single consolidated off-main check on open, on ON_RESUME (when returning from Default Apps / Screen Lock /
+    // Developer Options), and immediately after any in-dialog settings launcher result — zero periodic polling.
+    val setupHandle = rememberPhoneSetupState(context)
+    val setupState = setupHandle.state
     val view = androidx.compose.ui.platform.LocalView.current
 
     // The app's own container rather than the stock dialog's: a settings card's colour, hairline and matte surface,
     // with the light behind it.
     val shellShape = com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens.ShapeExtraLarge
     val shellLook = com.pixel.intelligentsearch.core.ui.expressive.rememberMatteShellLook(lit = true)
-    AlertDialog(
-        onDismissRequest = { onDismiss() },
-        // A little wider than Android's own dialog width, 12 dp from each side of the screen (up to the 560 dp every
-        // Material dialog keeps to), so the Settings page's bugdroid doesn't show around the card's sides.
-        modifier = Modifier.padding(horizontal = 12.dp).matteShell(shellLook, shellShape),
-        properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(usePlatformDefaultWidth = false),
-        shape = shellShape,
-        containerColor = androidx.compose.ui.graphics.Color.Transparent,
-        tonalElevation = 0.dp,
-        icon = { Icon(Symbols.Outlined.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = when (pagerState.currentPage) {
-                        0 -> "Developer Note"
-                        1 -> "Battery & System Diagnostics"
-                        else -> "Hardware & Security"
-                    },
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f, fill = false),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        repeat(3) { pageIndex ->
-                            val isSelected = pagerState.currentPage == pageIndex
-                            Box(
-                                modifier = Modifier
-                                    .size(if (isSelected) 10.dp else 6.dp)
-                                    .clip(androidx.compose.foundation.shape.CircleShape)
-                                    .background(if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
-                            )
-                        }
-                    }
+    CompositionLocalProvider(
+        LocalPhoneSetupState provides setupState,
+        LocalPhoneSetupRefresh provides setupHandle.refresh
+    ) {
+        AlertDialog(
+            onDismissRequest = { onDismiss() },
+            // A little wider than Android's own dialog width, 12 dp from each side of the screen (up to the 560 dp every
+            // Material dialog keeps to), so the Settings page's bugdroid doesn't show around the card's sides.
+            modifier = Modifier.padding(horizontal = 12.dp).matteShell(shellLook, shellShape),
+            properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(usePlatformDefaultWidth = false),
+            shape = shellShape,
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            tonalElevation = 0.dp,
+            icon = { Icon(Symbols.Outlined.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Developer Note",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     IconButton(onClick = onDismiss) {
                         Icon(
                             imageVector = Symbols.Outlined.Close,
@@ -141,109 +81,56 @@ internal fun SearchRoleInfoDialog(context: Context, onDismiss: () -> Unit) {
                         )
                     }
                 }
-            }
-        },
-        text = {
-            // Window size rather than Configuration.screenHeightDp, so split-screen and
-            // freeform windows size the pager to the space the dialog actually has.
-            val windowHeightPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
-            val pagerDensity = androidx.compose.ui.platform.LocalDensity.current
-            val pagerHeight = remember(windowHeightPx, pagerDensity) {
-                with(pagerDensity) {
-                    val windowHeightDp = windowHeightPx.toDp().value
-                    ((windowHeightDp - 200f).coerceAtLeast(120f))
-                        .coerceAtMost((windowHeightDp * 0.54f).coerceAtMost(520f))
-                        .dp
-                }
-            }
-            androidx.compose.foundation.pager.HorizontalPager(
-                state = pagerState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(pagerHeight)
-            ) { page ->
-                when (page) {
-                    0 -> DeveloperNotePage(context)
-                    1 -> {
-                        BatteryAndMemoryDiagnosticsPage(context = context)
-                    }
-                    else -> {
-                        HardwareSecurityPage(
-                            hardwareInfo = hardwareInfo,
-                            attestationResult = attestationResult,
-                            posture = posture,
-                            advancedProtectionEnabled = advancedProtectionEnabled
-                        )
+            },
+            text = {
+                // Window size rather than Configuration.screenHeightDp, so split-screen and
+                // freeform windows size the body to the space the dialog actually has.
+                val windowHeightPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
+                val dialogDensity = androidx.compose.ui.platform.LocalDensity.current
+                val bodyHeight = remember(windowHeightPx, dialogDensity) {
+                    with(dialogDensity) {
+                        val windowHeightDp = windowHeightPx.toDp().value
+                        ((windowHeightDp - 200f).coerceAtLeast(120f))
+                            .coerceAtMost((windowHeightDp * 0.54f).coerceAtMost(520f))
+                            .dp
                     }
                 }
-            }
-        },
-        confirmButton = {
-            when (pagerState.currentPage) {
-                0 -> {
-                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(bodyHeight)
+                ) {
+                    DeveloperNotePage(context)
+                }
+            },
+            confirmButton = {
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (onOpenDeviceHealth != null) {
+                        TextButton(onClick = { onOpenDeviceHealth(DEVICE_HEALTH_TAB_DIAGNOSTICS) }) {
+                            Text("Device Health & Security")
+                        }
+                    }
+                    // Once it is the default search engine there is nothing left to run.
+                    if (!setupState.roleHeld) {
                         TextButton(onClick = {
-                            coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            // Every command: selecting the app alone fails while it isn't on the search engine list.
+                            val clip = android.content.ClipData.newPlainText("ADB Commands", com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS)
+                            clipboard?.setPrimaryClip(clip)
+                            com.pixel.intelligentsearch.core.haptics.TactileSonicEngine.get(context).click(view)
+                            Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
                         }) {
-                            Text("Diagnostics")
-                        }
-                        // Once it is the default search engine there is nothing left to run.
-                        if (!remember(resumes) { com.pixel.intelligentsearch.core.system.SearchRoleManager.isSearchRoleHeld(context) }) {
-                            TextButton(onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                // Every command: selecting the app alone fails while it isn't on the search engine list.
-                                val clip = android.content.ClipData.newPlainText("ADB Commands", com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS)
-                                clipboard?.setPrimaryClip(clip)
-                                com.pixel.intelligentsearch.core.haptics.TactileSonicEngine.get(context).click(view)
-                                Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
-                            }) {
-                                Text("Copy Commands")
-                            }
+                            Text("Copy Commands")
                         }
                     }
                 }
-                1 -> {
-                    TextButton(onClick = {
-                        coroutineScope.launch { pagerState.animateScrollToPage(2) }
-                    }) {
-                        Text("Security Info")
-                    }
-                }
-                else -> {
-                    TextButton(onClick = {
-                        coroutineScope.launch { pagerState.animateScrollToPage(0) }
-                    }) {
-                        Text("Developer Note")
-                    }
-                }
             }
-        },
-        dismissButton = when (pagerState.currentPage) {
-            1 -> {
-                {
-                    TextButton(onClick = {
-                        coroutineScope.launch { pagerState.animateScrollToPage(0) }
-                    }) {
-                        Text("Developer Note")
-                    }
-                }
-            }
-            2 -> {
-                {
-                    TextButton(onClick = {
-                        coroutineScope.launch { pagerState.animateScrollToPage(1) }
-                    }) {
-                        Text("Diagnostics")
-                    }
-                }
-            }
-            else -> null
-        }
-    )
+        )
+    }
 }
 
 /** The Developer Note's Default Search Engine text: the three steps on this page set it. */
@@ -298,9 +185,15 @@ private fun DeveloperNoteCards(context: Context, scheme: androidx.compose.materi
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(DiagnosticsCardSpacing)
     ) {
-        // Read again whenever the user comes back, so the cards follow the commands as soon as they have run.
-        val resumes = rememberPhoneStateTick()
-        val roleHeld = remember(resumes) { com.pixel.intelligentsearch.core.system.SearchRoleManager.isSearchRoleHeld(context) }
+        // Share the dialog's single off-main setup state; fall back to an isolated read only when rendered standalone.
+        val hoisted = LocalPhoneSetupState.current
+        val hoistedRefresh = LocalPhoneSetupRefresh.current
+        val own = if (hoisted == null) rememberPhoneSetupState(context) else null
+        val setupState = hoisted ?: own!!.state
+        val refresh = hoistedRefresh ?: own?.refresh ?: {}
+        val scope = rememberCoroutineScope()
+        val launchForResult = rememberSettingsActivityLauncher(refresh)
+        val roleHeld = setupState.roleHeld
         // Once it is the default, the card below says so and can change it.
         if (!roleHeld) {
             DiagnosticsCard(icon = Symbols.Outlined.TravelExplore, title = "Default Search Engine", accent = scheme.primary) {
@@ -323,7 +216,19 @@ private fun DeveloperNoteCards(context: Context, scheme: androidx.compose.materi
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(role = Role.Button) {
-                            com.pixel.intelligentsearch.core.system.SearchRoleManager.openDefaultSearchEngineSettings(context)
+                            scope.launch {
+                                val intent = withContext(Dispatchers.IO) {
+                                    com.pixel.intelligentsearch.core.system.SearchRoleManager.ensureUserSetupSearchEngineAllowlist(context)
+                                    com.pixel.intelligentsearch.core.system.SearchRoleManager.resolveDefaultSearchEngineSettingsIntent(context, newTask = false)
+                                }
+                                if (!launchForResult(intent)) {
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(intent).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            }
                         }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -357,7 +262,7 @@ private fun DeveloperNoteCards(context: Context, scheme: androidx.compose.materi
                 }
             }
         } else {
-            val isListed = remember(resumes) { com.pixel.intelligentsearch.core.system.SearchRoleManager.isListedAsSearchEngine(context) }
+            val isListed = setupState.listed
             DiagnosticsCard(
                 icon = Symbols.Outlined.CheckCircle,
                 title = "Search Engine List",
@@ -434,8 +339,20 @@ private fun DeveloperNoteCards(context: Context, scheme: androidx.compose.materi
                 if (isListed) {
                     Button(
                         onClick = {
-                            com.pixel.intelligentsearch.core.system.SearchRoleManager.syncAllSearchEngineSettings(context)
-                            com.pixel.intelligentsearch.core.system.SearchRoleManager.openDefaultSearchEngineSettings(context)
+                            scope.launch {
+                                val intent = withContext(Dispatchers.IO) {
+                                    com.pixel.intelligentsearch.core.system.SearchRoleManager.syncAllSearchEngineSettings(context)
+                                    com.pixel.intelligentsearch.core.system.SearchRoleManager.resolveDefaultSearchEngineSettingsIntent(context, newTask = false)
+                                }
+                                if (!launchForResult(intent)) {
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(intent).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                                refresh()
+                            }
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()

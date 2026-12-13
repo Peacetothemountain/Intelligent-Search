@@ -17,7 +17,7 @@ import com.pixel.intelligentsearch.feature.search.rememberNotificationAccessGran
 import com.pixel.intelligentsearch.feature.search.today.TodayIcon
 
 /**
- * Appearance's Discover Overlay card, under Search Overlay: the switch for the button in the search bar that opens the
+ * Search Behavior's Discover Overlay card: the switch for the button in the search bar that opens the
  * Discover Overlay (the Today page), then, while it is on, one switch per part of the page. Up Next reads the calendar, so it shows as on only while the
  * calendar is allowed, and turning it on without that asks for it the app's usual way.
  */

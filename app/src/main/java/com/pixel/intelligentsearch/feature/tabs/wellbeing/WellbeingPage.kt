@@ -27,7 +27,9 @@ import com.pixel.intelligentsearch.feature.tabs.PageChrome
 import com.pixel.intelligentsearch.feature.tabs.rememberTabsSession
 import com.pixel.intelligentsearch.feature.tabs.ui.Snack
 import com.pixel.intelligentsearch.core.wellbeing.WellbeingCatchUp
+import com.pixel.intelligentsearch.core.wellbeing.WellbeingPrefs
 import com.pixel.intelligentsearch.core.wellbeing.WellbeingRepository
+import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Fmt
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.History
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Period
 import com.pixel.intelligentsearch.feature.tabs.wellbeing.model.Range
@@ -104,7 +106,7 @@ internal class WellbeingSession(val scope: CoroutineScope) {
         }
     }
 
-    suspend fun refresh(app: Context, repo: WellbeingRepository): Boolean = mutex.withLock {
+    suspend fun refresh(app: Context, repo: WellbeingRepository, forceRefresh: Boolean = false): Boolean = mutex.withLock {
         if (!withContext(Dispatchers.IO) { repo.hasAccess() }) {
             load = Load.NoAccess
             return@withLock false
@@ -122,7 +124,7 @@ internal class WellbeingSession(val scope: CoroutineScope) {
             }
         }
         val data = try {
-            repo.load { done, total ->
+            repo.load(forceRefresh = forceRefresh) { done, total ->
                 latestDone.set(done)
                 latestTotal.set(total)
                 scope.launch(Dispatchers.Main) {
@@ -141,6 +143,7 @@ internal class WellbeingSession(val scope: CoroutineScope) {
             return@withLock false
         }
         withContext(Dispatchers.IO) { WellbeingCatchUp.schedule(app) }
+        val dailyGoalMin = withContext(Dispatchers.IO) { WellbeingPrefs.dailyGoalMinutes(app) }
         val previousModel = (before as? Load.Ready)?.model
         val rawPeriod = view.period
         val lastToday = view.lastToday
@@ -151,7 +154,10 @@ internal class WellbeingSession(val scope: CoroutineScope) {
             val is24 = DateFormat.is24HourFormat(app)
             val weekStart = firstDayOfWeek()
             // Today is always there to show, even before it has any record (just after midnight, or on a phone with none yet).
-            val newHistory = History(data.days.withToday(data.today), data.today, data.nowMin, data.labels, is24, weekStart)
+            val newHistory = History(
+                data.days.withToday(data.today), data.today, data.nowMin, data.labels, is24, weekStart, data.zone,
+                dailyGoalMin = dailyGoalMin
+            )
             if (previousModel != null && previousModel.hasEquivalentHistory(newHistory)) {
                 return@withContext null
             }
@@ -175,8 +181,8 @@ internal class WellbeingSession(val scope: CoroutineScope) {
         true
     }
 
-    fun launchRefresh(app: Context, repo: WellbeingRepository): Job =
-        scope.launch { refresh(app, repo) }
+    fun launchRefresh(app: Context, repo: WellbeingRepository, forceRefresh: Boolean = false): Job =
+        scope.launch { refresh(app, repo, forceRefresh = forceRefresh) }
 
     fun clearAndRefresh(app: Context, repo: WellbeingRepository) {
         scope.launch {
@@ -184,6 +190,37 @@ internal class WellbeingSession(val scope: CoroutineScope) {
             // After Clear history: everything the phone still keeps is read again, then said so.
             if (refresh(app, repo)) {
                 snack = Snack("Wellbeing history cleared. The days your phone still keeps are back.")
+            }
+        }
+    }
+
+    fun updateDailyGoal(app: Context, repo: WellbeingRepository, minutes: Int?) {
+        val sanitized = WellbeingPrefs.sanitizeGoalMinutes(minutes)
+        scope.launch {
+            withContext(Dispatchers.IO) { WellbeingPrefs.setDailyGoalMinutes(app, sanitized) }
+            val ready = load as? Load.Ready
+            if (ready != null) {
+                val prev = ready.model
+                val updated = withContext(Dispatchers.Default) {
+                    val h = prev.h
+                    val nextHistory = History(
+                        h.days, h.today, h.nowMin, h.labels, h.is24, h.weekStart, h.zone,
+                        dailyGoalMin = sanitized
+                    )
+                    WellbeingModel(nextHistory).also { m ->
+                        m.copyHistoricalCachesFrom(prev)
+                        val p = view.period ?: Period(Range.Day, m.today)
+                        m.warm(p, sel = view.sel, leastFollowed = view.leastFollowed)
+                    }
+                }
+                load = Load.Ready(updated, fresh = false)
+            } else {
+                refresh(app, repo)
+            }
+            snack = if (sanitized != null) {
+                Snack("Daily screen time goal set to ${Fmt.dur(sanitized * 60)}.")
+            } else {
+                Snack("Daily screen time goal removed.")
             }
         }
     }
@@ -219,7 +256,7 @@ fun WellbeingPage(chrome: PageChrome, modifier: Modifier = Modifier) {
         }
         // The clock, the date or the time zone changed: "today" may be another day now.
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) { session.launchRefresh(appContext, repo) }
+            override fun onReceive(c: Context, i: Intent) { session.launchRefresh(appContext, repo, forceRefresh = true) }
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_CHANGED)
@@ -253,7 +290,8 @@ fun WellbeingPage(chrome: PageChrome, modifier: Modifier = Modifier) {
                 else -> dwIntent?.let { intent -> { _: String -> context.launch(Intent(intent)) } }
             },
             openNotifications = { pkg -> context.launch(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg)) },
-            clearHistory = { session.clearAndRefresh(appContext, repo) }
+            clearHistory = { session.clearAndRefresh(appContext, repo) },
+            setDailyGoal = { minutes -> session.updateDailyGoal(appContext, repo, minutes) }
         )
     }
     WellbeingScreen(session.load, chrome, actions, modifier, view = view, snack = session.snack, onSnackDone = { session.snack = null })

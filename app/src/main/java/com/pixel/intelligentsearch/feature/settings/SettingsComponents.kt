@@ -2,6 +2,9 @@ package com.pixel.intelligentsearch.feature.settings
 
 import android.graphics.drawable.Drawable
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -35,6 +38,8 @@ import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,12 +48,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
@@ -67,8 +75,64 @@ import com.pixel.intelligentsearch.core.ui.ClickDebouncer
 import com.pixel.intelligentsearch.core.ui.MenuStyle
 import com.pixel.intelligentsearch.core.ui.expressive.GoogleMessagesSwitch
 import com.pixel.intelligentsearch.core.ui.expressive.expressivePress
+import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.core.ui.rememberBlurredPopupProperties
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import kotlinx.coroutines.delay
+
+/** Setting title currently highlighted after jumping from Search-in-Settings, or null. */
+internal val LocalHighlightedSetting = compositionLocalOf<String?> { null }
+
+/** Briefly pulses a row's background when it matches [LocalHighlightedSetting]. */
+@Composable
+internal fun Modifier.settingHighlightPulse(title: String): Modifier {
+    val highlighted = LocalHighlightedSetting.current
+    if (highlighted == null || !highlighted.equals(title, ignoreCase = true)) return this
+    val pulseColor = MaterialTheme.colorScheme.primaryContainer
+    val animationsOn by rememberAnimationsEnabled()
+    val alpha = remember(highlighted) { Animatable(if (animationsOn) 0f else 0.5f) }
+    LaunchedEffect(highlighted, animationsOn) {
+        if (animationsOn) {
+            alpha.snapTo(0f)
+            alpha.animateTo(0.6f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
+            delay(700L)
+            alpha.animateTo(0f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
+        } else {
+            alpha.snapTo(0.5f)
+            delay(1200L)
+            alpha.snapTo(0f)
+        }
+    }
+    return this.drawBehind {
+        val a = alpha.value
+        if (a > 0f) drawRect(pulseColor.copy(alpha = a))
+    }
+}
+
+/** Inline top banner shown on a search-source config page while that source is switched off. */
+@Composable
+internal fun PausedSourceBanner(
+    sourceName: String,
+    isChecked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(visible = !isChecked, modifier = modifier) {
+        SettingsCard(
+            modifier = Modifier.testTag("paused_source_banner_$sourceName"),
+            lit = false
+        ) {
+            SettingsRowToggle(
+                title = "$sourceName Search Is Off",
+                subtitle = "You Can Still Edit Settings Here. Turn On to Show $sourceName in Search Results.",
+                icon = Symbols.Outlined.Info,
+                isChecked = false,
+                onCheckedChange = onCheckedChange,
+                showDivider = false
+            )
+        }
+    }
+}
 
 @Composable
 private fun SettingsLeadingIcon(icon: Any, alpha: Float = 1f) {
@@ -107,7 +171,11 @@ fun SettingsRow(
     onClick: () -> Unit,
     showDivider: Boolean,
     modifier: Modifier = Modifier,
-    onLongClick: (() -> Unit)? = null
+    onLongClick: (() -> Unit)? = null,
+    showChevron: Boolean = true,
+    trailingIcon: ImageVector? = null,
+    trailingIconTint: Color = Color.Unspecified,
+    trailingIconDescription: String? = null
 ) {
     val inSegmented = LocalInSegmentedCard.current
     val segmentShape = LocalSettingsSegmentShape.current
@@ -115,6 +183,7 @@ fun SettingsRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .settingHighlightPulse(title)
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
                 }
@@ -145,13 +214,20 @@ fun SettingsRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = Symbols.AutoMirrored.Outlined.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.size(20.dp)
-            )
+            val effectiveTrailing = trailingIcon ?: if (showChevron) Symbols.AutoMirrored.Outlined.KeyboardArrowRight else null
+            if (effectiveTrailing != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = effectiveTrailing,
+                    contentDescription = trailingIconDescription,
+                    tint = if (trailingIconTint != Color.Unspecified) {
+                        trailingIconTint
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (trailingIcon != null) 0.8f else 0.5f)
+                    },
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
         if (showDivider && !inSegmented) {
             SettingsRowDivider(start = if (icon != null) 56.dp else 16.dp)
@@ -190,6 +266,7 @@ fun SettingsDropdownRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .settingHighlightPulse(title)
                 .semantics(mergeDescendants = true) {
                     role = Role.DropdownList
                 }
@@ -380,6 +457,7 @@ fun SettingsRowToggle(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .settingHighlightPulse(title)
                 // Material 3 1.5 expressive press: the tile's shape morphs on the fast spatial spring instead of shrinking.
                 .expressivePress(interactionSource, segmentShape, enabled = enabled)
                 .then(
@@ -424,7 +502,28 @@ fun SettingsRowToggle(
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(16.dp))
+            if (!isPlainToggle) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Symbols.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 0.55f else 0.3f),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .testTag("settings_row_toggle_chevron")
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(24.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        .testTag("settings_row_toggle_divider")
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+            } else {
+                Spacer(modifier = Modifier.width(16.dp))
+            }
             // On a plain toggle row the switch still takes taps and drags, but TalkBack hears the row instead, and a
             // keyboard stops on the row only (it took a second, unmarked Tab stop of its own).
             Box(

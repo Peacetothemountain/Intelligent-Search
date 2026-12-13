@@ -21,9 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.rounded.Settings
-import com.pixel.intelligentsearch.core.ui.icons.filled.WbCloudy
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols as AppSymbols
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
@@ -61,6 +58,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,7 +76,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -206,10 +203,10 @@ private fun Modifier.geminiPlate(cornerRadius: Dp, alpha: Float): Modifier {
 /* ── The search bar (OverlaySearchBar), idle: lens, "Search…", the sparkle mic and the settings bars ── */
 
 @Composable
-internal fun SearchBarPreview(look: Look, modifier: Modifier = Modifier) {
+internal fun SearchBarPreview(look: Look, modifier: Modifier = Modifier, darkOverride: Boolean? = null) {
     val scheme = MaterialTheme.colorScheme
     val isLight = !scheme.dark
-    val schemes = rememberLookSchemes(look)
+    val schemes = rememberLookSchemes(look, darkOverride = darkOverride)
     val colors = remember(schemes, isLight) { IconColors.of(schemes.accents(isLight), isLight) }
     // The lens and mic follow the hero design's G icon style (rememberSearchIconPalette).
     val g = look.heroStyle.gIconTheme
@@ -428,7 +425,8 @@ private fun GlanceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, tit
  */
 @Composable
 internal fun SearchPageContent(
-    look: Look, reveal: () -> Float, fieldShift: (Float) -> Float, layout: GalleryLive.PageLayout, modifier: Modifier = Modifier
+    look: Look, reveal: () -> Float, fieldShift: (Float) -> Float, layout: GalleryLive.PageLayout,
+    modifier: Modifier = Modifier, darkOverride: Boolean? = null
 ) {
     val clock = look.search.clock ?: "cookie"
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
@@ -438,7 +436,7 @@ internal fun SearchPageContent(
             Modifier
                 .onPlaced { barTop = it.positionInParent().y }
                 .graphicsLayer { translationY = fieldShift(barTop) }
-        ) { SearchBarPreview(look) }
+        ) { SearchBarPreview(look, darkOverride = darkOverride) }
     }
     val apps = @Composable { Box(Modifier.revealed(reveal, 0.1f)) { QuickAppPills(if (fontScale >= 1.3f) 0.8f else 1f) } }
     // The bar always shows, measured first; the quick apps and then the cards take the room left and keep only what
@@ -466,7 +464,8 @@ private fun SampleCards(
     look: Look, reveal: () -> Float, clock: String?, nearEnd: Boolean, apps: @Composable () -> Unit, modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val today = remember { LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US)) }
+    val locale = LocalLocale.current.platformLocale
+    val today = remember(locale) { LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale)) }
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
     // The two cards are 8 dp apart; the apps sit right against them, as before.
     FitColumn(keepEnd = nearEnd, gapAfter = { i -> if (i == (if (nearEnd) 0 else 1)) 8.dp else 0.dp }, modifier = modifier) {
@@ -488,14 +487,14 @@ private fun SampleCards(
                     )
                     if (clock != null) GlanceClock(clock)
                 }
-                GlanceRow(Icons.Filled.WbCloudy, "Partly cloudy · 54°", today)
+                GlanceRow(AppSymbols.Filled.WbCloudy, "Partly cloudy · 54°", today)
             }
         }
         Box(Modifier.revealed(reveal, 0.3f).padding(horizontal = 16.dp, vertical = 4.dp)) {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).geminiPlate(28.dp, look.search.pillOpacity / 100f).padding(6.dp)
             ) {
-                GlanceRow(Icons.Rounded.Settings, "Display", "Settings")
+                GlanceRow(AppSymbols.Outlined.Settings, "Display", "Settings")
                 GlanceRow(AppSymbols.Outlined.Calculate, "9 × 9 = 81", "Calculator")
             }
         }
@@ -619,19 +618,8 @@ internal object StarMotion {
     @Volatile var enabled = true
 }
 
-/** The sample apps' stand-in icons where the phone hasn't the app (Material Icons' photo_camera and map). */
+/** The sample apps' stand-in icons where the phone hasn't the app (Material Symbols photo_camera and map). */
 private object SampleIcons {
-    val Camera by lazy {
-        com.pixel.intelligentsearch.core.ui.icons.icon(
-            "Gallery.Camera",
-            "M12,12m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0",
-            "M9,2L7.17,4H4c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2h-3.17L15,2H9zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5z"
-        )
-    }
-    val Map by lazy {
-        com.pixel.intelligentsearch.core.ui.icons.icon(
-            "Gallery.Map",
-            "M20.5,3l-0.16,0.03L15,5.1 9,3 3.36,4.9c-0.21,0.07 -0.36,0.25 -0.36,0.48V20.5c0,0.28 0.22,0.5 0.5,0.5l0.16,-0.03L9,18.9l6,2.1 5.64,-1.9c0.21,-0.07 0.36,-0.25 0.36,-0.48V3.5c0,-0.28 -0.22,-0.5 -0.5,-0.5zM15,19l-6,-2.11V5l6,2.11V19z"
-        )
-    }
+    val Camera get() = AppSymbols.Filled.PhotoCamera
+    val Map get() = AppSymbols.Filled.Map
 }

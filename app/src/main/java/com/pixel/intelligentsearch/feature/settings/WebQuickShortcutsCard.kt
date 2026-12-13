@@ -24,8 +24,6 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -228,9 +226,14 @@ internal fun WebQuickShortcutsCard() {
             }
 
             val hasVisibleBadges = displayedActiveBangs.isNotEmpty() || (showAvailableDirectShortcuts && availableDirectBangs.isNotEmpty())
-            // With animations turned off or no badges on screen, skip the infinite transition entirely.
+            var isResumed by remember { mutableStateOf(true) }
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                isResumed = true
+                onPauseOrDispose { isResumed = false }
+            }
+            // With animations turned off, no badges on screen, or screen backgrounded, skip the infinite transition.
             val animationsEnabled by com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
-            val animateBadges = animationsEnabled && hasVisibleBadges
+            val animateBadges = animationsEnabled && hasVisibleBadges && isResumed
             // Kept as State and read only in the badges' draw phase (see ShortcutBadgeFrame); reading
             // them here recomposed this whole card on every animation frame.
             val totalCycleProgress: State<Float>

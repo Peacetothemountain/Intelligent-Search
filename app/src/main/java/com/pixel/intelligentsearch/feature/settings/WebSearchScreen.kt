@@ -4,10 +4,10 @@ import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import android.content.SharedPreferences
 import com.pixel.intelligentsearch.core.data.SettingsManager
-import com.pixel.intelligentsearch.core.ui.ProgressiveBlurDirection
 import com.pixel.intelligentsearch.core.ui.TorBrowserInstallDialog
 import com.pixel.intelligentsearch.core.ui.progressiveEdgeBlur
 import com.pixel.intelligentsearch.di.appEntryPoint
+import com.pixel.intelligentsearch.feature.tabs.ui.rememberProgressiveBlurOn
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -19,8 +19,6 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,10 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun WebSearchScreen(
@@ -41,31 +39,46 @@ fun WebSearchScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val ioDispatcher = if (android.os.Build.FINGERPRINT == "robolectric") Dispatchers.Unconfined else Dispatchers.IO
     val density = LocalDensity.current
-    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val imeInsets = WindowInsets.ime
+    val blurOn = rememberProgressiveBlurOn()
+    var searchWeb by rememberSetting(SettingsManager.SEARCH_WEB)
     Scaffold(
         containerColor = Color.Transparent,
-        contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.ime),
+        contentWindowInsets = WindowInsets.systemBars.union(imeInsets),
         topBar = {
             SettingsTopBar("Web Search", onBack)
         }
     ) { padding ->
         val scroll = rememberScrollState()
+        val topBlurDisabled = remember { { false } }
+        val bottomBlurEnabled = remember(scroll, imeInsets, density, blurOn) {
+            { blurOn && scroll.canScrollForward && imeInsets.getBottom(density) == 0 }
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 // The page (Quick Web Shortcuts at its foot) dissolves into the bottom edge as it scrolls, rather
                 // than being cut off there; with nothing more below (or while typing with the IME open), the edge is sharp.
-                .then(
-                    if (scroll.canScrollForward && !imeVisible) {
-                        Modifier.progressiveEdgeBlur(edge = ProgressiveBlurDirection.BottomToTop, edgeHeight = 112.dp, maxBlur = 16.dp)
-                    } else Modifier
+                // Both scroll and IME checks run strictly in draw phase via the lazy-layer overload so 120fps IME
+                // animations and scroll boundary crossings never recompose or tear down/reallocate RenderEffect FBOs.
+                .progressiveEdgeBlur(
+                    topEnabled = topBlurDisabled,
+                    bottomEnabled = bottomBlurEnabled,
+                    edgeHeight = 112.dp,
+                    maxBlur = 16.dp
                 )
                 .verticalScroll(scroll)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            PausedSourceBanner(
+                sourceName = "Web",
+                isChecked = searchWeb,
+                onCheckedChange = { searchWeb = it }
+            )
             // Tor stops the daily currency rates download (the request would leave Tor); another engine may allow it.
             var searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE) {
                 scope.launch(Dispatchers.IO) {
@@ -93,13 +106,19 @@ fun WebSearchScreen(
                             selectedOption = searchEngine,
                             onOptionSelected = { selected ->
                                 if (selected == "Tor Project") {
-                                    val pm = context.packageManager
-                                    val isTorInstalled = pm.getLaunchIntentForPackage("org.torproject.torbrowser") != null ||
-                                        pm.getLaunchIntentForPackage("org.torproject.torbrowser_alpha") != null
-                                    if (!isTorInstalled) {
-                                        showTorDialog = true
-                                        return@SettingsDropdownRow
+                                    scope.launch {
+                                        val isTorInstalled = withContext(ioDispatcher) {
+                                            val pm = context.packageManager
+                                            pm.getLaunchIntentForPackage("org.torproject.torbrowser") != null ||
+                                                pm.getLaunchIntentForPackage("org.torproject.torbrowser_alpha") != null
+                                        }
+                                        if (!isTorInstalled) {
+                                            showTorDialog = true
+                                        } else {
+                                            searchEngine = selected
+                                        }
                                     }
+                                    return@SettingsDropdownRow
                                 }
                                 // Custom starts with an empty address for the user to fill in; until there is a valid one,
                                 // searches go to Google rather than to an engine nobody chose.

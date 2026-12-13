@@ -1,8 +1,12 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import com.pixel.intelligentsearch.core.answers.TemperatureChoice
+import com.pixel.intelligentsearch.core.answers.TemperatureUnit
+import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.navigation.Route
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,8 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Insights
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -23,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -32,9 +35,20 @@ internal const val SMART_CLIPBOARD_DIALOG_TEXT =
         "search the text or picture. It looks only while search is open, and passwords copied from a password " +
         "manager are left out."
 
-/** Search Behavior: the overlay's layout and suggestions, then the Keyboard and At a Glance cards. */
+/** Search Behavior: layout & suggestions, overlay & navigation, Discover Overlay, Voice & Keyboard, and At a Glance. */
 @Composable
-fun SearchBehaviorScreen(prefs: SharedPreferences, onBack: () -> Unit) {
+fun SearchBehaviorScreen(
+    prefs: SharedPreferences,
+    onBack: () -> Unit
+) = SearchBehaviorScreen(prefs = prefs, onBack = onBack, onNavigate = {})
+
+@Composable
+internal fun SearchBehaviorScreen(
+    prefs: SharedPreferences,
+    onBack: () -> Unit,
+    onNavigate: (Route) -> Unit
+) {
+    val context = LocalContext.current
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
@@ -76,9 +90,9 @@ fun SearchBehaviorScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             }
 
             SettingsSectionHeader("Layout and Suggestions")
+            var bottomSearch by rememberSetting(SettingsManager.BOTTOM_SEARCH)
             SegmentedSettingsCard {
                 item {
-                    var bottomSearch by rememberSetting(SettingsManager.BOTTOM_SEARCH)
                     SettingsRowToggle(
                         title = "Bottom Search Bar",
                         subtitle = "Place the Search Bar at the Bottom of the Search Overlay Page.",
@@ -88,38 +102,18 @@ fun SearchBehaviorScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         showDivider = false
                     )
                 }
-                item {
-                    var bottomResult by rememberSetting(SettingsManager.BOTTOM_SEARCH_RESULT)
-                    SettingsRowToggle(
-                        title = "Bottom Search Results",
-                        subtitle = "With the Bottom Search Bar, List Results from the Bottom Up.",
-                        icon = Symbols.Outlined.AlignVerticalBottom,
-                        isChecked = bottomResult,
-                        onCheckedChange = { bottomResult = it },
-                        showDivider = false
-                    )
-                }
-                item {
-                    var compactList by rememberSetting(SettingsManager.QUICK_SEARCH_HORIZONTAL)
-                    SettingsRowToggle(
-                        title = "Quick App Panel",
-                        subtitle = QUICK_APP_PANEL_SUBTITLE,
-                        icon = Symbols.Outlined.ViewCompact,
-                        isChecked = compactList,
-                        onCheckedChange = { compactList = it },
-                        showDivider = false
-                    )
-                }
-                item {
-                    var contextAwareApps by rememberSetting(SettingsManager.CONTEXT_AWARE_QUICK_APPS)
-                    SettingsRowToggle(
-                        title = "Context-Aware Quick Apps",
-                        subtitle = "Fills the Quick App Panel with the Apps You Used Most Recently Instead of the Ones You Chose.",
-                        icon = Symbols.Outlined.Insights,
-                        isChecked = contextAwareApps,
-                        onCheckedChange = { contextAwareApps = it },
-                        showDivider = false
-                    )
+                attached(visible = bottomSearch) {
+                    item {
+                        var bottomResult by rememberSetting(SettingsManager.BOTTOM_SEARCH_RESULT)
+                        SettingsRowToggle(
+                            title = "Bottom Search Results",
+                            subtitle = "With the Bottom Search Bar, List Results from the Bottom Up.",
+                            icon = Symbols.Outlined.AlignVerticalBottom,
+                            isChecked = bottomResult,
+                            onCheckedChange = { bottomResult = it },
+                            showDivider = false
+                        )
+                    }
                 }
                 item {
                     SettingsRowToggle(
@@ -137,7 +131,84 @@ fun SearchBehaviorScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         showDivider = false
                     )
                 }
+                item {
+                    SettingsRow(
+                        title = "Quick App Panel Settings",
+                        subtitle = "Manage Quick App Panel, Context-Aware Apps and App Count in App Search.",
+                        icon = Symbols.Outlined.ViewCompact,
+                        onClick = { onNavigate(Route.AppSearch) },
+                        showDivider = false
+                    )
+                }
             }
+
+            SettingsSectionHeader("Overlay and Navigation")
+            SegmentedSettingsCard {
+                item {
+                    var enableSearchOverlay by rememberSetting(SettingsManager.SEARCH_OVERLAY_ENABLED) {
+                        updateWidgets(context)
+                        if (!prefs[SettingsManager.SEARCH_OVERLAY_ENABLED]) {
+                            com.pixel.intelligentsearch.core.system.OverlayDismissal.request()
+                        }
+                    }
+                    SettingsRowToggle(
+                        title = "Enable Search Overlay Page",
+                        subtitle = "When Off, the Search Bar Widget Opens the Google App's Search Instead.",
+                        icon = Symbols.Outlined.Layers,
+                        isChecked = enableSearchOverlay,
+                        onCheckedChange = { enableSearchOverlay = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    var settingsBackToSearchOverlay by rememberSetting(SettingsManager.BACK_TO_SEARCH_OVERLAY) {}
+                    SettingsRowToggle(
+                        title = "Back Swipe to Enter Search Overlay Page",
+                        subtitle = "Swipe Back from Settings to Return to Search.",
+                        icon = Symbols.AutoMirrored.Outlined.ArrowBack,
+                        isChecked = settingsBackToSearchOverlay,
+                        onCheckedChange = { settingsBackToSearchOverlay = it },
+                        showDivider = false
+                    )
+                }
+                item {
+                    // Weather in search answers and on the Discover Overlay. Automatic names the scale it picked.
+                    var temperatureChoice by rememberSetting(SettingsManager.TEMPERATURE_UNIT)
+                    val temperature = TemperatureChoice.from(temperatureChoice)
+                    SettingsDropdownRow(
+                        title = "Temperature",
+                        subtitle = if (temperature == TemperatureChoice.AUTOMATIC) {
+                            "Automatic (${TemperatureUnit.forLocale(androidx.compose.ui.platform.LocalLocale.current.platformLocale).symbol}), From Your Region"
+                        } else temperature.label,
+                        icon = Symbols.Outlined.Thermostat,
+                        options = TemperatureChoice.entries.map { it.label },
+                        selectedOption = temperature.label,
+                        onOptionSelected = { label ->
+                            TemperatureChoice.entries.firstOrNull { it.label == label }?.let { temperatureChoice = it.storedValue }
+                        },
+                        showDivider = false
+                    )
+                }
+                item {
+                    var vibrationEnabled by rememberSetting(SettingsManager.VIBRATION)
+                    SettingsRowToggle(
+                        title = "System Vibration",
+                        subtitle = "A Light Vibration as You Tap and Swipe in Intelligent Search.",
+                        icon = Symbols.Outlined.Vibration,
+                        isChecked = vibrationEnabled,
+                        // The haptic engines read this setting on every haptic, so saving it is enough.
+                        onCheckedChange = { vibrationEnabled = it },
+                        showDivider = false
+                    )
+                }
+            }
+
+            SettingsSectionHeader("Discover Overlay")
+            val todayButton by rememberSetting(SettingsManager.TODAY_BUTTON)
+            SegmentedSettingsCard {
+                todaySettingsSegments(button = todayButton)
+            }
+
             KeyboardSettingsCard()
             AtAGlanceSettingsCard()
         }

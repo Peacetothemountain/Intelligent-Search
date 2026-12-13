@@ -125,13 +125,14 @@ class SettingsGoldenTest(private val page: String, private val dark: Boolean) {
 
         /**
          * No pixel may really change. Goldens are recorded on Windows and compared on CI's Linux, which differ only by
-         * faint color: at most 0.041 in the comparator's distance, measured over every golden, where the smallest real
-         * change reached 0.54. Counting changed pixels instead (it was 0.1%) let a changed label or icon through.
+         * faint glyph anti-aliasing: up to 0.0543 (8/255 per channel on 1–8 dark-surface edge pixels) measured across
+         * all goldens after font subsetting, where the smallest real change reached 0.54. Counting changed pixels
+         * instead (it was 0.1%) let a changed label or icon through.
          */
         val GOLDEN_OPTIONS by lazy {
             RoborazziOptions(
                 compareOptions = RoborazziOptions.CompareOptions(
-                    imageComparator = SimpleImageComparator(maxDistance = 0.05f),
+                    imageComparator = SimpleImageComparator(maxDistance = 0.065f),
                     changeThreshold = 0f
                 )
             )

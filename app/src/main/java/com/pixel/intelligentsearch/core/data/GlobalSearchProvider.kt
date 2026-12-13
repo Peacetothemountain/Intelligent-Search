@@ -95,20 +95,24 @@ class GlobalSearchProvider : ContentProvider() {
         val coordinator = entryPoint?.unifiedSearchCoordinator()
         val corpusIndexManager = entryPoint?.corpusIndexManager()
         val multiProfileManager = entryPoint?.multiProfileManager()
-        if (corpusIndexManager != null && !corpusIndexManager.isIndexReady.value) {
+        val prefs = safeCtx?.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        // The overlay's Search Sources switches apply here too.
+        val appsOn = prefs?.get(SettingsManager.SEARCH_APPS) ?: true
+        val contactsOn = prefs?.get(SettingsManager.SEARCH_CONTACTS) ?: false
+        if (corpusIndexManager != null &&
+            ((appsOn && !corpusIndexManager.isAppsReady.value) ||
+                (contactsOn && !corpusIndexManager.isContactsReady.value))
+        ) {
             corpusIndexManager.initialize()
         }
         val isPrivateSpaceLocked = multiProfileManager?.isPrivateSpaceLocked() == true
 
         var rowId = 1L
 
-        val prefs = safeCtx?.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         val engine = prefs?.get(SettingsManager.SEARCH_ENGINE) ?: "Google"
         val customUrl = prefs?.get(SettingsManager.CUSTOM_SEARCH_ENGINE_URL) ?: ""
         // Apps the user hid in-app must not resurface through system global search.
         val hiddenApps = prefs?.get(SettingsManager.HIDDEN_APPS).orEmpty()
-        // The overlay's Search Sources switches apply here too.
-        val appsOn = prefs?.get(SettingsManager.SEARCH_APPS) ?: true
         val calculatorOn = prefs?.get(SettingsManager.SEARCH_CALCULATOR) ?: true
         val webOn = prefs?.get(SettingsManager.SEARCH_WEB) ?: true
         val me = Process.myUserHandle()
@@ -207,7 +211,6 @@ class GlobalSearchProvider : ContentProvider() {
                 }
 
                 // Contacts show only when the user has contact search on, as in the app itself.
-                val contactsOn = prefs?.get(SettingsManager.SEARCH_CONTACTS) ?: false
                 if (isAuthorized && contactsOn) {
                     for (contact in results.contacts) {
                         if (cancellationSignal?.isCanceled == true) break

@@ -59,22 +59,39 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         val words: List<String> = text.split(' ')
         val wordMetaphones: List<DoubleMetaphone.MetaphoneResult> = words.map(DoubleMetaphone::encode)
         val initials: String = words.joinToString("") { it.take(1) }
+        val canonicalWords: List<String> = canonicalizeTokens(words)
+        val canonicalMetaphones: List<DoubleMetaphone.MetaphoneResult> =
+            if (canonicalWords == words) wordMetaphones else canonicalWords.map(DoubleMetaphone::encode)
     }
+
+    private class WordToken(
+        val text: String,
+        val metaphone: DoubleMetaphone.MetaphoneResult,
+        val inTitle: Boolean
+    )
 
     private class BucketEntry(val page: AndroidSettingsCatalog.Page, val terms: List<Term>)
 
+    private class PageEntry(
+        val page: AndroidSettingsCatalog.Page,
+        val terms: List<Term>,
+        val allWords: List<WordToken>
+    )
+
     private class SearchIndex(
         val pagesById: Map<String, AndroidSettingsCatalog.Page>,
+        val allPages: List<PageEntry>,
         val exactBuckets: Map<String, List<BucketEntry>>,
         val firstCharBuckets: Map<Char, List<BucketEntry>>
     )
 
     private val searchIndex: SearchIndex by lazy {
-        val allPages = AndroidSettingsCatalog.pages + AppSettingsCatalog.pages
-        val pagesById = HashMap<String, AndroidSettingsCatalog.Page>(allPages.size * 2)
+        val allCatalogPages = AndroidSettingsCatalog.pages + AppSettingsCatalog.pages
+        val pagesById = HashMap<String, AndroidSettingsCatalog.Page>(allCatalogPages.size * 2)
+        val allPages = ArrayList<PageEntry>(allCatalogPages.size)
         val exactMap = HashMap<String, MutableList<BucketEntry>>()
         val charMap = HashMap<Char, MutableList<BucketEntry>>()
-        for (page in allPages) {
+        for (page in allCatalogPages) {
             pagesById[page.id] = page
             val titleNormalized = QueryNormalizer.normalize(page.title)
             val texts = LinkedHashSet<String>(page.keywords.size + 1)
@@ -85,6 +102,21 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
             }
             val terms = ArrayList<Term>(texts.size)
             for (t in texts) terms.add(Term(t, isTitle = t == titleNormalized))
+
+            val wordMap = LinkedHashMap<String, WordToken>()
+            for (term in terms) {
+                for (i in term.canonicalWords.indices) {
+                    val w = term.canonicalWords[i]
+                    if (w.isEmpty()) continue
+                    val existing = wordMap[w]
+                    if (existing == null) {
+                        wordMap[w] = WordToken(w, term.canonicalMetaphones[i], term.isTitle)
+                    } else if (!existing.inTitle && term.isTitle) {
+                        wordMap[w] = WordToken(w, existing.metaphone, inTitle = true)
+                    }
+                }
+            }
+            allPages.add(PageEntry(page, terms, wordMap.values.toList()))
 
             val termsByChar = HashMap<Char, MutableList<Term>>()
             for (term in terms) {
@@ -113,7 +145,7 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
                 charMap.getOrPut(ch) { ArrayList() }.add(BucketEntry(page, matchingTerms))
             }
         }
-        SearchIndex(pagesById, exactMap, charMap)
+        SearchIndex(pagesById, allPages, exactMap, charMap)
     }
 
     private val unlisted: Set<String> by lazy {
@@ -177,19 +209,52 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         val query = withoutSwitchWords(typed)
         if (query.isEmpty() || query in unlisted || query in TOO_GENERIC) return emptyList()
         val idx = searchIndex
-        val bucket = if (query.length < MIN_PARTIAL_QUERY) {
-            idx.exactBuckets[query]
-        } else {
-            idx.firstCharBuckets[query[0]]
-        } ?: return emptyList()
         val queryWords = query.split(' ')
         val queryMetaphone = DoubleMetaphone.encode(query)
         val preparedQuery = SearchScoringEngine.prepareQuery(query, queryMetaphone)
-        val queryWordMetaphones = if (queryWords.size > 1) arrayOfNulls<DoubleMetaphone.MetaphoneResult>(queryWords.size) else null
-        val scored = ArrayList<Pair<BucketEntry, Float>>(bucket.size)
-        for (i in bucket.indices) {
-            val entry = bucket[i]
-            val pageScore = score(query, queryWords, preparedQuery, queryMetaphone, queryWordMetaphones, entry)
+
+        if (queryWords.size == 1) {
+            val bucket = if (query.length < MIN_PARTIAL_QUERY) {
+                idx.exactBuckets[query]
+            } else {
+                idx.firstCharBuckets[query[0]]
+            } ?: return emptyList()
+            val scored = ArrayList<Pair<BucketEntry, Float>>(bucket.size)
+            for (i in bucket.indices) {
+                val entry = bucket[i]
+                val pageScore = scoreSingleWord(query, preparedQuery, queryMetaphone, entry)
+                if (pageScore != null) {
+                    scored.add(entry to pageScore)
+                }
+            }
+            if (scored.isEmpty()) return emptyList()
+            scored.sortByDescending { it.second }
+            val results = ArrayList<AndroidSettingResult>(minOf(MAX_PAGES, scored.size))
+            for (i in scored.indices) {
+                val entry = scored[i].first
+                if (!isAvailable(entry.page)) continue
+                val strong = entry.terms.any { namesOutright(query, queryWords, it) }
+                results.add(resultFor(entry.page, isStrongMatch = strong))
+                if (results.size >= MAX_PAGES) break
+            }
+            return results
+        }
+
+        val canonicalQueryWords = canonicalizeTokens(queryWords)
+        val canonicalQueryMetaphones = arrayOfNulls<DoubleMetaphone.MetaphoneResult>(canonicalQueryWords.size)
+        val queryWordMetaphones = arrayOfNulls<DoubleMetaphone.MetaphoneResult>(queryWords.size)
+        val scored = ArrayList<Pair<PageEntry, Float>>(8)
+        for (i in idx.allPages.indices) {
+            val entry = idx.allPages[i]
+            val pageScore = scoreMultiWord(
+                query = query,
+                queryWords = queryWords,
+                canonicalQueryWords = canonicalQueryWords,
+                preparedQuery = preparedQuery,
+                queryWordMetaphones = queryWordMetaphones,
+                canonicalQueryMetaphones = canonicalQueryMetaphones,
+                entry = entry
+            )
             if (pageScore != null) {
                 scored.add(entry to pageScore)
             }
@@ -200,7 +265,7 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         for (i in scored.indices) {
             val entry = scored[i].first
             if (!isAvailable(entry.page)) continue
-            val strong = entry.terms.any { namesOutright(query, it) }
+            val strong = entry.terms.any { namesOutright(query, canonicalQueryWords, it) }
             results.add(resultFor(entry.page, isStrongMatch = strong))
             if (results.size >= MAX_PAGES) break
         }
@@ -239,19 +304,35 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
 
     /**
      * Whether [query] names the page of [term] outright: it is the page's title, a keyword of several words ("dark
-     * mode"), or a settings word nobody types for anything else ("wifi", "hotspot"). A one-word keyword that is also
-     * an everyday word ("time", "pin", "print") is only a weak match, shown below the web and contacts.
+     * mode"), an order-independent exact/synonym match of a multi-word title or keyword ("mode dark", "wi-fi calling",
+     * "usage battery"), or a settings word nobody types for anything else ("wifi", "hotspot"). A one-word keyword that
+     * is also an everyday word ("time", "pin", "print") is only a weak match, shown below the web and contacts.
      */
-    private fun namesOutright(query: String, term: Term): Boolean =
-        term.text == query && (term.isTitle || term.words.size > 1 || query in UNAMBIGUOUS_KEYWORDS)
+    private fun namesOutright(query: String, canonicalQueryWords: List<String>, term: Term): Boolean {
+        if (term.text == query && (term.isTitle || term.words.size > 1 || query in UNAMBIGUOUS_KEYWORDS)) return true
+        if (canonicalQueryWords.size == 1 && term.canonicalWords == canonicalQueryWords) {
+            val single = canonicalQueryWords[0]
+            return term.isTitle || single in UNAMBIGUOUS_KEYWORDS
+        }
+        if (canonicalQueryWords.size > 1 && canonicalQueryWords.size == term.canonicalWords.size) {
+            val match = matchTokensOutOfOrder(
+                queryTokens = canonicalQueryWords,
+                targetTokens = term.canonicalWords,
+                targetMetaphones = term.canonicalMetaphones,
+                queryMetaphones = null,
+                allowPrefix = false,
+                allowSlips = false
+            )
+            if (match != null) return true
+        }
+        return false
+    }
 
-    /** The page's best score over its title and keywords, or null when nothing matches well enough. */
-    private fun score(
+    /** The page's best score for a single-word query over its title and keywords, or null when nothing matches well enough. */
+    private fun scoreSingleWord(
         query: String,
-        queryWords: List<String>,
         preparedQuery: SearchScoringEngine.PreparedQuery,
         queryMetaphone: DoubleMetaphone.MetaphoneResult,
-        queryWordMetaphones: Array<DoubleMetaphone.MetaphoneResult?>?,
         entry: BucketEntry
     ): Float? {
         var best = 0f
@@ -259,7 +340,7 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         for (term in entry.terms) {
             // Under three letters only a whole keyword counts ("bt", "dnd" is three): "b" alone would list half the catalogue.
             if (query.length < MIN_PARTIAL_QUERY && term.text != query) continue
-            if (!isPlausible(query, queryWords, queryMetaphone, queryWordMetaphones, term, slips = slips)) continue
+            if (!isPlausibleSingleWord(query, queryMetaphone, term, slips = slips)) continue
             val match = SearchScoringEngine.evaluateScore(
                 preparedQuery = preparedQuery,
                 targetTitle = term.text,
@@ -274,24 +355,209 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
     }
 
     /**
-     * Whether [term] is a match worth scoring: the query is the term, starts it or one of its words, spells its
-     * initials, or is a typo of or sounds like it. App names need the scorer's looser tiers; against this short list
-     * of common words they turned app names, people and everyday words into settings ("news" into "pair new device",
-     * "clock" into "lock screen", "tim" into Date & Time, "carrie" into "carrier", "patreon" into "pattern"). So:
-     * - a title may be started from three letters ("blu"); a word inside it, or a keyword, only from four;
-     * - a keyword's initials must be typed whole;
-     * - a multi-word query must match the term word for word, so "system update" isn't "system language" for
-     *   sharing its first word, and a slip or sound-alike counts only within its own word;
-     * - the app's own pages get no typos or sound-alikes at all;
-     * - a single word gets typos and sound-alikes against titles from five letters, but against keywords, which are
-     *   often everyday words, only one slip in seven letters or more ("hotpsot"), or in five for a settings word
-     *   nobody types for anything else ("wifii"), and no sound-alikes.
+     * Multi-token scorer supporting exact/in-order term matches (Tier 1), order-independent / subset / synonym-aware
+     * term matches (Tier 2), and cross-term page-level token bag matches such as "display timeout" or "bluetooth devices"
+     * (Tier 3).
      */
-    private fun isPlausible(
+    private fun scoreMultiWord(
         query: String,
         queryWords: List<String>,
+        canonicalQueryWords: List<String>,
+        preparedQuery: SearchScoringEngine.PreparedQuery,
+        queryWordMetaphones: Array<DoubleMetaphone.MetaphoneResult?>,
+        canonicalQueryMetaphones: Array<DoubleMetaphone.MetaphoneResult?>,
+        entry: PageEntry
+    ): Float? {
+        var best = 0f
+        val slips = entry.page.appRoute == null
+
+        for (term in entry.terms) {
+            val weight = if (term.isTitle) 1.0f else KEYWORD_WEIGHT
+
+            // Tier 1: exact text, compound-normalized exact single token ("wi fi" -> "wifi"), or in-order positional match.
+            if (term.text == query || (canonicalQueryWords.size == 1 && term.canonicalWords == canonicalQueryWords)) {
+                val exactScore = 1000f * weight
+                if (exactScore > best) best = exactScore
+                continue
+            }
+            if (isPlausibleInOrderMultiWord(query, queryWords, queryWordMetaphones, term, slips = slips)) {
+                val match = SearchScoringEngine.evaluateScore(
+                    preparedQuery = preparedQuery,
+                    targetTitle = term.text,
+                    metadata = SETTINGS_METADATA,
+                    precomputedTargetMetaphone = term.metaphone
+                ).matchScore
+                val weighted = match * weight
+                if (weighted > best) best = weighted
+                continue
+            }
+
+            // Tier 2: flexible order-independent / subset / synonym-aware match against a single term.
+            if (canonicalQueryWords.size >= 2 && term.canonicalWords.size >= canonicalQueryWords.size) {
+                val flex = matchTokensOutOfOrder(
+                    queryTokens = canonicalQueryWords,
+                    targetTokens = term.canonicalWords,
+                    targetMetaphones = term.canonicalMetaphones,
+                    queryMetaphones = canonicalQueryMetaphones,
+                    allowPrefix = true,
+                    allowSlips = slips
+                )
+                if (flex != null) {
+                    val base = if (flex.prefixCount == 0 && flex.slipCount == 0) 560f else 390f
+                    val fullTermBonus = if (term.canonicalWords.size == canonicalQueryWords.size) 120f else 0f
+                    val precisionBonus = flex.exactCount * 30f + flex.synonymCount * 18f - flex.slipCount * 40f
+                    val weighted = (base + fullTermBonus + precisionBonus).coerceAtLeast(MIN_MATCH_SCORE) * weight
+                    if (weighted > best) best = weighted
+                }
+            }
+        }
+
+        // Tier 3: cross-term page-level match when query tokens span the page's title and keywords
+        // (e.g., "display timeout", "bluetooth devices", "devices bt").
+        if (canonicalQueryWords.size >= 2 && entry.allWords.size >= canonicalQueryWords.size &&
+            canonicalQueryWords.any { it !in GENERIC_MULTI_TOKENS }
+        ) {
+            val bagTargets = entry.allWords.map { it.text }
+            val bagMetaphones = entry.allWords.map { it.metaphone }
+            val bagMatch = matchTokensOutOfOrder(
+                queryTokens = canonicalQueryWords,
+                targetTokens = bagTargets,
+                targetMetaphones = bagMetaphones,
+                queryMetaphones = canonicalQueryMetaphones,
+                allowPrefix = true,
+                allowSlips = slips,
+                titleFlags = entry.allWords
+            )
+            if (bagMatch != null) {
+                val base = if (bagMatch.prefixCount == 0 && bagMatch.slipCount == 0) 320f else 220f
+                val titleBonus = if (bagMatch.matchedTitleWord) 65f else 0f
+                val tokenBonus = bagMatch.exactCount * 25f + bagMatch.synonymCount * 14f - bagMatch.slipCount * 35f
+                val pageBagScore = (base + titleBonus + tokenBonus).coerceAtLeast(MIN_MATCH_SCORE)
+                if (pageBagScore > best) best = pageBagScore
+            }
+        }
+
+        return best.takeIf { it >= MIN_MATCH_SCORE }
+    }
+
+    private class TokenMatchSummary(
+        val exactCount: Int,
+        val synonymCount: Int,
+        val prefixCount: Int,
+        val slipCount: Int,
+        val matchedTitleWord: Boolean
+    ) {
+        val rank: Int get() = exactCount * 100 + synonymCount * 60 + prefixCount * 30 + slipCount * 10
+    }
+
+    /**
+     * Finds the highest-quality injective (distinct-target) assignment of every token in [queryTokens] to a token in
+     * [targetTokens], regardless of word order. Returns null if any query token cannot be matched.
+     */
+    private fun matchTokensOutOfOrder(
+        queryTokens: List<String>,
+        targetTokens: List<String>,
+        targetMetaphones: List<DoubleMetaphone.MetaphoneResult>,
+        queryMetaphones: Array<DoubleMetaphone.MetaphoneResult?>?,
+        allowPrefix: Boolean,
+        allowSlips: Boolean,
+        titleFlags: List<WordToken>? = null
+    ): TokenMatchSummary? {
+        if (queryTokens.isEmpty() || queryTokens.size > MAX_FLEX_TOKENS || queryTokens.size > targetTokens.size) return null
+        val qSize = queryTokens.size
+        val tSize = targetTokens.size
+        // Build per-query candidate target indices with match quality (4=exact, 3=synonym, 2=prefix, 1=slip).
+        val candidates = Array(qSize) { qi ->
+            val typed = queryTokens[qi]
+            val isLast = qi == qSize - 1
+            val list = ArrayList<Pair<Int, Int>>(4)
+            for (ti in 0 until tSize) {
+                val word = targetTokens[ti]
+                val quality = tokenMatchQuality(
+                    typed = typed,
+                    word = word,
+                    wordMetaphone = targetMetaphones[ti],
+                    queryMetaphones = queryMetaphones,
+                    queryIndex = qi,
+                    isLastQueryWord = isLast,
+                    allowPrefix = allowPrefix,
+                    allowSlips = allowSlips
+                )
+                if (quality > 0) list.add(ti to quality)
+            }
+            if (list.isEmpty()) return null
+            list.sortByDescending { it.second }
+            list
+        }
+
+        val used = BooleanArray(tSize)
+        var bestSummary: TokenMatchSummary? = null
+        var steps = 0
+
+        fun search(qi: Int, exact: Int, syn: Int, pref: Int, slip: Int, hitTitle: Boolean) {
+            if (++steps > MAX_FLEX_STEPS) return
+            if (qi == qSize) {
+                val summary = TokenMatchSummary(exact, syn, pref, slip, hitTitle)
+                val current = bestSummary
+                if (current == null || summary.rank > current.rank) {
+                    bestSummary = summary
+                }
+                return
+            }
+            for ((ti, quality) in candidates[qi]) {
+                if (used[ti]) continue
+                used[ti] = true
+                val nextHitTitle = hitTitle || (titleFlags != null && titleFlags[ti].inTitle)
+                search(
+                    qi = qi + 1,
+                    exact = exact + if (quality == MATCH_EXACT) 1 else 0,
+                    syn = syn + if (quality == MATCH_SYNONYM) 1 else 0,
+                    pref = pref + if (quality == MATCH_PREFIX) 1 else 0,
+                    slip = slip + if (quality == MATCH_SLIP) 1 else 0,
+                    hitTitle = nextHitTitle
+                )
+                used[ti] = false
+                // Exact match on a unique target is always optimal for this token when only 1 target exists.
+                if (quality == MATCH_EXACT && candidates[qi].size == 1) break
+            }
+        }
+
+        search(0, 0, 0, 0, 0, false)
+        return bestSummary
+    }
+
+    private fun tokenMatchQuality(
+        typed: String,
+        word: String,
+        wordMetaphone: DoubleMetaphone.MetaphoneResult,
+        queryMetaphones: Array<DoubleMetaphone.MetaphoneResult?>?,
+        queryIndex: Int,
+        isLastQueryWord: Boolean,
+        allowPrefix: Boolean,
+        allowSlips: Boolean
+    ): Int {
+        if (typed == word) return MATCH_EXACT
+        if (areSynonyms(typed, word)) return MATCH_SYNONYM
+        if (allowPrefix) {
+            val minPrefix = if (isLastQueryWord) MIN_PARTIAL_QUERY else MIN_WORD_PREFIX
+            if (typed.length >= minPrefix && word.startsWith(typed)) return MATCH_PREFIX
+        }
+        if (allowSlips) {
+            val typedMetaphone = if (queryMetaphones != null) {
+                queryMetaphones[queryIndex] ?: DoubleMetaphone.encode(typed).also { queryMetaphones[queryIndex] = it }
+            } else null
+            if (isSlipOf(typed, word, wordMetaphone, typedMetaphone, strict = false)) return MATCH_SLIP
+        }
+        return MATCH_NONE
+    }
+
+    /**
+     * Whether [term] is a plausible single-word match: exact, prefix, word prefix, initials, or a constrained typo /
+     * sound-alike. Keeps app names, people, and everyday words from spuriously matching settings pages.
+     */
+    private fun isPlausibleSingleWord(
+        query: String,
         queryMetaphone: DoubleMetaphone.MetaphoneResult,
-        queryWordMetaphones: Array<DoubleMetaphone.MetaphoneResult?>?,
         term: Term,
         slips: Boolean = true
     ): Boolean {
@@ -299,24 +565,7 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         if (term.text.startsWith(query) && (term.isTitle || query.length >= MIN_WORD_PREFIX)) return true
         if (query.length >= MIN_WORD_PREFIX && term.words.any { it.startsWith(query) }) return true
         if (term.words.size > 1 && (if (term.isTitle) term.initials.startsWith(query) else term.initials == query)) return true
-        // The app's own pages are found by what they're called, never by a slip or a sound-alike: "contacts" is the
-        // Contacts app's, not Contact Search's.
-        if (!slips) return queryWords.size > 1 && term.words.size >= queryWords.size &&
-            queryWords.indices.all { i -> term.words[i] == queryWords[i] || (i == queryWords.lastIndex && term.words[i].startsWith(queryWords[i])) }
-        if (queryWords.size > 1) {
-            if (queryWords.size != term.words.size) return false
-            for (i in queryWords.indices) {
-                val typed = queryWords[i]
-                val word = term.words[i]
-                if (typed == word || (i == queryWords.lastIndex && word.startsWith(typed))) continue
-                val typedMetaphone = if (queryWordMetaphones != null) {
-                    queryWordMetaphones[i] ?: DoubleMetaphone.encode(typed).also { queryWordMetaphones[i] = it }
-                } else null
-                if (!isSlipOf(typed, word, term.wordMetaphones[i], typedMetaphone, strict = false)) return false
-            }
-            return true
-        }
-        // One word: a slip of the whole term or of one of its words; sounding alike only against a one-word term.
+        if (!slips) return false
         val strict = !term.isTitle
         if (term.words.size > 1 && isSlipOf(query, term.text, null, queryMetaphone, strict)) return true
         for (i in term.words.indices) {
@@ -325,6 +574,33 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
             }
         }
         return false
+    }
+
+    /** In-order multi-word match against [term]: prefix of term, or positional word-for-word exact / last-prefix / slip. */
+    private fun isPlausibleInOrderMultiWord(
+        query: String,
+        queryWords: List<String>,
+        queryWordMetaphones: Array<DoubleMetaphone.MetaphoneResult?>,
+        term: Term,
+        slips: Boolean
+    ): Boolean {
+        if (term.text.startsWith(query) && (term.isTitle || query.length >= MIN_WORD_PREFIX)) return true
+        if (!slips) {
+            return term.words.size >= queryWords.size &&
+                queryWords.indices.all { i ->
+                    term.words[i] == queryWords[i] ||
+                        (i == queryWords.lastIndex && queryWords[i].length >= MIN_PARTIAL_QUERY && term.words[i].startsWith(queryWords[i]))
+                }
+        }
+        if (queryWords.size != term.words.size) return false
+        for (i in queryWords.indices) {
+            val typed = queryWords[i]
+            val word = term.words[i]
+            if (typed == word || (i == queryWords.lastIndex && typed.length >= MIN_PARTIAL_QUERY && word.startsWith(typed))) continue
+            val typedMetaphone = queryWordMetaphones[i] ?: DoubleMetaphone.encode(typed).also { queryWordMetaphones[i] = it }
+            if (!isSlipOf(typed, word, term.wordMetaphones[i], typedMetaphone, strict = false)) return false
+        }
+        return true
     }
 
     /**
@@ -339,7 +615,7 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         typedMetaphone: DoubleMetaphone.MetaphoneResult?,
         strict: Boolean
     ): Boolean {
-        if (word.isEmpty() || typed[0] != word[0]) return false
+        if (typed.isEmpty() || word.isEmpty() || typed[0] != word[0]) return false
         if (strict) {
             // A settings word nobody types for anything else may be slipped on from five letters ("wifii").
             val minLength = if (word in UNAMBIGUOUS_KEYWORDS) MIN_TYPO_QUERY else MIN_KEYWORD_TYPO_QUERY
@@ -397,7 +673,94 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         private const val APP_PAGE_SUBTITLE = "Intelligent Search Settings"
         internal const val APP_INFO_ID = "app_info"
 
+        private const val MATCH_NONE = 0
+        private const val MATCH_SLIP = 1
+        private const val MATCH_PREFIX = 2
+        private const val MATCH_SYNONYM = 3
+        private const val MATCH_EXACT = 4
+        private const val MAX_FLEX_TOKENS = 6
+        private const val MAX_FLEX_STEPS = 256
+
         private val SETTINGS_WORDS = setOf("settings", "setting")
+
+        /** Adjacent split compounds joined before flexible multi-token matching ("wi-fi" -> "wifi", "time out" -> "timeout"). */
+        private val COMPOUND_PAIRS: Map<Pair<String, String>, String> = mapOf(
+            ("wi" to "fi") to "wifi",
+            ("air" to "plane") to "airplane",
+            ("blue" to "tooth") to "bluetooth",
+            ("hot" to "spot") to "hotspot",
+            ("ring" to "tone") to "ringtone",
+            ("time" to "out") to "timeout",
+            ("screen" to "saver") to "screensaver"
+        )
+
+        /** Domain-specific Android Settings token synonym groups (bidirectional equivalence). */
+        private val SYNONYM_MAP: Map<String, Set<String>> = buildMap {
+            val groups = listOf(
+                setOf("wifi", "wlan", "wireless"),
+                setOf("bluetooth", "bt"),
+                setOf("display", "screen"),
+                setOf("theme", "mode"),
+                setOf("timeout", "sleep"),
+                setOf("device", "devices"),
+                setOf("app", "apps", "application", "applications"),
+                setOf("notification", "notifications"),
+                setOf("permission", "permissions"),
+                setOf("language", "languages"),
+                setOf("password", "passwords"),
+                setOf("account", "accounts"),
+                setOf("wallpaper", "wallpapers"),
+                setOf("network", "networks"),
+                setOf("vibration", "vibrate"),
+                setOf("rotation", "rotate", "autorotate"),
+                setOf("calling", "call", "calls"),
+                setOf("saving", "saver"),
+                setOf("usage", "use"),
+                setOf("optimization", "optimisation", "optimize", "optimise"),
+                setOf("color", "colour", "colors", "colours"),
+                setOf("cellular", "mobile"),
+                setOf("airplane", "aeroplane", "flight"),
+                setOf("silent", "silence", "mute", "muted"),
+                setOf("sound", "audio", "volume"),
+                setOf("dev", "developer"),
+                setOf("font", "text")
+            )
+            for (group in groups) {
+                for (word in group) put(word, group)
+            }
+        }
+
+        private val GENERIC_MULTI_TOKENS = setOf("mode", "data", "app", "apps", "system", "on", "off")
+
+        private fun areSynonyms(a: String, b: String): Boolean {
+            val group = SYNONYM_MAP[a] ?: return false
+            return b in group
+        }
+
+        /** Joins known split compounds ("wi fi" -> "wifi") and drops connector "and" in 3+ word queries/terms. */
+        private fun canonicalizeTokens(words: List<String>): List<String> {
+            if (words.size <= 1) return words
+            val merged = ArrayList<String>(words.size)
+            var i = 0
+            while (i < words.size) {
+                val w = words[i]
+                if (i + 1 < words.size) {
+                    val joined = COMPOUND_PAIRS[w to words[i + 1]]
+                    if (joined != null) {
+                        merged.add(joined)
+                        i += 2
+                        continue
+                    }
+                }
+                merged.add(w)
+                i++
+            }
+            if (merged.size >= 3 && "and" in merged) {
+                val withoutAnd = merged.filterNot { it == "and" }
+                if (withoutAnd.size >= 2) return withoutAnd
+            }
+            return merged
+        }
 
         /** How a query starts when it asks to switch a setting: "turn on bluetooth", "enable dark mode". */
         private val SWITCH_LEADS = listOf("turn on", "turn off", "switch on", "switch off", "enable", "disable")

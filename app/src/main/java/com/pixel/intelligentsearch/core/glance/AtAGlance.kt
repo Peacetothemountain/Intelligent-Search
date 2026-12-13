@@ -7,6 +7,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import com.pixel.intelligentsearch.core.data.CalendarEvent
 import com.pixel.intelligentsearch.core.system.MediaSessionAccess
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * The next alarm set in the clock app, ringing at [triggerAt] (wall clock); [showIntent] is the page its app asked
@@ -152,17 +156,51 @@ const val GLANCE_EVENT_WINDOW_MS = 24 * 60 * 60 * 1000L
  * their switches in Search Behavior. Each only with its switch on; timers also need notification access, calendar
  * events the calendar permission and birthdays contact search ([GlanceToggles]).
  */
-fun glanceItems(snapshot: GlanceSnapshot, toggles: GlanceToggles, now: Long): List<GlanceItem> {
+fun glanceItems(
+    snapshot: GlanceSnapshot,
+    toggles: GlanceToggles,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault()
+): List<GlanceItem> {
     if (!toggles.enabled) return emptyList()
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val tomorrow = today.plusDays(1)
     return buildList {
         if (toggles.timersOn) snapshot.timers.take(GLANCE_MAX_TIMERS).forEach { add(GlanceItem.Timer(it)) }
         snapshot.alarm?.takeIf { toggles.alarmOn && it.triggerAt - now in 0..GLANCE_ALARM_WINDOW_MS }?.let { add(GlanceItem.Alarm(it)) }
         snapshot.media?.takeIf { toggles.mediaOn }?.let { add(GlanceItem.Media(it)) }
-        if (toggles.calendarOn) snapshot.events.filter {
-            (it.allDay || it.endMillis > now) && it.beginMillis - now < GLANCE_EVENT_WINDOW_MS
+        if (toggles.calendarOn) snapshot.events.filter { event ->
+            isGlanceEventUpcoming(event, now, today, tomorrow)
         }.map { GlanceItem.Event(it) }.distinctBy { it.key }.take(GLANCE_MAX_EVENTS).forEach(::add)
         if (toggles.birthdaysOn) snapshot.birthdays.forEach { add(GlanceItem.Birthday(it)) }
     }
+}
+
+/**
+ * Whether [event] belongs in At a Glance at [now] on local date [today].
+ *
+ * Android's CalendarContract.Instances stores all-day BEGIN/END at UTC midnight (ZoneOffset.UTC) rather than local
+ * time, so all-day instances are compared by their UTC calendar dates against local [today]..[tomorrow]: yesterday's
+ * all-day events drop immediately at local midnight instead of staying pinned as "Today · All day", today's stay up
+ * all local day west of UTC, and events two days out never leak in early.
+ */
+private fun isGlanceEventUpcoming(
+    event: CalendarEvent,
+    now: Long,
+    today: LocalDate,
+    tomorrow: LocalDate
+): Boolean {
+    if (!event.allDay) {
+        return event.endMillis > now && event.beginMillis - now < GLANCE_EVENT_WINDOW_MS
+    }
+    val startDate = Instant.ofEpochMilli(event.beginMillis).atOffset(ZoneOffset.UTC).toLocalDate()
+    val endDate = if (event.endMillis > event.beginMillis) {
+        val rawEnd = Instant.ofEpochMilli(event.endMillis).atOffset(ZoneOffset.UTC).toLocalDate()
+        if (rawEnd.isAfter(startDate)) rawEnd else startDate.plusDays(1)
+    } else {
+        startDate.plusDays(1)
+    }
+    return !startDate.isAfter(tomorrow) && endDate.isAfter(today)
 }
 
 /** The running timers and stopwatches among the indexed notifications, soonest-ending timers first. */

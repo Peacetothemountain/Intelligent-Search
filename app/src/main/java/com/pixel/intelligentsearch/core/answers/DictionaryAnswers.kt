@@ -2,7 +2,8 @@ package com.pixel.intelligentsearch.core.answers
 
 import androidx.compose.runtime.Immutable
 import com.pixel.intelligentsearch.core.net.HttpsGet
-import com.pixel.intelligentsearch.core.net.fetch
+import com.pixel.intelligentsearch.core.net.HttpsGetResult
+import com.pixel.intelligentsearch.core.net.fetchWithStatus
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.nullable
@@ -133,7 +134,13 @@ class DictionaryRepository(
     private val cache: AnswerCache<DictionaryEntry>,
     private val misses: AnswerCache<Boolean>
 ) {
-    private val flights = SingleFlight<Pair<String, DictionaryEntry>?>()
+    private sealed interface FetchOutcome {
+        data class Found(val body: String, val entry: DictionaryEntry) : FetchOutcome
+        data object NotFound : FetchOutcome
+        data object Failed : FetchOutcome
+    }
+
+    private val flights = SingleFlight<FetchOutcome>()
 
     /** A cached entry for [word], from memory only, so it is safe to call on the main thread. */
     fun peek(word: String): DictionaryEntry? = cache.peek(key(word))
@@ -145,34 +152,47 @@ class DictionaryRepository(
     fun cached(word: String): DictionaryEntry? = cache.get(key(word), DictionaryResponseParser::parse)
 
     /**
-     * Fetches [word]'s entry; null when it isn't found or can't be fetched. Cancelling the caller (the next keystroke)
-     * ends the request and records nothing.
+     * Fetches [word]'s entry; null when it isn't found or can't be fetched. Only HTTP 404 responses are cached as
+     * negative misses so transient network or 5xx errors do not poison subsequent lookups. Cancelling the caller
+     * (the next keystroke) ends the request and records nothing.
      */
     suspend fun fetch(word: String, shouldPersist: () -> Boolean = { true }): DictionaryEntry? {
         val cacheGeneration = cache.generation()
         val missesGeneration = misses.generation()
         val cacheKey = key(word)
-        val fetched = flights.run(cacheKey) {
-            val bytes = http.fetch(DictionaryResponseParser.urlFor(word), DictionaryResponseParser.MAX_BYTES)
-            val body = bytes?.toString(Charsets.UTF_8) ?: return@run null
-            val entry = DictionaryResponseParser.parse(body) ?: return@run null
-            body to entry
-        }
-        if (fetched == null) {
-            if (shouldPersist()) {
-                misses.putInMemory(cacheKey, true, expectedGeneration = missesGeneration)
+        val outcome = flights.run(cacheKey) {
+            when (val result = http.fetchWithStatus(DictionaryResponseParser.urlFor(word), DictionaryResponseParser.MAX_BYTES)) {
+                is HttpsGetResult.Ok -> {
+                    val body = result.body.toString(Charsets.UTF_8)
+                    val entry = DictionaryResponseParser.parse(body)
+                    if (entry != null) FetchOutcome.Found(body, entry) else FetchOutcome.Failed
+                }
+                HttpsGetResult.NotFound -> FetchOutcome.NotFound
+                HttpsGetResult.Error -> FetchOutcome.Failed
             }
-            return null
         }
-        val (body, entry) = fetched
-        if (shouldPersist()) {
-            cache.put(cacheKey, entry, body, expectedGeneration = cacheGeneration)
+        return when (outcome) {
+            is FetchOutcome.Found -> {
+                if (shouldPersist()) {
+                    cache.put(cacheKey, outcome.entry, outcome.body, expectedGeneration = cacheGeneration)
+                }
+                outcome.entry
+            }
+            FetchOutcome.NotFound -> {
+                if (shouldPersist()) {
+                    misses.putInMemory(cacheKey, true, expectedGeneration = missesGeneration)
+                }
+                null
+            }
+            FetchOutcome.Failed -> null
         }
-        return entry
     }
 
     /** Deletes the definitions kept on disk past their lifetime. Touches the disk. */
     fun pruneExpired() = cache.pruneExpired()
+
+    /** Aborts any active in-flight dictionary fetches without clearing cached entries. */
+    fun cancelInFlight() = flights.clear()
 
     /** Forgets every definition kept, for when the user turns Web Suggestions or Web off. */
     fun clear() {

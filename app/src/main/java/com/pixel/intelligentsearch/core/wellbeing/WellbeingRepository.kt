@@ -33,7 +33,9 @@ class WellbeingData(
     val nowMin: Double,
     val labels: Map<String, String>,
     /** Whether this load read the phone's records from scratch (the first open). */
-    val firstRead: Boolean
+    val firstRead: Boolean,
+    /** Time zone these days and [nowMin] were computed in. */
+    val zone: ZoneId = ZoneId.systemDefault()
 )
 
 /**
@@ -60,11 +62,22 @@ class WellbeingRepository(context: Context) {
      * Brings the summary up to date and returns every day. [onProgress] hears (days read, days to read) while the phone's
      * records are read for the first time, which takes about a second. Null without Usage Access.
      */
-    suspend fun load(nowMs: Long = System.currentTimeMillis(), onProgress: (Int, Int) -> Unit = { _, _ -> }): WellbeingData? =
+    suspend fun load(
+        nowMs: Long = System.currentTimeMillis(),
+        forceRefresh: Boolean = false,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): WellbeingData? =
         withContext(Dispatchers.IO) {
             if (!hasAccess()) return@withContext null
-            lock.withLock { loadLocked(nowMs, onProgress) }
+            lock.withLock { loadLocked(nowMs, onProgress, forceRefresh = forceRefresh) }
         }
+
+    /** Drops cached daily usage file metadata so the next load re-queries [UsageStatsManager]. */
+    fun invalidatePhoneFilesCache() {
+        phoneFilesCache = null
+    }
+
+    internal fun phoneFilesFetchedAtMs(): Long? = phoneFilesCache?.fetchedAtMs
 
     /**
      * Deletes the daily summary. Days the phone itself still keeps come back on the next load: the records read so far
@@ -82,7 +95,12 @@ class WellbeingRepository(context: Context) {
         }
     }
 
-    private fun loadLocked(nowMs: Long, onProgress: (Int, Int) -> Unit, retry: Boolean = true): WellbeingData? {
+    private fun loadLocked(
+        nowMs: Long,
+        onProgress: (Int, Int) -> Unit,
+        retry: Boolean = true,
+        forceRefresh: Boolean = false
+    ): WellbeingData? {
         val zone = ZoneId.systemDefault()
         if (cachedZone != null && cachedZone != zone) {
             cache = null
@@ -91,7 +109,6 @@ class WellbeingRepository(context: Context) {
         }
         cachedZone = zone
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-        val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
         val saved = stored ?: store.read().also { stored = it }
         // Only days before today can be whole. After a time zone or date change the summary can hold a "whole" day
         // that is today or later here: today is worked out again from the records instead of kept frozen, while entries
@@ -108,27 +125,30 @@ class WellbeingRepository(context: Context) {
         val c: EventCache
         val fresh = known == null
         // The phone's own day-long files: where each read has to begin, and the phone's own totals to check whole days
-        // against. Cached per calendar day to skip the multi-day queryUsageStats Binder IPC on same-day incremental
-        // refreshes unless crossing midnight or retrying an incomplete past day.
+        // against. Cached for a short TTL ([PHONE_FILES_TTL_MS]) to skip repeat Binder IPCs on minute-by-minute ticks
+        // while still picking up mid-day usage file rollovers, clock jumps, day/zone changes, and manual refreshes.
         val filesFrom = if (known == null) {
             readBackFrom.minusDays(1)
         } else {
             minOf(today.minusDays(2), Instant.ofEpochMilli(known.readTo - OVERLAP_MS).atZone(zone).toLocalDate())
         }
         val needsPastDayCheck = known != null && hasRetryablePastDay(known, days, today, zone)
-        val cachedFiles = phoneFilesCache
-        val files = if (
+        val cachedFiles = phoneFilesCache?.takeIf {
             known != null &&
-            !needsPastDayCheck &&
-            cachedFiles != null &&
-            cachedFiles.day == today &&
-            cachedFiles.zone == zone &&
-            !cachedFiles.fromDate.isAfter(filesFrom)
-        ) {
+                !needsPastDayCheck &&
+                !forceRefresh &&
+                it.day == today &&
+                it.zone == zone &&
+                !it.fromDate.isAfter(filesFrom) &&
+                nowMs >= it.fetchedAtMs &&
+                nowMs - it.fetchedAtMs < PHONE_FILES_TTL_MS
+        }
+        val usedCachedFiles = cachedFiles != null
+        var files = if (cachedFiles != null) {
             cachedFiles.files
         } else {
             phoneFiles(usage, filesFrom.atStartOfDay(zone).toInstant().toEpochMilli(), nowMs).also { fetched ->
-                if (fetched.isNotEmpty()) phoneFilesCache = PhoneFilesCache(today, zone, filesFrom, fetched)
+                phoneFilesCache = if (fetched.isNotEmpty()) PhoneFilesCache(today, zone, filesFrom, nowMs, fetched) else null
             }
         }
         if (known == null) {
@@ -170,7 +190,19 @@ class WellbeingRepository(context: Context) {
             val cut = lowerBound(c.events, from)
             if (cut < c.events.size) c.events.subList(cut, c.events.size).clear()
             val delta = ArrayList<UsageEvent>()
-            read(usage, readBegin(files, from), from, nowMs, delta)
+            val initialBegin = readBegin(files, from)
+            read(usage, initialBegin, from, nowMs, delta)
+            // If an incremental read using cached daily file metadata came back empty after a gap, re-query the
+            // phone's file list immediately in case Android rolled over to a new daily usage file mid-day.
+            if (delta.isEmpty() && usedCachedFiles && nowMs - c.readTo >= MIDDAY_ROLLOVER_CHECK_MS) {
+                val refreshed = phoneFiles(usage, filesFrom.atStartOfDay(zone).toInstant().toEpochMilli(), nowMs)
+                phoneFilesCache = if (refreshed.isNotEmpty()) PhoneFilesCache(today, zone, filesFrom, nowMs, refreshed) else null
+                files = refreshed
+                val refreshedBegin = readBegin(files, from)
+                if (refreshedBegin != initialBegin) {
+                    read(usage, refreshedBegin, from, nowMs, delta)
+                }
+            }
             if (delta.isNotEmpty()) {
                 dedupe(delta)
                 appendDeduped(c.events, delta)
@@ -192,7 +224,7 @@ class WellbeingRepository(context: Context) {
             val have = days[d]
             if (have == null || !have.complete || have.rules < DayCalculator.RULES || d == today) {
                 val starts = hourStarts(d, zone)
-                val from = maxOf(starts[0] - 24 * 3_600_000L, coverFrom)
+                val from = maxOf(d.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), coverFrom)
                 // From a day before, to now: an app still open at midnight is checked against what came after it.
                 val slice = events.subList(lowerBound(events, from), events.size)
                 if (slice.isNotEmpty()) {
@@ -235,7 +267,7 @@ class WellbeingRepository(context: Context) {
             // loads every minute); it stays not whole, and a later process reads it again.
             cache = null
             phoneFilesCache = null
-            return loadLocked(nowMs, onProgress, retry = false)
+            return loadLocked(nowMs, onProgress, retry = false, forceRefresh = true)
         }
         if (fresh) shortAfterRead += short
         if (fresh) {
@@ -282,14 +314,14 @@ class WellbeingRepository(context: Context) {
         }
 
         // Keep only what today and yesterday still need in memory.
-        val keepFrom = todayStart - 2 * 24 * 3_600_000L
+        val keepFrom = today.minusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
         if (c.readFrom < keepFrom) {
             val drop = lowerBound(c.events, keepFrom)
             if (drop > 0) c.events.subList(0, drop).clear()
             c.readFrom = keepFrom
         }
         val nowMin = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalTime().toSecondOfDay() / 60.0
-        return WellbeingData(days, today, nowMin, labels, firstRead)
+        return WellbeingData(days, today, nowMin, labels, firstRead, zone)
     }
 
     /**
@@ -333,8 +365,14 @@ class WellbeingRepository(context: Context) {
     /** [recordsFrom]: when the phone's own records begin, as found at the first read. */
     private class EventCache(val events: ArrayList<UsageEvent>, var readFrom: Long, var readTo: Long, val recordsFrom: Long)
 
-    /** Cached daily [PhoneFile]s for one calendar day, skipping repeat Binder IPCs on same-day incremental loads. */
-    private class PhoneFilesCache(val day: LocalDate, val zone: ZoneId, val fromDate: LocalDate, val files: List<PhoneFile>)
+    /** Cached daily [PhoneFile]s with a short TTL so mid-day usage file rollovers are detected promptly. */
+    private class PhoneFilesCache(
+        val day: LocalDate,
+        val zone: ZoneId,
+        val fromDate: LocalDate,
+        val fetchedAtMs: Long,
+        val files: List<PhoneFile>
+    )
 
     /** One of the phone's day-long files: when it begins, its last record, and its apps' time on screen. */
     internal class PhoneFile(val begin: Long, val end: Long, val visibleMs: Map<String, Long>)
@@ -458,6 +496,10 @@ class WellbeingRepository(context: Context) {
         private const val ALIGN_MS = 10 * 60_000L
         /** Matches DayCalculator's midnight slack for deciding whether cached records can make a past day whole. */
         private const val WHOLE_DAY_SLACK_MS = 5 * 60_000L
+        /** Maximum age of [phoneFilesCache] before re-querying UsageStatsManager for mid-day file rollovers. */
+        internal const val PHONE_FILES_TTL_MS = 5 * 60_000L
+        /** Gap after which an empty incremental read triggers an immediate rollover check against UsageStatsManager. */
+        private const val MIDDAY_ROLLOVER_CHECK_MS = 60_000L
 
         /**
          * Where a read of the records from [t] has to begin. The phone answers a read from its newest file that starts
@@ -545,8 +587,8 @@ class WellbeingRepository(context: Context) {
         // One copy per process: the page opens and closes many times; the records are read once.
         @Volatile private var cache: EventCache? = null
         @Volatile private var stored: HistoryStore.Contents? = null
-        /** Cached daily PhoneFiles for the current calendar day (under [lock]). */
-        private var phoneFilesCache: PhoneFilesCache? = null
+        /** Cached daily PhoneFiles with short TTL (written under [lock], invalidated via [invalidatePhoneFilesCache]). */
+        @Volatile private var phoneFilesCache: PhoneFilesCache? = null
         /** Whether all historical days in [stored] have already had their app labels resolved (under [lock]). */
         private var labelsSynced: Boolean = false
         /** Time zone [cache] and [shortAfterRead] were computed for (under [lock]). */

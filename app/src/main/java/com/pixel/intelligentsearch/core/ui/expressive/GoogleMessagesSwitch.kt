@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,8 +36,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
@@ -48,8 +51,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
 
-private val SwitchRipple = ripple(bounded = true, radius = 24.dp)
+private val SwitchRipple = ripple(bounded = false, radius = 24.dp)
 private val SwitchColorSpring: SpringSpec<Color> = spring(dampingRatio = 0.85f, stiffness = 650f)
 private val SwitchBorderWidthSpring: SpringSpec<Dp> = spring(dampingRatio = 0.85f, stiffness = 650f)
 private val SwitchThumbSizeSpring: SpringSpec<Dp> = spring(dampingRatio = 0.82f, stiffness = 700f)
@@ -82,6 +86,9 @@ fun GoogleMessagesSwitch(
     val isPressed by effectiveInteractionSource.collectIsPressedAsState()
     val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
     val currentChecked by rememberUpdatedState(checked)
+    val context = LocalContext.current
+    val view = LocalView.current
+    val sensoryEngine = remember(context) { runCatching { TactileSonicEngine.get(context) }.getOrNull() }
 
     val trackWidth = 52.dp
     val trackHeight = 32.dp
@@ -186,6 +193,7 @@ fun GoogleMessagesSwitch(
                 indication = SwitchRipple,
                 enabled = true,
                 onClick = {
+                    sensoryEngine?.toggle(view)
                     currentOnCheckedChange?.invoke(!currentChecked)
                 }
             )
@@ -194,8 +202,10 @@ fun GoogleMessagesSwitch(
                     onDragStart = { dragAccumulator = 0f },
                     onDragEnd = {
                         if (dragAccumulator > dragThresholdPx && !currentChecked) {
+                            sensoryEngine?.toggle(view)
                             currentOnCheckedChange?.invoke(true)
                         } else if (dragAccumulator < -dragThresholdPx && currentChecked) {
+                            sensoryEngine?.toggle(view)
                             currentOnCheckedChange?.invoke(false)
                         }
                         dragAccumulator = 0f
@@ -208,47 +218,59 @@ fun GoogleMessagesSwitch(
             }
     } else Modifier
 
+    val touchTargetModifier = if (onCheckedChange != null) {
+        Modifier.minimumInteractiveComponentSize()
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
-            .size(width = trackWidth, height = trackHeight)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+            .then(touchTargetModifier)
             .then(semanticsModifier)
-            .clip(CircleShape)
-            .drawBehind {
-                val radius = CornerRadius(size.height / 2f)
-                drawRoundRect(animatedTrackColor.value, cornerRadius = radius)
-                val border = animatedBorderWidth.value.toPx()
-                if (border > 0f) {
-                    // Inside the track, as Modifier.border draws it.
-                    drawRoundRect(
-                        animatedBorderColor.value,
-                        topLeft = Offset(border / 2f, border / 2f),
-                        size = Size(size.width - border, size.height - border),
-                        cornerRadius = CornerRadius((size.height - border) / 2f),
-                        style = Stroke(width = border)
-                    )
-                }
-            }
             .then(gestureModifier),
-        contentAlignment = Alignment.CenterStart
+        contentAlignment = Alignment.Center
     ) {
-        // Switch Thumb (Icon-free, clean Google Messages 20261002 pill): slid by a layout-phase offset, sized in
-        // the measure pass and coloured while drawing, so its stretch and travel never recompose it.
         Box(
             modifier = Modifier
-                .offset { IntOffset(animatedThumbOffset.value.roundToPx(), 0) }
-                .layout { measurable, _ ->
-                    val w = animatedThumbWidth.value.roundToPx().coerceAtLeast(0)
-                    val h = animatedThumbHeight.value.roundToPx().coerceAtLeast(0)
-                    val placeable = measurable.measure(Constraints.fixed(w, h))
-                    layout(w, h) { placeable.place(0, 0) }
-                }
-                .shadow(
-                    elevation = if (checked) 2.dp else 0.dp,
-                    shape = CircleShape,
-                    clip = false
-                )
-                .drawBehind { drawRoundRect(animatedThumbColor.value, cornerRadius = CornerRadius(size.minDimension / 2f)) }
-        )
+                .size(width = trackWidth, height = trackHeight)
+                .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+                .clip(CircleShape)
+                .drawBehind {
+                    val radius = CornerRadius(size.height / 2f)
+                    drawRoundRect(animatedTrackColor.value, cornerRadius = radius)
+                    val border = animatedBorderWidth.value.toPx()
+                    if (border > 0f) {
+                        // Inside the track, as Modifier.border draws it.
+                        drawRoundRect(
+                            animatedBorderColor.value,
+                            topLeft = Offset(border / 2f, border / 2f),
+                            size = Size(size.width - border, size.height - border),
+                            cornerRadius = CornerRadius((size.height - border) / 2f),
+                            style = Stroke(width = border)
+                        )
+                    }
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            // Switch Thumb (Icon-free, clean Google Messages 20261002 pill): slid by a layout-phase offset, sized in
+            // the measure pass and coloured while drawing, so its stretch and travel never recompose it.
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(animatedThumbOffset.value.roundToPx(), 0) }
+                    .layout { measurable, _ ->
+                        val w = animatedThumbWidth.value.roundToPx().coerceAtLeast(0)
+                        val h = animatedThumbHeight.value.roundToPx().coerceAtLeast(0)
+                        val placeable = measurable.measure(Constraints.fixed(w, h))
+                        layout(w, h) { placeable.place(0, 0) }
+                    }
+                    .shadow(
+                        elevation = if (checked) 2.dp else 0.dp,
+                        shape = CircleShape,
+                        clip = false
+                    )
+                    .drawBehind { drawRoundRect(animatedThumbColor.value, cornerRadius = CornerRadius(size.minDimension / 2f)) }
+            )
+        }
     }
 }

@@ -1,6 +1,8 @@
 package com.pixel.intelligentsearch.core.search
 
+import android.annotation.SuppressLint
 import android.app.SearchManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.AlarmClock
@@ -78,9 +80,11 @@ object NaturalLanguageIntentParser {
     // Recipient names are Unicode letters/digits so "text José hi" and "message Zoë saying ok" parse, with the marks
     // names and numbers are written with: "O'Brien", "Jean-Luc", "+1 (415) 555-0100".
     private const val RECIPIENT = "[\\p{L}\\p{N}_\\s'’.+\\-()]"
-    private const val MESSAGE_VERBS = "message|text|send message to|send text to|whatsapp"
+    // Longest first so "whatsapp business" matches before "whatsapp".
+    private const val MESSENGER_NAMES = "whatsapp\\s+business|whatsapp|telegram|signal"
+    private const val MESSAGE_VERBS = "message|text|send message to|send text to|$MESSENGER_NAMES"
     private val MESSAGE_REGEX = Regex(
-        "^($MESSAGE_VERBS)\\s+($RECIPIENT+?)(?:\\s+(?:on|via)\\s+(whatsapp))?(?:\\s*[:,]\\s*|\\s+(?:that|saying|to)\\s+)(.+)$",
+        "^($MESSAGE_VERBS)\\s+($RECIPIENT+?)(?:\\s+(?:on|via)\\s+($MESSENGER_NAMES))?(?:\\s*[:,]\\s*|\\s+(?:that|saying|to)\\s+)(.+)$",
         RegexOption.IGNORE_CASE
     )
     // "text mom hello": nothing marks where the name ends, so it is only known once a contact (or a number) answers.
@@ -105,7 +109,8 @@ object NaturalLanguageIntentParser {
         "style", "styles", "color", "tone", "tones", "template", "templates", "scanner", "converter", "translator",
         "speech", "voice", "video", "chat", "chats", "group", "groups", "backup", "status", "business", "settings",
         "sticker", "stickers", "emoji", "symbol", "symbols", "number", "numbers", "recovery", "deleted", "delete",
-        "forwarding", "notification", "notifications", "alert", "alerts", "blocker", "spam", "download", "update"
+        "forwarding", "notification", "notifications", "alert", "alerts", "blocker", "spam", "download", "update",
+        "channel", "channels", "bot", "bots", "strength", "booster", "bars"
     )
 
     internal data class ParsedRecipientQuery(
@@ -495,7 +500,9 @@ object NaturalLanguageIntentParser {
     // "@ 5" is "at 5", and "6 in the am" is "6 am": the same clock time, written the quick-note or spoken way. An "@"
     // inside a word, as in an email address, is left alone.
     private val AT_SIGN_REGEX = Regex("(?<![\\p{L}\\p{N}])@\\s*(?=\\d)")
-    private val AT_WORD_REGEX = Regex("\\bat\\b", RegexOption.IGNORE_CASE)
+    private val TRAILING_AT_BEFORE_TIME_REGEX = Regex("(?:^|\\s)at\\s*$", RegexOption.IGNORE_CASE)
+    private val ALARM_LABEL_LEAD_REGEX = Regex("^(?:(?:for|to|called|labeled|labelled|named)(?:\\s+|$))+", RegexOption.IGNORE_CASE)
+    private val EXPLICIT_ALARM_LABEL_REGEX = Regex("\\s+(?:called|labeled|labelled|named)\\s+(.+)$", RegexOption.IGNORE_CASE)
     private val IN_THE_MERIDIEM_REGEX = Regex("(?<=\\d)\\s+in\\s+the\\s+([ap])\\.?\\s?m\\b\\.?", RegexOption.IGNORE_CASE)
     // "at 5 sharp", "9am sharp": the same time, said firmly. "Sharp" was left in the task ("Call mom sharp").
     private val SHARP_REGEX = Regex("(\\d|(?<!\\p{L})[ap]\\.?m\\b\\.?|o['’]?clock|\\bnoon|\\bmidnight)\\s+sharp\\b", RegexOption.IGNORE_CASE)
@@ -624,6 +631,28 @@ object NaturalLanguageIntentParser {
     /** Beyond this length a query is pasted text, not a short command; guards against backtracking on long input. */
     private const val MAX_QUERY_LENGTH = 256
 
+    /** Messaging app targeted by [ParsedIntent.DirectMessage]. */
+    enum class Messenger(val displayName: String, val packageName: String?) {
+        SMS("SMS", null),
+        WHATSAPP("WhatsApp", "com.whatsapp"),
+        WHATSAPP_BUSINESS("WhatsApp Business", "com.whatsapp.w4b"),
+        TELEGRAM("Telegram", "org.telegram.messenger"),
+        SIGNAL("Signal", "org.thoughtcrime.securesms")
+    }
+
+    /** Checks whether a given package is installed on [context], never throwing. */
+    fun packageChecker(context: Context): (String) -> Boolean = { packageName ->
+        runCatching {
+            val pm = context.packageManager
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, 0)
+            }
+        }.isSuccess
+    }
+
     sealed class ParsedIntent {
         /** [certain]: the day and time were said, not guessed (THE CERTAINTY RULE FOR ENTER). */
         data class CalendarEvent(
@@ -661,13 +690,14 @@ object NaturalLanguageIntentParser {
             val certain: Boolean = false
         ) : ParsedIntent()
 
-        /** [fallbackIntent] opens when [intent]'s app (WhatsApp) isn't installed. */
+        /** [fallbackIntent] opens when [intent]'s messenger app isn't installed. */
         data class DirectMessage(
             val recipientName: String,
             val body: String,
             val isWhatsApp: Boolean,
             val intent: Intent,
-            val fallbackIntent: Intent? = null
+            val fallbackIntent: Intent? = null,
+            val messenger: Messenger = if (isWhatsApp) Messenger.WHATSAPP else Messenger.SMS
         ) : ParsedIntent()
 
         data class PhoneCall(
@@ -720,7 +750,8 @@ object NaturalLanguageIntentParser {
         currentTimeMs: Long = System.currentTimeMillis(),
         contactLookup: ((String) -> com.pixel.intelligentsearch.core.data.ContactItem?)? = null,
         locale: Locale = Locale.getDefault(),
-        is24Hour: Boolean = false
+        is24Hour: Boolean = false,
+        isPackageInstalled: ((String) -> Boolean)? = null
     ): ParsedIntent? {
         val query = rawQuery.trim()
         if (query.isEmpty() || query.length > MAX_QUERY_LENGTH) return null
@@ -730,20 +761,20 @@ object NaturalLanguageIntentParser {
 
         return when (lower[0]) {
             's' -> parseTimer(lower)
-                ?: parseAlarm(lower, currentTimeMs, locale, is24Hour)
+                ?: parseAlarm(lower, query, currentTimeMs, locale, is24Hour)
                 ?: parseCalendar(lower, query, currentTimeMs, locale, is24Hour)
-                ?: parseDirectMessage(lower, query, contactLookup)
+                ?: parseDirectMessage(lower, query, contactLookup, isPackageInstalled)
             't' -> parseTimer(lower)
-                ?: parseDirectMessage(lower, query, contactLookup)
+                ?: parseDirectMessage(lower, query, contactLookup, isPackageInstalled)
                 ?: parseNavigation(lower, query)
-            'a' -> parseAlarm(lower, currentTimeMs, locale, is24Hour)
+            'a' -> parseAlarm(lower, query, currentTimeMs, locale, is24Hour)
                 ?: parseCalendar(lower, query, currentTimeMs, locale, is24Hour)
-            'w' -> parseAlarm(lower, currentTimeMs, locale, is24Hour)
-                ?: parseDirectMessage(lower, query, contactLookup)
+            'w' -> parseAlarm(lower, query, currentTimeMs, locale, is24Hour)
+                ?: parseDirectMessage(lower, query, contactLookup, isPackageInstalled)
             'r' -> parseReminder(lower, query, currentTimeMs, locale, is24Hour)
                 ?: parseNavigation(lower, query)
             'm' -> parseCalendar(lower, query, currentTimeMs, locale, is24Hour)
-                ?: parseDirectMessage(lower, query, contactLookup)
+                ?: parseDirectMessage(lower, query, contactLookup, isPackageInstalled)
             'n' -> parseCalendar(lower, query, currentTimeMs, locale, is24Hour)
                 ?: parseNavigation(lower, query)
             'c' -> parsePhoneCall(lower, query, contactLookup)
@@ -780,10 +811,28 @@ object NaturalLanguageIntentParser {
     // ALARM PARSER
     // ---------------------------------------------------------------------------------------------
 
-    private fun parseAlarm(lower: String, currentTimeMs: Long, locale: Locale, is24Hour: Boolean): ParsedIntent.Alarm? {
+    private data class AlarmSchedule(val certain: Boolean, val rawLabel: String)
+
+    private fun cleanAlarmLabel(raw: String): String {
+        val collapsed = raw.replace(WHITESPACE_REGEX, " ").trim(*STRAY_PUNCTUATION)
+        if (collapsed.isEmpty()) return ""
+        return collapsed.replace(ALARM_LABEL_LEAD_REGEX, "").trim(*STRAY_PUNCTUATION)
+    }
+
+    private fun parseAlarm(lower: String, original: String, currentTimeMs: Long, locale: Locale, is24Hour: Boolean): ParsedIntent.Alarm? {
         val matchedPrefix = ALARM_PREFIXES.firstOrNull { lower.startsWith(it) } ?: return null
-        val remainder = spellClockTimes(lower.removePrefix(matchedPrefix).trim())
-        if (SPOKEN_CLOCK_REGEX.containsMatchIn(remainder)) return null
+        val fullRemainder = spellClockTimes(original.substring(matchedPrefix.length).trim())
+        if (SPOKEN_CLOCK_REGEX.containsMatchIn(fullRemainder)) return null
+
+        // An explicit label clause at the end ("set alarm for 7:30am called Morning Meds") carries the user's
+        // literal label, so words like "Morning" inside it aren't mistaken for stray schedule words.
+        val explicitLabelMatch = EXPLICIT_ALARM_LABEL_REGEX.find(fullRemainder)
+        val explicitLabel = explicitLabelMatch?.groupValues?.get(1)?.trim(*STRAY_PUNCTUATION)?.takeIf { it.isNotEmpty() }
+        val remainder = if (explicitLabel != null) {
+            fullRemainder.substring(0, explicitLabelMatch.range.first).trim()
+        } else {
+            fullRemainder
+        }
 
         // "alarm in 10 minutes" and "alarm for 10 minutes" are a time from now, not 10 o'clock. An alarm is only an
         // hour and minute, so a day or more ahead ("alarm 2 days") can't be set, and "alarm 5 seconds" is not 5 o'clock.
@@ -791,9 +840,11 @@ object NaturalLanguageIntentParser {
         val now = Calendar.getInstance().apply { timeInMillis = currentTimeMs }
         val rings = (now.clone() as Calendar).apply { set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
         val certain: Boolean
+        val rawLabel: String
         if (relative != null) {
             // The whole-phrase rule, as for a clock time: "alarm in 20 minutes tomorrow" is no alarm.
-            if (!isPlainTask(remainder.removeRange(relative.range))) return null
+            rawLabel = remainder.removeRange(relative.range)
+            if (!isPlainTask(rawLabel)) return null
             val minutes = relativeMinutes(relative) ?: return null
             // Under a minute from now is the current minute, which the clock would set for tomorrow.
             if (minutes >= MINUTES_PER_DAY || Math.round(minutes) < 1) return null
@@ -802,17 +853,25 @@ object NaturalLanguageIntentParser {
         } else {
             if (UNREAD_ALARM_DURATION_REGEX.containsMatchIn(remainder)) return null
             // The words that say which half of the day are the whole phrase's: "wake me up at 6" is the morning.
-            certain = ringsOnTheDayNamed(remainder, spellClockTimes(lower), now, rings, locale, is24Hour) ?: return null
+            val schedulePhrase = if (explicitLabel != null) {
+                spellClockTimes(lower.substring(0, (matchedPrefix.length + remainder.length).coerceAtMost(lower.length)))
+            } else {
+                spellClockTimes(lower)
+            }
+            val schedule = ringsOnTheDayNamed(remainder, schedulePhrase, now, rings, locale, is24Hour) ?: return null
+            certain = schedule.certain
+            rawLabel = schedule.rawLabel
         }
         val hour = rings.get(Calendar.HOUR_OF_DAY)
         val minute = rings.get(Calendar.MINUTE)
+        val label = explicitLabel ?: cleanAlarmLabel(rawLabel)
 
         val formattedTime = String.format(Locale.US, "%02d:%02d", hour, minute)
         return ParsedIntent.Alarm(
             hour = hour,
             minute = minute,
-            message = "Alarm for $formattedTime",
-            intent = alarmIntent(hour, minute),
+            message = label.ifBlank { "Alarm for $formattedTime" },
+            intent = alarmIntent(hour, minute, label),
             ringsAtMillis = rings.timeInMillis,
             certain = certain
         )
@@ -836,14 +895,18 @@ object NaturalLanguageIntentParser {
      */
     private fun ringsOnTheDayNamed(
         words: String, phrase: String, now: Calendar, rings: Calendar, locale: Locale, is24Hour: Boolean
-    ): Boolean? {
+    ): AlarmSchedule? {
         // "730am" is 7:30 AM, as in extractTemporalInfo.
         val expanded = words.replace(COMPACT_TIME_REGEX) { "${it.groupValues[1]}:${it.groupValues[2]}" }
         val day = readDay(expanded, now, locale) ?: return null
         val time = extractTime(day.text) ?: return null
-        // The whole-phrase rule: once the day and time are out, only plain words may be left ("alarm 7am for work"),
-        // never another number or a word of when ("alarm 6:45 pm est", "alarm 7 30 45").
-        if (!isPlainTask(day.text.removeRange(time.words).replace(AT_WORD_REGEX, " "))) return null
+        // The whole-phrase rule: once the day and time (and any "at" immediately preceding the time) are out,
+        // only plain words may be left ("alarm 7am for work"), never another number or a word of when
+        // ("alarm 6:45 pm est", "alarm 7 30 45"). Keep "at" when it sits inside a real label ("meeting at office").
+        val beforeTime = day.text.substring(0, time.words.first).replace(TRAILING_AT_BEFORE_TIME_REGEX, " ")
+        val afterTime = day.text.substring(time.words.last + 1)
+        val rawLabel = "$beforeTime $afterTime"
+        if (!isPlainTask(rawLabel)) return null
         val typed = time.hour
         val night = day.namedDay == NamedDay.TONIGHT || day.period == "night"
         var smallHours = false
@@ -882,7 +945,7 @@ object NaturalLanguageIntentParser {
             named == null || named == LocalDate.of(ring.get(Calendar.YEAR), ring.get(Calendar.MONTH) + 1, ring.get(Calendar.DAY_OF_MONTH))
         }.minByOrNull { it.timeInMillis } ?: return null
         rings.timeInMillis = first.timeInMillis
-        return certain
+        return AlarmSchedule(certain = certain, rawLabel = rawLabel)
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -954,11 +1017,14 @@ object NaturalLanguageIntentParser {
     private fun parseDirectMessage(
         lower: String,
         original: String,
-        contactLookup: ((String) -> com.pixel.intelligentsearch.core.data.ContactItem?)?
+        contactLookup: ((String) -> com.pixel.intelligentsearch.core.data.ContactItem?)?,
+        isPackageInstalled: ((String) -> Boolean)? = null
     ): ParsedIntent.DirectMessage? {
         if (!lower.startsWith("message") && !lower.startsWith("text") &&
             !(lower.length > 4 && lower.startsWith("send") && lower[4].isWhitespace()) &&
-            !lower.startsWith("whatsapp")
+            !lower.startsWith("whatsapp") &&
+            !lower.startsWith("telegram") &&
+            !lower.startsWith("signal")
         ) {
             return null
         }
@@ -971,14 +1037,14 @@ object NaturalLanguageIntentParser {
         val typedName: String
         val body: String
         val recipient: Recipient?
-        var onWhatsApp = false
+        val clauseMessenger: Messenger?
         val split = if (separated == null || separatedTo == null) splitAtRecipient(original, contactLookup) else null
         if (split != null) {
             verb = split.verb
             typedName = split.name
             recipient = split.recipient
             body = split.body
-            onWhatsApp = split.onWhatsApp
+            clauseMessenger = split.messenger
         } else {
             separated ?: return null
             // "text editor, free" and "message saying sorry to her" name no one: no contact answers and the words are
@@ -991,33 +1057,30 @@ object NaturalLanguageIntentParser {
             verb = separated.groupValues[1]
             typedName = separated.groupValues[2].trim()
             recipient = separatedTo
-            onWhatsApp = separated.groupValues[3].isNotEmpty()
+            clauseMessenger = parseMessenger(separated.groupValues[3])
             body = separated.groupValues[4].trim()
         }
-        val whatsAppVerb = verb.equals("whatsapp", ignoreCase = true)
-        // Searches start with "whatsapp" too ("whatsapp, backup chats"); as a verb it needs someone to message.
-        if (whatsAppVerb && recipient == null) return null
-        val isWhatsApp = onWhatsApp || whatsAppVerb
+        val verbMessenger = parseMessenger(verb)
+        // Searches start with messenger app names too ("whatsapp, backup chats", "signal strength", "telegram bot");
+        // as a verb it needs someone resolved to message.
+        if (verbMessenger != null && recipient == null) return null
+        val requestedMessenger = clauseMessenger ?: verbMessenger ?: Messenger.SMS
 
         // Resolved the same way calls are, so the composer opens addressed to them.
         val number = recipient?.number
 
         val sms = Intent(Intent.ACTION_SENDTO).apply {
-            data = Uri.parse("smsto:" + (number?.let { Uri.encode(it) } ?: ""))
+            data = parseUriOrNull("smsto:" + (number?.let { Uri.encode(it) } ?: ""))
             putExtra("sms_body", body)
         }
-        val intent = if (isWhatsApp) {
-            // WhatsApp needs the full international number; without a country code it rejects the link, so
-            // only address the chat when the stored number has one and otherwise let the user pick.
-            val phoneParam = number?.takeIf { it.startsWith("+") }?.filter { it.isDigit() }
-                ?.takeIf { it.isNotEmpty() }?.let { "phone=$it&" } ?: ""
-            Intent(Intent.ACTION_VIEW).apply {
-                data = Uri.parse("https://api.whatsapp.com/send?${phoneParam}text=${java.net.URLEncoder.encode(body, "UTF-8")}")
-                setPackage("com.whatsapp")
-            }
+        val resolved = resolveMessengerTarget(requestedMessenger, isPackageInstalled)
+        val effectiveMessenger = resolved?.first ?: Messenger.SMS
+        val intent = if (resolved != null) {
+            buildMessengerIntent(resolved.first, resolved.second, number, body)
         } else {
             sms
         }
+        val isWhatsApp = effectiveMessenger == Messenger.WHATSAPP || effectiveMessenger == Messenger.WHATSAPP_BUSINESS
 
         return ParsedIntent.DirectMessage(
             // The contact's own name, as "call" shows it, rather than however it was typed.
@@ -1025,10 +1088,113 @@ object NaturalLanguageIntentParser {
             body = body,
             isWhatsApp = isWhatsApp,
             intent = intent,
-            // Without WhatsApp the message still goes, as a text.
-            fallbackIntent = sms.takeIf { isWhatsApp }
+            // Without the messenger app installed, the message still goes as a text.
+            fallbackIntent = sms.takeIf { resolved != null },
+            messenger = effectiveMessenger
         )
     }
+
+    private fun parseMessenger(raw: String): Messenger? {
+        if (raw.isBlank()) return null
+        return when (raw.trim().lowercase(Locale.ROOT).replace(WHITESPACE_REGEX, " ")) {
+            "whatsapp" -> Messenger.WHATSAPP
+            "whatsapp business" -> Messenger.WHATSAPP_BUSINESS
+            "telegram" -> Messenger.TELEGRAM
+            "signal" -> Messenger.SIGNAL
+            else -> null
+        }
+    }
+
+    /**
+     * Resolves the target messenger and package name. When [isPackageInstalled] is provided, picks the first
+     * installed variant (e.g., WhatsApp Business when WhatsApp is absent, or Telegram Web when Play Telegram is absent)
+     * and returns null to fall back cleanly to SMS if no matching messenger app is installed.
+     */
+    private fun resolveMessengerTarget(
+        requested: Messenger,
+        isPackageInstalled: ((String) -> Boolean)?
+    ): Pair<Messenger, String>? {
+        val candidates = when (requested) {
+            Messenger.SMS -> return null
+            Messenger.WHATSAPP -> listOf(
+                Messenger.WHATSAPP to "com.whatsapp",
+                Messenger.WHATSAPP_BUSINESS to "com.whatsapp.w4b"
+            )
+            Messenger.WHATSAPP_BUSINESS -> listOf(
+                Messenger.WHATSAPP_BUSINESS to "com.whatsapp.w4b",
+                Messenger.WHATSAPP to "com.whatsapp"
+            )
+            Messenger.TELEGRAM -> listOf(
+                Messenger.TELEGRAM to "org.telegram.messenger",
+                Messenger.TELEGRAM to "org.telegram.messenger.web"
+            )
+            Messenger.SIGNAL -> listOf(
+                Messenger.SIGNAL to "org.thoughtcrime.securesms"
+            )
+        }
+        return if (isPackageInstalled == null) {
+            candidates.first()
+        } else {
+            candidates.firstOrNull { (_, pkg) -> isPackageInstalled(pkg) }
+        }
+    }
+
+    private fun buildMessengerIntent(
+        messenger: Messenger,
+        packageName: String,
+        number: String?,
+        body: String
+    ): Intent {
+        val e164Digits = number?.takeIf { it.startsWith("+") }?.filter { it.isDigit() }?.takeIf { it.isNotEmpty() }
+        return when (messenger) {
+            Messenger.WHATSAPP, Messenger.WHATSAPP_BUSINESS -> {
+                // WhatsApp needs the full international number; without a country code it rejects the link, so
+                // only address the chat when the stored number has one and otherwise let the user pick.
+                val phoneParam = e164Digits?.let { "phone=$it&" } ?: ""
+                Intent(Intent.ACTION_VIEW).apply {
+                    data = parseUriOrNull("https://api.whatsapp.com/send?${phoneParam}text=${java.net.URLEncoder.encode(body, "UTF-8")}")
+                    setPackage(packageName)
+                }
+            }
+            Messenger.TELEGRAM -> {
+                if (e164Digits != null) {
+                    Intent(Intent.ACTION_VIEW).apply {
+                        data = parseUriOrNull("https://t.me/+$e164Digits?text=${java.net.URLEncoder.encode(body, "UTF-8")}")
+                        putExtra(Intent.EXTRA_TEXT, body)
+                        setPackage(packageName)
+                    }
+                } else {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, body)
+                        setPackage(packageName)
+                    }
+                }
+            }
+            Messenger.SIGNAL -> {
+                if (e164Digits != null) {
+                    Intent(Intent.ACTION_VIEW).apply {
+                        data = parseUriOrNull("https://signal.me/#p/+$e164Digits")
+                        putExtra(Intent.EXTRA_TEXT, body)
+                        setPackage(packageName)
+                    }
+                } else {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, body)
+                        setPackage(packageName)
+                    }
+                }
+            }
+            Messenger.SMS -> Intent(Intent.ACTION_SENDTO).apply {
+                data = parseUriOrNull("smsto:" + (number?.let { Uri.encode(it) } ?: ""))
+                putExtra("sms_body", body)
+            }
+        }
+    }
+
+    @SuppressLint("UseKtx") // Plain JVM unit tests stub Uri.parse to null, where String.toUri() throws NPE.
+    private fun parseUriOrNull(value: String): Uri? = Uri.parse(value)
 
     /** Who a message goes to: the name to show and the number to send to. */
     private data class Recipient(val name: String, val number: String)
@@ -1039,10 +1205,10 @@ object NaturalLanguageIntentParser {
         val name: String,
         val recipient: Recipient,
         val body: String,
-        val onWhatsApp: Boolean = false
+        val messenger: Messenger? = null
     )
 
-    private val ON_WHATSAPP_PREFIX_REGEX = Regex("^(?:on|via)\\s+whatsapp\\b\\s*", RegexOption.IGNORE_CASE)
+    private val ON_MESSENGER_PREFIX_REGEX = Regex("^(?:on|via)\\s+($MESSENGER_NAMES)\\b\\s*", RegexOption.IGNORE_CASE)
 
     // A word that joins one name to another: "mom and dad", "mom & dad", "sam or alex", "mom + dad". In a message's
     // words ([splitAtRecipient]) it counts only where they start ("text mom i love you and dad" is a message to Mom).
@@ -1071,10 +1237,10 @@ object NaturalLanguageIntentParser {
             // "text will not send", "message mark won't go through": a search for help with messages, whoever is in
             // contacts. "Text mom: not coming" still goes, its colon marking the message.
             var body = rest.substring(words[count].range.first).trim()
-            val whatsAppPrefix = ON_WHATSAPP_PREFIX_REGEX.find(body)
-            val onWhatsApp = whatsAppPrefix != null
-            if (whatsAppPrefix != null) {
-                body = body.substring(whatsAppPrefix.range.last + 1).trim()
+            val messengerPrefix = ON_MESSENGER_PREFIX_REGEX.find(body)
+            val messenger = messengerPrefix?.let { parseMessenger(it.groupValues[1]) }
+            if (messengerPrefix != null) {
+                body = body.substring(messengerPrefix.range.last + 1).trim()
                 if (body.isEmpty()) continue
             }
             if (TROUBLESHOOTING.containsMatchIn(body.replace('’', '\''))) return null
@@ -1085,7 +1251,7 @@ object NaturalLanguageIntentParser {
             // someone else, not Will Smith with "smith's wife ..." as its words.
             val owner = POSSESSIVE_REGEX.matchEntire(words[count].value)?.groupValues?.get(1)
             if (owner != null && nameTokens(owner).all { it in nameTokens(recipient.name) }) return null
-            return SplitMessage(match.groupValues[1], name, recipient, body, onWhatsApp)
+            return SplitMessage(match.groupValues[1], name, recipient, body, messenger)
         }
         return null
     }
@@ -1173,7 +1339,7 @@ object NaturalLanguageIntentParser {
         }
         if (dest.isEmpty()) return null
 
-        val uri = Uri.parse("google.navigation:q=${java.net.URLEncoder.encode(dest, "UTF-8")}")
+        val uri = parseUriOrNull("google.navigation:q=${java.net.URLEncoder.encode(dest, "UTF-8")}")
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             setPackage("com.google.android.apps.maps")
         }
@@ -2104,10 +2270,10 @@ object NaturalLanguageIntentParser {
     }
 
     /** The clock's new alarm at [hour]:[minute] (24-hour), shown to the user to confirm. */
-    internal fun alarmIntent(hour: Int, minute: Int): Intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+    internal fun alarmIntent(hour: Int, minute: Int, label: String = ""): Intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
         putExtra(AlarmClock.EXTRA_HOUR, hour)
         putExtra(AlarmClock.EXTRA_MINUTES, minute)
-        putExtra(AlarmClock.EXTRA_MESSAGE, "Alarm")
+        putExtra(AlarmClock.EXTRA_MESSAGE, label.trim().ifBlank { "Alarm" })
         putExtra(AlarmClock.EXTRA_SKIP_UI, false)
     }
 

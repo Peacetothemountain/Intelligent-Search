@@ -18,6 +18,22 @@ class RandomAnswers(private val random: Random = Random.Default, private val loc
     /** An answer: [title] for the card's large line (the outcome), [subtitle] under it saying what was drawn. */
     data class RandomAnswer(val title: String, val subtitle: String)
 
+    /** What kind of chance draw a query asks for, and the label for its inline re-roll action. */
+    enum class Kind(val actionLabel: String) {
+        COIN("Flip again"),
+        DICE("Roll again"),
+        NUMBER("Re-roll")
+    }
+
+    /** The kind of chance query [rawQuery] represents, or null when it doesn't ask for chance. */
+    fun kindOf(rawQuery: String): Kind? {
+        val query = normalize(rawQuery) ?: return null
+        if (query in COIN_PHRASES) return Kind.COIN
+        if (("roll" in query || "throw" in query) && parseDice(query) != null) return Kind.DICE
+        if (("random" in query || "rng" in query || "number" in query) && parseNumberBounds(query) != null) return Kind.NUMBER
+        return null
+    }
+
     /** The answer to [rawQuery], or null when it doesn't ask for chance. */
     fun evaluate(rawQuery: String): RandomAnswer? {
         val query = normalize(rawQuery) ?: return null
@@ -31,12 +47,20 @@ class RandomAnswers(private val random: Random = Random.Default, private val loc
         return null
     }
 
-    /** "roll a die", "roll 2 dice", "roll a d20", "roll 2d6": up to [MAX_DICE] dice of 2 to [MAX_SIDES] sides. */
-    private fun dice(query: String): RandomAnswer? {
+    /** Draws a fresh outcome for the same chance query [rawQuery], or null if [rawQuery] is not a chance query. */
+    fun reroll(rawQuery: String): RandomAnswer? = evaluate(rawQuery)
+
+    private fun parseDice(query: String): Pair<Int, Int>? {
         val match = DICE_REGEX.matchEntire(query) ?: return null
         val count = match.groupValues[1].toIntOrNull() ?: 1
         val sides = match.groupValues[2].toIntOrNull() ?: DEFAULT_SIDES
         if (count !in 1..MAX_DICE || sides !in 2..MAX_SIDES) return null
+        return count to sides
+    }
+
+    /** "roll a die", "roll 2 dice", "roll a d20", "roll 2d6": up to [MAX_DICE] dice of 2 to [MAX_SIDES] sides. */
+    private fun dice(query: String): RandomAnswer? {
+        val (count, sides) = parseDice(query) ?: return null
         val rolls = List(count) { random.nextInt(1, sides + 1) }
         val total = rolls.sum().toLong()
         val shown = rolls.take(SHOWN_ROLLS).joinToString(" + ") { format(it.toLong()) } + if (count > SHOWN_ROLLS) " + …" else ""
@@ -45,14 +69,18 @@ class RandomAnswers(private val random: Random = Random.Default, private val loc
         return RandomAnswer(format(total), if (count == 1) "Dice roll · $dice" else "Dice roll · $dice: $shown")
     }
 
-    /** "random number", "random number 1-100", "random 1 to 10", "pick a number between 1 and 6". */
-    private fun number(query: String): RandomAnswer? {
+    private fun parseNumberBounds(query: String): Pair<Long, Long>? {
         val match = NUMBER_REGEX.matchEntire(query) ?: BARE_RANGE_REGEX.matchEntire(query) ?: return null
         // Each pattern's range is both bounds or neither.
         val bounds = match.groupValues.drop(1).filter { it.isNotEmpty() }.map { it.toLongOrNull() ?: return null }
         val low = bounds.getOrElse(0) { DEFAULT_LOW }
         val high = bounds.getOrElse(1) { DEFAULT_HIGH }
-        val (from, to) = if (low <= high) low to high else high to low
+        return if (low <= high) low to high else high to low
+    }
+
+    /** "random number", "random number 1-100", "random 1 to 10", "pick a number between 1 and 6". */
+    private fun number(query: String): RandomAnswer? {
+        val (from, to) = parseNumberBounds(query) ?: return null
         val drawn = random.nextLong(from, to + 1)
         return RandomAnswer(format(drawn), "Random number from ${format(from)} to ${format(to)}")
     }
@@ -91,30 +119,37 @@ class RandomAnswers(private val random: Random = Random.Default, private val loc
             text.contains("rng", ignoreCase = true) ||
             text.contains("number", ignoreCase = true)
 
-    private companion object {
-        const val MAX_QUERY_LENGTH = 60
-        const val DEFAULT_SIDES = 6
-        const val MAX_DICE = 100
-        const val MAX_SIDES = 1000
-        const val SHOWN_ROLLS = 10
-        const val DEFAULT_LOW = 1L
-        const val DEFAULT_HIGH = 100L
-        val WHITESPACE = Regex("\\s+")
+    companion object {
+        /** Infers the chance [Kind] from a formatted subtitle when the raw query is not available. */
+        fun kindFromSubtitle(subtitle: String): Kind = when {
+            subtitle.startsWith("Coin", ignoreCase = true) -> Kind.COIN
+            subtitle.startsWith("Dice", ignoreCase = true) -> Kind.DICE
+            else -> Kind.NUMBER
+        }
 
-        val COIN_PHRASES = setOf(
+        private const val MAX_QUERY_LENGTH = 60
+        private const val DEFAULT_SIDES = 6
+        private const val MAX_DICE = 100
+        private const val MAX_SIDES = 1000
+        private const val SHOWN_ROLLS = 10
+        private const val DEFAULT_LOW = 1L
+        private const val DEFAULT_HIGH = 100L
+        private val WHITESPACE = Regex("\\s+")
+
+        private val COIN_PHRASES = setOf(
             "flip a coin", "flip coin", "flip the coin", "coin flip", "coin toss", "toss a coin", "toss coin",
             "toss the coin", "heads or tails"
         )
 
-        val DICE_REGEX = Regex("^(?:roll|throw)(?: (?:a|an|one|the))?(?: (\\d{1,3}))? ?(?:d(\\d{1,4})|dice|die)$|^dice roll$")
+        private val DICE_REGEX = Regex("^(?:roll|throw)(?: (?:a|an|one|the))?(?: (\\d{1,3}))? ?(?:d(\\d{1,4})|dice|die)$|^dice roll$")
 
         /** Up to 12 digits a side, so the range and the draw stay well inside a Long. */
         private const val BOUND = "(-?\\d{1,12})"
         private const val RANGE = "(?: (?:between|from))? $BOUND ?(?:-|–|to|and|through|thru) ?$BOUND"
-        val NUMBER_REGEX = Regex(
+        private val NUMBER_REGEX = Regex(
             "^(?:(?:pick|choose|generate|give me|get) )?(?:a )?(?:random number|random integer|random int|random num|rng)(?:$RANGE)?$"
         )
-        val BARE_RANGE_REGEX = Regex(
+        private val BARE_RANGE_REGEX = Regex(
             "^(?:(?:pick|choose|generate|give me) )?(?:a )?random$RANGE$|^(?:pick|choose) (?:a )?number$RANGE$"
         )
     }

@@ -9,7 +9,6 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -22,26 +21,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.ArrowForward
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.MenuBook
-import com.pixel.intelligentsearch.core.ui.icons.filled.AccessTime
-import com.pixel.intelligentsearch.core.ui.icons.filled.Calculate
-import com.pixel.intelligentsearch.core.ui.icons.filled.CalendarMonth
-import com.pixel.intelligentsearch.core.ui.icons.filled.Check
-import com.pixel.intelligentsearch.core.ui.icons.filled.ContentCopy
-import com.pixel.intelligentsearch.core.ui.icons.filled.Language
-import com.pixel.intelligentsearch.core.ui.icons.filled.SyncAlt
-import com.pixel.intelligentsearch.core.ui.icons.filled.WbSunny
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Info
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Storage
-import com.pixel.intelligentsearch.core.ui.icons.outlined.Wifi
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +48,7 @@ import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
 import com.pixel.intelligentsearch.core.ui.expressive.SquircleShape
+import com.pixel.intelligentsearch.core.ui.expressive.expressivePress
 import kotlinx.coroutines.delay
 
 /**
@@ -75,10 +61,12 @@ import kotlinx.coroutines.delay
 
 internal val DefaultOneBoxPadding = PaddingValues(20.dp)
 
+private val OneBoxCardRipple = ripple(bounded = true)
+
 /**
  * Reusable Material 3 Expressive squircle card container for OneBox modules.
  * Supports both static cards and interactive clickable cards with dynamic 120Hz LTPO frame pacing,
- * micro-press scale, elevation depth shift, chromatic lighting borders, and specular top sheens.
+ * expressive corner morphing with bounded ripple, elevation depth shift, and chromatic borders.
  */
 @Composable
 internal fun ExpressiveOneBoxCard(
@@ -99,7 +87,6 @@ internal fun ExpressiveOneBoxCard(
     }
 
     if (onClick == null) {
-        val restingBorderColor = borderColor.copy(alpha = 0.20f)
         Box(
             modifier = modifier
                 .fillMaxWidth()
@@ -119,7 +106,7 @@ internal fun ExpressiveOneBoxCard(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .border(1.dp, restingBorderColor, cardShape)
+                    .border(1.dp, borderColor, cardShape)
             )
         }
         return
@@ -127,35 +114,24 @@ internal fun ExpressiveOneBoxCard(
 
     val context = LocalContext.current
     val view = LocalView.current
-    val sensoryEngine = remember(context) { TactileSonicEngine.get(context) }
+    val sensoryEngine = remember(context) { runCatching { TactileSonicEngine.get(context) }.getOrNull() }
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     LaunchedEffect(isPressed) {
         if (isPressed) {
-            sensoryEngine.tick(view)
-            WindowFramePacing.setDynamicLtpoPacing(view, isMoving = true)
+            val pacing = WindowFramePacing.acquireDynamicLtpoPacing(view)
             try {
                 kotlinx.coroutines.awaitCancellation()
             } finally {
-                // On release, and also if the card leaves mid-press, so the window never stays at high refresh.
-                WindowFramePacing.setDynamicLtpoPacing(view, isMoving = false)
+                // On release, and also if the card leaves mid-press, without clobbering concurrent leases.
+                pacing.release()
             }
         }
     }
 
     val currentOnClick by rememberUpdatedState(onClick)
-
-    val scaleState = animateFloatAsState(
-        targetValue = if (isPressed) ExpressiveMotionTokens.PRESS_SCALE_CARD else 1.0f,
-        animationSpec = if (isPressed) {
-            ExpressiveMotionTokens.Effects.FastSpatial()
-        } else {
-            ExpressiveMotionTokens.Spatial.ExpressiveDefault()
-        },
-        label = "oneBoxCard_press_scale"
-    )
 
     val elevationState = animateDpAsState(
         targetValue = if (isPressed) pressedElevation else idleElevation,
@@ -165,34 +141,33 @@ internal fun ExpressiveOneBoxCard(
 
     val resolvedPressedBorderColor = pressedBorderColor ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
     val animatedBorderColorState = animateColorAsState(
-        targetValue = if (isPressed) {
-            resolvedPressedBorderColor.copy(alpha = 0.50f)
-        } else {
-            borderColor.copy(alpha = 0.20f)
-        },
+        targetValue = if (isPressed) resolvedPressedBorderColor else borderColor,
         animationSpec = ExpressiveMotionTokens.Effects.ExpressiveDefault(),
         label = "oneBoxCard_border_color"
     )
+    val pressDownTick = remember(sensoryEngine, view) { { sensoryEngine?.tick(view); Unit } }
+    val elevationProvider = remember(elevationState) { { elevationState.value } }
+    val borderColorProvider = remember(animatedBorderColorState) { { animatedBorderColorState.value } }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-                shadowElevation = elevationState.value.toPx()
-                shape = cardShape
-                clip = true
-            }
-            .background(containerColor, cardShape)
+            .expressivePress(
+                interactionSource = interactionSource,
+                rest = cardShape,
+                onPressDownTick = pressDownTick,
+                shadowElevation = elevationProvider,
+                borderWidth = 1.dp,
+                borderColor = borderColorProvider
+            )
+            .background(containerColor)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = OneBoxCardRipple,
                 role = Role.Button,
                 onClick = {
                     if (ClickDebouncer.canClick(120L)) {
-                        sensoryEngine.click(view)
+                        sensoryEngine?.click(view)
                         currentOnClick()
                     }
                 }
@@ -204,25 +179,7 @@ internal fun ExpressiveOneBoxCard(
                 .padding(contentPadding),
             content = content
         )
-        AnimatedCardBorder(
-            shape = cardShape,
-            colorState = animatedBorderColorState,
-            modifier = Modifier.matchParentSize()
-        )
     }
-}
-
-/**
- * Isolated 1 dp border overlay using Compose's standard [Modifier.border] so rounded-corner anti-aliasing matches
- * `Surface(border = ...)` bit-for-bit while keeping card content out of border-color animation recompositions.
- */
-@Composable
-internal fun AnimatedCardBorder(
-    shape: Shape,
-    colorState: State<Color>,
-    modifier: Modifier = Modifier
-) {
-    Box(modifier = modifier.border(1.dp, colorState.value, shape))
 }
 
 /**
@@ -245,16 +202,16 @@ fun AnimatedCopyChip(
 
     LaunchedEffect(isCopied, textToCopy) {
         if (isCopied) {
-            WindowFramePacing.setDynamicLtpoPacing(view, isMoving = true)
+            val pacing = WindowFramePacing.acquireDynamicLtpoPacing(view)
             try {
                 // Release high-refresh pacing once the entrance spring settles instead of pinning 120 Hz for 2 s.
                 delay(300L)
-                WindowFramePacing.setDynamicLtpoPacing(view, isMoving = false)
+                pacing.release()
                 delay(1700L)
                 isCopied = false
             } finally {
-                // Also runs if the card leaves composition mid-delay, so the view never stays at high refresh.
-                WindowFramePacing.setDynamicLtpoPacing(view, isMoving = false)
+                // Idempotent: also releases if the card leaves composition mid-delay without clobbering sibling leases.
+                pacing.release()
             }
         }
     }
@@ -315,7 +272,7 @@ fun AnimatedCopyChip(
                 label = "copyChipIconAnimation"
             ) { copied ->
                 CopyChipLeadingIcon(
-                    imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                    imageVector = if (copied) Symbols.Filled.Check else Symbols.Filled.ContentCopy,
                     colorState = animatedContentColorState
                 )
             }
@@ -434,7 +391,7 @@ fun MathResultOneBox(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Calculate,
+                        imageVector = Symbols.Filled.Calculate,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
@@ -456,10 +413,9 @@ fun MathResultOneBox(
 
             Text(
                 text = "= $result",
-                fontSize = 32.sp,
+                style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontFamily = GoogleSansFlex,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -495,7 +451,7 @@ fun MathResultOneBox(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.Calculate,
+                                imageVector = Symbols.Filled.Calculate,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -588,7 +544,7 @@ fun ConversionOneBox(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.SyncAlt,
+                        imageVector = Symbols.Filled.SyncAlt,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
@@ -611,11 +567,9 @@ fun ConversionOneBox(
             // cut off after two lines (the largest text and display size cut the result, or lost it).
             WholeWordText(
                 text = conversionText,
-                style = androidx.compose.material3.LocalTextStyle.current.merge(
-                    fontSize = 26.sp,
+                style = MaterialTheme.typography.headlineMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontFamily = GoogleSansFlex
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             )
 
@@ -679,7 +633,7 @@ fun DictionaryOneBox(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                    imageVector = Symbols.AutoMirrored.Filled.MenuBook,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.size(24.dp)
@@ -700,10 +654,9 @@ fun DictionaryOneBox(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = word.replaceFirstChar { it.uppercase() },
-                    fontSize = 22.sp,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontFamily = GoogleSansFlex,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -718,7 +671,7 @@ fun DictionaryOneBox(
             }
 
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                imageVector = Symbols.AutoMirrored.Filled.ArrowForward,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 modifier = Modifier.size(20.dp)
@@ -765,7 +718,7 @@ fun UrlNavigationOneBox(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Language,
+                    imageVector = Symbols.Filled.Language,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(26.dp)
@@ -786,10 +739,9 @@ fun UrlNavigationOneBox(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = cleanUrl,
-                    fontSize = 20.sp,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontFamily = GoogleSansFlex,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -804,7 +756,7 @@ fun UrlNavigationOneBox(
             }
 
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                imageVector = Symbols.AutoMirrored.Filled.ArrowForward,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 modifier = Modifier.size(20.dp)
@@ -860,7 +812,7 @@ fun TimeWeatherOneBox(
     iconType: String,
     modifier: Modifier = Modifier,
     /** What the card's end shows: an arrow where a tap opens something, a copy symbol where it copies, or nothing. */
-    trailingIcon: ImageVector? = Icons.AutoMirrored.Filled.ArrowForward,
+    trailingIcon: ImageVector? = Symbols.AutoMirrored.Filled.ArrowForward,
     /** Null for a card a tap does nothing on (no network address to copy). */
     onClick: (() -> Unit)?
 ) {
@@ -872,32 +824,32 @@ fun TimeWeatherOneBox(
     val categoryConfig = remember(iconType) {
         when {
             isWeather -> OneBoxCategoryConfig(
-                icon = Icons.Default.WbSunny,
+                icon = Symbols.Filled.WbSunny,
                 containerType = OneBoxThemeContainer.Tertiary,
                 label = "WEATHER"
             )
             isTime -> OneBoxCategoryConfig(
-                icon = Icons.Default.AccessTime,
+                icon = Symbols.Filled.AccessTime,
                 containerType = OneBoxThemeContainer.Secondary,
                 label = "TIME"
             )
             isDate -> OneBoxCategoryConfig(
-                icon = Icons.Default.CalendarMonth,
+                icon = Symbols.Filled.CalendarMonth,
                 containerType = OneBoxThemeContainer.Secondary,
                 label = "DATE"
             )
             iconType == "storage" -> OneBoxCategoryConfig(
-                icon = Icons.Outlined.Storage,
+                icon = Symbols.Outlined.Storage,
                 containerType = OneBoxThemeContainer.Secondary,
                 label = "PHONE STORAGE"
             )
             iconType == "ip" -> OneBoxCategoryConfig(
-                icon = Icons.Outlined.Wifi,
+                icon = Symbols.Outlined.Wifi,
                 containerType = OneBoxThemeContainer.Secondary,
                 label = "LOCAL NETWORK ADDRESS"
             )
             else -> OneBoxCategoryConfig(
-                icon = Icons.Outlined.Info,
+                icon = Symbols.Outlined.Info,
                 containerType = OneBoxThemeContainer.Primary,
                 label = "RANDOM"
             )
@@ -970,10 +922,9 @@ fun TimeWeatherOneBox(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = title,
-                    fontSize = 24.sp,
+                    style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontFamily = GoogleSansFlex,
                     // A long (IPv6) network address needs a second line, as a full date does.
                     maxLines = if (isDate || iconType == "ip") 2 else 1,
                     overflow = TextOverflow.Ellipsis
@@ -995,6 +946,149 @@ fun TimeWeatherOneBox(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier.size(20.dp)
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Instant answer card for chance draws (coin flips, dice rolls, random numbers) with an inline
+ * re-roll button so the user can draw fresh outcomes in place without retyping the query.
+ */
+@Composable
+fun RandomOneBox(
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    rerollTick: Int,
+    onReroll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val sensoryEngine = remember(context) { TactileSonicEngine.get(context) }
+    val iconShape = remember { ExpressiveCornerTokens.ShapeMedium }
+    val actionShape = remember { ExpressiveCornerTokens.ShapeFull }
+    val actionBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+    val actionBorder = remember(actionBorderColor) { BorderStroke(1.dp, actionBorderColor) }
+
+    ExpressiveOneBoxCard(
+        onClick = null,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        cornerRadius = ExpressiveCornerTokens.ExtraLarge,
+        containerColor = MaterialTheme.colorScheme.raisedContainer,
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        idleElevation = 2.dp,
+        contentPadding = DefaultOneBoxPadding
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = iconShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Symbols.Filled.Refresh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(16.dp))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                ) {
+                    Text(
+                        text = "RANDOM",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontFamily = GoogleSansFlex,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.8.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    AnimatedContent(
+                        targetState = title to rerollTick,
+                        transitionSpec = {
+                            (fadeIn(ExpressiveMotionTokens.Effects.FastSpatial()) +
+                                scaleIn(ExpressiveMotionTokens.Spatial.FastSpatial(), initialScale = 0.92f))
+                                .togetherWith(
+                                    fadeOut(ExpressiveMotionTokens.Effects.FastSpatial()) +
+                                        scaleOut(ExpressiveMotionTokens.Spatial.FastSpatial(), targetScale = 0.92f)
+                                )
+                        },
+                        label = "randomOutcome"
+                    ) { (outcome, _) ->
+                        Text(
+                            text = outcome,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = GoogleSansFlex,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        sensoryEngine.click(view)
+                        onReroll()
+                    },
+                    shape = actionShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    border = actionBorder,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Symbols.Filled.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = actionLabel,
+                        fontFamily = GoogleSansFlex,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

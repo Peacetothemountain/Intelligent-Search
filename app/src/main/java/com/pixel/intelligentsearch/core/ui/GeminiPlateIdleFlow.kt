@@ -39,6 +39,13 @@ private object IdleFlowShaders {
     val pool = RuntimeShaderPool(AGSL_PLATE_IDLE_FLOW)
 }
 
+/** Pre-compiles one idle-flow AGSL [RuntimeShader] into the pool off the main thread. */
+internal fun prewarmIdleFlowShader() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        IdleFlowShaders.pool.prewarm()
+    }
+}
+
 @Composable
 fun Modifier.geminiPlateIdleFlow(idle: Boolean, alpha: Float = 1f, motion: IdleFlowMotion = IdleFlowMotion.Subtle): Modifier {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this

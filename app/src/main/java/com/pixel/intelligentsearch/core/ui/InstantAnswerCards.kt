@@ -18,31 +18,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.MenuBook
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.filled.OpenInNew
-import com.pixel.intelligentsearch.core.ui.icons.filled.AcUnit
-import com.pixel.intelligentsearch.core.ui.icons.filled.Cloud
-import com.pixel.intelligentsearch.core.ui.icons.filled.Dehaze
-import com.pixel.intelligentsearch.core.ui.icons.filled.EditLocationAlt
-import com.pixel.intelligentsearch.core.ui.icons.filled.ExpandLess
-import com.pixel.intelligentsearch.core.ui.icons.filled.ExpandMore
-import com.pixel.intelligentsearch.core.ui.icons.filled.Grain
-import com.pixel.intelligentsearch.core.ui.icons.filled.HourglassBottom
-import com.pixel.intelligentsearch.core.ui.icons.filled.MyLocation
-import com.pixel.intelligentsearch.core.ui.icons.filled.NightsStay
-import com.pixel.intelligentsearch.core.ui.icons.filled.Thunderstorm
-import com.pixel.intelligentsearch.core.ui.icons.filled.Translate
-import com.pixel.intelligentsearch.core.ui.icons.filled.Umbrella
-import com.pixel.intelligentsearch.core.ui.icons.filled.WaterDrop
-import com.pixel.intelligentsearch.core.ui.icons.filled.WbCloudy
-import com.pixel.intelligentsearch.core.ui.icons.filled.WbSunny
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +38,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -82,6 +66,8 @@ import com.pixel.intelligentsearch.core.answers.ScreenTimeReport
 import com.pixel.intelligentsearch.core.answers.TranslationLanguages
 import com.pixel.intelligentsearch.core.answers.WeatherCodes
 import com.pixel.intelligentsearch.core.answers.WeatherReport
+import com.pixel.intelligentsearch.core.answers.WikipediaSummary
+import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
 import com.pixel.intelligentsearch.core.util.initialOf
@@ -202,11 +188,24 @@ private val HEADER_SIDE_BY_SIDE_MIN_WIDTH = 160.dp
 
 /** An action on an answer card, styled like the calculator card's Open Calculator chip; [emphasized] for the main one. */
 @Composable
-internal fun AnswerChip(label: String, icon: ImageVector, emphasized: Boolean = false, onClick: () -> Unit) {
+internal fun AnswerChip(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = false,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val sensoryEngine = remember(context) { runCatching { TactileSonicEngine.get(context) }.getOrNull() }
     val scheme = MaterialTheme.colorScheme
     val chipBorder = remember(scheme.outlineVariant) { BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)) }
     AssistChip(
-        onClick = onClick,
+        onClick = {
+            sensoryEngine?.click(view)
+            onClick()
+        },
+        modifier = modifier.minimumInteractiveComponentSize(),
         // The padding keeps a label that wraps (large text, narrow screen) off the chip's edges; one line stays 32dp.
         label = {
             WholeWordText(label, style = LocalTextStyle.current.copy(fontWeight = FontWeight.Medium), modifier = Modifier.padding(vertical = 6.dp))
@@ -336,7 +335,7 @@ fun DefinitionOneBox(
     val shown = if (expanded) entry.senses else entry.senses.take(COLLAPSED_SENSES)
     AnswerCard(modifier) {
         AnswerHeader(
-            icon = Icons.AutoMirrored.Filled.MenuBook,
+            icon = Symbols.AutoMirrored.Filled.MenuBook,
             label = "DICTIONARY",
             title = entry.word.replaceFirstChar { it.titlecase(locale) },
             subtitle = entry.phonetic,
@@ -380,11 +379,11 @@ fun DefinitionOneBox(
             if (entry.senses.size > COLLAPSED_SENSES) {
                 AnswerChip(
                     label = if (expanded) "Fewer Definitions" else "More Definitions",
-                    icon = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    icon = if (expanded) Symbols.Filled.ExpandLess else Symbols.Filled.ExpandMore,
                     onClick = { expanded = !expanded }
                 )
             }
-            AnswerChip(label = "Full Definition", icon = Icons.AutoMirrored.Filled.OpenInNew, onClick = onOpenFullDefinition)
+            AnswerChip(label = "Full Definition", icon = Symbols.AutoMirrored.Filled.OpenInNew, onClick = onOpenFullDefinition)
         }
     }
 }
@@ -395,15 +394,15 @@ fun DefinitionOneBox(
 
 /** The icon for a WMO weather [code], with a moon for clear nights. */
 internal fun weatherIcon(code: Int, isDay: Boolean): ImageVector = when (WeatherCodes.kind(code)) {
-    WeatherCodes.Kind.CLEAR -> if (isDay) Icons.Default.WbSunny else Icons.Default.NightsStay
-    WeatherCodes.Kind.PARTLY_CLOUDY -> if (isDay) Icons.Default.WbCloudy else Icons.Default.NightsStay
-    WeatherCodes.Kind.CLOUDY -> Icons.Default.Cloud
-    WeatherCodes.Kind.FOG -> Icons.Default.Dehaze
-    WeatherCodes.Kind.DRIZZLE -> Icons.Default.Grain
-    WeatherCodes.Kind.RAIN, WeatherCodes.Kind.FREEZING_RAIN -> Icons.Default.WaterDrop
-    WeatherCodes.Kind.SHOWERS -> Icons.Default.Umbrella
-    WeatherCodes.Kind.SNOW -> Icons.Default.AcUnit
-    WeatherCodes.Kind.THUNDERSTORM -> Icons.Default.Thunderstorm
+    WeatherCodes.Kind.CLEAR -> if (isDay) Symbols.Filled.WbSunny else Symbols.Filled.NightsStay
+    WeatherCodes.Kind.PARTLY_CLOUDY -> if (isDay) Symbols.Filled.WbCloudy else Symbols.Filled.NightsStay
+    WeatherCodes.Kind.CLOUDY -> Symbols.Filled.Cloud
+    WeatherCodes.Kind.FOG -> Symbols.Filled.Dehaze
+    WeatherCodes.Kind.DRIZZLE -> Symbols.Filled.Grain
+    WeatherCodes.Kind.RAIN, WeatherCodes.Kind.FREEZING_RAIN -> Symbols.Filled.WaterDrop
+    WeatherCodes.Kind.SHOWERS -> Symbols.Filled.Umbrella
+    WeatherCodes.Kind.SNOW -> Symbols.Filled.AcUnit
+    WeatherCodes.Kind.THUNDERSTORM -> Symbols.Filled.Thunderstorm
 }
 
 private fun degrees(value: Double): String = "${value.roundToInt()}°"
@@ -500,8 +499,8 @@ fun WeatherOneBox(
         Spacer(modifier = Modifier.height(10.dp))
         Text(text = "Weather data by Open-Meteo.com", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         AnswerChips {
-            AnswerChip(label = "Open Weather", icon = Icons.AutoMirrored.Filled.OpenInNew, onClick = onOpenWeather)
-            onChangeLocation?.let { AnswerChip(label = "Change Location", icon = Icons.Default.EditLocationAlt, onClick = it) }
+            AnswerChip(label = "Open Weather", icon = Symbols.AutoMirrored.Filled.OpenInNew, onClick = onOpenWeather)
+            onChangeLocation?.let { AnswerChip(label = "Change Location", icon = Symbols.Filled.EditLocationAlt, onClick = it) }
         }
     }
 }
@@ -514,7 +513,7 @@ fun WeatherLocationOneBox(
     onSetLocation: () -> Unit
 ) {
     AnswerCard(modifier) {
-        AnswerHeader(icon = Icons.Default.WbSunny, label = "WEATHER", title = "Where Are You?", tone = AnswerTone.Tertiary)
+        AnswerHeader(icon = Symbols.Filled.WbSunny, label = "WEATHER", title = "Where Are You?", tone = AnswerTone.Tertiary)
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = "Set a location for the weather, or use your phone's approximate location.",
@@ -522,8 +521,8 @@ fun WeatherLocationOneBox(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         AnswerChips {
-            AnswerChip(label = "Set Location", icon = Icons.Default.EditLocationAlt, emphasized = true, onClick = onSetLocation)
-            AnswerChip(label = "Use Approximate Location", icon = Icons.Default.MyLocation, onClick = onUseApproximateLocation)
+            AnswerChip(label = "Set Location", icon = Symbols.Filled.EditLocationAlt, emphasized = true, onClick = onSetLocation)
+            AnswerChip(label = "Use Approximate Location", icon = Symbols.Filled.MyLocation, onClick = onUseApproximateLocation)
         }
     }
 }
@@ -547,7 +546,7 @@ fun TranslationOneBox(
     val targetName = TranslationLanguages.displayName(answer.target, locale)
     AnswerCard(modifier) {
         AnswerHeader(
-            icon = Icons.Default.Translate,
+            icon = Symbols.Filled.Translate,
             label = "TRANSLATION",
             title = if (sourceName != null) "$sourceName → $targetName" else "To $targetName",
             tone = AnswerTone.Primary
@@ -561,7 +560,43 @@ fun TranslationOneBox(
             overflow = TextOverflow.Ellipsis
         )
         AnswerChips {
-            AnswerChip(label = "Open in Google Translate", icon = Icons.AutoMirrored.Filled.OpenInNew, emphasized = true, onClick = onOpenGoogleTranslate)
+            AnswerChip(label = "Open in Google Translate", icon = Symbols.AutoMirrored.Filled.OpenInNew, emphasized = true, onClick = onOpenGoogleTranslate)
+        }
+    }
+}
+
+// -------------------------------------------------------------------------------------------------
+// WIKIPEDIA
+// -------------------------------------------------------------------------------------------------
+
+/** A concise Wikipedia article summary with a chip to open the canonical Wikipedia article. */
+@Composable
+fun WikipediaOneBox(
+    summary: WikipediaSummary,
+    modifier: Modifier = Modifier,
+    onOpenWikipedia: () -> Unit
+) {
+    AnswerCard(modifier) {
+        AnswerHeader(
+            icon = Symbols.AutoMirrored.Filled.MenuBook,
+            label = "WIKIPEDIA",
+            title = summary.title,
+            subtitle = summary.description,
+            tone = AnswerTone.Primary
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = summary.extract,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        AnswerChips {
+            AnswerChip(
+                label = "Read on Wikipedia",
+                icon = Symbols.AutoMirrored.Filled.OpenInNew,
+                emphasized = true,
+                onClick = onOpenWikipedia
+            )
         }
     }
 }
@@ -583,7 +618,7 @@ fun ScreenTimeOneBox(
 ) {
     AnswerCard(modifier) {
         if (report == null) {
-            AnswerHeader(icon = Icons.Default.HourglassBottom, label = "SCREEN TIME", title = "See Your Screen Time", tone = AnswerTone.Secondary)
+            AnswerHeader(icon = Symbols.Filled.HourglassBottom, label = "SCREEN TIME", title = "See Your Screen Time", tone = AnswerTone.Secondary)
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = "Allow Usage Access to see today's screen time here. It's read on your phone and never leaves it.",
@@ -591,12 +626,12 @@ fun ScreenTimeOneBox(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             AnswerChips {
-                AnswerChip(label = "Allow Usage Access", icon = Icons.Default.HourglassBottom, emphasized = true, onClick = onAllowUsageAccess)
+                AnswerChip(label = "Allow Usage Access", icon = Symbols.Filled.HourglassBottom, emphasized = true, onClick = onAllowUsageAccess)
             }
             return@AnswerCard
         }
         AnswerHeader(
-            icon = Icons.Default.HourglassBottom,
+            icon = Symbols.Filled.HourglassBottom,
             label = "SCREEN TIME · TODAY",
             title = ScreenTimeCalculator.formatDuration(report.totalMs),
             tone = AnswerTone.Secondary
@@ -644,7 +679,7 @@ fun ScreenTimeOneBox(
         }
         if (onOpenDetails != null) {
             AnswerChips {
-                AnswerChip(label = "Open Wellbeing", icon = Icons.AutoMirrored.Filled.OpenInNew, onClick = onOpenDetails)
+                AnswerChip(label = "Open Wellbeing", icon = Symbols.AutoMirrored.Filled.OpenInNew, onClick = onOpenDetails)
             }
         }
     }

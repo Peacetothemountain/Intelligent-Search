@@ -32,6 +32,18 @@ class AiKeyVault internal constructor(
     private val keys: Keys
 ) {
 
+    /**
+     * Health of a provider's stored API key:
+     * - [VALID]: ciphertext is stored and decrypts cleanly with the current Keystore key.
+     * - [UNREADABLE]: ciphertext is stored, but decryption fails (e.g. Keystore key invalidated/missing or AEAD failure).
+     * - [ABSENT]: no key is stored for this provider.
+     */
+    enum class KeyState {
+        VALID,
+        UNREADABLE,
+        ABSENT
+    }
+
     /** The Keystore steps; tests supply a software key, since Robolectric has no AndroidKeyStore. */
     internal interface Keys {
         fun getOrCreate(): SecretKey
@@ -91,9 +103,28 @@ class AiKeyVault internal constructor(
     /** Whether a key is saved for [provider], without decrypting it. */
     fun has(provider: AiProvider): Boolean = (loadPresenceMask() and providerBit(provider)) != 0
 
+    /**
+     * Checks whether [provider]'s stored key is decryptable ([KeyState.VALID]), stored but unreadable
+     * ([KeyState.UNREADABLE]), or absent ([KeyState.ABSENT]). Wipes decrypted bytes immediately without
+     * retaining a plaintext [String] on the heap.
+     */
+    @Synchronized
+    fun keyState(provider: AiProvider): KeyState {
+        if (!has(provider)) return KeyState.ABSENT
+        var decrypted: ByteArray? = null
+        return try {
+            decrypted = decryptBytes(provider)
+            if (decrypted != null && decrypted.isNotEmpty()) KeyState.VALID else KeyState.UNREADABLE
+        } catch (e: Exception) {
+            Log.w(TAG, "Stored AI key is unreadable: ${e.javaClass.simpleName}")
+            KeyState.UNREADABLE
+        } finally {
+            MemorySanitizer.wipe(decrypted)
+        }
+    }
+
     /** Encrypts and saves [apiKey] for [provider]; false if it couldn't be stored. */
     @Synchronized
-    @SuppressLint("UseKtx", "ApplySharedPref") // Synchronous commit() result is required so callers know whether persistence succeeded.
     fun save(provider: AiProvider, apiKey: String): Boolean {
         // No key has spaces or control characters; a line break pasted inside one would make every Ask fail.
         val clean = apiKey.filterNot { it.isWhitespace() || it.isISOControl() }
@@ -102,25 +133,19 @@ class AiKeyVault internal constructor(
         return try {
             // When no provider currently has a saved key, clear any stale/unrecoverable Keystore alias before creating one.
             if (loadPresenceMask() == 0) runCatching { keys.delete() }
-            val cipher = Cipher.getInstance(CIPHER)
-            cipher.init(Cipher.ENCRYPT_MODE, keys.getOrCreate())
-            val encrypted = cipher.doFinal(bytes)
-            val sp = prefs
-            val cipherText = Base64.encodeToString(encrypted, Base64.NO_WRAP)
-            // Written at once (a Remove Key or a save right after must see it), and checked via actual commit() result.
-            val committed = sp.edit()
-                .putString(cipherName(provider), cipherText)
-                .putString(ivName(provider), Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                .commit()
-            if (committed) {
-                val current = presenceMask
-                presenceMask = if (current != UNINITIALIZED_MASK) {
-                    current or providerBit(provider)
-                } else {
-                    computePresenceMask(sp)
-                }
+            try {
+                encryptAndStore(provider, bytes)
+            } catch (first: Exception) {
+                // Recover once when the shared Keystore alias is permanently unrecoverable (not a transient failure)
+                // and no other provider still has a decryptable key under it, so stale unreadable entries on other
+                // providers cannot trap save() in a permanent failure loop.
+                val canReset = !isTransientKeystoreFailure(first) &&
+                    AiProvider.entries.none { it != provider && keyState(it) == KeyState.VALID }
+                if (!canReset) throw first
+                Log.w(TAG, "Resetting unrecoverable AI Keystore key after ${first.javaClass.simpleName}")
+                clearAllAndResetKey()
+                encryptAndStore(provider, bytes)
             }
-            committed
         } catch (e: Exception) {
             // The exception's class only: a message could quote what was being encrypted.
             Log.w(TAG, "Couldn't save the AI key: ${e.javaClass.simpleName}")
@@ -130,17 +155,55 @@ class AiKeyVault internal constructor(
         }
     }
 
+    @SuppressLint("UseKtx", "ApplySharedPref") // Synchronous commit() result is required so callers know whether persistence succeeded.
+    private fun encryptAndStore(provider: AiProvider, bytes: ByteArray): Boolean {
+        val cipher = Cipher.getInstance(CIPHER)
+        cipher.init(Cipher.ENCRYPT_MODE, keys.getOrCreate())
+        val encrypted = cipher.doFinal(bytes)
+        val sp = prefs
+        val cipherText = Base64.encodeToString(encrypted, Base64.NO_WRAP)
+        // Written at once (a Remove Key or a save right after must see it), and checked via actual commit() result.
+        val committed = sp.edit()
+            .putString(cipherName(provider), cipherText)
+            .putString(ivName(provider), Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .commit()
+        if (committed) {
+            val current = presenceMask
+            presenceMask = if (current != UNINITIALIZED_MASK) {
+                current or providerBit(provider)
+            } else {
+                computePresenceMask(sp)
+            }
+        }
+        return committed
+    }
+
+    private fun decryptBytes(provider: AiProvider): ByteArray? {
+        val sp = prefs
+        val cipherText = sp.getString(cipherName(provider), null) ?: return null
+        val iv = sp.getString(ivName(provider), null) ?: return null
+        val key = keys.existing() ?: return null
+        val cipher = Cipher.getInstance(CIPHER)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, Base64.decode(iv, Base64.NO_WRAP)))
+        return cipher.doFinal(Base64.decode(cipherText, Base64.NO_WRAP))
+    }
+
+    private fun isTransientKeystoreFailure(error: Throwable): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return false
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause is android.security.KeyStoreException && cause.isTransientFailure) return true
+            cause = cause.cause
+        }
+        return false
+    }
+
     /** The saved key for [provider], decrypted, or null when there is none or it can't be read. */
     @Synchronized
     fun get(provider: AiProvider): String? {
         var decrypted: ByteArray? = null
         return try {
-            val cipherText = prefs.getString(cipherName(provider), null) ?: return null
-            val iv = prefs.getString(ivName(provider), null) ?: return null
-            val key = keys.existing() ?: return null
-            val cipher = Cipher.getInstance(CIPHER)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, Base64.decode(iv, Base64.NO_WRAP)))
-            decrypted = cipher.doFinal(Base64.decode(cipherText, Base64.NO_WRAP))
+            decrypted = decryptBytes(provider) ?: return null
             String(decrypted, Charsets.UTF_8)
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't read the AI key: ${e.javaClass.simpleName}")
@@ -148,6 +211,34 @@ class AiKeyVault internal constructor(
         } finally {
             MemorySanitizer.wipe(decrypted)
         }
+    }
+
+    /**
+     * Removes every provider's stored ciphertext/IV and deletes the shared Keystore alias so a permanently
+     * invalidated or unreadable Keystore key can be recovered cleanly on the next [save].
+     */
+    @Synchronized
+    @SuppressLint("UseKtx", "ApplySharedPref") // Synchronous commit() result is required so callers know whether reset persisted.
+    fun clearAllAndResetKey(): Boolean {
+        val sp = prefs
+        val editor = sp.edit()
+        for (provider in AiProvider.entries) {
+            editor.remove(cipherName(provider)).remove(ivName(provider))
+        }
+        val committed = editor.commit()
+        presenceMask = if (committed) 0 else UNINITIALIZED_MASK
+        runCatching { keys.delete() }
+        return committed
+    }
+
+    /**
+     * Clears [provider]'s unreadable key entry. If no other provider has a readable key (for example because the
+     * shared Keystore alias was invalidated), resets all unreadable entries and deletes the broken Keystore alias too.
+     */
+    @Synchronized
+    fun clearUnreadable(provider: AiProvider): Boolean {
+        val otherValid = AiProvider.entries.any { it != provider && keyState(it) == KeyState.VALID }
+        return if (otherValid) remove(provider) else clearAllAndResetKey()
     }
 
     /** Remove Key: forgets [provider]'s key; once no provider has one, the Keystore key goes too. */

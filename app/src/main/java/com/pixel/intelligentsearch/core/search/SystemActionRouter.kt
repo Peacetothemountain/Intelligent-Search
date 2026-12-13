@@ -89,7 +89,7 @@ class SystemActionRouter @Inject constructor(
      * Matches a query string against known system toggles, settings, and volume slider actions.
      */
     fun matchAction(rawQuery: String): ActionResult? {
-        val q = rawQuery.trim().lowercase()
+        val q = rawQuery.trim().lowercase(java.util.Locale.ROOT)
         if (q.isEmpty()) return null
 
         // 1. Volume sliders
@@ -111,7 +111,11 @@ class SystemActionRouter @Inject constructor(
                         iconType = "flashlight",
                         isEnabled = isTorch,
                         onToggle = { systemToggleManager.toggleTorch(it) },
-                        onOpenSettings = { systemToggleManager.openTorchSettings() }
+                        onOpenSettings = { systemToggleManager.openTorchSettings() },
+                        readLiveState = {
+                            val on = systemToggleManager.isTorchEnabled()
+                            on to systemToggleManager.getTorchStatusText(on)
+                        }
                     )
                 )
             }
@@ -127,22 +131,27 @@ class SystemActionRouter @Inject constructor(
                         isEnabled = isBt,
                         // Apps can't switch Bluetooth themselves ([SystemToggleManager.checkBluetoothEnabled]).
                         onToggle = { systemToggleManager.openBluetoothSettings() },
-                        onOpenSettings = { systemToggleManager.openBluetoothSettings() }
+                        onOpenSettings = { systemToggleManager.openBluetoothSettings() },
+                        readLiveState = {
+                            val on = systemToggleManager.isBluetoothEnabled()
+                            on to systemToggleManager.getBluetoothStatusText(on)
+                        }
                     )
                 )
             }
 
             q in KEYWORDS_WIFI -> {
-                val isWifi = systemToggleManager.isWifiEnabled()
+                val (isWifi, statusText) = systemToggleManager.refreshWifiState()
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "wifi",
                         title = "Wi-Fi",
-                        subtitle = SystemToggleManager.wifiStatusText(isWifi, systemToggleManager.isWifiConnected.value),
+                        subtitle = statusText,
                         iconType = "wifi",
                         isEnabled = isWifi,
                         onToggle = { systemToggleManager.toggleWifiDirect(it) },
-                        onOpenSettings = { systemToggleManager.openWifiSettings() }
+                        onOpenSettings = { systemToggleManager.openWifiSettings() },
+                        readLiveState = { systemToggleManager.refreshWifiState() }
                     )
                 )
             }
@@ -188,7 +197,11 @@ class SystemActionRouter @Inject constructor(
                         iconType = "dnd",
                         isEnabled = isDnd,
                         onToggle = { systemToggleManager.toggleDnd(it) },
-                        onOpenSettings = { systemToggleManager.openDndSettings() }
+                        onOpenSettings = { systemToggleManager.openDndSettings() },
+                        readLiveState = {
+                            val on = systemToggleManager.isDndEnabled()
+                            on to systemToggleManager.getDndStatusText(on)
+                        }
                     )
                 )
             }
@@ -204,7 +217,11 @@ class SystemActionRouter @Inject constructor(
                         isEnabled = isAir,
                         isActionOnly = true,
                         onToggle = { systemToggleManager.openAirplaneModeSettings() },
-                        onOpenSettings = { systemToggleManager.openAirplaneModeSettings() }
+                        onOpenSettings = { systemToggleManager.openAirplaneModeSettings() },
+                        readLiveState = {
+                            val on = systemToggleManager.isAirplaneModeEnabled()
+                            on to systemToggleManager.getAirplaneModeStatusText(on)
+                        }
                     )
                 )
             }
@@ -219,7 +236,11 @@ class SystemActionRouter @Inject constructor(
                         iconType = "autorotate",
                         isEnabled = isRotate,
                         onToggle = { systemToggleManager.toggleAutoRotate(it) },
-                        onOpenSettings = { systemToggleManager.openAutoRotateSettings() }
+                        onOpenSettings = { systemToggleManager.openAutoRotateSettings() },
+                        readLiveState = {
+                            val on = systemToggleManager.isAutoRotateEnabled()
+                            on to systemToggleManager.getAutoRotateStatusText(on)
+                        }
                     )
                 )
             }

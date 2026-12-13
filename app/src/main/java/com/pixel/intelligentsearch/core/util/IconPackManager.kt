@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.util
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -154,6 +155,8 @@ object IconPackManager {
         }
     }
 
+    // Third-party icon pack APKs expose drawables dynamically by name rather than compile-time R ids.
+    @SuppressLint("DiscouragedApi")
     private fun resolveDrawableResId(
         pm: PackageManager,
         iconPackPackage: String,
@@ -206,6 +209,8 @@ object IconPackManager {
         return resId
     }
 
+    // Third-party icon pack APKs expose res/xml/appfilter.xml dynamically by resource name.
+    @SuppressLint("DiscouragedApi")
     private fun parseAppFilter(iconPackPackage: String, iconPackRes: Resources): Map<String, String>? {
         val map = HashMap<String, String>(2048)
         var parseFailed = false

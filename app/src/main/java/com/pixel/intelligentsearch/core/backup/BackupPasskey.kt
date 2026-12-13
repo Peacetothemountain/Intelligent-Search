@@ -1,18 +1,24 @@
 package com.pixel.intelligentsearch.core.backup
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.security.keystore.KeyInfo
 import android.util.Log
-import androidx.core.content.edit
+import com.pixel.intelligentsearch.core.security.BiometricSearchGate
 import com.pixel.intelligentsearch.core.security.MemorySanitizer
 import com.pixel.intelligentsearch.di.appEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.coroutines.resume
 
 /**
  * The passkey that protects encrypted backups. Creating it is the only time the user is asked: the key its PRF gives
@@ -29,8 +35,15 @@ class BackupPasskey internal constructor(
     private val wrapKey: () -> SecretKey,
     private val prf: PasskeyPrf = CredentialManagerPasskeyPrf(),
     /** Deletes the Keystore key above, once nothing is wrapped with it any more. */
-    private val forgetWrapKey: () -> Unit = {}
+    private val forgetWrapKey: () -> Unit = {},
+    /**
+     * Verifies interactive user presence before decrypting an unauthenticated local wrap key during restore.
+     * Background [AutoBackup] only calls [slotFor] and never triggers this prompt.
+     */
+    private val authenticateLocalUnlock: suspend (Activity) -> LocalUnlockAuth = defaultLocalUnlockAuth(context)
 ) {
+
+    internal enum class LocalUnlockAuth { VERIFIED, DENIED, FALLBACK_TO_PRF }
 
     constructor(context: Context) : this(
         context,
@@ -58,20 +71,48 @@ class BackupPasskey internal constructor(
         val prfSalt = ByteArray(32).also(random::nextBytes)
         val result = prf.create(activity, userId, prfSalt)
         withContext(Dispatchers.IO) {
-            keep(result.credentialId, prfSalt, result.prfOutput)
+            keep(result.credentialId, prfSalt, result.prfOutput, linked = false)
+        }
+    }
+
+    /**
+     * Links an existing synced backup passkey from the user's password manager (e.g. on a new phone or after a
+     * reinstall) without creating a duplicate passkey, and keeps its backup key for future exports and automatic
+     * backups. Throws [PasskeyException] with a message for the user when it can't.
+     */
+    suspend fun linkExisting(activity: Activity) {
+        val prfSalt = ByteArray(32).also(random::nextBytes)
+        val result = prf.evaluate(activity, emptyList(), prfSalt)
+        withContext(Dispatchers.IO) {
+            keep(result.credentialId, prfSalt, result.prfOutput, linked = true)
         }
     }
 
     /** Forgets the passkey on this phone. Backups already made still restore with it. */
+    @SuppressLint("UseKtx", "ApplySharedPref")
     fun forget() {
-        state.edit { clear() }
+        state.edit().clear().commit()
         // Nothing is wrapped with the Keystore key any more. One that exists but can no longer be loaded is never
         // replaced while it protects something, so left in place it made every new passkey fail to be kept.
         runCatching(forgetWrapKey)
     }
 
     /** The key-slot for a new backup's [contentKey], or null when no passkey is set up (or its key can't be read). */
-    fun slotFor(contentKey: ByteArray): KeySlot? {
+    fun slotFor(contentKey: ByteArray): KeySlot? = buildSlot(contentKey, headerHashForSlot = null)
+
+    /**
+     * Schema v3 key-slot overload: binds the wrapped content key to the canonical envelope header hash computed
+     * from the resolved `(credentialId, rpId, prfSaltBase64)` metadata in a single Keystore unwrap.
+     */
+    internal fun slotFor(
+        contentKey: ByteArray,
+        headerHashForSlot: (credentialId: String, rpId: String, prfSaltBase64: String) -> String
+    ): KeySlot? = buildSlot(contentKey, headerHashForSlot = headerHashForSlot)
+
+    private fun buildSlot(
+        contentKey: ByteArray,
+        headerHashForSlot: ((credentialId: String, rpId: String, prfSaltBase64: String) -> String)?
+    ): KeySlot? {
         if (!isSetUp) return null
         val credential = state.getString(KEY_CREDENTIAL, null) ?: return null
         val prfSalt = state.getString(KEY_PRF_SALT, null) ?: return null
@@ -81,7 +122,8 @@ class BackupPasskey internal constructor(
             Log.w(TAG, "The backup passkey's key can't be read: ${e.javaClass.simpleName}")
             return null
         } ?: return null
-        val (iv, wrapped) = BackupKeySlots.wrap(contentKey, kek, KeySlot.TYPE_PASSKEY)
+        val headerHash = headerHashForSlot?.invoke(credential, RP_ID, prfSalt)
+        val (iv, wrapped) = BackupKeySlots.wrap(contentKey, kek, KeySlot.TYPE_PASSKEY, headerHash = headerHash)
         return KeySlot(
             type = KeySlot.TYPE_PASSKEY,
             wrapIvBase64 = BackupCryptoEngine.encodeBase64(iv),
@@ -93,8 +135,11 @@ class BackupPasskey internal constructor(
     }
 
     /**
-     * The key that opens [slot]: this phone's kept key when the slot is this phone's passkey, otherwise asked of the
-     * passkey through the system sheet. Throws [PasskeyException] with a message for the user.
+     * The key that opens [slot]. When the slot matches this phone's kept passkey and salt, interactive user
+     * verification is still enforced whenever the local wrap key is not hardware user-authentication-bound (as
+     * [WRAP_KEY_ALIAS] is intentionally kept unauthenticated so background [AutoBackup] can encrypt unattended);
+     * otherwise the passkey is evaluated directly through Credential Manager. Throws [PasskeyException] with a
+     * message for the user.
      */
     suspend fun unlock(activity: Activity, slot: KeySlot): SecretKey {
         val credential = slot.credentialId ?: throw PasskeyException("This backup's passkey details are missing.")
@@ -104,16 +149,39 @@ class BackupPasskey internal constructor(
             throw PasskeyException("This backup's passkey details are damaged.", cause = e)
         } ?: throw PasskeyException("This backup's passkey details are missing.")
         if (slot.rpId != null && slot.rpId != RP_ID) throw PasskeyException("This backup was made with a passkey for ${slot.rpId.take(60)}.")
-        // This phone's own passkey: its key is already kept here, behind the page's own unlock, when both credential and salt match.
-        val cached = withContext(Dispatchers.IO) {
-            if (credential == state.getString(KEY_CREDENTIAL, null)) {
+
+        val matchesLocalCache = withContext(Dispatchers.IO) {
+            if (credential == state.getString(KEY_CREDENTIAL, null) && state.contains(KEY_WRAPPED)) {
                 val storedSalt = runCatching { state.getString(KEY_PRF_SALT, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
-                if (storedSalt != null && storedSalt.contentEquals(prfSalt)) {
-                    runCatching { backupKey() }.getOrNull()
-                } else null
-            } else null
+                storedSalt != null && storedSalt.contentEquals(prfSalt)
+            } else {
+                false
+            }
         }
-        if (cached != null) return cached
+        if (matchesLocalCache) {
+            val currentWrapKey = withContext(Dispatchers.IO) { runCatching { wrapKey() }.getOrNull() }
+            if (currentWrapKey != null) {
+                if (isKeyUserAuthenticated(currentWrapKey)) {
+                    val cached = withContext(Dispatchers.IO) { runCatching { backupKey(currentWrapKey) }.getOrNull() }
+                    if (cached != null) return cached
+                } else {
+                    when (authenticateLocalUnlock(activity)) {
+                        LocalUnlockAuth.VERIFIED -> {
+                            val cached = withContext(Dispatchers.IO) { runCatching { backupKey(currentWrapKey) }.getOrNull() }
+                            if (cached != null) return cached
+                        }
+                        LocalUnlockAuth.DENIED -> throw PasskeyException(
+                            "Verify it’s you to restore with your backup passkey.",
+                            cancelled = true
+                        )
+                        LocalUnlockAuth.FALLBACK_TO_PRF -> {
+                            // No local biometric/screen-lock gate available: require Credential Manager PRF user verification.
+                        }
+                    }
+                }
+            }
+        }
+
         val result = prf.evaluate(activity, listOf(credential), prfSalt)
         val output = result.prfOutput
         return try {
@@ -125,7 +193,8 @@ class BackupPasskey internal constructor(
         }
     }
 
-    private fun keep(credentialId: String, prfSalt: ByteArray, prfOutput: ByteArray) {
+    @SuppressLint("UseKtx", "ApplySharedPref")
+    private fun keep(credentialId: String, prfSalt: ByteArray, prfOutput: ByteArray, linked: Boolean = false) {
         val kek = try {
             BackupKeySlots.passkeyKek(prfOutput)
         } catch (e: IllegalArgumentException) {
@@ -136,7 +205,8 @@ class BackupPasskey internal constructor(
         val raw = kek.encoded
         // A Keystore key left by an earlier Remove, wrapping nothing now: one that exists but can't be loaded is never
         // replaced while it protects something, so it would refuse every new passkey.
-        if (!state.contains(KEY_WRAPPED)) runCatching(forgetWrapKey)
+        val hadExisting = state.contains(KEY_WRAPPED)
+        if (!hadExisting) runCatching(forgetWrapKey)
         try {
             val (iv, wrapped) = try {
                 encryptWithWrapKey(raw)
@@ -146,15 +216,41 @@ class BackupPasskey internal constructor(
                 runCatching(forgetWrapKey)
                 encryptWithWrapKey(raw)
             }
-            state.edit {
-                putString(KEY_CREDENTIAL, credentialId)
-                putString(KEY_PRF_SALT, BackupCryptoEngine.encodeBase64(prfSalt))
-                putString(KEY_WRAPPED, BackupCryptoEngine.encodeBase64(wrapped))
-                putString(KEY_WRAP_IV, BackupCryptoEngine.encodeBase64(iv))
-                putLong(KEY_CREATED, System.currentTimeMillis())
+            val previousCredential = state.getString(KEY_CREDENTIAL, null)
+            val previousSalt = state.getString(KEY_PRF_SALT, null)
+            val previousWrapped = state.getString(KEY_WRAPPED, null)
+            val previousIv = state.getString(KEY_WRAP_IV, null)
+            val previousCreated = if (state.contains(KEY_CREATED)) state.getLong(KEY_CREATED, 0L) else null
+
+            val committed = state.edit()
+                .putString(KEY_CREDENTIAL, credentialId)
+                .putString(KEY_PRF_SALT, BackupCryptoEngine.encodeBase64(prfSalt))
+                .putString(KEY_WRAPPED, BackupCryptoEngine.encodeBase64(wrapped))
+                .putString(KEY_WRAP_IV, BackupCryptoEngine.encodeBase64(iv))
+                .putLong(KEY_CREATED, System.currentTimeMillis())
+                .commit()
+            if (!committed) {
+                // commit() updates the in-memory map even when disk persistence fails; roll back so Keystore and
+                // stored wrapped metadata never desync.
+                val rollback = state.edit()
+                if (previousCredential == null) rollback.remove(KEY_CREDENTIAL) else rollback.putString(KEY_CREDENTIAL, previousCredential)
+                if (previousSalt == null) rollback.remove(KEY_PRF_SALT) else rollback.putString(KEY_PRF_SALT, previousSalt)
+                if (previousWrapped == null) rollback.remove(KEY_WRAPPED) else rollback.putString(KEY_WRAPPED, previousWrapped)
+                if (previousIv == null) rollback.remove(KEY_WRAP_IV) else rollback.putString(KEY_WRAP_IV, previousIv)
+                if (previousCreated == null) rollback.remove(KEY_CREATED) else rollback.putLong(KEY_CREATED, previousCreated)
+                rollback.commit()
+                if (!hadExisting) runCatching(forgetWrapKey)
+                throw IOException("Failed to persist backup passkey metadata")
             }
+        } catch (e: PasskeyException) {
+            throw e
         } catch (e: Exception) {
-            throw PasskeyException("The passkey was made, but this phone couldn't protect its key. Try again.", cause = e)
+            val message = if (linked) {
+                "The passkey was verified, but this phone couldn't save its key. Try again."
+            } else {
+                "The passkey was made, but this phone couldn't protect its key. Try again."
+            }
+            throw PasskeyException(message, cause = e)
         } finally {
             MemorySanitizer.wipe(raw)
         }
@@ -176,11 +272,11 @@ class BackupPasskey internal constructor(
         return false
     }
 
-    private fun backupKey(): SecretKey? {
+    private fun backupKey(key: SecretKey = wrapKey()): SecretKey? {
         val wrapped = state.getString(KEY_WRAPPED, null)?.let(BackupCryptoEngine::decodeBase64) ?: return null
         val iv = state.getString(KEY_WRAP_IV, null)?.let(BackupCryptoEngine::decodeBase64) ?: return null
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, wrapKey(), GCMParameterSpec(128, iv))
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
         val raw = cipher.doFinal(wrapped)
         return try {
             SecretKeySpec(raw, "AES")
@@ -191,6 +287,48 @@ class BackupPasskey internal constructor(
 
     companion object {
         private const val TAG = "BackupPasskey"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+
+        /**
+         * Returns true only when [key] is an Android Keystore key enforcing hardware user authentication.
+         * Unauthenticated Keystore keys (such as [WRAP_KEY_ALIAS]) and software test keys return false.
+         */
+        internal fun isKeyUserAuthenticated(key: SecretKey): Boolean = try {
+            val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+            val keyInfo = factory.getKeySpec(key, KeyInfo::class.java) as? KeyInfo
+            keyInfo?.isUserAuthenticationRequired == true
+        } catch (_: Exception) {
+            false
+        }
+
+        private fun defaultLocalUnlockAuth(context: Context): suspend (Activity) -> LocalUnlockAuth {
+            val appContext = context.applicationContext ?: context
+            return { activity ->
+                val gate = runCatching { appContext.appEntryPoint.biometricSearchGate() }
+                    .getOrElse { BiometricSearchGate(appContext) }
+                if (!gate.isDeviceSecure() || !gate.canPrompt()) {
+                    LocalUnlockAuth.FALLBACK_TO_PRF
+                } else {
+                    withContext(Dispatchers.Main.immediate) {
+                        suspendCancellableCoroutine { cont ->
+                            val signal = gate.authenticate(
+                                activity = activity,
+                                title = "Verify It’s You",
+                                subtitle = "To Restore with Your Backup Passkey.",
+                                onSuccess = {
+                                    if (cont.isActive) cont.resume(LocalUnlockAuth.VERIFIED)
+                                },
+                                onFailure = {
+                                    if (cont.isActive) cont.resume(LocalUnlockAuth.DENIED)
+                                },
+                                faceFirst = true
+                            )
+                            cont.invokeOnCancellation { signal.cancel() }
+                        }
+                    }
+                }
+            }
+        }
 
         /** What the user is told when the passkey's kept key can't be read ([canWrap]). */
         const val UNREADABLE = "This phone can't read its backup passkey's key. Set up the passkey again."

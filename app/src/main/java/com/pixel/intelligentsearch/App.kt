@@ -71,6 +71,8 @@ class App : Application() {
         const val HIDDEN_UI_RECLAIM_DELAY_MS = 1_500L
         /** Tracks whether other apps' APK resources were opened since the last legacy GC reclaim. */
         private val externalAppResourcesLoaded = java.util.concurrent.atomic.AtomicBoolean(false)
+        /** Started Activities in this process, paired with [visibleDiscoverOverlayCount] for ADPF and cache lifecycle. */
+        private val startedActivityCount = java.util.concurrent.atomic.AtomicInteger(0)
         /** Live overlay activities in this process; lets WidgetLaunchReceiver skip appTasks IPC when zero. */
         private val liveOverlayCount = java.util.concurrent.atomic.AtomicInteger(0)
         /** Visible standalone `-1` Discover overlay windows so delayed Activity-stop cache reclaim won't clear active bitmaps. */
@@ -85,12 +87,27 @@ class App : Application() {
         val hasVisibleDiscoverOverlay: Boolean
             get() = visibleDiscoverOverlayCount.get() > 0
 
+        val hasVisibleUi: Boolean
+            get() = startedActivityCount.get() > 0 || visibleDiscoverOverlayCount.get() > 0
+
         fun onDiscoverOverlayVisibilityChanged(visible: Boolean) {
             if (visible) {
-                visibleDiscoverOverlayCount.incrementAndGet()
+                val prev = visibleDiscoverOverlayCount.getAndIncrement()
+                if (prev == 0) {
+                    ADPFThermalManager.getInstanceIfCreated()?.onAppForeground()
+                }
             } else {
-                visibleDiscoverOverlayCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+                val remaining = visibleDiscoverOverlayCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+                if (remaining == 0 && startedActivityCount.get() == 0) {
+                    ADPFThermalManager.getInstanceIfCreated()?.onAppBackground()
+                }
             }
+        }
+
+        @androidx.annotation.VisibleForTesting
+        internal fun resetUiVisibilityCountsForTest() {
+            startedActivityCount.set(0)
+            visibleDiscoverOverlayCount.set(0)
         }
 
         fun isFullWarmupStarted(): Boolean = warmupStartedFlag
@@ -263,7 +280,11 @@ class App : Application() {
         com.pixel.intelligentsearch.feature.search.today.cards.widget.clearAppCardIconCache()
         com.pixel.intelligentsearch.feature.search.today.cards.site.clearSiteCardBitmaps()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.clear()
+            if (includeWidgetBitmaps) {
+                com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.clear()
+            } else {
+                com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.trimIdle()
+            }
         }
         com.pixel.intelligentsearch.feature.tabs.wellbeing.ui.AppIcons.clear()
         com.pixel.intelligentsearch.feature.tabs.gallery.WallpaperStore.trimIdle()
@@ -274,7 +295,8 @@ class App : Application() {
     /**
      * Android 17 QPR2 / Android 18+ MemoryBudgetManager: proactively drops hidden UI and widget bitmap caches on a
      * dedicated background [android.os.HandlerThread] Looper when the OS signals the process exceeded its working-set
-     * budget, ahead of zRAM reclaim or Memory Limiter termination.
+     * budget, ahead of zRAM reclaim or Memory Limiter termination. Registration runs inside `onLooperPrepared` so
+     * [onCreate] never blocks the main thread on `HandlerThread.getLooper()`.
      */
     private fun registerMemoryBudgetListener() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
@@ -282,20 +304,38 @@ class App : Application() {
         ) return
         runCatching {
             val budgetManager = getSystemService(android.app.MemoryBudgetManager::class.java) ?: return
-            val thread = android.os.HandlerThread(
+            val thread = object : android.os.HandlerThread(
                 "MemoryBudgetCleanup",
                 android.os.Process.THREAD_PRIORITY_BACKGROUND
-            ).apply {
+            ) {
+                override fun onLooperPrepared() {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
+                        Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.CINNAMON_BUN_2
+                    ) {
+                        quitSafely()
+                        return
+                    }
+                    val preparedLooper = android.os.Looper.myLooper()
+                    if (preparedLooper == null) {
+                        quitSafely()
+                        return
+                    }
+                    runCatching {
+                        budgetManager.registerProcessOverBudgetListener(preparedLooper) {
+                            clearHiddenUiCaches(includeWidgetBitmaps = true)
+                            if (!isAndroid18OrHigher()) {
+                                scheduleLegacyResourceReclaim()
+                            }
+                        }
+                    }.onFailure {
+                        quitSafely()
+                    }
+                }
+            }.apply {
                 isDaemon = true
-                start()
             }
             memoryBudgetThread = thread
-            budgetManager.registerProcessOverBudgetListener(thread.looper) {
-                clearHiddenUiCaches(includeWidgetBitmaps = true)
-                if (!isAndroid18OrHigher()) {
-                    scheduleLegacyResourceReclaim()
-                }
-            }
+            thread.start()
         }
     }
 
@@ -306,25 +346,25 @@ class App : Application() {
      */
     private fun registerHiddenUiCacheReclaimer() {
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        var startedActivities = 0
         val reclaim = Runnable {
-            if (startedActivities == 0 && !hasVisibleDiscoverOverlay) clearHiddenUiCaches()
+            if (!hasVisibleUi) clearHiddenUiCaches()
         }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {
-                val enteredForeground = startedActivities == 0
-                startedActivities++
+                val prev = startedActivityCount.getAndIncrement()
                 handler.removeCallbacks(reclaim)
-                if (enteredForeground) {
+                if (prev == 0) {
                     ADPFThermalManager.getInstanceIfCreated()?.onAppForeground()
                 }
             }
             override fun onActivityStopped(activity: android.app.Activity) {
-                startedActivities = (startedActivities - 1).coerceAtLeast(0)
-                if (startedActivities == 0 && !activity.isChangingConfigurations) {
+                val remaining = startedActivityCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+                if (remaining == 0 && !activity.isChangingConfigurations) {
                     handler.removeCallbacks(reclaim)
                     handler.postDelayed(reclaim, HIDDEN_UI_RECLAIM_DELAY_MS)
-                    ADPFThermalManager.getInstanceIfCreated()?.onAppBackground()
+                    if (!hasVisibleDiscoverOverlay) {
+                        ADPFThermalManager.getInstanceIfCreated()?.onAppBackground()
+                    }
                 }
             }
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {
@@ -431,7 +471,7 @@ class App : Application() {
             appListLocales = newConfig.locales
             SystemDataProvider.invalidateAppsCache()
             // Typed searches match the search index's copy of the labels, so it reads the apps again too.
-            if (isMainProcess) appEntryPoint.corpusIndexManager().let { if (it.isIndexReady.value) it.reindexApps() }
+            if (isMainProcess) appEntryPoint.corpusIndexManager().let { if (it.isAppsReady.value) it.reindexApps() }
         }
         if (!isMainProcess) return
         // A new wallpaper's colors or a display-size (density) change reaches this process as a configuration change
@@ -601,6 +641,7 @@ class App : Application() {
                 "Assistant", "Voice", "Gemini" -> com.pixel.intelligentsearch.feature.widget.getVoiceActionIntent(this)
                 "Now Playing" -> com.pixel.intelligentsearch.feature.widget.getNowPlayingIntent(this)
                 "Google Lens" -> com.pixel.intelligentsearch.feature.widget.getLensSearchIntent(this)
+                "Discover Page" -> com.pixel.intelligentsearch.feature.widget.getDiscoverPageIntent(this)
                 else -> com.pixel.intelligentsearch.feature.widget.getGeminiSearchIntent(this)
             }
             sb.append("circle=").append(intentSignature(circleIntent))
@@ -639,9 +680,12 @@ class App : Application() {
                     com.pixel.intelligentsearch.feature.widget.WidgetLaunchReceiver.clearHomeCache()
                 }
                 .filter { pkgs -> isRelevantWidgetPackageChange(pkgs) }
-                .collectLatest {
+                .collectLatest { pkgs ->
                     delay(APPS_SETTLED_MS)
                     widgetUpdater.get().updateAll()
+                    if (pkgs == null || pkgs.any { it in WIDGET_RELEVANT_PACKAGES }) {
+                        com.pixel.intelligentsearch.feature.launch.NotificationShortcut.sync(this@App)
+                    }
                     if (WidgetPaletteWatch.anyPlaced(this@App)) {
                         val isPixel = com.pixel.intelligentsearch.feature.widget.WidgetLaunchReceiver.homeIsPixelLauncher(this@App)
                         val sig = if (isPixel) "pixel" else computeWidgetTargetSignature()
@@ -669,6 +713,13 @@ class App : Application() {
     private fun warmupServices() {
         appScope.get().launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
+                DynamicThemeDetector.ensureObserverRegistered(this@App)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    runCatching {
+                        com.pixel.intelligentsearch.core.ui.prewarmGeminiPlateShader()
+                        com.pixel.intelligentsearch.core.ui.prewarmIdleFlowShader()
+                    }
+                }
                 if (widgetPalette == null) {
                     widgetPalette = DynamicThemeDetector.paletteFingerprint(this@App)
                 }

@@ -68,12 +68,21 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
 
-private val BULB_COLORS = arrayOf(
+private val BULB_COLORS_DARK = arrayOf(
     Color(0xFFFF3B4E), // Classic ruby crimson
     Color(0xFFFFC947), // Warm champagne amber
     Color(0xFF28DB82), // Jewel holly emerald
     Color(0xFF5BC2FF), // Winter ice sapphire
     Color(0xFFFFF1BA)  // Candlelight warm white
+)
+
+// Deep saturated jewel bulb palette for light surfaces (all >= 4:1 on white/frosted light cards).
+private val BULB_COLORS_LIGHT = arrayOf(
+    Color(0xFFC91C32), // Deep ruby crimson
+    Color(0xFFB86B00), // Burnished amber gold
+    Color(0xFF0E7C47), // Jewel holly emerald
+    Color(0xFF1467B3), // Deep winter sapphire
+    Color(0xFF8A3FA0)  // Heirloom plum amethyst
 )
 
 private val PINE_SHADOW = Color(0xFF0C3822)
@@ -132,7 +141,7 @@ private object SharedFestiveClock {
 }
 
 /**
- * Shared ~30fps festive clock (seconds) that respects reduced-motion settings, lifecycle state,
+ * Shared ~30fps festive clock (seconds) that respects reduced-motion settings, Battery Saver, lifecycle state,
  * and ADPF thermal throttling without instantiating [ADPFThermalManager] per composable.
  * Paused consumers read a frozen snapshot phase so they never invalidate while another composable animates.
  */
@@ -140,8 +149,9 @@ private object SharedFestiveClock {
 private fun rememberFestivePhase(isPaused: Boolean): FloatState {
     val throttle by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val animationsEnabled by rememberAnimationsEnabled()
+    val isPowerSave by rememberPowerSaveMode()
     val severeThermal = throttle >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
-    val shouldAnimate = !isPaused && animationsEnabled && !severeThermal
+    val shouldAnimate = !isPaused && animationsEnabled && !severeThermal && !isPowerSave
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val host = remember(lifecycleOwner.lifecycle) { SharedFestiveClock.hostFor(lifecycleOwner.lifecycle) }
@@ -269,9 +279,10 @@ fun FestiveStringLights(
                 val filamentPath = createC9BulbPath(bulbR * 0.48f)
 
                 // Cached smooth radial bokeh brushes (zero allocations during draw)
-                val haloMul = if (isDark) 1f else 0.72f
-                val radialHaloBrushes = Array(BULB_COLORS.size) { idx ->
-                    val c = BULB_COLORS[idx]
+                val bulbPalette = if (isDark) BULB_COLORS_DARK else BULB_COLORS_LIGHT
+                val haloMul = if (isDark) 1f else 0.52f
+                val radialHaloBrushes = Array(bulbPalette.size) { idx ->
+                    val c = bulbPalette[idx]
                     Brush.radialGradient(
                         colorStops = arrayOf(
                             0.0f to c.copy(alpha = (if (dense) 0.58f else 0.46f) * haloMul),
@@ -282,6 +293,8 @@ fun FestiveStringLights(
                         radius = haloR
                     )
                 }
+                val bulbRimStroke = if (isDark) null else Stroke(width = 0.65.dp.toPx(), join = StrokeJoin.Round)
+                val filamentAlphaMul = if (isDark) 0.64f else 0.34f
 
                 // Precompute pine needle fronds + berry positions for Tis the Season
                 val frondCount = if (dense) 44 else 0
@@ -366,8 +379,8 @@ fun FestiveStringLights(
                     for (i in 0 until bulbCount) {
                         val bx = bulbXs[i]
                         val by = bulbYs[i]
-                        val colorIdx = i % BULB_COLORS.size
-                        val c = BULB_COLORS[colorIdx]
+                        val colorIdx = i % bulbPalette.size
+                        val c = bulbPalette[colorIdx]
                         // Dual-wave heirloom twinkle: steady warm glow + soft alternating shimmer
                         val primaryWave = 0.5f + 0.5f * sin(t * 2.1f + i * 1.45f)
                         val shimmerWave = 0.5f + 0.5f * sin(t * 4.3f - i * 2.1f)
@@ -400,13 +413,20 @@ fun FestiveStringLights(
                                 // Teardrop C9 glass body
                                 drawPath(
                                     path = bulbPath,
-                                    color = c.copy(alpha = (0.86f + 0.14f * brightness).coerceIn(0f, 1f))
+                                    color = c.copy(alpha = (0.88f + 0.12f * brightness).coerceIn(0f, 1f))
                                 )
+                                if (bulbRimStroke != null) {
+                                    drawPath(
+                                        path = bulbPath,
+                                        color = Color(0x38000000),
+                                        style = bulbRimStroke
+                                    )
+                                }
                                 // Incandescent inner filament glow
                                 translate(left = 0f, top = bulbR * 0.48f) {
                                     drawPath(
                                         path = filamentPath,
-                                        color = STAR_CORE.copy(alpha = 0.64f * brightness)
+                                        color = STAR_CORE.copy(alpha = filamentAlphaMul * brightness)
                                     )
                                 }
                                 // Crisp curved glass specular glint
@@ -609,7 +629,7 @@ fun FestiveChristmasTree(
                         val pos = ornaments[i]
                         val wave = 0.5f + 0.5f * sin(t * 2.6f + i * 1.35f)
                         val boost = (wave + burstBoost * 0.85f).coerceIn(0f, 1f)
-                        val color = BULB_COLORS[i % BULB_COLORS.size]
+                        val color = BULB_COLORS_DARK[i % BULB_COLORS_DARK.size]
                         drawCircle(
                             color = color.copy(alpha = 0.34f * (0.55f + 0.45f * boost)),
                             radius = ornamentR * (1.85f + 0.45f * burstBoost),
@@ -877,8 +897,10 @@ fun FestiveSearchBarDecoration(
                     startY = 0f,
                     endY = h * 0.74f
                 )
-                val snowOutline = if (isDark) Color(0x558BC9EB) else Color(0x888CBAD6)
-                val snowOutlineStroke = Stroke(width = 0.9.dp.toPx(), join = StrokeJoin.Round)
+                val snowOutline = if (isDark) Color(0x558BC9EB) else Color(0xAA5A8AA8)
+                val snowOutlineStroke = Stroke(width = (if (isDark) 0.9.dp else 1.05.dp).toPx(), join = StrokeJoin.Round)
+                val snowShadowOffsetY = 1.4.dp.toPx()
+                val snowCloseShadowOffsetY = 0.7.dp.toPx()
                 val shoulder = Offset(w * 0.125f, h * 0.52f)
                 val bowCenter = Offset(w * 0.875f, h * 0.48f)
                 val sprigScale = (h * 0.036f).coerceAtLeast(0.58f)
@@ -898,16 +920,22 @@ fun FestiveSearchBarDecoration(
                         close()
                     }
                 }
-                val icicleBrush = Brush.verticalGradient(listOf(ICICLE_TOP, ICICLE_TIP), h * 0.50f, h * 0.96f)
+                val icicleBrush = Brush.verticalGradient(
+                    if (isDark) listOf(ICICLE_TOP, ICICLE_TIP) else listOf(Color(0xFFCDE7F9), Color(0xCC6EA5C9)),
+                    h * 0.50f,
+                    h * 0.96f
+                )
 
+                val bulbPalette = if (isDark) BULB_COLORS_DARK else BULB_COLORS_LIGHT
                 val bulbRadius = 2.6.dp.toPx()
                 val bulbHaloR = bulbRadius * 3.1f
-                val microHaloBrushes = Array(BULB_COLORS.size) { idx ->
-                    val c = BULB_COLORS[idx]
+                val haloMul = if (isDark) 1f else 0.56f
+                val microHaloBrushes = Array(bulbPalette.size) { idx ->
+                    val c = bulbPalette[idx]
                     Brush.radialGradient(
                         colorStops = arrayOf(
-                            0.0f to c.copy(alpha = 0.55f),
-                            0.45f to c.copy(alpha = 0.22f),
+                            0.0f to c.copy(alpha = 0.55f * haloMul),
+                            0.45f to c.copy(alpha = 0.22f * haloMul),
                             1.0f to Color.Transparent
                         ),
                         center = Offset.Zero,
@@ -921,6 +949,15 @@ fun FestiveSearchBarDecoration(
                     for (idx in iciclePaths.indices) {
                         drawPath(iciclePaths[idx], brush = icicleBrush)
                     }
+                    // Crisp subtle shadow beneath the snowdrift lip on light backgrounds so white snow separates cleanly.
+                    if (!isDark) {
+                        translate(left = 0f, top = snowShadowOffsetY) {
+                            drawPath(snowPath, color = Color(0x2E1F4054))
+                        }
+                        translate(left = 0f, top = snowCloseShadowOffsetY) {
+                            drawPath(snowPath, color = Color(0x22163345))
+                        }
+                    }
                     // 3D-shaded frosted snowdrift cap
                     drawPath(snowPath, brush = snowBrush)
                     drawPath(snowPath, color = snowOutline, style = snowOutlineStroke)
@@ -932,10 +969,10 @@ fun FestiveSearchBarDecoration(
                         val by = h * (if (i % 2 == 0) 0.40f else 0.30f)
                         val wave = 0.5f + 0.5f * sin(t * 2.4f + i * 1.3f)
                         val glow = 0.72f + 0.28f * wave
-                        val cIdx = i % BULB_COLORS.size
+                        val cIdx = i % bulbPalette.size
                         translate(left = bx, top = by) {
                             drawCircle(brush = microHaloBrushes[cIdx], radius = bulbHaloR, center = Offset.Zero, alpha = glow)
-                            drawCircle(color = BULB_COLORS[cIdx], radius = bulbRadius, center = Offset.Zero)
+                            drawCircle(color = bulbPalette[cIdx], radius = bulbRadius, center = Offset.Zero)
                             drawCircle(color = Color.White.copy(alpha = 0.85f), radius = bulbRadius * 0.32f, center = Offset(-bulbRadius * 0.25f, -bulbRadius * 0.25f))
                         }
                     }
@@ -995,13 +1032,14 @@ fun FestiveWidgetGarlandPreview(
                         quadraticTo(x0 + swagW * 0.5f, topY + sag * 2f, x0 + swagW, topY)
                     }
                 }
+                val bulbPalette = if (isDark) BULB_COLORS_DARK else BULB_COLORS_LIGHT
                 val bulbR = 3.2.dp.toPx()
                 val haloR = bulbR * 3.1f
                 val bulbPath = createC9BulbPath(bulbR)
                 val filamentPath = createC9BulbPath(bulbR * 0.45f)
-                val haloMul = if (isDark) 1f else 0.72f
-                val radialHaloBrushes = Array(BULB_COLORS.size) { idx ->
-                    val c = BULB_COLORS[idx]
+                val haloMul = if (isDark) 1f else 0.52f
+                val radialHaloBrushes = Array(bulbPalette.size) { idx ->
+                    val c = bulbPalette[idx]
                     Brush.radialGradient(
                         colorStops = arrayOf(
                             0.0f to c.copy(alpha = 0.58f * haloMul),
@@ -1012,6 +1050,8 @@ fun FestiveWidgetGarlandPreview(
                         radius = haloR
                     )
                 }
+                val bulbRimStroke = if (isDark) null else Stroke(width = 0.6.dp.toPx(), join = StrokeJoin.Round)
+                val filamentAlpha = if (isDark) 0.66f else 0.34f
                 val cordDark = Stroke(width = 3.4.dp.toPx(), cap = StrokeCap.Round)
                 val cordMid = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
                 val cordLight = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round)
@@ -1038,13 +1078,13 @@ fun FestiveWidgetGarlandPreview(
                         )
                     }
                     drawPath(cordPath, color = PINE_MID, style = cordMid)
-                    drawPath(cordPath, color = PINE_FROST, style = cordLight)
+                    drawPath(cordPath, color = if (isDark) Color(0xFF8BE5B3) else PINE_FROST, style = cordLight)
 
                     for (i in 0 until bulbCount) {
                         val frac = 0.08f + (i.toFloat() / (bulbCount - 1)) * 0.84f
                         val bx = leftX + span * frac
                         val by = swagY(frac)
-                        val cIdx = i % BULB_COLORS.size
+                        val cIdx = i % bulbPalette.size
                         translate(left = bx, top = by) {
                             rotate(degrees = swagTiltDeg(frac), pivot = Offset.Zero) {
                                 drawCircle(brush = radialHaloBrushes[cIdx], radius = haloR, center = Offset(0f, bulbR * 1.18f))
@@ -1061,9 +1101,12 @@ fun FestiveWidgetGarlandPreview(
                                     strokeWidth = 0.75.dp.toPx(),
                                     cap = StrokeCap.Round
                                 )
-                                drawPath(bulbPath, color = BULB_COLORS[cIdx])
+                                drawPath(bulbPath, color = bulbPalette[cIdx])
+                                if (bulbRimStroke != null) {
+                                    drawPath(bulbPath, color = Color(0x38000000), style = bulbRimStroke)
+                                }
                                 translate(left = 0f, top = bulbR * 0.46f) {
-                                    drawPath(filamentPath, color = STAR_CORE.copy(alpha = 0.66f))
+                                    drawPath(filamentPath, color = STAR_CORE.copy(alpha = filamentAlpha))
                                 }
                                 drawCircle(Color.White.copy(alpha = 0.88f), radius = bulbR * 0.24f, center = Offset(-bulbR * 0.28f, bulbR * 0.94f))
                             }

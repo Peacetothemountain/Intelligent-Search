@@ -67,7 +67,7 @@ object QueryNormalizer {
 
     /**
      * [text] with the letters that have no accent to take off written as they're typed without the key: "ß" as "ss",
-     * "ø" as "o", "æ" as "a". NFD leaves them whole, so "strasse" would never find "Straße".
+     * "ø" as "o", "æ" as "a", "ı"/"İ" as "i". NFD leaves them whole, so "strasse" would never find "Straße".
      */
     fun foldLetters(text: String): String {
         var sb: StringBuilder? = null
@@ -84,6 +84,7 @@ object QueryNormalizer {
                 'đ', 'Đ' -> first = 'd'
                 'þ', 'Þ' -> first = 't'
                 'ð', 'Ð' -> first = 'd'
+                'ı', 'İ' -> first = 'i'
                 else -> {
                     sb?.append(c)
                     continue
@@ -97,6 +98,24 @@ object QueryNormalizer {
             if (second != '\u0000') sb.append(second)
         }
         return sb?.toString() ?: text
+    }
+
+    internal fun isCombiningMark(c: Char): Boolean {
+        val type = Character.getType(c)
+        return type == Character.NON_SPACING_MARK.toInt() ||
+            type == Character.COMBINING_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt()
+    }
+
+    /**
+     * Folds raw initial letters into lowercase ASCII/folded equivalents (e.g. "ÉS" -> "es", "İS" -> "is"),
+     * taking the fast path when all characters are already ASCII.
+     */
+    internal fun foldInitials(raw: String): String {
+        if (raw.isEmpty()) return ""
+        if (isPureAscii(raw)) return raw.lowercase(java.util.Locale.ROOT)
+        val normalized = normalize(raw)
+        return if (' ' in normalized) normalized.replace(" ", "") else normalized
     }
 
     fun normalize(input: String?): String {
@@ -127,7 +146,7 @@ object QueryNormalizer {
             return sb.toString()
         }
         // Support CamelCase / PascalCase words (e.g. YouTube -> "yt", WhatsApp -> "wa", SoundCloud -> "sc")
-        val capitals = input.filter { it.isUpperCase() }.lowercase(java.util.Locale.ROOT)
+        val capitals = foldInitials(input.filter { it.isUpperCase() })
         if (capitals.length in 2..5) {
             return capitals
         }
@@ -136,26 +155,32 @@ object QueryNormalizer {
 
     /**
      * Extracts initials at both word boundaries and CamelCase transitions (e.g. "YouTube Music" -> "ytm",
-     * "WhatsApp Business" -> "wab"). Returns empty when fewer than 2 initials exist.
+     * "WhatsApp Business" -> "wab", "Éclair Studio" -> "es"). Returns empty when fewer than 2 initials exist.
      */
     fun extractCamelCaseInitials(input: String?): String {
         if (input.isNullOrBlank()) return ""
         val trimmed = input.trim()
         val sb = StringBuilder()
+        var hasPrev = false
+        var prevWasLetterOrDigit = false
+        var prevWasLower = false
         for (i in trimmed.indices) {
             val c = trimmed[i]
-            if (i == 0 && c.isLetterOrDigit()) {
-                sb.append(c)
-            } else if (c.isLetterOrDigit()) {
-                val prev = trimmed[i - 1]
-                val isAfterDelimiter = !prev.isLetterOrDigit()
-                val isCamelCaseTransition = prev.isLowerCase() && c.isUpperCase()
-                if (isAfterDelimiter || isCamelCaseTransition) {
-                    sb.append(c)
-                }
+            if (c.code >= 0x80 && isCombiningMark(c)) continue
+            if (!c.isLetterOrDigit()) {
+                hasPrev = true
+                prevWasLetterOrDigit = false
+                prevWasLower = false
+                continue
             }
+            if (!hasPrev || !prevWasLetterOrDigit || (prevWasLower && c.isUpperCase())) {
+                sb.append(c)
+            }
+            hasPrev = true
+            prevWasLetterOrDigit = true
+            prevWasLower = c.isLowerCase()
         }
-        val normalized = normalize(sb.toString()).replace(" ", "")
+        val normalized = foldInitials(sb.toString())
         return if (normalized.length >= 2) normalized else ""
     }
 

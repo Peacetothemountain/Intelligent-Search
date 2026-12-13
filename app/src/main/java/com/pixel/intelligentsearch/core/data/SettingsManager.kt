@@ -228,6 +228,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         val DEBUG_INCLUDE_HOLIDAY_THEMES = BooleanSetting("debug.include_holiday_themes", false)
         /** The user's consent to let on-device assistants search contacts (AppFunctions); off by default. */
         val APP_FUNCTIONS_SHARE_CONTACTS = BooleanSetting("appfunctions_share_contacts", false)
+        /** The user's consent to let on-device assistants search indexed files (AppFunctions); off by default. */
+        val APP_FUNCTIONS_SHARE_FILES = BooleanSetting("appfunctions_share_files", false)
         /** Pinned results, as JSON (ResultShortcuts); read through ResultShortcutStore. Older nickname and trigger word fields are ignored. */
         val RESULT_SHORTCUTS = StringSetting("result_shortcuts_json", "[]")
         /** At a Glance: timely cards above the empty search, on by default; each item has its own switch below, off by default. */
@@ -357,7 +359,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             BACK_TO_SEARCH_OVERLAY, DISABLED_WEB_SHORTCUTS, VIBRATION, OVERLAY_SHOW_MIC, DEBUG_UNLOCKED, DEBUG_VERBOSE_LOGGING,
             SHOW_KEYBOARD_ON_OPEN,
             DEBUG_SHOW_PERF_STATS, DEBUG_FORCE_SEARCH_ERROR, DEBUG_SIMULATE_LATENCY, DEBUG_MOCK_LARGE_DATASET,
-            DEBUG_MOCK_TRENDING, DEBUG_INCLUDE_HOLIDAY_THEMES, APP_FUNCTIONS_SHARE_CONTACTS, GLANCE_ENABLED, GLANCE_ALARM,
+            DEBUG_MOCK_TRENDING, DEBUG_INCLUDE_HOLIDAY_THEMES, APP_FUNCTIONS_SHARE_CONTACTS, APP_FUNCTIONS_SHARE_FILES,
+            GLANCE_ENABLED, GLANCE_ALARM,
             GLANCE_TIMERS, GLANCE_MEDIA, GLANCE_CALENDAR, GLANCE_BIRTHDAYS, GLANCE_CLOCK, GLANCE_CLOCK_STYLE,
             TODAY_BUTTON, TODAY_UP_NEXT, TODAY_WEATHER, TODAY_CATCH_UP, TODAY_CONTROLS, TODAY_PHONE, TODAY_LEFT_OFF,
             TODAY_EXTRAS, TODAY_LEAVE_BY, TODAY_MEMORIES,

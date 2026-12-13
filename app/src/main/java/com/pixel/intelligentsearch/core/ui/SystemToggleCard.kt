@@ -10,10 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import com.pixel.intelligentsearch.core.ui.icons.Icons
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.VolumeOff
-import com.pixel.intelligentsearch.core.ui.icons.automirrored.outlined.VolumeUp
-import com.pixel.intelligentsearch.core.ui.icons.outlined.*
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,7 +19,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -39,12 +35,13 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
-import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
+import com.pixel.intelligentsearch.core.ui.expressive.expressivePress
+
+private val SystemToggleCardRipple = ripple(bounded = true)
 
 @androidx.compose.runtime.Immutable
 data class SystemToggleUiState(
@@ -55,7 +52,9 @@ data class SystemToggleUiState(
     val isEnabled: Boolean,
     val isActionOnly: Boolean = false,
     val onToggle: (Boolean) -> Unit,
-    val onOpenSettings: () -> Unit = {}
+    val onOpenSettings: () -> Unit = {},
+    /** Reads the live OS (enabled, subtitle) state on resume and post-toggle so the card never shows stale cached UI. */
+    val readLiveState: (() -> Pair<Boolean, String>)? = null
 )
 
 /**
@@ -73,21 +72,61 @@ fun SystemToggleCard(
     modifier: Modifier = Modifier
 ) {
     var isChecked by remember(toggleState.id) { mutableStateOf(toggleState.isEnabled) }
+    var liveSubtitle by remember(toggleState.id) { mutableStateOf(toggleState.subtitle) }
+    val latestReadLiveState by rememberUpdatedState(toggleState.readLiveState)
+    val latestEnabled by rememberUpdatedState(toggleState.isEnabled)
+    val latestSubtitle by rememberUpdatedState(toggleState.subtitle)
+
+    fun syncFromLive() {
+        val live = latestReadLiveState?.invoke()
+        if (live != null) {
+            isChecked = live.first
+            liveSubtitle = live.second
+        } else {
+            isChecked = latestEnabled
+            liveSubtitle = latestSubtitle
+        }
+    }
 
     // Reconcile optimistic local state whenever external system service state changes
-    LaunchedEffect(toggleState.isEnabled) {
+    LaunchedEffect(toggleState.isEnabled, toggleState.subtitle) {
         isChecked = toggleState.isEnabled
-    }
-    // Wi-Fi (and Bluetooth on 13+) only open a system panel. If it is closed without a change the state above
-    // never changes, so drop the optimistic flip when the screen comes back.
-    androidx.lifecycle.compose.LifecycleResumeEffect(toggleState.isEnabled) {
-        isChecked = toggleState.isEnabled
-        onPauseOrDispose { }
+        liveSubtitle = toggleState.subtitle
     }
 
     val context = LocalContext.current
+
+    // Wi-Fi, Bluetooth, and settings-routed toggles open a system panel; refresh live OS state on resume
+    // so toggling inside the panel or cancelling without changes reflects immediately with zero stale UI.
+    androidx.lifecycle.compose.LifecycleResumeEffect(toggleState.id) {
+        syncFromLive()
+        onPauseOrDispose { }
+    }
+
+    // Observe external Auto-Rotate changes (e.g., Quick Settings tile) while the card stays visible.
+    DisposableEffect(context, toggleState.id) {
+        if (toggleState.id != "autorotate") {
+            onDispose { }
+        } else {
+            val uri = android.provider.Settings.System.getUriFor(android.provider.Settings.System.ACCELEROMETER_ROTATION)
+            val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    syncFromLive()
+                }
+            }
+            val registered = runCatching {
+                context.contentResolver.registerContentObserver(uri, false, observer)
+            }.isSuccess
+            onDispose {
+                if (registered) {
+                    runCatching { context.contentResolver.unregisterContentObserver(observer) }
+                }
+            }
+        }
+    }
+
     val view = LocalView.current
-    val sensoryEngine = remember(context) { TactileSonicEngine.get(context) }
+    val sensoryEngine = remember(context) { runCatching { TactileSonicEngine.get(context) }.getOrNull() }
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -95,27 +134,15 @@ fun SystemToggleCard(
     // 120Hz / 144Hz LTPO OLED Dynamic Refresh Rate Pacing
     LaunchedEffect(isPressed) {
         if (isPressed) {
-            sensoryEngine.tick(view)
-            WindowFramePacing.setDynamicLtpoPacing(view, isMoving = true)
+            val pacing = WindowFramePacing.acquireDynamicLtpoPacing(view)
             try {
                 kotlinx.coroutines.awaitCancellation()
             } finally {
-                // On release, and also if the card leaves mid-press, so the window never stays at high refresh.
-                WindowFramePacing.setDynamicLtpoPacing(view, isMoving = false)
+                // On release, and also if the card leaves mid-press, without clobbering concurrent leases.
+                pacing.release()
             }
         }
     }
-
-    // Material 3 Expressive Card Press Scale Micro-Physics (deferred to graphicsLayer to avoid recomposition)
-    val cardScaleState = animateFloatAsState(
-        targetValue = if (isPressed) ExpressiveMotionTokens.PRESS_SCALE_CARD else 1.0f,
-        animationSpec = if (isPressed) {
-            ExpressiveMotionTokens.Effects.FastSpatial()
-        } else {
-            ExpressiveMotionTokens.Spatial.ExpressiveDefault()
-        },
-        label = "systemToggleCardScale"
-    )
 
     // Tactile Icon Scale Elasticity (deferred to graphicsLayer)
     val iconScaleState = animateFloatAsState(
@@ -126,24 +153,24 @@ fun SystemToggleCard(
 
     val iconVector: ImageVector = remember(toggleState.iconType, isChecked) {
         when (toggleState.iconType) {
-            "flashlight" -> if (isChecked) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff
-            "bluetooth" -> if (isChecked) Icons.Outlined.BluetoothConnected else Icons.Outlined.Bluetooth
-            "wifi" -> if (isChecked) Icons.Outlined.Wifi else Icons.Outlined.WifiOff
-            "cellular" -> if (isChecked) Icons.Outlined.SignalCellularAlt else Icons.Outlined.SignalCellularOff
-            "airplane" -> if (isChecked) Icons.Outlined.AirplanemodeActive else Icons.Outlined.AirplanemodeInactive
-            "autorotate" -> Icons.Outlined.ScreenRotation
-            "dnd" -> if (isChecked) Icons.Outlined.DoNotDisturbOn else Icons.Outlined.DoNotDisturbOff
-            "battery" -> if (isChecked) Icons.Outlined.BatterySaver else Icons.Outlined.BatteryStd
-            "location" -> if (isChecked) Icons.Outlined.LocationOn else Icons.Outlined.LocationOff
-            "hotspot" -> if (isChecked) Icons.Outlined.WifiTethering else Icons.Outlined.WifiTetheringOff
-            "darkmode" -> if (isChecked) Icons.Outlined.DarkMode else Icons.Outlined.LightMode
-            "nightlight" -> Icons.Outlined.Nightlight
-            "nfc" -> Icons.Outlined.Nfc
-            "sound" -> if (isChecked) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp
-            "cast" -> Icons.Outlined.Cast
-            "brightness" -> Icons.Outlined.BrightnessMedium
-            "privacy" -> Icons.Outlined.Security
-            else -> Icons.Outlined.Tune
+            "flashlight" -> if (isChecked) Symbols.Outlined.FlashlightOn else Symbols.Outlined.FlashlightOff
+            "bluetooth" -> if (isChecked) Symbols.Outlined.BluetoothConnected else Symbols.Outlined.Bluetooth
+            "wifi" -> if (isChecked) Symbols.Outlined.Wifi else Symbols.Outlined.WifiOff
+            "cellular" -> if (isChecked) Symbols.Outlined.SignalCellularAlt else Symbols.Outlined.SignalCellularOff
+            "airplane" -> if (isChecked) Symbols.Outlined.AirplanemodeActive else Symbols.Outlined.AirplanemodeInactive
+            "autorotate" -> Symbols.Outlined.ScreenRotation
+            "dnd" -> if (isChecked) Symbols.Outlined.DoNotDisturbOn else Symbols.Outlined.DoNotDisturbOff
+            "battery" -> if (isChecked) Symbols.Outlined.BatterySaver else Symbols.Outlined.BatteryStd
+            "location" -> if (isChecked) Symbols.Outlined.LocationOn else Symbols.Outlined.LocationOff
+            "hotspot" -> if (isChecked) Symbols.Outlined.WifiTethering else Symbols.Outlined.WifiTetheringOff
+            "darkmode" -> if (isChecked) Symbols.Outlined.DarkMode else Symbols.Outlined.LightMode
+            "nightlight" -> Symbols.Outlined.Nightlight
+            "nfc" -> Symbols.Outlined.Nfc
+            "sound" -> if (isChecked) Symbols.AutoMirrored.Outlined.VolumeOff else Symbols.AutoMirrored.Outlined.VolumeUp
+            "cast" -> Symbols.Outlined.Cast
+            "brightness" -> Symbols.Outlined.BrightnessMedium
+            "privacy" -> Symbols.Outlined.Security
+            else -> Symbols.Outlined.Tune
         }
     }
 
@@ -215,9 +242,9 @@ fun SystemToggleCard(
     }
 
     // Derive dynamic subtitle synchronized with live toggle state to prevent visual contradiction
-    val dynamicSubtitle = remember(toggleState.id, toggleState.subtitle, isChecked) {
+    val dynamicSubtitle = remember(toggleState.id, liveSubtitle, isChecked) {
         if (toggleState.isActionOnly) {
-            toggleState.subtitle
+            liveSubtitle
         } else {
             when (toggleState.iconType) {
                 "flashlight" -> if (isChecked) "Flashlight is on" else "Flashlight is off"
@@ -226,7 +253,7 @@ fun SystemToggleCard(
                 "darkmode" -> if (isChecked) "Dark theme is on" else "Dark theme is off"
                 "autorotate" -> if (isChecked) "Auto-rotate is on" else "Auto-rotate is off"
                 "sound" -> if (isChecked) "Sound is muted" else "Sound is active"
-                else -> toggleState.subtitle
+                else -> liveSubtitle
             }
         }
     }
@@ -247,39 +274,44 @@ fun SystemToggleCard(
         }
     }
 
+    val pressDownTick = remember(sensoryEngine, view) { { sensoryEngine?.tick(view); Unit } }
+    val elevationProvider = remember(animatedElevationState) { { animatedElevationState.value } }
+    val borderColorProvider = remember(animatedBorderColorState) { { animatedBorderColorState.value } }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .then(accessibilityModifier)
-            .graphicsLayer {
-                val s = cardScaleState.value
-                scaleX = s
-                scaleY = s
-                shadowElevation = animatedElevationState.value.toPx()
-                shape = cardShape
-                clip = true
-            }
-            .drawWithCache {
-                val outline = cardShape.createOutline(size, layoutDirection, this)
-                onDrawBehind { drawOutline(outline, animatedContainerColorState.value) }
-            }
+            .expressivePress(
+                interactionSource = interactionSource,
+                rest = cardShape,
+                onPressDownTick = pressDownTick,
+                shadowElevation = elevationProvider,
+                borderWidth = 1.dp,
+                borderColor = borderColorProvider
+            )
+            .drawBehind { drawRect(animatedContainerColorState.value) }
             .combinedClickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = SystemToggleCardRipple,
                 onClick = {
                     if (toggleState.isActionOnly) {
-                        sensoryEngine.click(view)
+                        sensoryEngine?.click(view)
                         toggleState.onOpenSettings()
                     } else {
                         val newState = !isChecked
-                        if (!opensSettingsOnly()) isChecked = newState
-                        sensoryEngine.toggle(view)
+                        val settingsOnly = opensSettingsOnly()
+                        if (!settingsOnly) isChecked = newState
+                        sensoryEngine?.toggle(view)
                         toggleState.onToggle(newState)
+                        if (!settingsOnly && latestReadLiveState != null) {
+                            syncFromLive()
+                        }
                     }
                 },
                 onLongClick = {
-                    sensoryEngine.click(view)
+                    sensoryEngine?.click(view)
                     toggleState.onOpenSettings()
                 }
             )
@@ -315,10 +347,9 @@ fun SystemToggleCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = toggleState.title,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = GoogleSansFlex
+                    fontWeight = FontWeight.SemiBold
                 )
 
                 Spacer(modifier = Modifier.height(2.dp))
@@ -333,9 +364,8 @@ fun SystemToggleCard(
                 ) { currentSubtitle ->
                     Text(
                         text = currentSubtitle,
-                        color = if (isChecked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outline,
-                        fontSize = 13.sp,
-                        fontFamily = GoogleSansFlex,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -346,7 +376,7 @@ fun SystemToggleCard(
 
             if (toggleState.isActionOnly) {
                 Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
+                    imageVector = Symbols.Outlined.ChevronRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(24.dp)
@@ -356,19 +386,17 @@ fun SystemToggleCard(
                 com.pixel.intelligentsearch.core.ui.expressive.GoogleMessagesSwitch(
                     checked = isChecked,
                     onCheckedChange = { newState ->
-                        if (!opensSettingsOnly()) isChecked = newState
-                        sensoryEngine.toggle(view)
+                        val settingsOnly = opensSettingsOnly()
+                        if (!settingsOnly) isChecked = newState
                         toggleState.onToggle(newState)
+                        if (!settingsOnly && latestReadLiveState != null) {
+                            syncFromLive()
+                        }
                     },
                     modifier = Modifier.clearAndSetSemantics { }
                 )
             }
         }
-        AnimatedCardBorder(
-            shape = cardShape,
-            colorState = animatedBorderColorState,
-            modifier = Modifier.matchParentSize()
-        )
     }
 }
 
@@ -417,16 +445,16 @@ fun VolumeSliderCard(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val sensoryEngine = remember(context) { TactileSonicEngine.get(context) }
+    val sensoryEngine = remember(context) { runCatching { TactileSonicEngine.get(context) }.getOrNull() }
     val safeMax = maxLevel.coerceAtLeast(1)
     var level by remember(streamType) { mutableFloatStateOf(currentLevel.coerceIn(0, safeMax).toFloat()) }
     LaunchedEffect(currentLevel, safeMax) {
         level = currentLevel.coerceIn(0, safeMax).toFloat()
     }
     val icon = when (streamType) {
-        android.media.AudioManager.STREAM_RING -> Icons.Outlined.NotificationsActive
-        android.media.AudioManager.STREAM_ALARM -> Icons.Outlined.Alarm
-        else -> if (level <= 0f) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp
+        android.media.AudioManager.STREAM_RING -> Symbols.Outlined.NotificationsActive
+        android.media.AudioManager.STREAM_ALARM -> Symbols.Outlined.Alarm
+        else -> if (level <= 0f) Symbols.AutoMirrored.Outlined.VolumeOff else Symbols.AutoMirrored.Outlined.VolumeUp
     }
 
     val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -458,10 +486,8 @@ fun VolumeSliderCard(
                 // The slider below carries the title as its name, so TalkBack reads it once, with the level.
                 Text(
                     text = title,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    fontFamily = GoogleSansFlex,
                     modifier = Modifier.clearAndSetSemantics {}
                 )
                 val sliderSteps = (safeMax - 1).coerceAtLeast(0)
@@ -472,7 +498,7 @@ fun VolumeSliderCard(
                     onValueChange = { newValue ->
                         val stepped = newValue.roundToInt().coerceIn(0, safeMax)
                         if (stepped != level.toInt()) {
-                            sensoryEngine.tick(view)
+                            sensoryEngine?.tick(view)
                             onVolumeChange(stepped)
                         }
                         level = stepped.toFloat()

@@ -14,8 +14,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawModifierNode
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
@@ -28,6 +28,9 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.core.graphics.withTranslation
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
@@ -100,7 +103,7 @@ fun rememberMatteShellLook(
  * shadow. The only addition is a fine static film grain over the container, as often lighter as darker, so the
  * container keeps its colour and only turns matte.
  *
- * The grain is a baked tile ([MatteGrain]) held in a brush built once per size ([drawWithCache]), so nothing is
+ * The grain is a baked tile ([MatteGrain]) held in a brush cached inside a [CacheDrawModifierNode], so nothing is
  * re-rendered from frame to frame and a page of shells scrolls as cheaply as plain cards.
  */
 fun Modifier.matteShell(look: MatteShellLook, shape: Shape): Modifier =
@@ -120,16 +123,7 @@ fun Modifier.matteShell(look: MatteShellLook, shape: Shape): Modifier =
         .then(if (look.border != null) Modifier.border(look.border, shape) else Modifier)
         .background(look.container, shape)
         .clip(shape)
-        .then(
-            if (look.grainAlpha > 0f) {
-                Modifier.drawWithCache {
-                    val grain = if (MatteGrain.drawn) MatteGrain.brush(MatteGrain.cellPxFor(density)) else null
-                    onDrawBehind {
-                        if (grain != null) drawRect(grain, alpha = look.grainAlpha)
-                    }
-                }
-            } else Modifier
-        )
+        .then(if (look.grainAlpha > 0f) MatteGrainElement(look.grainAlpha) else Modifier)
 
 /**
  * Bounded cache of immutable native Skia [android.graphics.BlurMaskFilter]s keyed by blur radius pixel bits so
@@ -150,6 +144,45 @@ private object ShellShadowBlurCache {
 }
 
 /**
+ * Bounded cache of effectively immutable [android.graphics.Paint] instances keyed by `(argb, blurPxBits)` so
+ * recompositions, animated card resizes, and sibling lit shells share the same configured `Paint` without
+ * per-frame or per-recomposition allocations.
+ */
+internal object ShellShadowPaintCache {
+    private const val MAX_ENTRIES = 32
+    private data class Key(val argb: Int, val blurBits: Int)
+
+    private val paints = object : LinkedHashMap<Key, android.graphics.Paint>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, android.graphics.Paint>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun get(argb: Int, blurPx: Float): android.graphics.Paint {
+        val normalizedBlur = if (blurPx > 0f) blurPx else 0f
+        val key = Key(argb, normalizedBlur.toRawBits())
+        return paints.getOrPut(key) {
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = argb
+                if (normalizedBlur > 0f) {
+                    maskFilter = ShellShadowBlurCache.get(normalizedBlur)
+                }
+            }
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    @Synchronized
+    internal fun sizeForTest(): Int = paints.size
+
+    @androidx.annotation.VisibleForTesting
+    @Synchronized
+    internal fun clearForTest() {
+        paints.clear()
+    }
+}
+
+/**
  * A soft shadow (or light) of [color] behind the element in [shape], blurred by [radius] and moved by [offset]: the
  * same blurred shape Compose's dropShadow draws (a [android.graphics.BlurMaskFilter] of that radius), drawn straight
  * onto the canvas instead of into a bitmap. Compose's dropShadow renders and blurs a new bitmap on the main thread
@@ -157,44 +190,116 @@ private object ShellShadowBlurCache {
  * whole area every frame; drawn directly, a rounded rectangle's blur is Android's own fast path on the render thread
  * and a new height costs nothing.
  */
-fun Modifier.shellShadow(shape: Shape, radius: Dp, color: Color, offset: DpOffset = DpOffset.Zero): Modifier {
-    val argb = color.toArgb()
-    var cachedBlur = Float.NaN
-    var cachedPaint: android.graphics.Paint? = null
-    return drawWithCache {
-        val blur = radius.toPx()
-        val dx = offset.x.toPx()
-        val dy = offset.y.toPx()
-        val paint = cachedPaint?.takeIf { blur == cachedBlur }
-            ?: android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = argb
-                if (blur > 0f) maskFilter = ShellShadowBlurCache.get(blur)
-            }.also {
-                cachedBlur = blur
-                cachedPaint = it
+fun Modifier.shellShadow(shape: Shape, radius: Dp, color: Color, offset: DpOffset = DpOffset.Zero): Modifier =
+    this then ShellShadowElement(shape, radius, color, offset)
+
+private data class ShellShadowElement(
+    val shape: Shape,
+    val radius: Dp,
+    val color: Color,
+    val offset: DpOffset
+) : ModifierNodeElement<ShellShadowNode>() {
+    override fun create(): ShellShadowNode = ShellShadowNode(shape, radius, color, offset)
+
+    override fun update(node: ShellShadowNode) {
+        node.update(shape, radius, color, offset)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "shellShadow"
+        properties["shape"] = shape
+        properties["radius"] = radius
+        properties["color"] = color
+        properties["offset"] = offset
+    }
+}
+
+private class ShellShadowNode(
+    private var shape: Shape,
+    private var radius: Dp,
+    private var color: Color,
+    private var offset: DpOffset
+) : DelegatingNode() {
+    private val drawNode: CacheDrawModifierNode = delegate(
+        CacheDrawModifierNode {
+            if (size.width <= 0f || size.height <= 0f) {
+                return@CacheDrawModifierNode onDrawBehind {}
             }
-        val outline = shape.createOutline(size, layoutDirection, this)
-        val rounded = (outline as? Outline.Rounded)?.roundRect
-        // A rounded rectangle with one radius all round draws as one; anything else as its path.
-        val uniform = rounded != null && rounded.topLeftCornerRadius == rounded.topRightCornerRadius &&
-            rounded.topLeftCornerRadius == rounded.bottomRightCornerRadius && rounded.topLeftCornerRadius == rounded.bottomLeftCornerRadius
-        val path = if (uniform || outline is Outline.Rectangle) null else when (outline) {
-            is Outline.Rounded -> androidx.compose.ui.graphics.Path().apply { addRoundRect(outline.roundRect) }
-            is Outline.Generic -> outline.path
-        }.asAndroidPath()
-        onDrawBehind {
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.withTranslation(dx, dy) {
-                    when {
-                        uniform -> drawRoundRect(
-                            rounded.left, rounded.top, rounded.right, rounded.bottom,
-                            rounded.topLeftCornerRadius.x, rounded.topLeftCornerRadius.y, paint
-                        )
-                        path != null -> drawPath(path, paint)
-                        else -> drawRect(0f, 0f, size.width, size.height, paint)
+            val blur = radius.toPx()
+            val dx = offset.x.toPx()
+            val dy = offset.y.toPx()
+            val paint = ShellShadowPaintCache.get(color.toArgb(), blur)
+            val outline = shape.createOutline(size, layoutDirection, this)
+            val rounded = (outline as? Outline.Rounded)?.roundRect
+            // A rounded rectangle with one radius all round draws as one; anything else as its path.
+            val uniform = rounded != null && rounded.topLeftCornerRadius == rounded.topRightCornerRadius &&
+                rounded.topLeftCornerRadius == rounded.bottomRightCornerRadius && rounded.topLeftCornerRadius == rounded.bottomLeftCornerRadius
+            val path = if (uniform || outline is Outline.Rectangle) null else when (outline) {
+                is Outline.Rounded -> androidx.compose.ui.graphics.Path().apply { addRoundRect(outline.roundRect) }
+                is Outline.Generic -> outline.path
+            }.asAndroidPath()
+            onDrawBehind {
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.withTranslation(dx, dy) {
+                        when {
+                            uniform -> drawRoundRect(
+                                rounded.left, rounded.top, rounded.right, rounded.bottom,
+                                rounded.topLeftCornerRadius.x, rounded.topLeftCornerRadius.y, paint
+                            )
+                            path != null -> drawPath(path, paint)
+                            else -> drawRect(0f, 0f, size.width, size.height, paint)
+                        }
                     }
                 }
             }
+        }
+    )
+
+    fun update(shape: Shape, radius: Dp, color: Color, offset: DpOffset) {
+        if (this.shape != shape || this.radius != radius || this.color != color || this.offset != offset) {
+            this.shape = shape
+            this.radius = radius
+            this.color = color
+            this.offset = offset
+            drawNode.invalidateDrawCache()
+        }
+    }
+}
+
+private data class MatteGrainElement(
+    val grainAlpha: Float
+) : ModifierNodeElement<MatteGrainNode>() {
+    override fun create(): MatteGrainNode = MatteGrainNode(grainAlpha)
+
+    override fun update(node: MatteGrainNode) {
+        node.update(grainAlpha)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "matteGrain"
+        properties["grainAlpha"] = grainAlpha
+    }
+}
+
+private class MatteGrainNode(
+    private var grainAlpha: Float
+) : DelegatingNode() {
+    private val drawNode: CacheDrawModifierNode = delegate(
+        CacheDrawModifierNode {
+            if (size.width <= 0f || size.height <= 0f) {
+                return@CacheDrawModifierNode onDrawBehind {}
+            }
+            val grain = if (MatteGrain.drawn) MatteGrain.brush(MatteGrain.cellPxFor(density)) else null
+            onDrawBehind {
+                if (grain != null) drawRect(grain, alpha = grainAlpha)
+            }
+        }
+    )
+
+    fun update(grainAlpha: Float) {
+        if (this.grainAlpha != grainAlpha) {
+            this.grainAlpha = grainAlpha
+            drawNode.invalidateDrawCache()
         }
     }
 }

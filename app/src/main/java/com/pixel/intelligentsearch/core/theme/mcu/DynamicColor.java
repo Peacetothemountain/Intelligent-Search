@@ -252,7 +252,10 @@ public final class DynamicColor {
    */
   @NonNull
   public Hct getHct(@NonNull DynamicScheme scheme) {
-    Hct cachedAnswer = hctCache.get(scheme);
+    Hct cachedAnswer;
+    synchronized (hctCache) {
+      cachedAnswer = hctCache.get(scheme);
+    }
     if (cachedAnswer != null) {
       return cachedAnswer;
     }
@@ -265,11 +268,13 @@ public final class DynamicColor {
     double tone = getTone(scheme);
     Hct answer = palette.apply(scheme).getHct(tone);
     // NOMUTANTS--trivial test with onerous dependency injection requirement.
-    if (hctCache.size() > 4) {
-      hctCache.clear();
+    synchronized (hctCache) {
+      if (hctCache.size() > 4) {
+        hctCache.clear();
+      }
+      // NOMUTANTS--trivial test with onerous dependency injection requirement.
+      hctCache.put(scheme, answer);
     }
-    // NOMUTANTS--trivial test with onerous dependency injection requirement.
-    hctCache.put(scheme, answer);
     return answer;
   }
 

@@ -31,7 +31,12 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
      * A zone a query named, with how its name is shown ("Tokyo", "PST"). A zone abbreviation for a region that keeps
      * daylight saving has [daylightLabel], the name its clock goes by in summer ("PDT"), shown whenever it is in force.
      */
-    private data class Place(val zone: ZoneId, val label: String, val daylightLabel: String? = null) {
+    private data class Place(
+        val zone: ZoneId,
+        val label: String,
+        val daylightLabel: String? = null,
+        val isLocal: Boolean = false
+    ) {
         fun labelAt(instant: Instant): String =
             if (daylightLabel != null && zone.rules.isDaylightSavings(instant)) daylightLabel else label
     }
@@ -55,15 +60,14 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
         }
         val query = normalizeTrimmed(text)
         val hasTimeWord = "time" in query
-        val mayBeConversion = (" in " in query || " to " in query || " into " in query) &&
-            (query.any { it in '0'..'9' } || "noon" in query || "midnight" in query)
-        if (!hasTimeWord && !mayBeConversion) return null
+        val hasClockCue = query.any { it in '0'..'9' } || "noon" in query || "midnight" in query
+        if (!hasTimeWord && !hasClockCue) return null
         return try {
             if (hasTimeWord && query in LOCAL_PHRASES) {
                 val now = now().atZone(localZone)
                 return TimeAnswer(time(now.toLocalTime(), is24Hour), "Current local time")
             }
-            (if (mayBeConversion) conversion(query, is24Hour) else null)
+            (if (hasClockCue) conversion(query, is24Hour, localZone) else null)
                 ?: (if (hasTimeWord) placeTime(query, is24Hour, localZone) else null)
         } catch (_: DateTimeException) {
             null
@@ -91,12 +95,29 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
         return TimeAnswer(time(there.toLocalTime(), is24Hour), "Current time in ${place.labelAt(now)}$day")
     }
 
-    /** "3pm PST in IST", "15:00 utc to est", "9:30 am tokyo time to london": the time of day today in the first zone. */
-    private fun conversion(query: String, is24Hour: Boolean): TimeAnswer? {
-        val match = CONVERSION_REGEX.matchEntire(query) ?: return null
-        val timeOfDay = clockTime(match.groupValues[1]) ?: return null
-        val from = resolve(match.groupValues[2], explicit = query.startsWith("convert ")) ?: return null
-        val to = resolve(match.groupValues[3], explicit = true) ?: return null
+    /**
+     * Converts a specified time of day between zones or to local time:
+     * - "3pm PST in IST", "15:00 utc to est", "14:30 utc in nyc", "9:30 am tokyo time to london"
+     * - "10am pst to local", "3pm local in tokyo", "9am gmt" (converts to [localZone])
+     */
+    private fun conversion(query: String, is24Hour: Boolean, localZone: ZoneId): TimeAnswer? {
+        val explicitLead = query.startsWith("convert ") || query.startsWith("what")
+        val twoZone = CONVERSION_REGEX.matchEntire(query)
+        if (twoZone != null) {
+            val timeOfDay = clockTime(twoZone.groupValues[1]) ?: return null
+            val from = resolveWithLocal(twoZone.groupValues[2], explicit = explicitLead, localZone = localZone) ?: return null
+            val to = resolveWithLocal(twoZone.groupValues[3], explicit = true, localZone = localZone) ?: return null
+            return formatConversion(timeOfDay, from, to, is24Hour)
+        }
+        if (" in " in query || " to " in query || " into " in query) return null
+        val singleZone = LOCAL_CONVERSION_REGEX.matchEntire(query) ?: return null
+        val timeOfDay = clockTime(singleZone.groupValues[1]) ?: return null
+        val from = resolve(singleZone.groupValues[2], explicit = explicitLead) ?: return null
+        val to = Place(localZone, "local time", isLocal = true)
+        return formatConversion(timeOfDay, from, to, is24Hour)
+    }
+
+    private fun formatConversion(timeOfDay: LocalTime, from: Place, to: Place, is24Hour: Boolean): TimeAnswer {
         val fromDate = now().atZone(from.zone).toLocalDate()
         val start = ZonedDateTime.of(fromDate, timeOfDay, from.zone)
         val end = start.withZoneSameInstant(to.zone)
@@ -109,7 +130,15 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
             else -> ", $dayOffset days"
         }
         val instant = start.toInstant()
-        return TimeAnswer(time(end.toLocalTime(), is24Hour), "In ${to.labelAt(instant)}$day · ${time(timeOfDay, is24Hour)} ${from.labelAt(instant)}")
+        val targetLabel = if (to.isLocal) "Local time$day" else "In ${to.labelAt(instant)}$day"
+        val sourceLabel = if (from.isLocal) "local" else from.labelAt(instant)
+        return TimeAnswer(time(end.toLocalTime(), is24Hour), "$targetLabel · ${time(timeOfDay, is24Hour)} $sourceLabel")
+    }
+
+    private fun resolveWithLocal(text: String, explicit: Boolean, localZone: ZoneId): Place? {
+        val cleaned = text.replace('-', ' ').replace(NOT_LETTERS, "").trim().replace(WHITESPACE, " ")
+        if (cleaned in LOCAL_TARGET_PHRASES) return Place(localZone, "local time", isLocal = true)
+        return resolve(text, explicit)
     }
 
     /** "3pm", "3:30 pm", "15:00", "noon", "midnight"; a bare hour needs am or pm, so "5 days" isn't a time. */
@@ -241,10 +270,18 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
         )
         val PLACE_LAST_REGEX = Regex("^(?:current |what's |whats )?$PLACE (?:local )?time(?: now| right now)?$")
 
+        val LOCAL_TARGET_PHRASES = setOf(
+            "local", "local time", "my", "my time", "my local", "my local time", "here", "current", "current time"
+        )
+
         private const val MERIDIEM = "am|pm|a\\.m\\.|p\\.m\\."
+        private const val CONVERSION_LEAD = "(?:(?:convert|what(?:'s|s| is)|what time is) )?"
         val TIME_REGEX = Regex("^(\\d{1,2})(?::(\\d{2}))? ?($MERIDIEM)?$")
         val CONVERSION_REGEX = Regex(
-            "^(?:convert )?(noon|midnight|\\d{1,2}(?::\\d{2})? ?(?:$MERIDIEM)?) $PLACE (?:in|to|into) $PLACE$"
+            "^$CONVERSION_LEAD(noon|midnight|\\d{1,2}(?::\\d{2})? ?(?:$MERIDIEM)?) $PLACE (?:in|to|into) $PLACE$"
+        )
+        val LOCAL_CONVERSION_REGEX = Regex(
+            "^$CONVERSION_LEAD(noon|midnight|\\d{1,2}(?::\\d{2})? ?(?:$MERIDIEM)?) $PLACE$"
         )
 
         /**

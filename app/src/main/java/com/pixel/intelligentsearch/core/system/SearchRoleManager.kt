@@ -35,49 +35,38 @@ object SearchRoleManager {
         return roleManager.isRoleHeld(role)
     }
 
-    fun openDefaultSearchEngineSettings(context: Context) {
-        ensureUserSetupSearchEngineAllowlist(context)
+    /** Resolves the best system settings [Intent] for picking the default search engine. */
+    fun resolveDefaultSearchEngineSettingsIntent(context: Context, newTask: Boolean = true): Intent {
+        fun Intent.withOptionalNewTask(): Intent = if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else this
         // Direct intent to Android system Default Search Engine selection page
         try {
             val role = getAvailableSearchRole(context) ?: ROLE_SEARCH_ENGINE
-            val intent = Intent("android.intent.action.MANAGE_DEFAULT_APP").apply {
-                putExtra("android.intent.extra.ROLE_NAME", role)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (intent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(intent)
-                return
-            }
+            val intent = Intent("android.intent.action.MANAGE_DEFAULT_APP")
+                .putExtra("android.intent.extra.ROLE_NAME", role)
+                .withOptionalNewTask()
+            if (intent.resolveActivity(context.packageManager) != null) return intent
         } catch (_: Exception) {}
 
         // Direct intent to Android 17 QPR2 native Default Search Engine settings page
         try {
-            val dseIntent = Intent("android.settings.DEFAULT_SEARCH_ENGINE_SETTINGS").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (dseIntent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(dseIntent)
-                return
-            }
+            val dseIntent = Intent("android.settings.DEFAULT_SEARCH_ENGINE_SETTINGS").withOptionalNewTask()
+            if (dseIntent.resolveActivity(context.packageManager) != null) return dseIntent
         } catch (_: Exception) {}
 
         // Fallback to Android system Default Apps Settings page
         try {
-            val intent = Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (intent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(intent)
-                return
-            }
+            val intent = Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).withOptionalNewTask()
+            if (intent.resolveActivity(context.packageManager) != null) return intent
         } catch (_: Exception) {}
 
         // Fallback to System Settings
+        return Intent(android.provider.Settings.ACTION_SETTINGS).withOptionalNewTask()
+    }
+
+    fun openDefaultSearchEngineSettings(context: Context) {
+        ensureUserSetupSearchEngineAllowlist(context)
         try {
-            val intent = Intent(android.provider.Settings.ACTION_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
+            context.startActivity(resolveDefaultSearchEngineSettingsIntent(context, newTask = true))
         } catch (_: Exception) {}
     }
 

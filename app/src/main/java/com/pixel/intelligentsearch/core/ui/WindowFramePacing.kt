@@ -6,7 +6,12 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.view.Display
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
+import androidx.annotation.VisibleForTesting
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
@@ -38,6 +43,82 @@ object WindowFramePacing {
     }
 
     /**
+     * Idempotent release token for a shared-view or shared-window frame-pacing lease.
+     * Calling [release] more than once is a safe no-op so overlapping cleanup paths (`try`/`finally`,
+     * `onDispose`, or service `detach`) can never decrement another active consumer's reference count.
+     */
+    fun interface PacingHandle {
+        fun release()
+    }
+
+    private val NO_OP_HANDLE = PacingHandle {}
+
+    private class ViewPacingState {
+        var tokenCount: Int = 0
+        var legacyCount: Int = 0
+        val totalCount: Int get() = tokenCount + legacyCount
+    }
+
+    private class WindowPacingState {
+        var tokenCount: Int = 0
+        var legacyActive: Boolean = false
+        val totalCount: Int get() = tokenCount + if (legacyActive) 1 else 0
+    }
+
+    private val pacingLock = Any()
+    private val viewPacingStates = WeakHashMap<View, ViewPacingState>()
+    private val windowPacingStates = WeakHashMap<Window, WindowPacingState>()
+
+    @VisibleForTesting
+    @Volatile
+    internal var onDynamicLtpoStateChangedForTest: ((View, Boolean) -> Unit)? = null
+
+    @VisibleForTesting
+    @Volatile
+    internal var onHighRefreshStateChangedForTest: ((Activity, Boolean) -> Unit)? = null
+
+    /**
+     * Acquires a ref-counted high-refresh-rate lease on [activity]'s window and returns an idempotent
+     * [PacingHandle]. High refresh rate stays active until the last active consumer releases its handle.
+     */
+    fun acquireHighRefreshRate(activity: Activity?): PacingHandle {
+        val window = activity?.window ?: return NO_OP_HANDLE
+        val activate = synchronized(pacingLock) {
+            val state = windowPacingStates.getOrPut(window) { WindowPacingState() }
+            val wasActive = state.totalCount > 0
+            state.tokenCount++
+            !wasActive
+        }
+        if (activate) {
+            applyHighRefreshRate(activity)
+        }
+        val activityRef = WeakReference(activity)
+        val windowRef = WeakReference(window)
+        val released = AtomicBoolean(false)
+        return PacingHandle {
+            if (!released.compareAndSet(false, true)) return@PacingHandle
+            val targetWindow = windowRef.get()
+            val targetActivity = activityRef.get()
+            windowRef.clear()
+            activityRef.clear()
+            if (targetWindow == null) return@PacingHandle
+            val deactivate = synchronized(pacingLock) {
+                val state = windowPacingStates[targetWindow] ?: return@synchronized false
+                if (state.tokenCount > 0) state.tokenCount--
+                if (state.totalCount == 0) {
+                    windowPacingStates.remove(targetWindow)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (deactivate && targetActivity != null) {
+                applyRestoreDefaultRefreshRate(targetActivity)
+            }
+        }
+    }
+
+    /**
      * Escalates display refresh rate to maximum (120Hz / 144Hz) for interactive gestures,
      * flings, predictive back animations, and search overlay expansions.
      * Uses seamless Adaptive Refresh Rate (ARR) on Android 14+ / 15+ / 17 without physical
@@ -45,13 +126,19 @@ object WindowFramePacing {
      */
     fun setHighRefreshRateCategory(activity: Activity?) {
         if (activity == null) return
-        setFrameRateCategory(activity, FRAME_RATE_CATEGORY_HIGH)
-        enableHardwareTouchBoost(activity, true)
-        // On Android 15+ (API 35+), ARR and requested frame rate categories handle
-        // 120Hz/144Hz transitions seamlessly without mode renegotiation stutter.
-        // Fall back to preferredDisplayModeId on Android 12–14 (API 31–34).
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            lockMaxDisplayRefreshRate(activity)
+        val window = activity.window
+        if (window == null) {
+            applyHighRefreshRate(activity)
+            return
+        }
+        val activate = synchronized(pacingLock) {
+            val state = windowPacingStates.getOrPut(window) { WindowPacingState() }
+            val wasActive = state.totalCount > 0
+            state.legacyActive = true
+            !wasActive
+        }
+        if (activate) {
+            applyHighRefreshRate(activity)
         }
     }
 
@@ -60,12 +147,52 @@ object WindowFramePacing {
      * preferred category, touch boost on (Android's own default) and the panel's LTPO scaling unlocked. Pinning the
      * "normal" category here instead held the whole window near 60 Hz, without touch boost, for every animation and
      * scroll after the first back swipe, which is what made later motion feel sluggish.
+     *
+     * Active ref-counted leases acquired via [acquireHighRefreshRate] keep high refresh rate alive until they release.
      */
     fun restoreDefaultRefreshRate(activity: Activity?) {
         if (activity == null) return
+        val window = activity.window
+        if (window == null) {
+            applyRestoreDefaultRefreshRate(activity)
+            return
+        }
+        val deactivate = synchronized(pacingLock) {
+            val state = windowPacingStates[window]
+            if (state == null) {
+                true
+            } else {
+                state.legacyActive = false
+                if (state.totalCount == 0) {
+                    windowPacingStates.remove(window)
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        if (deactivate) {
+            applyRestoreDefaultRefreshRate(activity)
+        }
+    }
+
+    private fun applyHighRefreshRate(activity: Activity) {
+        setFrameRateCategory(activity, FRAME_RATE_CATEGORY_HIGH)
+        enableHardwareTouchBoost(activity, true)
+        // On Android 15+ (API 35+), ARR and requested frame rate categories handle
+        // 120Hz/144Hz transitions seamlessly without mode renegotiation stutter.
+        // Fall back to preferredDisplayModeId on Android 12–14 (API 31–34).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            lockMaxDisplayRefreshRate(activity)
+        }
+        onHighRefreshStateChangedForTest?.invoke(activity, true)
+    }
+
+    private fun applyRestoreDefaultRefreshRate(activity: Activity) {
         setFrameRateCategory(activity, FRAME_RATE_CATEGORY_NO_PREFERENCE)
         enableHardwareTouchBoost(activity, true)
         unlockDisplayRefreshRate(activity)
+        onHighRefreshStateChangedForTest?.invoke(activity, false)
     }
 
     /**
@@ -125,15 +252,86 @@ object WindowFramePacing {
     }
 
     /**
+     * Acquires a ref-counted high-refresh-rate LTPO pacing lease on [view] and returns an idempotent
+     * [PacingHandle]. Overlapping animations or gestures sharing the same [View] keep high-refresh pacing
+     * active until the last active handle calls [PacingHandle.release].
+     */
+    fun acquireDynamicLtpoPacing(view: View?): PacingHandle {
+        if (view == null) return NO_OP_HANDLE
+        val activate = synchronized(pacingLock) {
+            val state = viewPacingStates.getOrPut(view) { ViewPacingState() }
+            val wasActive = state.totalCount > 0
+            state.tokenCount++
+            !wasActive
+        }
+        if (activate) {
+            applyDynamicLtpoPacing(view, active = true)
+        }
+        val viewRef = WeakReference(view)
+        val released = AtomicBoolean(false)
+        return PacingHandle {
+            if (!released.compareAndSet(false, true)) return@PacingHandle
+            val target = viewRef.get()
+            viewRef.clear()
+            if (target == null) return@PacingHandle
+            val deactivate = synchronized(pacingLock) {
+                val state = viewPacingStates[target] ?: return@synchronized false
+                if (state.tokenCount > 0) state.tokenCount--
+                if (state.totalCount == 0) {
+                    viewPacingStates.remove(target)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (deactivate) {
+                applyDynamicLtpoPacing(target, active = false)
+            }
+        }
+    }
+
+    /**
      * Dynamically adapts LTPO OLED display pacing based on motion state.
-     * If moving: sets high refresh rate and reports velocity.
-     * If idle: requests low frame rate to allow the panel to ramp down to 1Hz.
+     * Prefer [acquireDynamicLtpoPacing] for overlapping consumers on a shared [View] so duplicate
+     * releases remain idempotent; this boolean entrypoint cooperates with active ref-counted leases.
      */
     fun setDynamicLtpoPacing(view: View?, isMoving: Boolean) {
         if (view == null) return
+        if (isMoving) {
+            val activate = synchronized(pacingLock) {
+                val state = viewPacingStates.getOrPut(view) { ViewPacingState() }
+                val wasActive = state.totalCount > 0
+                state.legacyCount++
+                !wasActive
+            }
+            if (activate) {
+                applyDynamicLtpoPacing(view, active = true)
+            }
+        } else {
+            val deactivate = synchronized(pacingLock) {
+                val state = viewPacingStates[view]
+                if (state == null) {
+                    true
+                } else {
+                    if (state.legacyCount > 0) state.legacyCount--
+                    if (state.totalCount == 0) {
+                        viewPacingStates.remove(view)
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+            if (deactivate) {
+                applyDynamicLtpoPacing(view, active = false)
+            }
+        }
+    }
+
+    private fun applyDynamicLtpoPacing(view: View, active: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             try {
-                if (isMoving) {
+                if (active) {
                     view.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
                 } else {
                     view.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT)
@@ -141,6 +339,34 @@ object WindowFramePacing {
                 }
             } catch (_: Throwable) {}
         }
+        onDynamicLtpoStateChangedForTest?.invoke(view, active)
+    }
+
+    @VisibleForTesting
+    internal fun activeDynamicLtpoPacingCountForTest(view: View): Int = synchronized(pacingLock) {
+        viewPacingStates[view]?.totalCount ?: 0
+    }
+
+    @VisibleForTesting
+    internal fun isDynamicLtpoPacingActiveForTest(view: View): Boolean = activeDynamicLtpoPacingCountForTest(view) > 0
+
+    @VisibleForTesting
+    internal fun activeHighRefreshRateCountForTest(activity: Activity): Int = synchronized(pacingLock) {
+        val window = activity.window ?: return 0
+        windowPacingStates[window]?.totalCount ?: 0
+    }
+
+    @VisibleForTesting
+    internal fun isHighRefreshRateActiveForTest(activity: Activity): Boolean = activeHighRefreshRateCountForTest(activity) > 0
+
+    @VisibleForTesting
+    internal fun resetForTest() {
+        synchronized(pacingLock) {
+            viewPacingStates.clear()
+            windowPacingStates.clear()
+        }
+        onDynamicLtpoStateChangedForTest = null
+        onHighRefreshStateChangedForTest = null
     }
 
     /**

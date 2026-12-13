@@ -7,8 +7,10 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
@@ -71,15 +73,82 @@ object UserGrantedFiles {
     private const val MAX_FOLDER_DEPTH = 8
     private const val MAX_CONCURRENT_MEDIA_QUERIES = 4
     private const val MAX_CONCURRENT_FOLDER_WALKS = 4
+    private const val MAX_CACHED_DIRECTORIES = 2000
+    private const val SECONDS_TIMESTAMP_CEILING = 10_000_000_000L
 
-    /** Cached picked-media display name & MIME metadata, pruned against active persisted read grants. */
+    private data class CachedChildFile(
+        val name: String,
+        val mimeType: String,
+        val uri: String,
+        val lastModifiedMs: Long
+    )
+
+    private data class CachedChildDir(
+        val docId: String,
+        val name: String
+    )
+
+    private data class CachedDirectory(
+        val treeUri: String,
+        val lastModifiedMs: Long,
+        val files: List<CachedChildFile>,
+        val subdirs: List<CachedChildDir>
+    )
+
+    private data class PendingDir(
+        val docId: String,
+        val relativePath: String,
+        val depth: Int,
+        val knownLastModifiedMs: Long?
+    )
+
+    private data class PickedQueryResult(
+        val name: String?,
+        val mime: String?,
+        val lastModifiedMs: Long
+    )
+
+    /** Cached picked-media display name, MIME & modified metadata, pruned against active persisted read grants. */
     private val pickedMediaCache = ConcurrentHashMap<String, FileItem>()
 
+    /**
+     * Incremental SAF directory listing cache keyed by directory document URI string.
+     * Each entry records the directory's [DocumentsContract.Document.COLUMN_LAST_MODIFIED] so unchanged
+     * directories reuse cached direct children without repeating child-listing ContentProvider IPCs.
+     */
+    private val safDirectoryCache = ConcurrentHashMap<String, CachedDirectory>()
+
+    @Volatile
+    private var lastCachedExcludedFolders: Set<String> = emptySet()
+
+    @VisibleForTesting
+    internal fun clearCaches() {
+        pickedMediaCache.clear()
+        safDirectoryCache.clear()
+        lastCachedExcludedFolders = emptySet()
+    }
+
+    private val PICKED_DOC_PROJECTION = arrayOf(
+        OpenableColumns.DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED
+    )
+    private val PICKED_MEDIASTORE_PROJECTION = arrayOf(
+        OpenableColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.MIME_TYPE,
+        MediaStore.MediaColumns.DATE_MODIFIED
+    )
     private val PICKED_MEDIA_PROJECTION = arrayOf(
         OpenableColumns.DISPLAY_NAME,
         DocumentsContract.Document.COLUMN_MIME_TYPE
     )
     private val PICKED_MEDIA_NAME_PROJECTION = arrayOf(OpenableColumns.DISPLAY_NAME)
+
+    private val ROOT_DOC_PROJECTION = arrayOf(
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED
+    )
+    private val DIR_MODIFIED_PROJECTION = arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
     private val CHILD_PROJECTION = arrayOf(
         DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -119,11 +188,13 @@ object UserGrantedFiles {
         val current = excludedFolderUris(prefs)
         if (current.mapNotNull(FolderExclusions::parseTreeUri).any { it == folder }) return ExcludeResult.ALREADY_EXCLUDED
         prefs.edit { put(SettingsManager.FILES_EXCLUDED_FOLDERS, current + treeUri) }
+        safDirectoryCache.clear()
         return ExcludeResult.ADDED
     }
 
     fun removeExcludedFolder(prefs: SharedPreferences, treeUri: String) {
         prefs.edit { put(SettingsManager.FILES_EXCLUDED_FOLDERS, excludedFolderUris(prefs) - treeUri) }
+        safDirectoryCache.clear()
     }
 
     /** The excluded subfolders that lie in no chosen folder any more, once [chosen] are what is left. */
@@ -145,6 +216,7 @@ object UserGrantedFiles {
             // Choosing a folder means wanting it searched.
             put(SettingsManager.SEARCH_FILES, true)
         }
+        safDirectoryCache.entries.removeIf { it.value.treeUri == treeUri.toString() }
         return true
     }
 
@@ -161,6 +233,7 @@ object UserGrantedFiles {
             // Subfolders excluded from this folder alone go with it.
             if (orphaned.isNotEmpty()) put(SettingsManager.FILES_EXCLUDED_FOLDERS, excludedFolderUris(prefs) - orphaned)
         }
+        safDirectoryCache.entries.removeIf { it.value.treeUri == treeUri }
     }
 
     /** Persists read access to picked media, up to [MAX_PICKED_MEDIA] in total. Returns how many were added. */
@@ -247,13 +320,20 @@ object UserGrantedFiles {
      */
     suspend fun loadAll(context: Context, prefs: SharedPreferences): List<FileItem> = withContext(Dispatchers.IO) {
         val granted = grantedUris(context)
+        val excludedUris = excludedFolderUris(prefs)
+        if (excludedUris != lastCachedExcludedFolders) {
+            safDirectoryCache.clear()
+            lastCachedExcludedFolders = excludedUris
+        }
         val rules = FolderRules(
             includeHidden = includeHiddenFiles(prefs),
-            excludedFolders = excludedFolderUris(prefs).mapNotNull(FolderExclusions::parseTreeUri)
+            excludedFolders = excludedUris.mapNotNull(FolderExclusions::parseTreeUri)
         )
         val picked = loadPickedMedia(context, mediaUris(prefs).filter { it in granted })
         val newest = NewestFiles(MAX_FOLDER_FILES - picked.size)
         val grantedFolders = folderUris(prefs).filter { it in granted }
+        val activeTrees = grantedFolders.toHashSet()
+        safDirectoryCache.entries.removeIf { it.value.treeUri !in activeTrees }
         if (grantedFolders.size <= 1) {
             grantedFolders.firstOrNull()?.let { loadFolder(context, it, rules, newest) }
         } else {
@@ -356,6 +436,62 @@ object UserGrantedFiles {
         }
     }
 
+    private fun queryRootMeta(context: Context, treeUriString: String): Pair<String, Long> {
+        val uri = treeUriString.toUri()
+        var displayName: String? = null
+        var lastModifiedMs = 0L
+        val rootDoc = folderRootDocumentUri(treeUriString)
+        if (rootDoc != null) {
+            try {
+                context.contentResolver.query(rootDoc, ROOT_DOC_PROJECTION, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME).takeIf { it >= 0 } ?: 0
+                        if (nameIdx < c.columnCount && !c.isNull(nameIdx)) {
+                            displayName = c.getString(nameIdx)
+                        }
+                        val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                        if (modIdx >= 0 && modIdx < c.columnCount && !c.isNull(modIdx)) {
+                            lastModifiedMs = c.getLong(modIdx)
+                        }
+                    }
+                }
+            } catch (_: IllegalArgumentException) {
+                try {
+                    context.contentResolver.query(
+                        rootDoc,
+                        arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                        null,
+                        null,
+                        null
+                    )?.use { c ->
+                        if (c.moveToFirst() && c.columnCount > 0 && !c.isNull(0)) {
+                            displayName = c.getString(0)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val resolvedName = displayName?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast(':')?.ifBlank { null }
+            ?: "Folder"
+        return resolvedName to lastModifiedMs
+    }
+
+    private fun queryDirLastModified(context: Context, docUri: Uri): Long = try {
+        context.contentResolver.query(docUri, DIR_MODIFIED_PROJECTION, null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED).takeIf { it >= 0 } ?: 0
+                if (modIdx < c.columnCount && !c.isNull(modIdx)) c.getLong(modIdx) else 0L
+            } else {
+                0L
+            }
+        } ?: 0L
+    } catch (_: Exception) {
+        0L
+    }
+
     private suspend fun loadFolder(
         context: Context,
         treeUriString: String,
@@ -363,37 +499,107 @@ object UserGrantedFiles {
         newest: NewestFiles
     ) {
         var looked = 0
+        var hitScanCap = false
+        val visitedDirs = HashSet<String>()
         try {
             val treeUri = treeUriString.toUri()
             val authority = treeUri.authority.orEmpty()
-            val rootName = folderDisplayName(context, treeUriString)
+            val (rootName, rootLastModifiedMs) = queryRootMeta(context, treeUriString)
             // Breadth first, so in a tree too big to look through whole the shallower files are the ones seen.
-            val queue = ArrayDeque<Triple<String, String, Int>>()
-            queue.add(Triple(DocumentsContract.getTreeDocumentId(treeUri), rootName, 0))
+            val queue = ArrayDeque<PendingDir>()
+            queue.add(PendingDir(DocumentsContract.getTreeDocumentId(treeUri), rootName, 0, rootLastModifiedMs))
             while (queue.isNotEmpty() && looked < MAX_FOLDER_SCAN) {
                 currentCoroutineContext().ensureActive()
-                val (docId, relativePath, depth) = queue.removeFirst()
-                val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
-                context.contentResolver.query(children, CHILD_PROJECTION, null, null, null)?.use { c ->
-                    while (c.moveToNext() && looked < MAX_FOLDER_SCAN) {
+                val (docId, relativePath, depth, knownLastModifiedMs) = queue.removeFirst()
+                val dirDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                val cacheKey = dirDocUri.toString()
+                visitedDirs.add(cacheKey)
+
+                val cached = safDirectoryCache[cacheKey]
+                val currentModifiedMs = knownLastModifiedMs ?: queryDirLastModified(context, dirDocUri)
+                if (cached != null && currentModifiedMs > 0L && currentModifiedMs == cached.lastModifiedMs) {
+                    for (sub in cached.subdirs) {
+                        if (looked >= MAX_FOLDER_SCAN) {
+                            hitScanCap = true
+                            break
+                        }
                         looked++
-                        val childId = c.getString(0) ?: continue
-                        val name = c.getString(1) ?: continue
-                        val mime = c.getString(2) ?: "application/octet-stream"
+                        if (FolderExclusions.isAlwaysSkipped(relativePath, sub.name)) continue
+                        if (rules.isExcluded(authority, sub.docId)) continue
+                        if (depth < MAX_FOLDER_DEPTH) {
+                            queue.add(PendingDir(sub.docId, "$relativePath/${sub.name}", depth + 1, knownLastModifiedMs = null))
+                        }
+                    }
+                    for (file in cached.files) {
+                        if (looked >= MAX_FOLDER_SCAN) {
+                            hitScanCap = true
+                            break
+                        }
+                        looked++
+                        if (!rules.includeHidden && file.name.startsWith(".")) continue
+                        if (!newest.wants(file.lastModifiedMs)) continue
+                        newest.offer(FileItem(file.name, "$relativePath/${file.name}", file.mimeType, file.uri, file.lastModifiedMs))
+                    }
+                    continue
+                }
+
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+                val childFiles = ArrayList<CachedChildFile>()
+                val childDirs = ArrayList<CachedChildDir>()
+                var queried = false
+                var truncated = false
+                context.contentResolver.query(children, CHILD_PROJECTION, null, null, null)?.use { c ->
+                    queried = true
+                    val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID).takeIf { it >= 0 } ?: 0
+                    val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME).takeIf { it >= 0 } ?: 1
+                    val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE).takeIf { it >= 0 } ?: 2
+                    val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED).takeIf { it >= 0 } ?: 3
+                    while (c.moveToNext()) {
+                        if (looked >= MAX_FOLDER_SCAN) {
+                            truncated = true
+                            hitScanCap = true
+                            break
+                        }
+                        looked++
+                        val childId = if (idIdx < c.columnCount) c.getString(idIdx) else null
+                        val name = if (nameIdx < c.columnCount) c.getString(nameIdx) else null
+                        if (childId == null || name == null) continue
+                        val mime = (if (mimeIdx < c.columnCount) c.getString(mimeIdx) else null) ?: "application/octet-stream"
+                        val modified = if (modIdx < c.columnCount && !c.isNull(modIdx)) c.getLong(modIdx) else 0L
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            childDirs.add(CachedChildDir(childId, name))
                             // Hidden folders, caches and excluded subfolders are skipped with everything in them.
                             if (FolderExclusions.isAlwaysSkipped(relativePath, name)) continue
                             if (rules.isExcluded(authority, childId)) continue
-                            if (depth < MAX_FOLDER_DEPTH) queue.add(Triple(childId, "$relativePath/$name", depth + 1))
+                            if (depth < MAX_FOLDER_DEPTH) {
+                                queue.add(PendingDir(childId, "$relativePath/$name", depth + 1, knownLastModifiedMs = modified))
+                            }
                         } else {
+                            val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId).toString()
+                            childFiles.add(CachedChildFile(name, mime, documentUri, modified))
                             if (!rules.includeHidden && name.startsWith(".")) continue
-                            val modified = if (c.isNull(3)) 0L else c.getLong(3)
                             // Older than every file kept so far, with no room left: it would only be let go.
                             if (!newest.wants(modified)) continue
-                            val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
-                            newest.offer(FileItem(name, "$relativePath/$name", mime, documentUri.toString(), modified))
+                            newest.offer(FileItem(name, "$relativePath/$name", mime, documentUri, modified))
                         }
                     }
+                }
+                if (queried && !truncated && currentModifiedMs > 0L) {
+                    if (safDirectoryCache.size < MAX_CACHED_DIRECTORIES || safDirectoryCache.containsKey(cacheKey)) {
+                        safDirectoryCache[cacheKey] = CachedDirectory(
+                            treeUri = treeUriString,
+                            lastModifiedMs = currentModifiedMs,
+                            files = childFiles,
+                            subdirs = childDirs
+                        )
+                    }
+                } else {
+                    safDirectoryCache.remove(cacheKey)
+                }
+            }
+            if (!hitScanCap) {
+                safDirectoryCache.entries.removeIf { (key, entry) ->
+                    entry.treeUri == treeUriString && key !in visitedDirs
                 }
             }
         } catch (e: CancellationException) {
@@ -432,26 +638,78 @@ object UserGrantedFiles {
         return uris.mapNotNull { pickedMediaCache[it] }
     }
 
+    private fun normalizeEpochMs(raw: Long): Long = when {
+        raw <= 0L -> 0L
+        raw < SECONDS_TIMESTAMP_CEILING -> raw * 1000L
+        else -> raw
+    }
+
+    private fun queryPickedProjection(
+        resolver: android.content.ContentResolver,
+        uri: Uri,
+        projection: Array<String>
+    ): PickedQueryResult? = resolver.query(uri, projection, null, null, null)?.use { c ->
+        if (!c.moveToFirst()) return@use null
+        val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 } ?: 0
+        val name = if (nameIdx < c.columnCount && !c.isNull(nameIdx)) c.getString(nameIdx) else null
+        val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+        val mime = if (mimeIdx >= 0 && mimeIdx < c.columnCount && !c.isNull(mimeIdx)) c.getString(mimeIdx) else null
+        val docModIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        val mediaModIdx = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+        val lastModifiedMs = when {
+            docModIdx >= 0 && docModIdx < c.columnCount && !c.isNull(docModIdx) -> {
+                val raw = c.getLong(docModIdx)
+                if (raw > 0L) raw else 0L
+            }
+            mediaModIdx >= 0 && mediaModIdx < c.columnCount && !c.isNull(mediaModIdx) -> {
+                normalizeEpochMs(c.getLong(mediaModIdx))
+            }
+            else -> 0L
+        }
+        PickedQueryResult(name = name, mime = mime, lastModifiedMs = lastModifiedMs)
+    }
+
     private fun queryPickedMediaItem(resolver: android.content.ContentResolver, uriString: String): FileItem? {
         return try {
             val uri = uriString.toUri()
             var name: String? = null
             var mime: String? = null
+            var lastModifiedMs = 0L
+
+            val preferMediaStore = uri.authority == MediaStore.AUTHORITY
+            val primaryProjection = if (preferMediaStore) PICKED_MEDIASTORE_PROJECTION else PICKED_DOC_PROJECTION
+            val secondaryProjection = if (preferMediaStore) PICKED_DOC_PROJECTION else PICKED_MEDIASTORE_PROJECTION
+
+            fun merge(res: PickedQueryResult?) {
+                if (res == null) return
+                if (name.isNullOrBlank() && !res.name.isNullOrBlank()) name = res.name
+                if (mime.isNullOrBlank() && !res.mime.isNullOrBlank()) mime = res.mime
+                if (lastModifiedMs <= 0L && res.lastModifiedMs > 0L) lastModifiedMs = res.lastModifiedMs
+            }
+
             try {
-                resolver.query(uri, PICKED_MEDIA_PROJECTION, null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        name = c.getString(0)
-                        if (c.columnCount > 1) mime = c.getString(1)
-                    }
-                }
+                merge(queryPickedProjection(resolver, uri, primaryProjection))
             } catch (_: IllegalArgumentException) {
-                resolver.query(uri, PICKED_MEDIA_NAME_PROJECTION, null, null, null)?.use { c ->
-                    if (c.moveToFirst()) name = c.getString(0)
+            }
+
+            if (name == null || lastModifiedMs <= 0L) {
+                try {
+                    merge(queryPickedProjection(resolver, uri, secondaryProjection))
+                } catch (_: IllegalArgumentException) {
                 }
             }
+
+            if (name == null) {
+                try {
+                    merge(queryPickedProjection(resolver, uri, PICKED_MEDIA_PROJECTION))
+                } catch (_: IllegalArgumentException) {
+                    merge(queryPickedProjection(resolver, uri, PICKED_MEDIA_NAME_PROJECTION))
+                }
+            }
+
             val displayName = name ?: return null
             val resolvedMime = mime?.takeIf { it.isNotBlank() } ?: resolver.getType(uri) ?: "image/*"
-            FileItem(displayName, PICKED_MEDIA_LOCATION, resolvedMime, uriString)
+            FileItem(displayName, PICKED_MEDIA_LOCATION, resolvedMime, uriString, lastModifiedMs)
         } catch (_: Exception) {
             null
         }

@@ -54,9 +54,21 @@ class BackupManager @Inject constructor(
     @Volatile
     private var passkey: BackupPasskey? = null
 
+    /** Test seam for simulating a non-truncatable SAF file channel (e.g. pipe / ESPIPE). */
+    internal var channelTruncator: (java.nio.channels.FileChannel, Long) -> Unit = { channel, size ->
+        channel.truncate(size)
+    }
+
+    /** Test seam allowing non-KDF-benchmark unit tests to lower PBKDF2 iterations within the valid >=10,000 floor. */
+    @androidx.annotation.VisibleForTesting
+    internal var pbkdf2Iterations: Int = BackupCryptoEngine.PBKDF2_ITERATIONS
+
+    /** Thrown when a backup write cannot verify truncation/size and must fail closed instead of leaving trailing bytes. */
+    private class BackupWriteVerificationException(message: String, cause: Throwable? = null) : java.io.IOException(message, cause)
+
     companion object {
-        /** Authenticates a schema 2 payload as part of a key-slot backup. */
-        private val KEY_SLOT_PAYLOAD_AAD = "INTELLIGENT_SEARCH_ENCRYPTED_BACKUP|${BackupKeySlots.SCHEMA_VERSION}".toByteArray(Charsets.UTF_8)
+        /** Authenticates a legacy schema 2 payload as part of a key-slot backup. */
+        private val KEY_SLOT_V2_PAYLOAD_AAD = "INTELLIGENT_SEARCH_ENCRYPTED_BACKUP|${BackupKeySlots.SCHEMA_VERSION_V2}".toByteArray(Charsets.UTF_8)
         private const val HARWARE_BACKUP_KEY_ALIAS = "com.pixel.intelligentsearch.hardware_backup_kek"
         private const val HISTORY_LIMIT = 25
 
@@ -164,19 +176,23 @@ class BackupManager @Inject constructor(
         }
 
         /**
-         * Opt-ins that share data or reach the network. A backup may switch them off but never on: a file someone
-         * else made must not be able to start sharing contacts with assistants, sending clipboard text and keystrokes
-         * out, or making requests the user turned off (web searches, and the suggestions, definitions and forecasts
-         * that Web Suggestions sends for). Notifications are read only with Android's notification access, which no
-         * backup carries.
+         * Opt-ins that share data, reach the network, or trigger immediate sensitive actions. A backup may switch them
+         * off but never on: a file someone else made must not be able to start sharing contacts with assistants,
+         * sending clipboard text and keystrokes out, making requests the user turned off (web searches, suggestions,
+         * definitions, forecasts, or off-device Calendar address geocoding for Leave-by), or enabling immediate phone
+         * dialing. Notifications are read only with Android's notification access, which no backup carries.
          */
         private val PRIVACY_OPT_IN_KEYS = setOf(
             SettingsManager.APP_FUNCTIONS_SHARE_CONTACTS.name,
+            SettingsManager.APP_FUNCTIONS_SHARE_FILES.name,
             SettingsManager.SEARCH_WEB.name,
             SettingsManager.SMART_CLIPBOARD_SUGGESTIONS.name,
             SettingsManager.SEARCH_WEB_SUGGESTIONS.name,
             SettingsManager.LIVE_CURRENCY_RATES.name,
             SettingsManager.AI_ANSWERS_ENABLED.name,
+            // Off-device Calendar event address geocoding and immediate phone dialing require explicit user opt-in.
+            SettingsManager.TODAY_LEAVE_BY.name,
+            SettingsManager.CONTACT_DIRECT_CALL.name,
             // Launch Portal's notification and floating button need permissions this phone may not have granted, and
             // the button draws over other apps; like the opt-ins above, only the user switches them on.
             SettingsManager.NOTIFICATION_SHORTCUT.name,
@@ -366,7 +382,7 @@ class BackupManager @Inject constructor(
                 val salt = BackupCryptoEngine.generateRandomSalt()
                 val passChars = pass.toCharArray()
                 val key = try {
-                    BackupCryptoEngine.deriveKeyFromPassphrase(passChars, salt)
+                    BackupCryptoEngine.deriveKeyFromPassphrase(passChars, salt, pbkdf2Iterations)
                 } finally {
                     com.pixel.intelligentsearch.core.security.MemorySanitizer.wipe(passChars)
                 }
@@ -394,22 +410,39 @@ class BackupManager @Inject constructor(
                     HARWARE_BACKUP_KEY_ALIAS,
                     purgeIfUnrecoverable = false
                 )
+                val timestampMs = System.currentTimeMillis()
+                val hardwareChip = when (keyLevel) {
+                    com.pixel.intelligentsearch.core.security.HardwareSecurityLevel.STRONGBOX -> hwInfo.chipName
+                    com.pixel.intelligentsearch.core.security.HardwareSecurityLevel.TEE -> hwInfo.teeName
+                    com.pixel.intelligentsearch.core.security.HardwareSecurityLevel.SOFTWARE -> "Android Keystore (software)"
+                }.takeIf { it.isNotBlank() }
+                val deviceModel = hwInfo.deviceDisplayName.takeIf { it.isNotBlank() }
+                val headerHash = BackupCryptoEngine.computeHeaderHash(
+                    schemaVersion = BackupCryptoEngine.SCHEMA_VERSION_V3,
+                    kdf = null,
+                    isHardwareBacked = true,
+                    hardwareChip = hardwareChip,
+                    deviceModel = deviceModel,
+                    timestampMs = timestampMs
+                )
                 // Keystore keys require randomized encryption and reject a caller-supplied IV, so the
                 // cipher generates the IV itself.
-                val (iv, cipherBytes) = BackupCryptoEngine.encryptPayloadWithGeneratedIv(plainJson, key)
+                val (iv, cipherBytes) = BackupCryptoEngine.encryptPayloadWithGeneratedIv(
+                    plainJson,
+                    key,
+                    BackupCryptoEngine.v3PayloadAad(headerHash)
+                )
                 val sha = BackupCryptoEngine.calculateSha256(cipherBytes)
 
                 // isHardwareBacked marks the file as encrypted with this device's Keystore key (import
                 // relies on it); hardwareChip records where the key actually landed, since StrongBox can
                 // fall back to the TEE and some keystores report software backing.
                 EncryptedBackupEnvelope(
+                    schemaVersion = BackupCryptoEngine.SCHEMA_VERSION_V3,
+                    timestampMs = timestampMs,
                     isHardwareBacked = true,
-                    hardwareChip = when (keyLevel) {
-                        com.pixel.intelligentsearch.core.security.HardwareSecurityLevel.STRONGBOX -> hwInfo.chipName
-                        com.pixel.intelligentsearch.core.security.HardwareSecurityLevel.TEE -> hwInfo.teeName
-                        com.pixel.intelligentsearch.core.security.HardwareSecurityLevel.SOFTWARE -> "Android Keystore (software)"
-                    },
-                    deviceModel = hwInfo.deviceDisplayName,
+                    hardwareChip = hardwareChip,
+                    deviceModel = deviceModel,
                     kdf = null,
                     cipher = CipherMetadata(ivBase64 = BackupCryptoEngine.encodeBase64(iv)),
                     encryptedPayloadBase64 = BackupCryptoEngine.encodeBase64(cipherBytes),
@@ -460,8 +493,9 @@ class BackupManager @Inject constructor(
     }
 
     /**
-     * A schema 2 backup of [plainJson]: encrypted once with a random content key, which a passkey slot and, given
-     * [passphraseKey] (a key derived from the passphrase, and its salt), a passphrase slot each wrap.
+     * A schema 3 backup of [plainJson]: encrypted once with a random content key, which a passkey slot and, given
+     * [passphraseKey] (a key derived from the passphrase, and its salt), a passphrase slot each wrap. Both key slots
+     * and the payload bind a canonical SHA-256 digest of all cleartext envelope metadata into GCM AAD.
      * Returns null if the passkey's kept key cannot be read AND [passphraseKey] is available for fallback;
      * throws [PasskeyException] when the passkey is the only key and cannot be read.
      */
@@ -472,27 +506,80 @@ class BackupManager @Inject constructor(
     ): EncryptedBackupEnvelope? {
         val contentKey = BackupKeySlots.newContentKey()
         try {
-            val passkeySlot = backupPasskey.slotFor(contentKey)
+            val timestampMs = System.currentTimeMillis()
+            val hardwareChip = hwInfo.keyHolderName.takeIf { it.isNotBlank() }
+            val deviceModel = hwInfo.deviceDisplayName.takeIf { it.isNotBlank() }
+            val passphraseKdf = passphraseKey?.let { (_, salt) ->
+                KdfMetadata(
+                    iterations = pbkdf2Iterations,
+                    saltBase64 = BackupCryptoEngine.encodeBase64(salt)
+                )
+            }
+            var computedHeaderHash: String? = null
+            val passkeySlot = backupPasskey.slotFor(contentKey) { credentialId, rpId, prfSaltBase64 ->
+                val slots = buildList {
+                    add(
+                        BackupCryptoEngine.HeaderSlotDescriptor(
+                            type = KeySlot.TYPE_PASSKEY,
+                            credentialId = credentialId,
+                            rpId = rpId,
+                            prfSaltBase64 = prfSaltBase64
+                        )
+                    )
+                    if (passphraseKdf != null) {
+                        add(
+                            BackupCryptoEngine.HeaderSlotDescriptor(
+                                type = KeySlot.TYPE_PASSPHRASE,
+                                kdf = passphraseKdf
+                            )
+                        )
+                    }
+                }
+                val hash = BackupCryptoEngine.computeHeaderHash(
+                    schemaVersion = BackupKeySlots.SCHEMA_VERSION,
+                    kdf = null,
+                    isHardwareBacked = false,
+                    hardwareChip = hardwareChip,
+                    deviceModel = deviceModel,
+                    timestampMs = timestampMs,
+                    slots = slots
+                )
+                computedHeaderHash = hash
+                hash
+            }
             if (passkeySlot == null) {
                 if (passphraseKey != null) return null
                 throw PasskeyException(BackupPasskey.UNREADABLE)
             }
-            val passphraseSlot = passphraseKey?.let { (key, salt) ->
-                val (iv, wrapped) = BackupKeySlots.wrap(contentKey, key, KeySlot.TYPE_PASSPHRASE)
+            val headerHash = checkNotNull(computedHeaderHash) { "Passkey slot did not compute schema 3 header hash" }
+            val passphraseSlot = if (passphraseKey != null && passphraseKdf != null) {
+                val (key, _) = passphraseKey
+                val (iv, wrapped) = BackupKeySlots.wrap(
+                    contentKey,
+                    key,
+                    KeySlot.TYPE_PASSPHRASE,
+                    headerHash = headerHash
+                )
                 KeySlot(
                     type = KeySlot.TYPE_PASSPHRASE,
                     wrapIvBase64 = BackupCryptoEngine.encodeBase64(iv),
                     wrappedKeyBase64 = BackupCryptoEngine.encodeBase64(wrapped),
-                    kdf = KdfMetadata(iterations = BackupCryptoEngine.PBKDF2_ITERATIONS, saltBase64 = BackupCryptoEngine.encodeBase64(salt))
+                    kdf = passphraseKdf
                 )
-            }
+            } else null
             val iv = BackupCryptoEngine.generateRandomIv()
-            val cipherBytes = BackupCryptoEngine.encryptPayload(plainJson, javax.crypto.spec.SecretKeySpec(contentKey, "AES"), iv, KEY_SLOT_PAYLOAD_AAD)
+            val cipherBytes = BackupCryptoEngine.encryptPayload(
+                plainJson,
+                javax.crypto.spec.SecretKeySpec(contentKey, "AES"),
+                iv,
+                BackupCryptoEngine.v3PayloadAad(headerHash)
+            )
             return EncryptedBackupEnvelope(
                 schemaVersion = BackupKeySlots.SCHEMA_VERSION,
+                timestampMs = timestampMs,
                 isHardwareBacked = false,
-                hardwareChip = hwInfo.keyHolderName,
-                deviceModel = hwInfo.deviceDisplayName,
+                hardwareChip = hardwareChip,
+                deviceModel = deviceModel,
                 kdf = null,
                 cipher = CipherMetadata(ivBase64 = BackupCryptoEngine.encodeBase64(iv)),
                 encryptedPayloadBase64 = BackupCryptoEngine.encodeBase64(cipherBytes),
@@ -510,14 +597,36 @@ class BackupManager @Inject constructor(
         salt: ByteArray,
         hwInfo: com.pixel.intelligentsearch.core.security.SecurityHardwareInfo
     ): EncryptedBackupEnvelope {
+        val timestampMs = System.currentTimeMillis()
+        val hardwareChip = hwInfo.keyHolderName.takeIf { it.isNotBlank() }
+        val deviceModel = hwInfo.deviceDisplayName.takeIf { it.isNotBlank() }
+        val kdf = KdfMetadata(
+            iterations = pbkdf2Iterations,
+            saltBase64 = BackupCryptoEngine.encodeBase64(salt)
+        )
+        val headerHash = BackupCryptoEngine.computeHeaderHash(
+            schemaVersion = BackupCryptoEngine.SCHEMA_VERSION_V3,
+            kdf = kdf,
+            isHardwareBacked = false,
+            hardwareChip = hardwareChip,
+            deviceModel = deviceModel,
+            timestampMs = timestampMs
+        )
         val iv = BackupCryptoEngine.generateRandomIv()
-        val cipherBytes = BackupCryptoEngine.encryptPayload(plainJson, key, iv)
+        val cipherBytes = BackupCryptoEngine.encryptPayload(
+            plainJson,
+            key,
+            iv,
+            BackupCryptoEngine.v3PayloadAad(headerHash)
+        )
         return EncryptedBackupEnvelope(
+            schemaVersion = BackupCryptoEngine.SCHEMA_VERSION_V3,
+            timestampMs = timestampMs,
             isHardwareBacked = false,
             // Where this phone keeps its keys: a phone without StrongBox must not name a security chip it doesn't use.
-            hardwareChip = hwInfo.keyHolderName,
-            deviceModel = hwInfo.deviceDisplayName,
-            kdf = KdfMetadata(iterations = BackupCryptoEngine.PBKDF2_ITERATIONS, saltBase64 = BackupCryptoEngine.encodeBase64(salt)),
+            hardwareChip = hardwareChip,
+            deviceModel = deviceModel,
+            kdf = kdf,
             cipher = CipherMetadata(ivBase64 = BackupCryptoEngine.encodeBase64(iv)),
             encryptedPayloadBase64 = BackupCryptoEngine.encodeBase64(cipherBytes),
             payloadSha256 = BackupCryptoEngine.calculateSha256(cipherBytes)
@@ -527,42 +636,148 @@ class BackupManager @Inject constructor(
     /** Serializes [envelope] and writes it to [uri], replacing anything already there. */
     private fun writeEnvelope(uri: Uri, envelope: EncryptedBackupEnvelope) {
         val bytes = serializeEnvelope(envelope).toByteArray(Charsets.UTF_8)
+        val expectedSize = bytes.size.toLong()
 
         var writeSuccess = false
-        // Method 1: Try openFileDescriptor with rwt / wt / w (SAF providers often throw on unsupported modes)
+        // Method 1: Try openFileDescriptor with rwt / wt / w (SAF providers often throw on unsupported modes).
+        // Track whether the descriptor was opened in a truncating mode so non-truncating "w" never silently leaves
+        // trailing stale bytes behind.
         try {
-            val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "rwt") }.getOrNull()
-                ?: runCatching { context.contentResolver.openFileDescriptor(uri, "wt") }.getOrNull()
-                ?: runCatching { context.contentResolver.openFileDescriptor(uri, "w") }.getOrNull()
+            val (pfd, openedWithTruncate) = openWritableFileDescriptor(uri)
             if (pfd != null) {
                 pfd.use { fd ->
                     java.io.FileOutputStream(fd.fileDescriptor).use { fos ->
                         fos.write(bytes)
                         fos.flush()
-                        runCatching { fos.channel.truncate(bytes.size.toLong()) }
+                        val channel = fos.channel
+                        if (!openedWithTruncate) {
+                            val writtenPos = try {
+                                channel.position()
+                            } catch (e: Throwable) {
+                                throw BackupWriteVerificationException("Backup descriptor opened without truncation is not seekable.", e)
+                            }
+                            if (writtenPos != expectedSize) {
+                                throw BackupWriteVerificationException(
+                                    "Non-truncating backup write ended at unexpected offset: expected $expectedSize, actual $writtenPos."
+                                )
+                            }
+                            try {
+                                channelTruncator(channel, expectedSize)
+                            } catch (e: Throwable) {
+                                throw BackupWriteVerificationException("Could not truncate non-truncating backup descriptor.", e)
+                            }
+                            val channelSize = try {
+                                channel.size()
+                            } catch (e: Throwable) {
+                                throw BackupWriteVerificationException("Could not verify truncated backup file size.", e)
+                            }
+                            if (channelSize != expectedSize) {
+                                throw BackupWriteVerificationException(
+                                    "Backup file size mismatch after truncation: expected $expectedSize, actual $channelSize."
+                                )
+                            }
+                            val statSize = runCatching { fd.statSize }.getOrDefault(-1L)
+                            if (statSize >= 0L && statSize != expectedSize) {
+                                throw BackupWriteVerificationException(
+                                    "Backup descriptor statSize mismatch after truncation: expected $expectedSize, actual $statSize."
+                                )
+                            }
+                        } else {
+                            runCatching { channelTruncator(channel, expectedSize) }
+                            val isSeekable = runCatching { channel.position() }.isSuccess
+                            if (isSeekable) {
+                                val channelSize = runCatching { channel.size() }.getOrNull()
+                                if (channelSize != null && channelSize != expectedSize) {
+                                    throw BackupWriteVerificationException(
+                                        "Backup file size mismatch after write: expected $expectedSize, actual $channelSize."
+                                    )
+                                }
+                                val statSize = runCatching { fd.statSize }.getOrDefault(-1L)
+                                if (statSize >= 0L && statSize != expectedSize) {
+                                    throw BackupWriteVerificationException(
+                                        "Backup descriptor statSize mismatch after write: expected $expectedSize, actual $statSize."
+                                    )
+                                }
+                            }
+                        }
                         try { fd.fileDescriptor.sync() } catch (_: Throwable) {}
                     }
                 }
                 writeSuccess = true
             }
+        } catch (e: BackupWriteVerificationException) {
+            throw e
         } catch (e: Throwable) {
             Log.w("BackupManager", "openFileDescriptor write failed, falling back to openOutputStream", e)
         }
 
         // Method 2: Fallback to openOutputStream if PFD failed
         if (!writeSuccess) {
-            val os = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
-                ?: runCatching { context.contentResolver.openOutputStream(uri, "w") }.getOrNull()
-                ?: throw IllegalArgumentException("Couldn’t write the backup to that file.")
+            val (os, openedWithTruncate) = openWritableOutputStream(uri)
+            if (os == null) {
+                throw IllegalArgumentException("Couldn’t write the backup to that file.")
+            }
             os.use { stream ->
                 stream.write(bytes)
                 stream.flush()
-                if (stream is java.io.FileOutputStream) {
-                    runCatching { stream.channel.truncate(bytes.size.toLong()) }
+                if (!openedWithTruncate) {
+                    if (stream !is java.io.FileOutputStream) {
+                        throw BackupWriteVerificationException("Non-truncating backup stream cannot be truncated.")
+                    }
+                    val channel = stream.channel
+                    val writtenPos = try {
+                        channel.position()
+                    } catch (e: Throwable) {
+                        throw BackupWriteVerificationException("Non-truncating backup stream is not seekable.", e)
+                    }
+                    if (writtenPos != expectedSize) {
+                        throw BackupWriteVerificationException(
+                            "Non-truncating backup stream ended at unexpected offset: expected $expectedSize, actual $writtenPos."
+                        )
+                    }
+                    try {
+                        channelTruncator(channel, expectedSize)
+                    } catch (e: Throwable) {
+                        throw BackupWriteVerificationException("Could not truncate non-truncating backup stream.", e)
+                    }
+                    val channelSize = try {
+                        channel.size()
+                    } catch (e: Throwable) {
+                        throw BackupWriteVerificationException("Could not verify truncated backup stream size.", e)
+                    }
+                    if (channelSize != expectedSize) {
+                        throw BackupWriteVerificationException(
+                            "Backup stream size mismatch after truncation: expected $expectedSize, actual $channelSize."
+                        )
+                    }
+                } else if (stream is java.io.FileOutputStream) {
+                    val channel = stream.channel
+                    runCatching { channelTruncator(channel, expectedSize) }
+                    val isSeekable = runCatching { channel.position() }.isSuccess
+                    if (isSeekable) {
+                        val channelSize = runCatching { channel.size() }.getOrNull()
+                        if (channelSize != null && channelSize != expectedSize) {
+                            throw BackupWriteVerificationException(
+                                "Backup stream size mismatch after write: expected $expectedSize, actual $channelSize."
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
 
+    private fun openWritableFileDescriptor(uri: Uri): Pair<android.os.ParcelFileDescriptor?, Boolean> {
+        runCatching { context.contentResolver.openFileDescriptor(uri, "rwt") }.getOrNull()?.let { return it to true }
+        runCatching { context.contentResolver.openFileDescriptor(uri, "wt") }.getOrNull()?.let { return it to true }
+        runCatching { context.contentResolver.openFileDescriptor(uri, "w") }.getOrNull()?.let { return it to false }
+        return null to false
+    }
+
+    private fun openWritableOutputStream(uri: Uri): Pair<java.io.OutputStream?, Boolean> {
+        runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()?.let { return it to true }
+        runCatching { context.contentResolver.openOutputStream(uri, "w") }.getOrNull()?.let { return it to false }
+        return null to false
     }
 
     /** Runs [block], turning any failure other than cancellation into a logged [Result.failure]. */
@@ -631,6 +846,7 @@ class BackupManager @Inject constructor(
         }
 
         val envelope = parseEnvelope(envelopeJson)
+        require(envelope.schemaVersion in 1..BackupCryptoEngine.SCHEMA_VERSION_V3) { DAMAGED_BACKUP }
         require(envelope.cipher.tagLengthBits == 128) { DAMAGED_BACKUP }
 
         // Verify integrity
@@ -647,10 +863,16 @@ class BackupManager @Inject constructor(
         return VerifiedBackup(envelope, cipherBytes, iv)
     }
 
-    /** The settings in a schema 2 backup, with the content key unwrapped from [slot] by [kek]. */
+    /** The settings in a schema 2 or 3 backup, with the content key unwrapped from [slot] by [kek]. */
     private fun decryptKeySlot(backup: VerifiedBackup, slot: KeySlot, kek: javax.crypto.SecretKey, wrongKey: String): String {
+        val headerHash = if (backup.envelope.schemaVersion >= BackupCryptoEngine.SCHEMA_VERSION_V3) {
+            BackupCryptoEngine.computeHeaderHash(backup.envelope)
+        } else {
+            null
+        }
+        val payloadAad = headerHash?.let { BackupCryptoEngine.v3PayloadAad(it) } ?: KEY_SLOT_V2_PAYLOAD_AAD
         val contentKey = try {
-            BackupKeySlots.unwrap(slot, kek)
+            BackupKeySlots.unwrap(slot, kek, headerHash = headerHash)
         } catch (e: javax.crypto.AEADBadTagException) {
             throw SecurityException(wrongKey, e)
         } catch (e: IllegalArgumentException) {
@@ -659,7 +881,7 @@ class BackupManager @Inject constructor(
             throw SecurityException(DAMAGED_BACKUP, e)
         }
         return try {
-            BackupCryptoEngine.decryptPayload(backup.cipherBytes, javax.crypto.spec.SecretKeySpec(contentKey, "AES"), backup.iv, KEY_SLOT_PAYLOAD_AAD)
+            BackupCryptoEngine.decryptPayload(backup.cipherBytes, javax.crypto.spec.SecretKeySpec(contentKey, "AES"), backup.iv, payloadAad)
         } catch (e: Throwable) {
             throw SecurityException("This backup could not be decrypted. It may be corrupt.", e)
         } finally {
@@ -667,7 +889,7 @@ class BackupManager @Inject constructor(
         }
     }
 
-    /** Restores the schema 2 backup at [uri] with the key its passkey gave ([kek]). */
+    /** Restores the schema 2 or 3 backup at [uri] with the key its passkey gave ([kek]). */
     suspend fun importWithPasskeyKey(uri: Uri, kek: javax.crypto.SecretKey): Result<Int> = withContext(Dispatchers.IO) {
         backupResult("importWithPasskeyKey") {
             val backup = readVerified(uri)
@@ -684,6 +906,11 @@ class BackupManager @Inject constructor(
             val envelope = backup.envelope
             val cipherBytes = backup.cipherBytes
             val iv = backup.iv
+            val v3PayloadAad = if (envelope.schemaVersion >= BackupCryptoEngine.SCHEMA_VERSION_V3) {
+                BackupCryptoEngine.v3PayloadAad(BackupCryptoEngine.computeHeaderHash(envelope))
+            } else {
+                null
+            }
 
             val decryptedJson: String = if (envelope.keySlots.isNotEmpty()) {
                 val slot = envelope.passphraseSlot
@@ -718,7 +945,7 @@ class BackupManager @Inject constructor(
                     com.pixel.intelligentsearch.core.security.MemorySanitizer.wipe(passChars)
                 }
                 try {
-                    BackupCryptoEngine.decryptPayload(cipherBytes, key, iv)
+                    BackupCryptoEngine.decryptPayload(cipherBytes, key, iv, v3PayloadAad)
                 } catch (e: javax.crypto.AEADBadTagException) {
                     throw SecurityException(WRONG_PASSPHRASE)
                 } catch (e: Throwable) {
@@ -735,7 +962,7 @@ class BackupManager @Inject constructor(
                     "This backup is locked to the phone and install it was made on, and can't be restored here."
                 )
                 try {
-                    BackupCryptoEngine.decryptPayload(cipherBytes, key, iv)
+                    BackupCryptoEngine.decryptPayload(cipherBytes, key, iv, v3PayloadAad)
                 } catch (e: Throwable) {
                     throw SecurityException("This backup could not be decrypted with this phone's key. It may be corrupt, or from another install.", e)
                 }
@@ -745,7 +972,7 @@ class BackupManager @Inject constructor(
                 val deviceKey = runCatching {
                     strongBoxSecurityManager.getExistingSymmetricKey(HARWARE_BACKUP_KEY_ALIAS)
                 }.getOrNull()
-                deviceKey?.let { runCatching { BackupCryptoEngine.decryptPayload(cipherBytes, it, iv) }.getOrNull() }
+                deviceKey?.let { runCatching { BackupCryptoEngine.decryptPayload(cipherBytes, it, iv, v3PayloadAad) }.getOrNull() }
                     ?: throw SecurityException(
                         "This backup was made by an older version of Intelligent Search and can't be restored. Make a new backup with a passphrase."
                     )
@@ -953,6 +1180,9 @@ class BackupManager @Inject constructor(
             return@withContext 0
         }
         restoredCount += stagedRestored
+        // Refresh SettingsManager's shared snapshot synchronously so collectors on Dispatchers.IO or
+        // immediate callers don't observe stale values waiting for SharedPreferences' main-looper callback.
+        settingsManager.getInitialSettings()
 
         // Scheduled work lives outside the settings file: a restored Calculator, Live Currency Rates or search engine
         // setting (Tor) can mean the daily rates download must stop. Applied now the settings are in, so a failure
@@ -1148,11 +1378,19 @@ class BackupManager @Inject constructor(
 
         val hwChip = root.optNonNullString("hardwareChip").takeIf { it.isNotBlank() }
         val devModel = root.optNonNullString("deviceModel").takeIf { it.isNotBlank() }
+        val schemaVersion = root.optInt("schemaVersion", 1)
+        val timestampMs = if (root.has("timestampMs") && !root.isNull("timestampMs")) {
+            root.getLong("timestampMs")
+        } else if (schemaVersion >= BackupCryptoEngine.SCHEMA_VERSION_V3) {
+            throw IllegalArgumentException(DAMAGED_BACKUP)
+        } else {
+            System.currentTimeMillis()
+        }
 
         return EncryptedBackupEnvelope(
             format = root.optNonNullString("format", BACKUP_FORMAT),
-            schemaVersion = root.optInt("schemaVersion", 1),
-            timestampMs = root.optLong("timestampMs", System.currentTimeMillis()),
+            schemaVersion = schemaVersion,
+            timestampMs = timestampMs,
             isHardwareBacked = root.optBoolean("isHardwareBacked", false),
             hardwareChip = hwChip,
             deviceModel = devModel,

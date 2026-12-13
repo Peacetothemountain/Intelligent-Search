@@ -51,6 +51,26 @@ class ScrollDetentController(
 }
 
 /**
+ * Packs `(inProgress, index, offset)` into a primitive [Long] so 120 Hz [snapshotFlow] updates avoid
+ * per-frame [Triple] heap allocations.
+ *
+ * Layout: bit 63 = [inProgress], bits 32..62 = [index] (clamped non-negative 31-bit int),
+ * bits 0..31 = [offset] (full signed 32-bit int).
+ */
+internal fun packScrollDetentState(inProgress: Boolean, index: Int, offset: Int): Long {
+    val flagBits = if (inProgress) 1L shl 63 else 0L
+    val indexBits = (index.coerceAtLeast(0).toLong() and 0x7FFF_FFFFL) shl 32
+    val offsetBits = offset.toLong() and 0xFFFF_FFFFL
+    return flagBits or indexBits or offsetBits
+}
+
+internal fun unpackScrollInProgress(packed: Long): Boolean = packed < 0L
+
+internal fun unpackScrollIndex(packed: Long): Int = ((packed ushr 32) and 0x7FFF_FFFFL).toInt()
+
+internal fun unpackScrollOffset(packed: Long): Int = packed.toInt()
+
+/**
  * Attaches a haptic scroll detent observer to a LazyListState. The scroll position is watched from
  * an effect, never read during composition, so scrolling doesn't recompose the screen that calls this.
  */
@@ -65,13 +85,15 @@ fun rememberScrollDetentController(
 
     LaunchedEffect(lazyListState, controller) {
         snapshotFlow {
-            Triple(
-                lazyListState.isScrollInProgress,
-                lazyListState.firstVisibleItemIndex,
-                lazyListState.firstVisibleItemScrollOffset
+            packScrollDetentState(
+                inProgress = lazyListState.isScrollInProgress,
+                index = lazyListState.firstVisibleItemIndex,
+                offset = lazyListState.firstVisibleItemScrollOffset
             )
-        }.collect { (inProgress, index, offset) ->
-            if (inProgress) {
+        }.collect { packed ->
+            val index = unpackScrollIndex(packed)
+            val offset = unpackScrollOffset(packed)
+            if (unpackScrollInProgress(packed)) {
                 controller.onScrollUpdate(index, offset)
             } else {
                 controller.sync(index, offset)

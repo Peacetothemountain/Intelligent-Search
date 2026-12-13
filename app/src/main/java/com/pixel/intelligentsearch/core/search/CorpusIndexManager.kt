@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.core.search
 
 import com.pixel.intelligentsearch.di.ApplicationScope
+import com.pixel.intelligentsearch.di.IoDispatcher
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
 import android.content.Context
@@ -13,7 +14,9 @@ import android.util.Log
 import com.pixel.intelligentsearch.core.data.UserGrantedFiles
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -23,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,21 +49,26 @@ class CorpusIndexManager @Inject constructor(
     private val searchCoordinator: dagger.Lazy<UnifiedSearchCoordinator>,
     @param:ApplicationScope private val scope: CoroutineScope,
     private val multiProfileManager: dagger.Lazy<com.pixel.intelligentsearch.core.profile.MultiProfileManager>,
-    private val selectionMemory: dagger.Lazy<SelectionMemory>
+    private val selectionMemory: dagger.Lazy<SelectionMemory>,
+    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
     /** Outside Hilt (tests): builds without explicit MultiProfileManager / SelectionMemory injection. */
     constructor(
         context: Context,
         sources: com.pixel.intelligentsearch.core.data.DeviceSearchSources,
         searchCoordinator: UnifiedSearchCoordinator,
-        scope: CoroutineScope
+        scope: CoroutineScope,
+        multiProfileManager: com.pixel.intelligentsearch.core.profile.MultiProfileManager =
+            com.pixel.intelligentsearch.core.profile.MultiProfileManager(context),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     ) : this(
         context = context,
         sources = sources,
         searchCoordinator = dagger.Lazy { searchCoordinator },
         scope = scope,
-        multiProfileManager = dagger.Lazy { com.pixel.intelligentsearch.core.profile.MultiProfileManager(context) },
-        selectionMemory = dagger.Lazy { SelectionMemory(context) }
+        multiProfileManager = dagger.Lazy { multiProfileManager },
+        selectionMemory = dagger.Lazy { SelectionMemory(context) },
+        ioDispatcher = ioDispatcher
     )
 
     companion object {
@@ -74,6 +83,15 @@ class CorpusIndexManager @Inject constructor(
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private val _isAppsReady = MutableStateFlow(false)
+    val isAppsReady: StateFlow<Boolean> = _isAppsReady.asStateFlow()
+
+    private val _isContactsReady = MutableStateFlow(false)
+    val isContactsReady: StateFlow<Boolean> = _isContactsReady.asStateFlow()
+
+    private val _isFilesReady = MutableStateFlow(false)
+    val isFilesReady: StateFlow<Boolean> = _isFilesReady.asStateFlow()
+
     private val _isIndexReady = MutableStateFlow(false)
     val isIndexReady: StateFlow<Boolean> = _isIndexReady.asStateFlow()
     private val isInitialized = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -84,6 +102,7 @@ class CorpusIndexManager @Inject constructor(
     private val observerLock = Any()
     private var contactsObserver: ContentObserver? = null
     private var packageChangesJob: Job? = null
+    private var profileChangesJob: Job? = null
     /** Coalesces a burst of package events (an update fires several) into one re-scan. */
     @Volatile
     private var pendingAppReindex: kotlinx.coroutines.Job? = null
@@ -132,20 +151,40 @@ class CorpusIndexManager @Inject constructor(
         if (isInitialized.getAndSet(true)) {
             return
         }
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
             try {
                 val startMs = System.currentTimeMillis()
                 // Register live system listeners before the first scan so package changes arriving mid-scan are never missed.
                 registerObservers()
 
-                // Concurrently index all corpuses and warm disk-backed memories for instant readiness
+                // Concurrently index all corpuses and warm disk-backed memories for instant readiness.
+                // Each domain flips its own readiness flow immediately upon completion so fast domains
+                // (apps, contacts) never wait behind slow SAF folder crawling.
                 coroutineScope {
                     val calcDeferred = async { searchCoordinator.get().calculatorMemory.preload() }
                     val selectionDeferred = async { selectionMemory.get().preload() }
-                    val appsDeferred = async { reindexAppsInternal() }
+                    val appsDeferred = async {
+                        try {
+                            reindexAppsInternal()
+                        } finally {
+                            if (isActive) _isAppsReady.value = true
+                        }
+                    }
                     refreshAppUsageIfStale()
-                    val contactsDeferred = async { reindexContactsInternal() }
-                    val filesDeferred = async { reindexFilesInternal(onlyIfOlderThanMs = FILES_REFRESH_INTERVAL_MS) }
+                    val contactsDeferred = async {
+                        try {
+                            reindexContactsInternal(skipIfWatermarkUnchanged = true)
+                        } finally {
+                            if (isActive) _isContactsReady.value = true
+                        }
+                    }
+                    val filesDeferred = async {
+                        try {
+                            reindexFilesInternal(onlyIfOlderThanMs = FILES_REFRESH_INTERVAL_MS)
+                        } finally {
+                            if (isActive) _isFilesReady.value = true
+                        }
+                    }
                     awaitAll(calcDeferred, selectionDeferred, appsDeferred, contactsDeferred, filesDeferred)
                 }
 
@@ -171,7 +210,7 @@ class CorpusIndexManager @Inject constructor(
 
     private fun scheduleAppReindex() {
         pendingAppReindex?.cancel()
-        pendingAppReindex = scope.launch(Dispatchers.IO) {
+        pendingAppReindex = scope.launch(ioDispatcher) {
             kotlinx.coroutines.delay(300)
             val full = fullAppScansWanted.get()
             reindexAppsInternal(forceRefresh = full > 0)
@@ -180,7 +219,7 @@ class CorpusIndexManager @Inject constructor(
     }
 
     fun reindexApps() {
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
             reindexAppsInternal(forceRefresh = true)
         }
     }
@@ -191,24 +230,28 @@ class CorpusIndexManager @Inject constructor(
      */
     fun syncAppsIfChanged(currentApps: List<com.pixel.intelligentsearch.core.data.AppItem>) {
         if (currentApps.isEmpty() || currentApps === indexedApps) return
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
             reindexAppsInternal(forceRefresh = false)
         }
     }
 
     fun reindexContacts() {
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
             reindexContactsInternal()
         }
     }
 
     /**
-     * Re-reads contacts only if the last full read is older than [CONTACTS_REFRESH_INTERVAL_MS]. The
-     * ContentObserver already picks up edits, so overlay opens must not re-read the whole provider.
+     * Re-reads contacts only if the last full read is older than [CONTACTS_REFRESH_INTERVAL_MS] and the
+     * ContactsContract watermark (row count + latest update timestamp) actually changed. The ContentObserver
+     * already picks up edits, so overlay opens avoid redundant full reloads when nothing changed.
      */
     fun reindexContactsIfStale() {
-        scope.launch(Dispatchers.IO) {
-            reindexContactsInternal(onlyIfOlderThanMs = CONTACTS_REFRESH_INTERVAL_MS)
+        scope.launch(ioDispatcher) {
+            reindexContactsInternal(
+                onlyIfOlderThanMs = CONTACTS_REFRESH_INTERVAL_MS,
+                skipIfWatermarkUnchanged = true
+            )
         }
     }
 
@@ -217,7 +260,7 @@ class CorpusIndexManager @Inject constructor(
      * reliable change notifications, so the search overlay calls this each time it opens.
      */
     fun reindexFilesIfStale() {
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
             reindexFilesInternal(onlyIfOlderThanMs = FILES_REFRESH_INTERVAL_MS)
         }
     }
@@ -254,7 +297,7 @@ class CorpusIndexManager @Inject constructor(
     fun refreshAppUsageIfStale() {
         val now = android.os.SystemClock.elapsedRealtime()
         if (lastAppUsageAtMs != Long.MIN_VALUE && now - lastAppUsageAtMs < APP_USAGE_REFRESH_INTERVAL_MS) return
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
             getAppUsageSnapshot(maxAgeMs = APP_USAGE_REFRESH_INTERVAL_MS)
         }
     }
@@ -266,7 +309,7 @@ class CorpusIndexManager @Inject constructor(
                     sources.invalidateAppsCache()
                 }
                 val apps = sources.allApps(forceRefresh = forceRefresh)
-                if (apps !== indexedApps) {
+                if (forceRefresh || apps !== indexedApps) {
                     searchCoordinator.get().bulkIndexApps(apps)
                     indexedApps = apps
                 }
@@ -296,6 +339,7 @@ class CorpusIndexManager @Inject constructor(
                 if (contactsOn && hasPermission && skipIfWatermarkUnchanged &&
                     watermarkBefore != null && watermarkBefore == lastContactsWatermark
                 ) {
+                    lastContactsIndexAtMs = android.os.SystemClock.elapsedRealtime()
                     return
                 }
                 val contacts = if (contactsOn) sources.allContacts() else emptyList()
@@ -326,6 +370,7 @@ class CorpusIndexManager @Inject constructor(
     private fun queryContactsWatermark(): Pair<Int, Long>? = try {
         var count = 0
         var maxUpdated = 0L
+        var hasTimestampColumn = false
         context.contentResolver.query(
             ContactsContract.Contacts.CONTENT_URI,
             arrayOf(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP),
@@ -336,13 +381,16 @@ class CorpusIndexManager @Inject constructor(
             count = cursor.count
             val tsIdx = cursor.getColumnIndex(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP)
             if (tsIdx >= 0) {
+                hasTimestampColumn = true
                 while (cursor.moveToNext()) {
-                    val ts = cursor.getLong(tsIdx)
-                    if (ts > maxUpdated) maxUpdated = ts
+                    if (!cursor.isNull(tsIdx)) {
+                        val ts = cursor.getLong(tsIdx)
+                        if (ts > maxUpdated) maxUpdated = ts
+                    }
                 }
             }
         }
-        if (count == 0 && maxUpdated == 0L) null else count to maxUpdated
+        if (!hasTimestampColumn || count == 0 || maxUpdated <= 0L) null else count to maxUpdated
     } catch (_: Exception) {
         null
     }
@@ -414,7 +462,7 @@ class CorpusIndexManager @Inject constructor(
                 super.onChange(selfChange, uri)
                 com.pixel.intelligentsearch.core.glance.Birthdays.onContactsChanged()
                 contactsDebounceJob?.cancel()
-                contactsDebounceJob = scope.launch(Dispatchers.IO) {
+                contactsDebounceJob = scope.launch(ioDispatcher) {
                     delay(CONTACTS_OBSERVER_DEBOUNCE_MS)
                     reindexContactsInternal(skipIfWatermarkUnchanged = true)
                 }
@@ -436,7 +484,7 @@ class CorpusIndexManager @Inject constructor(
                 val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                     if (key in UserGrantedFiles.INDEX_KEYS) {
                         filesDebounceJob?.cancel()
-                        filesDebounceJob = scope.launch(Dispatchers.IO) {
+                        filesDebounceJob = scope.launch(ioDispatcher) {
                             delay(500L)
                             reindexFilesInternal()
                         }
@@ -451,12 +499,13 @@ class CorpusIndexManager @Inject constructor(
             Log.w(TAG, "Could not watch file search settings", e)
         }
 
-        // Reuse MultiProfileManager's single LauncherApps.Callback instead of registering a duplicate callback.
+        // Reuse MultiProfileManager's single LauncherApps.Callback and profile availability receiver
+        // instead of registering duplicate system callbacks.
         try {
+            val profiles = multiProfileManager.get()
             if (packageChangesJob == null) {
-                val profiles = multiProfileManager.get()
                 var seenFullVersion = profiles.fullRescanVersion.get()
-                packageChangesJob = scope.launch(Dispatchers.IO) {
+                packageChangesJob = scope.launch(ioDispatcher, start = CoroutineStart.UNDISPATCHED) {
                     profiles.packageChanges.collect {
                         val currentFull = profiles.fullRescanVersion.get()
                         if (currentFull != seenFullVersion) {
@@ -465,6 +514,18 @@ class CorpusIndexManager @Inject constructor(
                         } else {
                             scheduleAppReindex()
                         }
+                    }
+                }
+            }
+            if (profileChangesJob == null) {
+                profileChangesJob = scope.launch(ioDispatcher, start = CoroutineStart.UNDISPATCHED) {
+                    profiles.profileChanges.collect { event ->
+                        if (event.kind == com.pixel.intelligentsearch.core.profile.MultiProfileManager.ProfileChangeKind.UNAVAILABLE &&
+                            profiles.isPrivateSpaceLocked()
+                        ) {
+                            searchCoordinator.get().purgePrivateProfileItems()
+                        }
+                        allAppsChanged()
                     }
                 }
             }

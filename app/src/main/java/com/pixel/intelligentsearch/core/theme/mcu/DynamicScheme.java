@@ -27,6 +27,9 @@ import androidx.annotation.NonNull;
  * @hide
  */
 public class DynamicScheme {
+  private static final TonalPalette ERROR_PALETTE = TonalPalette.fromHueAndChroma(25.0, 84.0);
+  private static final MaterialDynamicColors DYNAMIC_COLORS = new MaterialDynamicColors();
+
   public final int sourceColorArgb;
   public final Hct sourceColorHct;
   public final Variant variant;
@@ -61,7 +64,7 @@ public class DynamicScheme {
     this.tertiaryPalette = tertiaryPalette;
     this.neutralPalette = neutralPalette;
     this.neutralVariantPalette = neutralVariantPalette;
-    this.errorPalette = TonalPalette.fromHueAndChroma(25.0, 84.0);
+    this.errorPalette = ERROR_PALETTE;
   }
 
   /**
@@ -83,7 +86,7 @@ public class DynamicScheme {
     for (int i = 0; i <= (size - 2); i++) {
       final double thisHue = hues[i];
       final double nextHue = hues[i + 1];
-      if (thisHue < sourceHue && sourceHue < nextHue) {
+      if (thisHue <= sourceHue && sourceHue < nextHue) {
         return MathUtils.sanitizeDegreesDouble(sourceHue + rotations[i]);
       }
     }
@@ -102,250 +105,250 @@ public class DynamicScheme {
   }
 
   public int getPrimaryPaletteKeyColor() {
-    return getArgb(new MaterialDynamicColors().primaryPaletteKeyColor());
+    return getArgb(DYNAMIC_COLORS.primaryPaletteKeyColor());
   }
 
   public int getSecondaryPaletteKeyColor() {
-    return getArgb(new MaterialDynamicColors().secondaryPaletteKeyColor());
+    return getArgb(DYNAMIC_COLORS.secondaryPaletteKeyColor());
   }
 
   public int getTertiaryPaletteKeyColor() {
-    return getArgb(new MaterialDynamicColors().tertiaryPaletteKeyColor());
+    return getArgb(DYNAMIC_COLORS.tertiaryPaletteKeyColor());
   }
 
   public int getNeutralPaletteKeyColor() {
-    return getArgb(new MaterialDynamicColors().neutralPaletteKeyColor());
+    return getArgb(DYNAMIC_COLORS.neutralPaletteKeyColor());
   }
 
   public int getNeutralVariantPaletteKeyColor() {
-    return getArgb(new MaterialDynamicColors().neutralVariantPaletteKeyColor());
+    return getArgb(DYNAMIC_COLORS.neutralVariantPaletteKeyColor());
   }
 
   public int getBackground() {
-    return getArgb(new MaterialDynamicColors().background());
+    return getArgb(DYNAMIC_COLORS.background());
   }
 
   public int getOnBackground() {
-    return getArgb(new MaterialDynamicColors().onBackground());
+    return getArgb(DYNAMIC_COLORS.onBackground());
   }
 
   public int getSurface() {
-    return getArgb(new MaterialDynamicColors().surface());
+    return getArgb(DYNAMIC_COLORS.surface());
   }
 
   public int getSurfaceDim() {
-    return getArgb(new MaterialDynamicColors().surfaceDim());
+    return getArgb(DYNAMIC_COLORS.surfaceDim());
   }
 
   public int getSurfaceBright() {
-    return getArgb(new MaterialDynamicColors().surfaceBright());
+    return getArgb(DYNAMIC_COLORS.surfaceBright());
   }
 
   public int getSurfaceContainerLowest() {
-    return getArgb(new MaterialDynamicColors().surfaceContainerLowest());
+    return getArgb(DYNAMIC_COLORS.surfaceContainerLowest());
   }
 
   public int getSurfaceContainerLow() {
-    return getArgb(new MaterialDynamicColors().surfaceContainerLow());
+    return getArgb(DYNAMIC_COLORS.surfaceContainerLow());
   }
 
   public int getSurfaceContainer() {
-    return getArgb(new MaterialDynamicColors().surfaceContainer());
+    return getArgb(DYNAMIC_COLORS.surfaceContainer());
   }
 
   public int getSurfaceContainerHigh() {
-    return getArgb(new MaterialDynamicColors().surfaceContainerHigh());
+    return getArgb(DYNAMIC_COLORS.surfaceContainerHigh());
   }
 
   public int getSurfaceContainerHighest() {
-    return getArgb(new MaterialDynamicColors().surfaceContainerHighest());
+    return getArgb(DYNAMIC_COLORS.surfaceContainerHighest());
   }
 
   public int getOnSurface() {
-    return getArgb(new MaterialDynamicColors().onSurface());
+    return getArgb(DYNAMIC_COLORS.onSurface());
   }
 
   public int getSurfaceVariant() {
-    return getArgb(new MaterialDynamicColors().surfaceVariant());
+    return getArgb(DYNAMIC_COLORS.surfaceVariant());
   }
 
   public int getOnSurfaceVariant() {
-    return getArgb(new MaterialDynamicColors().onSurfaceVariant());
+    return getArgb(DYNAMIC_COLORS.onSurfaceVariant());
   }
 
   public int getInverseSurface() {
-    return getArgb(new MaterialDynamicColors().inverseSurface());
+    return getArgb(DYNAMIC_COLORS.inverseSurface());
   }
 
   public int getInverseOnSurface() {
-    return getArgb(new MaterialDynamicColors().inverseOnSurface());
+    return getArgb(DYNAMIC_COLORS.inverseOnSurface());
   }
 
   public int getOutline() {
-    return getArgb(new MaterialDynamicColors().outline());
+    return getArgb(DYNAMIC_COLORS.outline());
   }
 
   public int getOutlineVariant() {
-    return getArgb(new MaterialDynamicColors().outlineVariant());
+    return getArgb(DYNAMIC_COLORS.outlineVariant());
   }
 
   public int getShadow() {
-    return getArgb(new MaterialDynamicColors().shadow());
+    return getArgb(DYNAMIC_COLORS.shadow());
   }
 
   public int getScrim() {
-    return getArgb(new MaterialDynamicColors().scrim());
+    return getArgb(DYNAMIC_COLORS.scrim());
   }
 
   public int getSurfaceTint() {
-    return getArgb(new MaterialDynamicColors().surfaceTint());
+    return getArgb(DYNAMIC_COLORS.surfaceTint());
   }
 
   public int getPrimary() {
-    return getArgb(new MaterialDynamicColors().primary());
+    return getArgb(DYNAMIC_COLORS.primary());
   }
 
   public int getOnPrimary() {
-    return getArgb(new MaterialDynamicColors().onPrimary());
+    return getArgb(DYNAMIC_COLORS.onPrimary());
   }
 
   public int getPrimaryContainer() {
-    return getArgb(new MaterialDynamicColors().primaryContainer());
+    return getArgb(DYNAMIC_COLORS.primaryContainer());
   }
 
   public int getOnPrimaryContainer() {
-    return getArgb(new MaterialDynamicColors().onPrimaryContainer());
+    return getArgb(DYNAMIC_COLORS.onPrimaryContainer());
   }
 
   public int getInversePrimary() {
-    return getArgb(new MaterialDynamicColors().inversePrimary());
+    return getArgb(DYNAMIC_COLORS.inversePrimary());
   }
 
   public int getSecondary() {
-    return getArgb(new MaterialDynamicColors().secondary());
+    return getArgb(DYNAMIC_COLORS.secondary());
   }
 
   public int getOnSecondary() {
-    return getArgb(new MaterialDynamicColors().onSecondary());
+    return getArgb(DYNAMIC_COLORS.onSecondary());
   }
 
   public int getSecondaryContainer() {
-    return getArgb(new MaterialDynamicColors().secondaryContainer());
+    return getArgb(DYNAMIC_COLORS.secondaryContainer());
   }
 
   public int getOnSecondaryContainer() {
-    return getArgb(new MaterialDynamicColors().onSecondaryContainer());
+    return getArgb(DYNAMIC_COLORS.onSecondaryContainer());
   }
 
   public int getTertiary() {
-    return getArgb(new MaterialDynamicColors().tertiary());
+    return getArgb(DYNAMIC_COLORS.tertiary());
   }
 
   public int getOnTertiary() {
-    return getArgb(new MaterialDynamicColors().onTertiary());
+    return getArgb(DYNAMIC_COLORS.onTertiary());
   }
 
   public int getTertiaryContainer() {
-    return getArgb(new MaterialDynamicColors().tertiaryContainer());
+    return getArgb(DYNAMIC_COLORS.tertiaryContainer());
   }
 
   public int getOnTertiaryContainer() {
-    return getArgb(new MaterialDynamicColors().onTertiaryContainer());
+    return getArgb(DYNAMIC_COLORS.onTertiaryContainer());
   }
 
   public int getError() {
-    return getArgb(new MaterialDynamicColors().error());
+    return getArgb(DYNAMIC_COLORS.error());
   }
 
   public int getOnError() {
-    return getArgb(new MaterialDynamicColors().onError());
+    return getArgb(DYNAMIC_COLORS.onError());
   }
 
   public int getErrorContainer() {
-    return getArgb(new MaterialDynamicColors().errorContainer());
+    return getArgb(DYNAMIC_COLORS.errorContainer());
   }
 
   public int getOnErrorContainer() {
-    return getArgb(new MaterialDynamicColors().onErrorContainer());
+    return getArgb(DYNAMIC_COLORS.onErrorContainer());
   }
 
   public int getPrimaryFixed() {
-    return getArgb(new MaterialDynamicColors().primaryFixed());
+    return getArgb(DYNAMIC_COLORS.primaryFixed());
   }
 
   public int getPrimaryFixedDim() {
-    return getArgb(new MaterialDynamicColors().primaryFixedDim());
+    return getArgb(DYNAMIC_COLORS.primaryFixedDim());
   }
 
   public int getOnPrimaryFixed() {
-    return getArgb(new MaterialDynamicColors().onPrimaryFixed());
+    return getArgb(DYNAMIC_COLORS.onPrimaryFixed());
   }
 
   public int getOnPrimaryFixedVariant() {
-    return getArgb(new MaterialDynamicColors().onPrimaryFixedVariant());
+    return getArgb(DYNAMIC_COLORS.onPrimaryFixedVariant());
   }
 
   public int getSecondaryFixed() {
-    return getArgb(new MaterialDynamicColors().secondaryFixed());
+    return getArgb(DYNAMIC_COLORS.secondaryFixed());
   }
 
   public int getSecondaryFixedDim() {
-    return getArgb(new MaterialDynamicColors().secondaryFixedDim());
+    return getArgb(DYNAMIC_COLORS.secondaryFixedDim());
   }
 
   public int getOnSecondaryFixed() {
-    return getArgb(new MaterialDynamicColors().onSecondaryFixed());
+    return getArgb(DYNAMIC_COLORS.onSecondaryFixed());
   }
 
   public int getOnSecondaryFixedVariant() {
-    return getArgb(new MaterialDynamicColors().onSecondaryFixedVariant());
+    return getArgb(DYNAMIC_COLORS.onSecondaryFixedVariant());
   }
 
   public int getTertiaryFixed() {
-    return getArgb(new MaterialDynamicColors().tertiaryFixed());
+    return getArgb(DYNAMIC_COLORS.tertiaryFixed());
   }
 
   public int getTertiaryFixedDim() {
-    return getArgb(new MaterialDynamicColors().tertiaryFixedDim());
+    return getArgb(DYNAMIC_COLORS.tertiaryFixedDim());
   }
 
   public int getOnTertiaryFixed() {
-    return getArgb(new MaterialDynamicColors().onTertiaryFixed());
+    return getArgb(DYNAMIC_COLORS.onTertiaryFixed());
   }
 
   public int getOnTertiaryFixedVariant() {
-    return getArgb(new MaterialDynamicColors().onTertiaryFixedVariant());
+    return getArgb(DYNAMIC_COLORS.onTertiaryFixedVariant());
   }
 
   public int getControlActivated() {
-    return getArgb(new MaterialDynamicColors().controlActivated());
+    return getArgb(DYNAMIC_COLORS.controlActivated());
   }
 
   public int getControlNormal() {
-    return getArgb(new MaterialDynamicColors().controlNormal());
+    return getArgb(DYNAMIC_COLORS.controlNormal());
   }
 
   public int getControlHighlight() {
-    return getArgb(new MaterialDynamicColors().controlHighlight());
+    return getArgb(DYNAMIC_COLORS.controlHighlight());
   }
 
   public int getTextPrimaryInverse() {
-    return getArgb(new MaterialDynamicColors().textPrimaryInverse());
+    return getArgb(DYNAMIC_COLORS.textPrimaryInverse());
   }
 
   public int getTextSecondaryAndTertiaryInverse() {
-    return getArgb(new MaterialDynamicColors().textSecondaryAndTertiaryInverse());
+    return getArgb(DYNAMIC_COLORS.textSecondaryAndTertiaryInverse());
   }
 
   public int getTextPrimaryInverseDisableOnly() {
-    return getArgb(new MaterialDynamicColors().textPrimaryInverseDisableOnly());
+    return getArgb(DYNAMIC_COLORS.textPrimaryInverseDisableOnly());
   }
 
   public int getTextSecondaryAndTertiaryInverseDisabled() {
-    return getArgb(new MaterialDynamicColors().textSecondaryAndTertiaryInverseDisabled());
+    return getArgb(DYNAMIC_COLORS.textSecondaryAndTertiaryInverseDisabled());
   }
 
   public int getTextHintInverse() {
-    return getArgb(new MaterialDynamicColors().textHintInverse());
+    return getArgb(DYNAMIC_COLORS.textHintInverse());
   }
 }

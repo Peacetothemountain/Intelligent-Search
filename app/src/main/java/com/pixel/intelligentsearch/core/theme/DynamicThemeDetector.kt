@@ -59,6 +59,8 @@ object DynamicThemeDetector {
     @Volatile
     private var isObserverRegistered = false
 
+    private var registeredObserver: ContentObserver? = null
+
     /** Monotonic version incremented whenever Monet/wallpaper palette invalidates, so Compose themes refresh immediately. */
     private val _paletteVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
     val paletteVersion: kotlinx.coroutines.flow.StateFlow<Int> = _paletteVersion
@@ -134,6 +136,32 @@ object DynamicThemeDetector {
         Settings.Secure.getUriFor("contrast_level")
     )
 
+    /**
+     * Ensures the Monet / OEM palette and contrast-level [ContentObserver] is registered so live system
+     * palette and contrast updates bump [paletteVersion] even on Settings-first cold starts where
+     * [getThemeState] is never invoked. Safe and idempotent to call from any thread.
+     */
+    fun ensureObserverRegistered(context: Context) {
+        if (isObserverRegistered) return
+        synchronized(cacheLock) {
+            tryRegisterContentObserver(context)
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun isObserverRegisteredForTest(): Boolean = isObserverRegistered
+
+    @androidx.annotation.VisibleForTesting
+    internal fun resetObserverForTest(context: Context) {
+        synchronized(cacheLock) {
+            registeredObserver?.let { obs ->
+                runCatching { (context.applicationContext ?: context).contentResolver?.unregisterContentObserver(obs) }
+            }
+            registeredObserver = null
+            isObserverRegistered = false
+        }
+    }
+
     private fun tryRegisterContentObserver(context: Context) {
         if (isObserverRegistered) return
         var cr: android.content.ContentResolver? = null
@@ -152,6 +180,7 @@ object DynamicThemeDetector {
             }
             observer = obs
             for (uri in paletteSettingUris()) resolver.registerContentObserver(uri, false, obs)
+            registeredObserver = obs
             isObserverRegistered = true
         } catch (_: Throwable) {
             // Unregister any partially registered URIs so retries never accumulate leaked observers.

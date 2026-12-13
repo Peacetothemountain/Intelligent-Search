@@ -2,8 +2,6 @@ package com.pixel.intelligentsearch.core.theme
 
 import android.content.Context
 import androidx.annotation.ColorInt
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.toArgb
 
 /**
@@ -38,6 +36,17 @@ data class SearchIconColors(
     data class Accents(@get:ColorInt val primary: Int, @get:ColorInt val secondary: Int, @get:ColorInt val tertiary: Int)
 
     companion object {
+        private val FALLBACK_LIGHT_ACCENTS = Accents(
+            primary = 0xFF1973E8.toInt(),
+            secondary = 0xFF5F6368.toInt(),
+            tertiary = 0xFF188038.toInt()
+        )
+        private val FALLBACK_DARK_ACCENTS = Accents(
+            primary = 0xFF8AB4F8.toInt(),
+            secondary = 0xFFBDC1C6.toInt(),
+            tertiary = 0xFF81C995.toInt()
+        )
+
         /** The icons' colours from [accents] on a light ([isLight]) or dark bar. */
         fun of(accents: Accents, isLight: Boolean): SearchIconColors = SearchIconColors(
             g = MaterialYouPaletteHelper.getFourColorMaterialGPalette(accents.primary, accents.secondary, accents.tertiary, isLight),
@@ -45,15 +54,27 @@ data class SearchIconColors(
         )
 
         /**
-         * The accents the overlay draws its icons from on a light ([isLight]) or dark bar: the wallpaper's dynamic
-         * colours, as the app's theme has them.
+         * The accents the overlay draws its icons from on a light ([isLight]) or dark bar:
+         * - [ThemeMode.TIS_THE_SEASON] resolves the full Christmas color scheme accents;
+         * - when [dynamicColor] is false (or system Dynamic Color is disabled), resolves the app's
+         *   Material 3 baseline fallback accents so icons match non-dynamic widget rims;
+         * - otherwise resolves the device's dynamic wallpaper palette via [DynamicThemeDetector].
          */
-        fun themeAccents(context: Context, isLight: Boolean): Accents {
+        fun themeAccents(
+            context: Context,
+            isLight: Boolean,
+            themeMode: ThemeMode = ThemeMode.SYSTEM,
+            dynamicColor: Boolean = true
+        ): Accents {
+            if (themeMode.isFullChristmas) {
+                val scheme = christmasColorScheme(darkTheme = !isLight)
+                return Accents(scheme.primary.toArgb(), scheme.secondary.toArgb(), scheme.tertiary.toArgb())
+            }
+            if (!dynamicColor) {
+                return if (isLight) FALLBACK_LIGHT_ACCENTS else FALLBACK_DARK_ACCENTS
+            }
             val widget = DynamicThemeDetector.resolveWidgetColors(context, isDark = !isLight)
-            if (widget.isDynamicActive) return Accents(widget.primary, widget.secondary, widget.tertiary)
-            // The app's theme is always the dynamic scheme, even where the system says dynamic colour is off.
-            val scheme = if (isLight) dynamicLightColorScheme(context) else dynamicDarkColorScheme(context)
-            return Accents(scheme.primary.toArgb(), scheme.secondary.toArgb(), scheme.tertiary.toArgb())
+            return Accents(widget.primary, widget.secondary, widget.tertiary)
         }
 
         /**

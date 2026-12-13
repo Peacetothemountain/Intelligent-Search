@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Looper
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.data.AppItem
 import com.pixel.intelligentsearch.core.data.NexusLauncherBridge
@@ -19,6 +20,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.pow
+import kotlin.math.round
 
 /**
  * Suggested apps for the empty overlay: Pixel Launcher predictions when readable, else apps used in the last
@@ -33,9 +36,34 @@ class NativeAppPredictionProvider @Inject constructor(
 ) {
     companion object {
         private const val TAG = "NativeAppPredictionProvider"
-        private const val PREFS_NAME = "NATIVE_APP_LAUNCH_PREDICTIONS"
+        internal const val PREFS_NAME = "NATIVE_APP_LAUNCH_PREDICTIONS"
         private const val RECENT_WINDOW_MS = 24L * 60L * 60L * 1000L
+        /** Stored launch weight halves every 14 days so apps unused for months fade smoothly. */
+        internal const val LAUNCH_HALF_LIFE_MS = 14.0 * 24.0 * 60.0 * 60.0 * 1000.0
+        /** Short-term recency bonus halves every 48 hours to favor recently opened apps. */
+        internal const val RECENCY_HALF_LIFE_MS = 48.0 * 60.0 * 60.0 * 1000.0
+        private const val FREQUENCY_WEIGHT = 10.0f
+        private const val RECENCY_BONUS_MAX = 100.0
+
+        internal fun decayedLaunchWeight(weight: Float, lastTimeMs: Long, nowMs: Long): Float {
+            if (!weight.isFinite() || weight <= 0f) return 0f
+            if (lastTimeMs <= 0L) return 0f
+            val elapsedMs = (nowMs - lastTimeMs).coerceAtLeast(0L).toDouble()
+            return (weight.toDouble() * 2.0.pow(-elapsedMs / LAUNCH_HALF_LIFE_MS)).toFloat()
+        }
+
+        internal fun scoreLocalLaunchHistory(weight: Float, lastTimeMs: Long, nowMs: Long): Float {
+            if (!weight.isFinite() || weight <= 0f) return 0f
+            if (lastTimeMs <= 0L) return weight.coerceAtMost(1f) * 0.01f
+            val elapsedMs = (nowMs - lastTimeMs).coerceAtLeast(0L).toDouble()
+            val decayedWeight = (weight.toDouble() * 2.0.pow(-elapsedMs / LAUNCH_HALF_LIFE_MS)).toFloat()
+            val recencyBonus = (RECENCY_BONUS_MAX * 2.0.pow(-elapsedMs / RECENCY_HALF_LIFE_MS)).toFloat()
+            return decayedWeight * FREQUENCY_WEIGHT + recencyBonus
+        }
     }
+
+    @VisibleForTesting
+    internal var clock: () -> Long = System::currentTimeMillis
 
     private val prefs by lazy(LazyThreadSafetyMode.PUBLICATION) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -96,7 +124,7 @@ class NativeAppPredictionProvider @Inject constructor(
         try {
             val usage = corpusIndexManager.get().getAppUsageSnapshot()
             if (usage.isNotEmpty()) {
-                val cutoffMs = System.currentTimeMillis() - RECENT_WINDOW_MS
+                val cutoffMs = clock() - RECENT_WINDOW_MS
                 val recentEntries = usage.entries
                     .filter { (pkg, stats) -> stats.lastUsedMs >= cutoffMs && pkg !in hiddenApps && pkg != selfPkg }
                     .sortedByDescending { it.value.lastUsedMs }
@@ -118,19 +146,26 @@ class NativeAppPredictionProvider @Inject constructor(
         try {
             val allPrefs = prefs.all
             if (allPrefs.isNotEmpty()) {
-                val nowMs = System.currentTimeMillis()
+                val nowMs = clock()
                 val map = appsByPackage()
+                val seenPackages = HashSet<String>()
                 val scored = ArrayList<Pair<AppItem, Float>>()
-                for ((key, value) in allPrefs.entries) {
-                    if (!key.startsWith("count_")) continue
-                    val pkg = key.removePrefix("count_")
+                for (key in allPrefs.keys) {
+                    val pkg = when {
+                        key.startsWith("weight_") -> key.removePrefix("weight_")
+                        key.startsWith("count_") -> key.removePrefix("count_")
+                        else -> continue
+                    }
+                    if (!seenPackages.add(pkg)) continue
                     val app = map[pkg] ?: continue
-                    val count = (value as? Number)?.toInt() ?: 0
+                    val storedWeight = (allPrefs["weight_$pkg"] as? Number)?.toFloat()
+                        ?: (allPrefs["count_$pkg"] as? Number)?.toFloat()
+                        ?: 0f
                     val lastTime = (allPrefs["time_$pkg"] as? Number)?.toLong() ?: 0L
-                    val recencyHours = (nowMs - lastTime).coerceAtLeast(0L) / (1000L * 60L * 60L)
-                    val recencyScore = 100f / (recencyHours + 1f)
-                    val totalScore = count * 10f + recencyScore
-                    scored.add(app to totalScore)
+                    val totalScore = scoreLocalLaunchHistory(storedWeight, lastTime, nowMs)
+                    if (totalScore > 0f) {
+                        scored.add(app to totalScore)
+                    }
                 }
                 if (scored.isNotEmpty()) {
                     scored.sortByDescending { it.second }
@@ -164,10 +199,18 @@ class NativeAppPredictionProvider @Inject constructor(
 
     private fun recordAppLaunch(packageName: String) {
         try {
-            val currentCount = prefs.getInt("count_$packageName", 0)
+            val nowMs = clock()
+            val lastTime = prefs.getLong("time_$packageName", 0L)
+            val previousWeight = if (prefs.contains("weight_$packageName")) {
+                prefs.getFloat("weight_$packageName", 0f)
+            } else {
+                prefs.getInt("count_$packageName", 0).toFloat()
+            }
+            val updatedWeight = decayedLaunchWeight(previousWeight, lastTime, nowMs) + 1f
             prefs.edit {
-                putInt("count_$packageName", currentCount + 1)
-                putLong("time_$packageName", System.currentTimeMillis())
+                putFloat("weight_$packageName", updatedWeight)
+                putInt("count_$packageName", round(updatedWeight).toInt().coerceAtLeast(1))
+                putLong("time_$packageName", nowMs)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to record local app launch prediction", e)

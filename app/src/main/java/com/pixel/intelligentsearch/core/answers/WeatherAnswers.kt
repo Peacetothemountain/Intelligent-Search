@@ -8,12 +8,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 import java.net.URLEncoder
+import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /** The temperature scale answers use: Fahrenheit where people read it (the US and a few others), else Celsius. */
@@ -60,7 +62,9 @@ data class GeoPlace(
     val latitude: Double,
     val longitude: Double,
     /** How many people live there, as the geocoder says; 0 when it doesn't. */
-    val population: Long = 0
+    val population: Long = 0,
+    /** ISO 3166-1 alpha-2 country code ("US", "GB"), when reported by the geocoder. */
+    val countryCode: String? = null
 ) {
     /** "Johnson City, Tennessee, United States", leaving out parts that repeat the name or are missing. */
     val fullName: String
@@ -126,7 +130,9 @@ data class ForecastData(
     val code: Int,
     val isDay: Boolean,
     val hourly: List<WeatherHour>,
-    val daily: List<WeatherDay>
+    val daily: List<WeatherDay>,
+    val zone: ZoneId? = null,
+    val nowZoned: ZonedDateTime? = null
 )
 
 /** The weather card: a place's conditions for [day], with the next hours (or the day's hours, for tomorrow). */
@@ -155,19 +161,35 @@ data class WeatherReport(
 
         /** The report for [day] out of [data], or null when the forecast doesn't reach that day. */
         fun from(data: ForecastData, placeName: String, unit: TemperatureUnit, day: ForecastDay): WeatherReport? {
-            val date = if (day == ForecastDay.TODAY) data.now.toLocalDate() else data.now.toLocalDate().plusDays(1)
+            val resolvedZone = data.zone ?: data.hourly.firstOrNull()?.time?.zone ?: ZoneId.systemDefault()
+            val nowZoned = data.nowZoned ?: data.now.atZone(resolvedZone)
+            val todayDate = nowZoned.toLocalDate()
+            val date = if (day == ForecastDay.TODAY) todayDate else todayDate.plusDays(1)
             val daily = data.daily.firstOrNull { it.date == date } ?: return null
             return if (day == ForecastDay.TODAY) {
-                val thisHour = data.now.withMinute(0).withSecond(0).withNano(0)
+                val thisHourInstant = nowZoned.truncatedTo(ChronoUnit.HOURS).toInstant()
                 WeatherReport(
                     placeName, unit, day, data.temperature, data.feelsLike, data.code, data.isDay, daily.high, daily.low,
-                    data.hourly.asSequence().filter { it.time.toLocalDateTime().isAfter(thisHour) }.take(HOURS_SHOWN).toList(),
+                    data.hourly.asSequence()
+                        .filter { it.time.toInstant().isAfter(thisHourInstant) }
+                        .take(HOURS_SHOWN)
+                        .toList(),
                     daily.sunrise, daily.sunset
                 )
             } else {
+                val dayStart = date.atStartOfDay(resolvedZone).toInstant()
+                val nextDayStart = date.plusDays(1).atStartOfDay(resolvedZone).toInstant()
                 WeatherReport(
                     placeName, unit, day, daily.high, null, daily.code, true, daily.high, daily.low,
-                    data.hourly.filter { it.time.toLocalDate() == date && it.time.hour in TOMORROW_HOURS }, daily.sunrise, daily.sunset
+                    data.hourly.asSequence()
+                        .filter { hour ->
+                            val instant = hour.time.toInstant()
+                            !instant.isBefore(dayStart) && instant.isBefore(nextDayStart) &&
+                                hour.time.withZoneSameInstant(resolvedZone).hour in TOMORROW_HOURS
+                        }
+                        .distinctBy { it.time.withZoneSameInstant(resolvedZone).hour }
+                        .toList(),
+                    daily.sunrise, daily.sunset
                 )
             }
         }
@@ -307,6 +329,7 @@ private data class OpenMeteoPlaceDto(
     val name: String? = null,
     val admin1: String? = null,
     val country: String? = null,
+    @SerialName("country_code") val countryCode: String? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,
     val population: Long? = null
@@ -315,6 +338,8 @@ private data class OpenMeteoPlaceDto(
 /** Reads Open-Meteo's forecast and geocoding answers. Anything malformed reads as null (no answer). */
 object OpenMeteoParser {
     const val MAX_BYTES = 128 * 1024
+    const val DEFAULT_GEOCODE_COUNT = 5
+    const val QUALIFIED_GEOCODE_COUNT = 10
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -327,8 +352,10 @@ object OpenMeteoParser {
         val current = dto.current ?: return null
         val now = LocalDateTime.parse(current.time ?: return null)
         // Times come in the place's own time (timezone=auto), which the answer names
-        val zone = dto.timezone?.let { runCatching { ZoneId.of(it) }.getOrNull() }
-            ?: dto.utcOffsetSeconds?.let { runCatching { ZoneOffset.ofTotalSeconds(it) }.getOrNull() }
+        val currentOffset = dto.utcOffsetSeconds?.let { runCatching { ZoneOffset.ofTotalSeconds(it) }.getOrNull() }
+        val zone = dto.timezone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: currentOffset
+        val hourZone = zone ?: ZoneId.systemDefault()
+        val nowZoned = resolveLocalDateTime(now, hourZone, currentOffset)
         val hourlyDto = dto.hourly
         val hourly = if (hourlyDto == null) emptyList() else {
             val times = hourlyDto.time
@@ -336,20 +363,37 @@ object OpenMeteoParser {
             val codes = hourlyDto.weatherCode
             val days = hourlyDto.isDay
             val rain = hourlyDto.precipitationProbability
-            val hourZone = zone ?: ZoneId.systemDefault()
-            times.indices.mapNotNull { i ->
-                // An answer that names no zone keeps its hours on the phone's clock, as written
-                val time = times[i]?.let { runCatching { LocalDateTime.parse(it).atZone(hourZone) }.getOrNull() }
-                    ?: return@mapNotNull null
-                val temp = temps.getOrNull(i) ?: return@mapNotNull null
-                WeatherHour(
-                    time = time,
+            val parsed = ArrayList<WeatherHour>(times.size)
+            var prevInstant: Instant? = null
+            for (i in times.indices) {
+                val rawTime = times[i] ?: continue
+                val localTime = runCatching { LocalDateTime.parse(rawTime) }.getOrNull() ?: continue
+                val temp = temps.getOrNull(i) ?: continue
+                val transition = hourZone.rules.getTransition(localTime)
+                if (transition != null && transition.isGap) {
+                    val nextLocal = times.getOrNull(i + 1)?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
+                    if (nextLocal == transition.dateTimeAfter) {
+                        continue
+                    }
+                }
+                var zoned = localTime.atZone(hourZone)
+                if (hourZone.rules.getValidOffsets(localTime).size > 1 && prevInstant != null && !zoned.toInstant().isAfter(prevInstant)) {
+                    zoned = zoned.withLaterOffsetAtOverlap()
+                }
+                val instant = zoned.toInstant()
+                if (prevInstant != null && !instant.isAfter(prevInstant)) {
+                    continue
+                }
+                prevInstant = instant
+                parsed += WeatherHour(
+                    time = zoned,
                     temperature = temp,
                     code = codes.getOrNull(i)?.toInt() ?: 3,
                     isDay = days.getOrNull(i).toFlag() ?: true,
                     precipitation = rain.getOrNull(i)?.toInt()?.coerceIn(0, 100)
                 )
             }
+            parsed
         }
         val dailyDto = dto.daily ?: return null
         val dates = dailyDto.time
@@ -380,10 +424,19 @@ object OpenMeteoParser {
             code = current.weatherCode?.toInt() ?: 3,
             isDay = current.isDay.toFlag() ?: true,
             hourly = hourly,
-            daily = daily
+            daily = daily,
+            zone = zone,
+            nowZoned = nowZoned
         )
     } catch (_: Exception) {
         null
+    }
+
+    private fun resolveLocalDateTime(local: LocalDateTime, zone: ZoneId, preferredOffset: ZoneOffset?): ZonedDateTime {
+        if (preferredOffset != null && preferredOffset in zone.rules.getValidOffsets(local)) {
+            return ZonedDateTime.ofLocal(local, zone, preferredOffset)
+        }
+        return local.atZone(zone)
     }
 
     /** The places the geocoder found, best match first; empty when it found none or answered with something else. */
@@ -400,7 +453,8 @@ object OpenMeteoParser {
                 country = place.country?.takeIf { it.isNotBlank() },
                 latitude = latitude,
                 longitude = longitude,
-                population = place.population ?: 0L
+                population = place.population ?: 0L,
+                countryCode = place.countryCode?.takeIf { it.isNotBlank() }
             )
         }
     } catch (_: Exception) {
@@ -417,9 +471,9 @@ object OpenMeteoParser {
         append("&timezone=auto&forecast_days=2")
     }
 
-    fun geocodeUrl(name: String, language: String): String =
+    fun geocodeUrl(name: String, language: String, count: Int = DEFAULT_GEOCODE_COUNT): String =
         "https://geocoding-api.open-meteo.com/v1/search?name=" + URLEncoder.encode(name.trim(), "UTF-8").replace("+", "%20") +
-            "&count=5&language=" + URLEncoder.encode(language.ifBlank { "en" }, "UTF-8") + "&format=json"
+            "&count=$count&language=" + URLEncoder.encode(language.ifBlank { "en" }, "UTF-8") + "&format=json"
 
     private fun String?.toFlag(): Boolean? = this?.let { raw ->
         raw.toIntOrNull()?.let { n -> n != 0 } ?: raw.toBooleanStrictOrNull()
@@ -472,17 +526,23 @@ class WeatherRepository(
         return data
     }
 
-    fun cachedPlaces(name: String, language: String): List<GeoPlace>? =
-        places.get(placeKey(name, language)) { OpenMeteoParser.parsePlaces(it) }
+    fun cachedPlaces(name: String, language: String, count: Int = OpenMeteoParser.DEFAULT_GEOCODE_COUNT): List<GeoPlace>? =
+        places.get(placeKey(name, language, count)) { OpenMeteoParser.parsePlaces(it) }
 
-    fun peekPlaces(name: String, language: String): List<GeoPlace>? = places.peek(placeKey(name, language))
+    fun peekPlaces(name: String, language: String, count: Int = OpenMeteoParser.DEFAULT_GEOCODE_COUNT): List<GeoPlace>? =
+        places.peek(placeKey(name, language, count))
 
     /** Places called [name]; empty when there are none, null when the lookup failed. */
-    suspend fun fetchPlaces(name: String, language: String, shouldPersist: () -> Boolean = { true }): List<GeoPlace>? {
+    suspend fun fetchPlaces(
+        name: String,
+        language: String,
+        count: Int = OpenMeteoParser.DEFAULT_GEOCODE_COUNT,
+        shouldPersist: () -> Boolean = { true }
+    ): List<GeoPlace>? {
         val generation = places.generation()
-        val key = placeKey(name, language)
+        val key = placeKey(name, language, count)
         val fetched = placeFlights.run(key) {
-            val body = http.fetch(OpenMeteoParser.geocodeUrl(name, language), OpenMeteoParser.MAX_BYTES)
+            val body = http.fetch(OpenMeteoParser.geocodeUrl(name, language, count), OpenMeteoParser.MAX_BYTES)
                 ?.toString(Charsets.UTF_8) ?: return@run null
             val found = OpenMeteoParser.parsePlaces(body) ?: return@run null
             body to found
@@ -500,6 +560,12 @@ class WeatherRepository(
         places.pruneExpired()
     }
 
+    /** Aborts any active in-flight weather or geocoding fetches without clearing cached entries. */
+    fun cancelInFlight() {
+        forecastFlights.clear()
+        placeFlights.clear()
+    }
+
     /** Forgets every forecast and place kept, for when the user turns Web Suggestions or Web off. */
     fun clear() {
         forecastFlights.clear()
@@ -511,5 +577,184 @@ class WeatherRepository(
     private fun forecastKey(latitude: Double, longitude: Double, unit: TemperatureUnit) =
         "${HomeLocationCodec.coordinate(latitude)},${HomeLocationCodec.coordinate(longitude)},${unit.name}"
 
-    private fun placeKey(name: String, language: String) = "$language:" + name.trim().lowercase(Locale.ROOT)
+    private fun placeKey(name: String, language: String, count: Int = OpenMeteoParser.DEFAULT_GEOCODE_COUNT): String {
+        val normalized = name.trim().lowercase(Locale.ROOT)
+        return if (count == OpenMeteoParser.DEFAULT_GEOCODE_COUNT) "$language:$normalized" else "$language:$count:$normalized"
+    }
+}
+
+/**
+ * Parses comma-qualified place queries ("portland, maine", "portland, or", "paris, texas") and ranks geocoder
+ * results so exact city-name matches and matching region/state/country qualifiers win over larger partial matches
+ * ("york" -> York, UK rather than New York).
+ */
+object GeoPlaceMatcher {
+
+    data class ParsedQuery(val city: String, val qualifiers: List<String>)
+
+    private val DIACRITICS = Regex("\\p{M}+")
+    private val PUNCTUATION = Regex("[.'’\\-]+")
+    private val WHITESPACE = Regex("\\s+")
+
+    private val REGION_ABBREVIATIONS: Map<String, Set<String>> = buildMap {
+        fun add(abbr: String, vararg regions: String) {
+            val existing = get(abbr)
+            put(abbr, if (existing == null) regions.toSet() else existing + regions)
+        }
+        // US states and District of Columbia
+        add("al", "alabama"); add("ak", "alaska"); add("az", "arizona"); add("ar", "arkansas")
+        add("ca", "california"); add("co", "colorado"); add("ct", "connecticut"); add("de", "delaware")
+        add("dc", "district of columbia", "washington dc"); add("d c", "district of columbia", "washington dc")
+        add("fl", "florida"); add("ga", "georgia"); add("hi", "hawaii"); add("id", "idaho")
+        add("il", "illinois"); add("in", "indiana"); add("ia", "iowa"); add("ks", "kansas")
+        add("ky", "kentucky"); add("la", "louisiana"); add("me", "maine"); add("md", "maryland")
+        add("ma", "massachusetts"); add("mi", "michigan"); add("mn", "minnesota"); add("ms", "mississippi")
+        add("mo", "missouri"); add("mt", "montana"); add("ne", "nebraska"); add("nv", "nevada")
+        add("nh", "new hampshire"); add("nj", "new jersey"); add("nm", "new mexico"); add("ny", "new york")
+        add("nc", "north carolina"); add("nd", "north dakota"); add("oh", "ohio"); add("ok", "oklahoma")
+        add("or", "oregon"); add("pa", "pennsylvania"); add("ri", "rhode island"); add("sc", "south carolina")
+        add("sd", "south dakota"); add("tn", "tennessee"); add("tx", "texas"); add("ut", "utah")
+        add("vt", "vermont"); add("va", "virginia"); add("wa", "washington"); add("wv", "west virginia")
+        add("wi", "wisconsin"); add("wy", "wyoming")
+        // Canadian provinces and territories
+        add("ab", "alberta"); add("bc", "british columbia"); add("mb", "manitoba"); add("nb", "new brunswick")
+        add("nl", "newfoundland and labrador"); add("ns", "nova scotia"); add("nt", "northwest territories")
+        add("nu", "nunavut"); add("on", "ontario"); add("pe", "prince edward island"); add("qc", "quebec")
+        add("sk", "saskatchewan"); add("yt", "yukon")
+        // Australian states and territories
+        add("nsw", "new south wales"); add("vic", "victoria"); add("qld", "queensland")
+        add("wa", "western australia"); add("sa", "south australia"); add("tas", "tasmania")
+        add("act", "australian capital territory")
+    }
+
+    private val COUNTRY_ALIASES: Map<String, Set<String>> = mapOf(
+        "us" to setOf("united states", "us"),
+        "usa" to setOf("united states", "us"),
+        "u s" to setOf("united states", "us"),
+        "u s a" to setOf("united states", "us"),
+        "united states of america" to setOf("united states", "us"),
+        "uk" to setOf("united kingdom", "gb"),
+        "u k" to setOf("united kingdom", "gb"),
+        "gb" to setOf("united kingdom", "gb"),
+        "britain" to setOf("united kingdom", "gb"),
+        "great britain" to setOf("united kingdom", "gb"),
+        "uae" to setOf("united arab emirates", "ae"),
+        "nz" to setOf("new zealand", "nz"),
+        "holland" to setOf("netherlands", "nl")
+    )
+
+    /** Unambiguous shorthand city nicknames expanded before geocoding so abbreviations resolve reliably. */
+    private val CITY_ALIASES: Map<String, ParsedQuery> = mapOf(
+        "nyc" to ParsedQuery("New York", emptyList()),
+        "n y c" to ParsedQuery("New York", emptyList()),
+        "sf" to ParsedQuery("San Francisco", emptyList()),
+        "s f" to ParsedQuery("San Francisco", emptyList()),
+        "san fran" to ParsedQuery("San Francisco", emptyList()),
+        "la" to ParsedQuery("Los Angeles", emptyList()),
+        "l a" to ParsedQuery("Los Angeles", emptyList()),
+        "dc" to ParsedQuery("Washington", listOf("District of Columbia")),
+        "d c" to ParsedQuery("Washington", listOf("District of Columbia")),
+        "washington dc" to ParsedQuery("Washington", listOf("District of Columbia")),
+        "washington d c" to ParsedQuery("Washington", listOf("District of Columbia")),
+        "philly" to ParsedQuery("Philadelphia", emptyList()),
+        "vegas" to ParsedQuery("Las Vegas", emptyList()),
+        "nola" to ParsedQuery("New Orleans", emptyList()),
+        "slc" to ParsedQuery("Salt Lake City", emptyList()),
+        "okc" to ParsedQuery("Oklahoma City", emptyList()),
+        "kc" to ParsedQuery("Kansas City", emptyList()),
+        "stl" to ParsedQuery("Saint Louis", emptyList()),
+        "abq" to ParsedQuery("Albuquerque", emptyList()),
+        "dfw" to ParsedQuery("Dallas", emptyList()),
+        "pdx" to ParsedQuery("Portland", listOf("Oregon")),
+        "chi" to ParsedQuery("Chicago", emptyList()),
+        "atl" to ParsedQuery("Atlanta", emptyList()),
+        "htx" to ParsedQuery("Houston", emptyList()),
+        "atx" to ParsedQuery("Austin", emptyList()),
+        "dtx" to ParsedQuery("Dallas", emptyList())
+    )
+
+    fun parseQuery(rawPlace: String): ParsedQuery {
+        val parts = rawPlace.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return ParsedQuery("", emptyList())
+        val rawCity = parts.first()
+        val rawQualifiers = parts.drop(1)
+        val alias = CITY_ALIASES[normalize(rawCity)]
+        if (alias != null) {
+            val combinedQualifiers = if (rawQualifiers.isEmpty()) alias.qualifiers else rawQualifiers
+            return ParsedQuery(city = alias.city, qualifiers = combinedQualifiers)
+        }
+        return ParsedQuery(city = rawCity, qualifiers = rawQualifiers)
+    }
+
+    fun selectBest(candidates: List<GeoPlace>, rawPlace: String): GeoPlace? =
+        rank(candidates, parseQuery(rawPlace)).firstOrNull()
+
+    fun rank(candidates: List<GeoPlace>, query: ParsedQuery): List<GeoPlace> {
+        if (candidates.isEmpty()) return emptyList()
+        val normCity = normalize(query.city)
+        val normQualifiers = query.qualifiers.map(::normalize).filter { it.isNotEmpty() }
+        val pool = if (normQualifiers.isEmpty()) {
+            candidates
+        } else {
+            val exactMatched = candidates.filter { place -> normQualifiers.all { matchesQualifier(place, it, allowPrefix = false) } }
+            if (exactMatched.isNotEmpty()) {
+                exactMatched
+            } else {
+                candidates.filter { place -> normQualifiers.all { matchesQualifier(place, it, allowPrefix = true) } }
+            }
+        }
+        if (pool.isEmpty()) return emptyList()
+        return pool.sortedWith(
+            compareBy<GeoPlace> { nameMatchTier(it.name, normCity) }
+                .thenByDescending { it.population }
+        )
+    }
+
+    private fun nameMatchTier(placeName: String, normCity: String): Int {
+        if (normCity.isEmpty()) return 3
+        val normName = normalize(placeName)
+        if (normName == normCity) return 0
+        // Require a word boundary so short abbreviations/exonyms (e.g. "nyc" or "sfo") aren't hijacked by tiny towns
+        // whose spelling happens to share the first few characters (such as "Nyckleby").
+        if (normName.startsWith("$normCity ")) return 1
+        if (normName.split(' ').any { it == normCity }) return 2
+        return 3
+    }
+
+    private fun matchesQualifier(place: GeoPlace, qualifier: String, allowPrefix: Boolean): Boolean {
+        val region = place.region?.let(::normalize).orEmpty()
+        val country = place.country?.let(::normalize).orEmpty()
+        val countryCode = place.countryCode?.trim()?.lowercase(Locale.ROOT).orEmpty()
+
+        if (region.isNotEmpty() && region == qualifier) return true
+        if (country.isNotEmpty() && country == qualifier) return true
+        if (countryCode.isNotEmpty() && countryCode == qualifier) return true
+
+        val regionExpansions = REGION_ABBREVIATIONS[qualifier]
+        if (regionExpansions != null && region in regionExpansions) return true
+
+        val countryExpansions = COUNTRY_ALIASES[qualifier]
+        if (countryExpansions != null && (country in countryExpansions || countryCode in countryExpansions)) return true
+
+        if (allowPrefix && qualifier.length >= 3) {
+            if (region.isNotEmpty() && region.startsWith(qualifier)) return true
+            if (country.isNotEmpty() && country.startsWith(qualifier)) return true
+        }
+        return false
+    }
+
+    private fun normalize(raw: String): String {
+        val stripped = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
+            .replace(DIACRITICS, "")
+            .lowercase(Locale.ROOT)
+            .replace(PUNCTUATION, " ")
+            .replace(WHITESPACE, " ")
+            .trim()
+        return when {
+            stripped.startsWith("st ") -> "saint " + stripped.removePrefix("st ")
+            stripped.startsWith("mt ") -> "mount " + stripped.removePrefix("mt ")
+            stripped.startsWith("ft ") -> "fort " + stripped.removePrefix("ft ")
+            else -> stripped
+        }
+    }
 }

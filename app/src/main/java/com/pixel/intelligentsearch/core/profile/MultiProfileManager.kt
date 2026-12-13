@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -98,6 +99,29 @@ class MultiProfileManager @Inject constructor(
 
     /** Monotonic counter bumped on bulk package availability events so [com.pixel.intelligentsearch.core.search.CorpusIndexManager] triggers a full rescan. */
     internal val fullRescanVersion = AtomicLong(0L)
+
+    enum class ProfileChangeKind {
+        AVAILABLE,
+        UNAVAILABLE
+    }
+
+    data class ProfileChangeEvent(
+        val action: String,
+        val kind: ProfileChangeKind,
+        val userHandle: UserHandle?
+    )
+
+    private val _profileChanges = MutableSharedFlow<ProfileChangeEvent>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+
+    /**
+     * Emits whenever a Work Profile or Private Space becomes available/unlocked/accessible,
+     * unavailable/locked/inaccessible, added, or removed so background observers reindex profile apps
+     * even when the search overlay UI is closed.
+     */
+    val profileChanges: SharedFlow<ProfileChangeEvent> = _profileChanges
 
     // An install, update or removal can change an app's icon, and nothing else drops a cached icon while the
     // process lives, so those events forget the package's icon along with its place in the app list. An event that
@@ -159,15 +183,41 @@ class MultiProfileManager @Inject constructor(
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             val isUnavailable = action == Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE ||
+                action == Intent.ACTION_MANAGED_PROFILE_REMOVED ||
+                action == Intent.ACTION_PROFILE_INACCESSIBLE ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                    action == Intent.ACTION_PROFILE_REMOVED) ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
                     action == Intent.ACTION_PROFILE_UNAVAILABLE)
+            val isAvailable = action == Intent.ACTION_MANAGED_PROFILE_AVAILABLE ||
+                action == Intent.ACTION_MANAGED_PROFILE_UNLOCKED ||
+                action == Intent.ACTION_MANAGED_PROFILE_ADDED ||
+                action == Intent.ACTION_PROFILE_ACCESSIBLE ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                    action == Intent.ACTION_PROFILE_ADDED) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                    action == Intent.ACTION_PROFILE_AVAILABLE)
+            if (!isUnavailable && !isAvailable) return
+
+            val user = extractExtraUser(intent)
+            val privateUser = _profilesState.value.firstOrNull { it.profileType == ProfileType.PRIVATE }?.userHandle
             if (isUnavailable) {
-                val user = extractExtraUser(intent)
-                val privateUser = _profilesState.value.firstOrNull { it.profileType == ProfileType.PRIVATE }?.userHandle
                 if (privateUser != null && (user == null || user == privateUser)) {
                     privateSpaceLockedCache.set(true)
                 }
+            } else if (privateUser != null && user == privateUser) {
+                privateSpaceLockedCache.set(false)
             }
+
+            SystemDataProvider.invalidateAppsCache()
+            fullRescanVersion.incrementAndGet()
+            pendingProfileEvent.set(
+                ProfileChangeEvent(
+                    action = action,
+                    kind = if (isUnavailable) ProfileChangeKind.UNAVAILABLE else ProfileChangeKind.AVAILABLE,
+                    userHandle = user
+                )
+            )
             refreshProfilesAsync()
         }
     }
@@ -197,6 +247,7 @@ class MultiProfileManager @Inject constructor(
     private val refreshLock = Any()
     private val refreshInFlight = AtomicBoolean(false)
     private val refreshAgain = AtomicBoolean(false)
+    private val pendingProfileEvent = AtomicReference<ProfileChangeEvent?>(null)
 
     init {
         if (Build.FINGERPRINT != "robolectric" && Looper.myLooper() == Looper.getMainLooper()) {
@@ -207,15 +258,8 @@ class MultiProfileManager @Inject constructor(
             }
         } else {
             registerCallbackSafely()
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                refreshScope.launch {
-                    registerProfileReceiverSafely()
-                    refreshProfilesAsync()
-                }
-            } else {
-                registerProfileReceiverSafely()
-                refreshProfilesAsync()
-            }
+            registerProfileReceiverSafely()
+            refreshProfilesAsync()
         }
     }
 
@@ -247,6 +291,8 @@ class MultiProfileManager @Inject constructor(
                     addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
                     addAction(Intent.ACTION_MANAGED_PROFILE_ADDED)
                     addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED)
+                    addAction(Intent.ACTION_PROFILE_ACCESSIBLE)
+                    addAction(Intent.ACTION_PROFILE_INACCESSIBLE)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         addAction(Intent.ACTION_PROFILE_ADDED)
                         addAction(Intent.ACTION_PROFILE_REMOVED)
@@ -288,13 +334,20 @@ class MultiProfileManager @Inject constructor(
             try {
                 do {
                     refreshAgain.set(false)
-                    refreshProfiles()
-                } while (refreshAgain.getAndSet(false))
+                    val eventToEmit = pendingProfileEvent.getAndSet(null)
+                    try {
+                        refreshProfiles()
+                    } finally {
+                        if (eventToEmit != null) {
+                            _profileChanges.tryEmit(eventToEmit)
+                        }
+                    }
+                } while (refreshAgain.getAndSet(false) || pendingProfileEvent.get() != null)
             } catch (e: Exception) {
                 Log.w(TAG, "Background profile refresh failed", e)
             } finally {
                 refreshInFlight.set(false)
-                if (refreshAgain.getAndSet(false)) {
+                if (refreshAgain.getAndSet(false) || pendingProfileEvent.get() != null) {
                     refreshProfilesAsync()
                 }
             }

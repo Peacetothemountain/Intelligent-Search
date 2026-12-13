@@ -12,11 +12,12 @@ import javax.crypto.spec.SecretKeySpec
 
 object BackupCryptoEngine {
 
+    const val SCHEMA_VERSION_V3 = 3
     private const val GCM_IV_LENGTH_BYTES = 12
     private const val GCM_TAG_LENGTH_BITS = 128
     const val LEGACY_PBKDF2_ITERATIONS = 65536
     const val PBKDF2_ITERATIONS = 600_000
-    private const val MIN_ACCEPTED_ITERATIONS = 10_000
+    internal const val MIN_ACCEPTED_ITERATIONS = 10_000
     private const val MAX_ACCEPTED_ITERATIONS = 5_000_000
     private const val PBKDF2_KEY_LENGTH_BITS = 256
     private const val SALT_LENGTH_BYTES = 16
@@ -107,6 +108,110 @@ object BackupCryptoEngine {
         }
         return String(out)
     }
+
+    /**
+     * Cleartext descriptor of one key slot for Schema v3 header authentication.
+     * Excludes wrap IV and wrapped key bytes so the header hash can be bound into slot wrapping AAD.
+     */
+    data class HeaderSlotDescriptor(
+        val type: String,
+        val credentialId: String? = null,
+        val rpId: String? = null,
+        val prfSaltBase64: String? = null,
+        val kdf: KdfMetadata? = null
+    )
+
+    /**
+     * Canonical deterministic SHA-256 hex digest of all cleartext Schema v3 envelope metadata.
+     * Every field is UTF-8 length-prefixed to prevent delimiter collisions, and slot descriptors are sorted
+     * lexicographically so JSON key-slot ordering does not affect authentication.
+     */
+    fun computeHeaderHash(
+        schemaVersion: Int,
+        kdf: KdfMetadata?,
+        isHardwareBacked: Boolean,
+        hardwareChip: String?,
+        deviceModel: String?,
+        timestampMs: Long,
+        slots: List<HeaderSlotDescriptor> = emptyList()
+    ): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        fun feed(value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            md.update((bytes.size ushr 24).toByte())
+            md.update((bytes.size ushr 16).toByte())
+            md.update((bytes.size ushr 8).toByte())
+            md.update(bytes.size.toByte())
+            md.update(bytes)
+        }
+        fun norm(value: String?): String = value?.takeIf { it.isNotBlank() } ?: ""
+
+        feed(schemaVersion.toString())
+        feed(norm(kdf?.algorithm))
+        feed(kdf?.iterations?.toString() ?: "")
+        feed(norm(kdf?.saltBase64))
+        feed(kdf?.keyLengthBits?.toString() ?: "")
+        feed(isHardwareBacked.toString())
+        feed(norm(hardwareChip))
+        feed(norm(deviceModel))
+        feed(timestampMs.toString())
+
+        val canonicalSlots = slots.map { slot ->
+            listOf(
+                norm(slot.type),
+                norm(slot.credentialId),
+                norm(slot.rpId),
+                norm(slot.prfSaltBase64),
+                norm(slot.kdf?.algorithm),
+                slot.kdf?.iterations?.toString() ?: "",
+                norm(slot.kdf?.saltBase64),
+                slot.kdf?.keyLengthBits?.toString() ?: ""
+            )
+        }.sortedWith { a, b ->
+            var cmp = 0
+            for (i in a.indices) {
+                cmp = a[i].compareTo(b[i])
+                if (cmp != 0) break
+            }
+            cmp
+        }
+        feed(canonicalSlots.size.toString())
+        for (fields in canonicalSlots) {
+            for (field in fields) feed(field)
+        }
+
+        val hash = md.digest()
+        val out = CharArray(hash.size * 2)
+        for (i in hash.indices) {
+            val v = hash[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
+    }
+
+    /** Recomputes the canonical Schema v3 header hash from a parsed [EncryptedBackupEnvelope]. */
+    fun computeHeaderHash(envelope: EncryptedBackupEnvelope): String = computeHeaderHash(
+        schemaVersion = envelope.schemaVersion,
+        kdf = envelope.kdf,
+        isHardwareBacked = envelope.isHardwareBacked,
+        hardwareChip = envelope.hardwareChip,
+        deviceModel = envelope.deviceModel,
+        timestampMs = envelope.timestampMs,
+        slots = envelope.keySlots.map { slot ->
+            HeaderSlotDescriptor(
+                type = slot.type,
+                credentialId = slot.credentialId,
+                rpId = slot.rpId,
+                prfSaltBase64 = slot.prfSaltBase64,
+                kdf = slot.kdf
+            )
+        }
+    )
+
+    /** GCM AAD for Schema v3 payload encryption and decryption. */
+    fun v3PayloadAad(headerHash: String): ByteArray =
+        "INTELLIGENT_SEARCH_ENCRYPTED_BACKUP|$SCHEMA_VERSION_V3|$headerHash".toByteArray(Charsets.UTF_8)
 
     /** Standard alphabet without line breaks, byte-identical to android.util.Base64.NO_WRAP. */
     fun encodeBase64(bytes: ByteArray): String = java.util.Base64.getEncoder().encodeToString(bytes)

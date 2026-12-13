@@ -22,8 +22,15 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.util.VelocityTracker1D
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateLayer
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -344,38 +351,82 @@ internal fun screenCornerRadius(view: android.view.View): Float =
     view.rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
 
 /** Draws a page at [frame] (see [BackFrame]) with [cornerPx] screen corners, at [alpha]. */
-internal fun Modifier.backFrame(frame: () -> BackFrame?, cornerPx: () -> Float, alpha: () -> Float = { 1f }): Modifier {
-    // Cache last quantized radius -> Shape so steady-scale frames allocate nothing while distinct radius steps
-    // always hand ReusableGraphicsLayerScope a new Shape instance (avoiding its `this.shape != value` short-circuit).
-    var lastRadius = 0f
-    var lastShape: Shape = RectangleShape
-    return graphicsLayer {
-        val f = frame()
-        if (f == null) {
-            scaleX = 1f
-            scaleY = 1f
-            translationX = 0f
-            translationY = 0f
-            this.alpha = 1f
-            clip = false
-            shape = RectangleShape
-            return@graphicsLayer
+internal fun Modifier.backFrame(
+    frame: () -> BackFrame?,
+    cornerPx: () -> Float,
+    alpha: () -> Float = { 1f }
+): Modifier = this then BackFrameElement(frame, cornerPx, alpha)
+
+private data class BackFrameElement(
+    val frame: () -> BackFrame?,
+    val cornerPx: () -> Float,
+    val alpha: () -> Float
+) : ModifierNodeElement<BackFrameNode>() {
+    override fun create(): BackFrameNode = BackFrameNode(frame, cornerPx, alpha)
+
+    override fun update(node: BackFrameNode) {
+        node.update(frame, cornerPx, alpha)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "backFrame"
+    }
+}
+
+private class BackFrameNode(
+    private var frameProvider: () -> BackFrame?,
+    private var cornerPxProvider: () -> Float,
+    private var alphaProvider: () -> Float
+) : Modifier.Node(), LayoutModifierNode {
+    // Cache last quantized radius -> Shape on the node across recompositions so steady-scale frames allocate
+    // nothing while distinct radius steps always hand ReusableGraphicsLayerScope a new Shape instance.
+    private var lastRadius = 0f
+    private var lastShape: Shape = RectangleShape
+
+    fun update(
+        newFrame: () -> BackFrame?,
+        newCornerPx: () -> Float,
+        newAlpha: () -> Float
+    ) {
+        val changed = frameProvider !== newFrame || cornerPxProvider !== newCornerPx || alphaProvider !== newAlpha
+        frameProvider = newFrame
+        cornerPxProvider = newCornerPx
+        alphaProvider = newAlpha
+        if (changed) invalidateLayer()
+    }
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val f = frameProvider()
+                if (f == null) {
+                    scaleX = 1f
+                    scaleY = 1f
+                    translationX = 0f
+                    translationY = 0f
+                    alpha = 1f
+                    clip = false
+                    shape = RectangleShape
+                    return@placeWithLayer
+                }
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = f.scale
+                scaleY = f.scale
+                translationX = f.left
+                translationY = f.top
+                alpha = alphaProvider()
+                // The corners are drawn before scaling, so they're grown to match the screen's once scaled.
+                val rawRadius = cornerPxProvider() / f.scale.coerceAtLeast(0.01f)
+                val radius = if (rawRadius > 0f) Math.round(rawRadius * 4f) * 0.25f else 0f
+                if (radius != lastRadius) {
+                    lastRadius = radius
+                    lastShape = if (radius > 0f) RoundedCornerShape(radius) else RectangleShape
+                }
+                shape = lastShape
+                clip = true
+            }
         }
-        transformOrigin = TransformOrigin(0f, 0f)
-        scaleX = f.scale
-        scaleY = f.scale
-        translationX = f.left
-        translationY = f.top
-        this.alpha = alpha()
-        // The corners are drawn before scaling, so they're grown to match the screen's once scaled.
-        val rawRadius = cornerPx() / f.scale.coerceAtLeast(0.01f)
-        val radius = if (rawRadius > 0f) Math.round(rawRadius * 4f) * 0.25f else 0f
-        if (radius != lastRadius) {
-            lastRadius = radius
-            lastShape = if (radius > 0f) RoundedCornerShape(radius) else RectangleShape
-        }
-        shape = lastShape
-        clip = true
     }
 }
 

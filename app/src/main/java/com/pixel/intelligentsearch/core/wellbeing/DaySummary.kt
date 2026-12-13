@@ -53,11 +53,14 @@ class DaySummary(
     /** Brief looks at the phone inside that night, and the time on screen they added up to. */
     val nightPickups: Int = 0,
     val nightUseSec: Int = 0,
-    /** The longest sitting: on screen with no break of a minute or more. Its start and its length. */
+    /** The longest sitting: on screen with no break of a minute or more. Its start, length, and wall-clock end. */
     val longestOnStartMin: Int? = null,
     val longestOnLenMin: Int? = null,
     /** The rules it was worked out by ([DayCalculator.RULES]); 0 for a day saved before days carried them. */
-    val rules: Int = 0
+    val rules: Int = 0,
+    /** Wall-clock end minutes for [longestOnStartMin] and [awayStartMin] (accurate across DST transitions). */
+    val longestOnEndMin: Int? = null,
+    val awayEndMin: Int? = null
 ) {
     val unlockTotal: Int get() = unlocks.sum()
     val notificationTotal: Int get() = notifications.sum()
@@ -67,7 +70,8 @@ class DaySummary(
         date, totalSec, hours, unlocks, notifications, apps, unlocksAfterNotification, firstAfterOwnUnlock,
         firstUseMin, firstApp, lastUseMin, phoneDownStartMin, awayStartMin, awayLenMin, notificationsWhileDown,
         complete = false, inUseAtMidnight = inUseAtMidnight, phoneDownLenMin = phoneDownLenMin, nightPickups = nightPickups,
-        nightUseSec = nightUseSec, longestOnStartMin = longestOnStartMin, longestOnLenMin = longestOnLenMin, rules = rules
+        nightUseSec = nightUseSec, longestOnStartMin = longestOnStartMin, longestOnLenMin = longestOnLenMin, rules = rules,
+        longestOnEndMin = longestOnEndMin, awayEndMin = awayEndMin
     )
 
     companion object {

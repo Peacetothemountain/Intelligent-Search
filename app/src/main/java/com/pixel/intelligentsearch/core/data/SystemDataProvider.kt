@@ -14,7 +14,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 import androidx.compose.runtime.Immutable
@@ -97,16 +96,34 @@ data class ContactItem(
     val email: String = "",
     /**
      * The number the chat buttons use: the contact's default number, else a mobile one, else [phoneNumber]. Blank
-     * means [phoneNumber]. [phoneNumber] itself stays the one search found, so matching and ranking don't change.
+     * means [phoneNumber].
      */
     val chatNumber: String = "",
     /** Starred (a favorite) in the Contacts app, which lifts it in search. */
     val starred: Boolean = false,
     /** Additional phone numbers stored on this contact beyond [phoneNumber], kept searchable. */
-    val alternateNumbers: List<String> = emptyList()
+    val alternateNumbers: List<String> = emptyList(),
+    /** Contact nickname (e.g. "Mom", "Doc"), blank when unset. */
+    val nickname: String = "",
+    /** Contact organization (company and/or title), blank when unset. */
+    val organization: String = ""
 ) {
     /** What a result shows under the name: the number, else the email address of a contact saved with only that. */
     val detail: String get() = phoneNumber.ifBlank { email }
+
+    /** Combined non-empty secondary metadata (email, nickname, organization) for search indexing. */
+    val searchableMetadata: String
+        get() = buildString {
+            if (email.isNotBlank()) append(email.trim())
+            if (nickname.isNotBlank()) {
+                if (isNotEmpty()) append(' ')
+                append(nickname.trim())
+            }
+            if (organization.isNotBlank()) {
+                if (isNotEmpty()) append(' ')
+                append(organization.trim())
+            }
+        }
 }
 
 @Immutable
@@ -210,6 +227,11 @@ object SystemDataProvider {
     /** One app scan at a time: callers that arrive together (overlay, index, widget at start-up) share its result. */
     private val appsLock = Mutex()
 
+    /** Test hook invoked when a caller arrives while another scan already holds [appsLock]. */
+    @Volatile
+    @VisibleForTesting
+    internal var onAppsLockContended: (() -> Unit)? = null
+
     /**
      * Every launchable app, from the list last read unless [forceRefresh]. Packages an event named since ([appChanged])
      * are read again first; the list returned is the same instance when that changed nothing.
@@ -220,10 +242,14 @@ object SystemDataProvider {
             cachedApps?.let { if (cacheGeneration.get() == generation) return@withContext it }
         }
 
-        appsLock.withLock {
+        if (!appsLock.tryLock()) {
+            onAppsLockContended?.invoke()
+            appsLock.lock()
+        }
+        try {
             // A caller that waited here usually finds the scan it was waiting on already cached.
             val cachedGeneration = cacheGeneration.get()
-            if (!forceRefresh) cachedApps?.let { cached -> withChangedApps(context, cached, cachedGeneration)?.let { return@withLock it } }
+            if (!forceRefresh) cachedApps?.let { cached -> withChangedApps(context, cached, cachedGeneration)?.let { return@withContext it } }
             val scanGeneration = cacheGeneration.get()
             // A full scan reads every change noted so far; one noted while it runs is read again after it.
             val noted = changedApps.toList()
@@ -239,6 +265,8 @@ object SystemDataProvider {
                 cachedApps = finalApps
             }
             finalApps
+        } finally {
+            appsLock.unlock()
         }
     }
 
@@ -627,12 +655,13 @@ object SystemDataProvider {
                     if (hasEnd) {
                         if (allDay) {
                             val startDate = java.time.Instant.ofEpochMilli(startTimeMillis).atOffset(java.time.ZoneOffset.UTC).toLocalDate()
-                            val endDate = java.time.Instant.ofEpochMilli(endTimeMillis).atOffset(java.time.ZoneOffset.UTC).toLocalDate()
-                            val inRange = if (endTimeMillis > startTimeMillis) {
-                                !startDate.isAfter(tomorrow) && endDate.isAfter(today)
+                            val endDate = if (endTimeMillis > startTimeMillis) {
+                                val rawEnd = java.time.Instant.ofEpochMilli(endTimeMillis).atOffset(java.time.ZoneOffset.UTC).toLocalDate()
+                                if (rawEnd.isAfter(startDate)) rawEnd else startDate.plusDays(1)
                             } else {
-                                startDate in today..tomorrow
+                                startDate.plusDays(1)
                             }
+                            val inRange = !startDate.isAfter(tomorrow) && endDate.isAfter(today)
                             if (!inRange) continue
                         } else {
                             if (endTimeMillis <= now || startTimeMillis >= tomorrowEnd) continue
@@ -688,7 +717,9 @@ object SystemDataProvider {
                 projection,
                 null,
                 null,
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC, " +
+                    "${ContactsContract.Data.IS_SUPER_PRIMARY} DESC, " +
+                    "${ContactsContract.Data.IS_PRIMARY} DESC"
             )?.use { cursor ->
                 val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
@@ -767,7 +798,13 @@ object SystemDataProvider {
         val id: Long,
         val name: String,
         val number: String,
-        val lookupUri: String
+        val lookupUri: String,
+        val primaryRank: Int = 0
+    )
+
+    private data class ContactExtras(
+        val nicknames: Map<Long, String>,
+        val organizations: Map<Long, String>
     )
 
     /**
@@ -891,6 +928,7 @@ object SystemDataProvider {
     private fun readEmails(context: Context, contactIds: List<Long> = emptyList(), onlyThese: Boolean): Map<Long, String> {
         if (onlyThese && contactIds.isEmpty()) return emptyMap()
         val emails = HashMap<Long, String>()
+        val ranks = HashMap<Long, Int>()
         val wanted = if (onlyThese) contactIds.distinct() else emptyList()
         val selection = if (onlyThese) {
             "${ContactsContract.CommonDataKinds.Email.CONTACT_ID} IN (${wanted.joinToString(",") { "?" }})"
@@ -898,23 +936,127 @@ object SystemDataProvider {
         try {
             context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Email.CONTENT_URI,
-                arrayOf(ContactsContract.CommonDataKinds.Email.CONTACT_ID, ContactsContract.CommonDataKinds.Email.ADDRESS),
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Email.CONTACT_ID,
+                    ContactsContract.CommonDataKinds.Email.ADDRESS,
+                    ContactsContract.Data.IS_SUPER_PRIMARY,
+                    ContactsContract.Data.IS_PRIMARY
+                ),
                 selection,
                 if (onlyThese) wanted.map { it.toString() }.toTypedArray() else null,
                 // The address marked as default comes first, so it is the one kept.
-                "${ContactsContract.CommonDataKinds.Email.IS_SUPER_PRIMARY} DESC, ${ContactsContract.CommonDataKinds.Email.IS_PRIMARY} DESC"
+                "${ContactsContract.Data.IS_SUPER_PRIMARY} DESC, ${ContactsContract.Data.IS_PRIMARY} DESC"
             )?.use { cursor ->
                 val idIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Email.CONTACT_ID)
                 val addressIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Email.ADDRESS)
+                val superPrimaryIndex = cursor.getColumnIndex(ContactsContract.Data.IS_SUPER_PRIMARY)
+                val primaryIndex = cursor.getColumnIndex(ContactsContract.Data.IS_PRIMARY)
                 while (cursor.moveToNext()) {
                     val address = cursor.getString(addressIndex)?.trim().orEmpty()
-                    if (address.isNotEmpty()) emails.putIfAbsent(cursor.getLong(idIndex), address)
+                    if (address.isEmpty()) continue
+                    val contactId = cursor.getLong(idIndex)
+                    val superPrimary = if (superPrimaryIndex >= 0 && !cursor.isNull(superPrimaryIndex)) cursor.getInt(superPrimaryIndex) else 0
+                    val primary = if (primaryIndex >= 0 && !cursor.isNull(primaryIndex)) cursor.getInt(primaryIndex) else 0
+                    val rank = when {
+                        superPrimary != 0 -> 2
+                        primary != 0 -> 1
+                        else -> 0
+                    }
+                    val existingRank = ranks[contactId]
+                    if (existingRank == null || rank > existingRank) {
+                        emails[contactId] = address
+                        ranks[contactId] = rank
+                    }
                 }
             }
         } catch (e: Exception) {
             android.util.Log.w("IntelligentSearch", "Contact emails unreadable", e)
         }
         return emails
+    }
+
+    /**
+     * Reads contact nicknames and organizations (company / job title) in a single Data query, preferring
+     * `IS_SUPER_PRIMARY` then `IS_PRIMARY` rows when a contact has multiple entries.
+     */
+    private fun readContactExtras(context: Context): ContactExtras {
+        val nicknames = HashMap<Long, String>()
+        val nicknameRanks = HashMap<Long, Int>()
+        val organizations = HashMap<Long, String>()
+        val orgRanks = HashMap<Long, Int>()
+        try {
+            val projection = arrayOf(
+                ContactsContract.Data.CONTACT_ID,
+                ContactsContract.Data.MIMETYPE,
+                ContactsContract.Data.DATA1,
+                ContactsContract.Data.DATA4,
+                ContactsContract.Data.IS_SUPER_PRIMARY,
+                ContactsContract.Data.IS_PRIMARY
+            )
+            context.contentResolver.query(
+                ContactsContract.Data.CONTENT_URI,
+                projection,
+                "${ContactsContract.Data.MIMETYPE} IN (?, ?)",
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE,
+                    ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE
+                ),
+                "${ContactsContract.Data.IS_SUPER_PRIMARY} DESC, ${ContactsContract.Data.IS_PRIMARY} DESC"
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(ContactsContract.Data.CONTACT_ID)
+                val mimeIdx = cursor.getColumnIndex(ContactsContract.Data.MIMETYPE)
+                val data1Idx = cursor.getColumnIndex(ContactsContract.Data.DATA1)
+                val data4Idx = cursor.getColumnIndex(ContactsContract.Data.DATA4)
+                val superPrimaryIdx = cursor.getColumnIndex(ContactsContract.Data.IS_SUPER_PRIMARY)
+                val primaryIdx = cursor.getColumnIndex(ContactsContract.Data.IS_PRIMARY)
+                if (idIdx < 0 || mimeIdx < 0 || data1Idx < 0) return ContactExtras(emptyMap(), emptyMap())
+
+                while (cursor.moveToNext()) {
+                    if (cursor.isNull(idIdx) || cursor.isNull(mimeIdx)) continue
+                    val contactId = cursor.getLong(idIdx)
+                    val mimeType = cursor.getString(mimeIdx) ?: continue
+                    val superPrimary = if (superPrimaryIdx >= 0 && !cursor.isNull(superPrimaryIdx)) cursor.getInt(superPrimaryIdx) else 0
+                    val primary = if (primaryIdx >= 0 && !cursor.isNull(primaryIdx)) cursor.getInt(primaryIdx) else 0
+                    val rank = when {
+                        superPrimary != 0 -> 2
+                        primary != 0 -> 1
+                        else -> 0
+                    }
+                    when (mimeType) {
+                        ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE -> {
+                            val nick = if (!cursor.isNull(data1Idx)) cursor.getString(data1Idx)?.trim().orEmpty() else ""
+                            if (nick.isNotEmpty()) {
+                                val existingRank = nicknameRanks[contactId]
+                                if (existingRank == null || rank > existingRank) {
+                                    nicknames[contactId] = nick
+                                    nicknameRanks[contactId] = rank
+                                }
+                            }
+                        }
+                        ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE -> {
+                            val company = if (!cursor.isNull(data1Idx)) cursor.getString(data1Idx)?.trim().orEmpty() else ""
+                            val title = if (data4Idx >= 0 && !cursor.isNull(data4Idx)) cursor.getString(data4Idx)?.trim().orEmpty() else ""
+                            val org = when {
+                                company.isNotEmpty() && title.isNotEmpty() -> "$company · $title"
+                                company.isNotEmpty() -> company
+                                title.isNotEmpty() -> title
+                                else -> ""
+                            }
+                            if (org.isNotEmpty()) {
+                                val existingRank = orgRanks[contactId]
+                                if (existingRank == null || rank > existingRank) {
+                                    organizations[contactId] = org
+                                    orgRanks[contactId] = rank
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("IntelligentSearch", "Contact nicknames/organizations unreadable", e)
+        }
+        return ContactExtras(nicknames = nicknames, organizations = organizations)
     }
 
     /**
@@ -953,7 +1095,9 @@ object SystemDataProvider {
                 projection,
                 null,
                 null,
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC, " +
+                    "${ContactsContract.Data.IS_SUPER_PRIMARY} DESC, " +
+                    "${ContactsContract.Data.IS_PRIMARY} DESC"
             )?.use { cursor ->
                 val nameIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numberIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
@@ -966,9 +1110,16 @@ object SystemDataProvider {
                     val number = cursor.getString(numberIndex) ?: ""
                     val lookupKey = cursor.getString(lookupKeyIndex) ?: ""
                     val id = cursor.getLong(idIndex)
+                    val superPrimary = if (chatColumns[0] >= 0 && !cursor.isNull(chatColumns[0])) cursor.getInt(chatColumns[0]) else 0
+                    val primary = if (chatColumns[1] >= 0 && !cursor.isNull(chatColumns[1])) cursor.getInt(chatColumns[1]) else 0
+                    val primaryRank = when {
+                        superPrimary != 0 -> 2
+                        primary != 0 -> 1
+                        else -> 0
+                    }
 
                     val lookupUri = ContactsContract.Contacts.getLookupUri(id, lookupKey)?.toString() ?: ""
-                    rows.add(RawContact(id, name, number, lookupUri))
+                    rows.add(RawContact(id, name, number, lookupUri, primaryRank))
                     phoneContactIds.add(id)
                     chatNumbers.offer(cursor, chatColumns, id, number)
                 }
@@ -984,7 +1135,7 @@ object SystemDataProvider {
             return@withContext emptyList()
         }
 
-        // Execute all 4 independent ContactsContract queries concurrently and merge in a single pass.
+        // Execute all 5 independent ContactsContract queries concurrently and merge in a single pass.
         coroutineScope {
             val starredDeferred = async { starredContactIds(context) }
             val phoneDeferred = async { readAllPhoneContacts(context) }
@@ -992,13 +1143,16 @@ object SystemDataProvider {
                 contactsWithoutNumbers(context, ContactsContract.Contacts.CONTENT_URI, emptySet())
             }
             val emailsDeferred = async { readEmails(context, onlyThese = false) }
+            val extrasDeferred = async { readContactExtras(context) }
 
             val starredIds = starredDeferred.await()
             val (phoneRows, phoneContactIds, chatNumbers) = phoneDeferred.await()
             val numberlessRows = numberlessDeferred.await()
             val emails = emailsDeferred.await()
+            val extras = extrasDeferred.await()
 
             val indexByKey = HashMap<String, Int>(phoneRows.size + numberlessRows.size)
+            val primaryRankByKey = HashMap<String, Int>(phoneRows.size)
             val altNumbersByKey = HashMap<String, MutableList<String>>()
             val result = ArrayList<ContactItem>(phoneRows.size + numberlessRows.size)
             for (row in phoneRows) {
@@ -1008,6 +1162,7 @@ object SystemDataProvider {
                     val email = emails[row.id].orEmpty()
                     val chat = chatNumbers.bestFor(row.id)?.takeIf { it != row.number }.orEmpty()
                     indexByKey[key] = result.size
+                    primaryRankByKey[key] = row.primaryRank
                     result.add(
                         ContactItem(
                             name = row.name,
@@ -1015,17 +1170,34 @@ object SystemDataProvider {
                             lookupUri = row.lookupUri,
                             email = email,
                             chatNumber = chat,
-                            starred = row.id in starredIds
+                            starred = row.id in starredIds,
+                            nickname = extras.nicknames[row.id].orEmpty(),
+                            organization = extras.organizations[row.id].orEmpty()
                         )
                     )
-                } else if (row.number.isNotBlank() && row.number != result[existingIdx].phoneNumber) {
-                    val alts = altNumbersByKey.getOrPut(key) { ArrayList(2) }
-                    if (row.number !in alts) alts.add(row.number)
+                } else {
+                    val existing = result[existingIdx]
+                    val existingRank = primaryRankByKey[key] ?: 0
+                    if (row.number.isNotBlank() && row.primaryRank > existingRank) {
+                        val alts = altNumbersByKey.getOrPut(key) { ArrayList(2) }
+                        if (existing.phoneNumber.isNotBlank() && existing.phoneNumber != row.number && existing.phoneNumber !in alts) {
+                            alts.add(existing.phoneNumber)
+                        }
+                        alts.remove(row.number)
+                        val chat = chatNumbers.bestFor(row.id)?.takeIf { it != row.number }.orEmpty()
+                        result[existingIdx] = existing.copy(phoneNumber = row.number, chatNumber = chat)
+                        primaryRankByKey[key] = row.primaryRank
+                    } else if (row.number.isNotBlank() && row.number != existing.phoneNumber) {
+                        val alts = altNumbersByKey.getOrPut(key) { ArrayList(2) }
+                        if (row.number !in alts) alts.add(row.number)
+                    }
                 }
             }
             for ((key, alts) in altNumbersByKey) {
                 val idx = indexByKey[key] ?: continue
-                result[idx] = result[idx].copy(alternateNumbers = alts)
+                if (alts.isNotEmpty()) {
+                    result[idx] = result[idx].copy(alternateNumbers = alts)
+                }
             }
             for (row in numberlessRows) {
                 if (row.id in phoneContactIds) continue
@@ -1040,7 +1212,9 @@ object SystemDataProvider {
                             phoneNumber = "",
                             lookupUri = row.lookupUri,
                             email = email,
-                            starred = row.id in starredIds
+                            starred = row.id in starredIds,
+                            nickname = extras.nicknames[row.id].orEmpty(),
+                            organization = extras.organizations[row.id].orEmpty()
                         )
                     )
                 }

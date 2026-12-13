@@ -8,6 +8,7 @@ import com.pixel.intelligentsearch.core.wellbeing.DayCalculator
 import com.pixel.intelligentsearch.core.wellbeing.EventKind
 import com.pixel.intelligentsearch.core.wellbeing.UsageEvent
 import com.pixel.intelligentsearch.core.wellbeing.WellbeingRepository
+import java.lang.ref.WeakReference
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -118,58 +119,93 @@ object ScreenTimeCalculator {
 /**
  * Today's screen time from Android's usage statistics, which needs Usage Access (the app asks for it for quick-app
  * suggestions too). Read on the phone only; nothing is sent anywhere. Blocking: call off the main thread.
+ *
+ * Snapshots are cached process-wide per application context with a short TTL ([CACHE_TTL_MS]) and invalidated on
+ * day-boundary rollover, time-zone change, backward clock jump, or Usage Access revocation so repeated keystrokes
+ * and separate callers ([com.pixel.intelligentsearch.feature.search.today.AndroidTodaySources], live answers) do not
+ * re-query [UsageStatsManager] redundantly.
  */
-class ScreenTimeRepository(private val context: Context) {
-    private class CachedReport(
-        val day: LocalDate,
-        val zone: ZoneId,
-        val capturedAtMs: Long,
-        val report: ScreenTimeReport
-    )
+class ScreenTimeRepository internal constructor(
+    context: Context,
+    private val zoneProvider: () -> ZoneId,
+    private val readEvents: (UsageStatsManager, Long, Long) -> List<UsageEvent>
+) {
+    constructor(context: Context) : this(context, ZoneId::systemDefault, WellbeingRepository::readEvents)
 
-    @Volatile
-    private var cached: CachedReport? = null
+    private val app: Context = context.applicationContext ?: context
 
     /** Whether Usage Access is granted (Wellbeing's check). */
-    fun hasUsageAccess(): Boolean = WellbeingRepository.hasAccess(context)
+    fun hasUsageAccess(): Boolean = WellbeingRepository.hasAccess(app)
 
-    /** Drops any cached report so the next [today] call reads fresh usage events. */
+    /** Drops any cached report for this application context so the next [today] call reads fresh usage events. */
     fun clearCache() {
-        cached = null
+        synchronized(cacheLock) {
+            if (sharedCache?.app?.get() === app || sharedCache?.app?.get() == null) {
+                sharedCache = null
+            }
+        }
     }
 
     /** Today's report, or null when Usage Access isn't granted. */
     fun today(nowMs: Long = System.currentTimeMillis()): ScreenTimeReport? {
         if (!hasUsageAccess()) {
-            cached = null
+            clearCache()
             return null
         }
-        val zone = ZoneId.systemDefault()
+        val zone = zoneProvider()
         val day = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-        cached?.let { hit ->
-            if (hit.day == day && hit.zone == zone && (nowMs - hit.capturedAtMs) in 0L until CACHE_TTL_MS) {
-                return hit.report
+        sharedCache?.takeIf { it.matches(app, day, zone, nowMs) }?.let { return it.report }
+
+        return synchronized(cacheLock) {
+            if (!hasUsageAccess()) {
+                if (sharedCache?.app?.get() === app) sharedCache = null
+                return@synchronized null
             }
+            sharedCache?.takeIf { it.matches(app, day, zone, nowMs) }?.let { return@synchronized it.report }
+
+            val usage = app.getSystemService(UsageStatsManager::class.java) ?: return@synchronized null
+            val midnight = day.atStartOfDay(zone).toInstant().toEpochMilli()
+            // Read from a day before midnight, so an app open at midnight shows its resume and a stray pause doesn't; from
+            // the oldest of the phone's files that still holds records then, each event once (as Wellbeing reads them).
+            val eventsFrom = midnight - LOOK_BACK_MS
+            val events = runCatching { readEvents(usage, eventsFrom, nowMs) }.getOrNull() ?: return@synchronized null
+            // The apps Wellbeing counts: those with an icon in the app drawer, less the home screen and system UI.
+            val counts = WellbeingRepository.countedPackages(app)
+            val tally = ScreenTimeCalculator.tallyOf(events, midnight, nowMs, counts, eventsFromMs = eventsFrom)
+            val pm = app.packageManager
+            val report = ScreenTimeCalculator.report(tally.perApp, totalMs = tally.onScreenMs) { pkg ->
+                WellbeingRepository.labelOf(pm, pkg)
+            }
+            sharedCache = CachedReport(WeakReference(app), day, zone, nowMs, report)
+            report
         }
-        val usage = context.getSystemService(UsageStatsManager::class.java) ?: return null
-        val midnight = day.atStartOfDay(zone).toInstant().toEpochMilli()
-        // Read from a day before midnight, so an app open at midnight shows its resume and a stray pause doesn't; from
-        // the oldest of the phone's files that still holds records then, each event once (as Wellbeing reads them).
-        val eventsFrom = midnight - LOOK_BACK_MS
-        val events = runCatching { WellbeingRepository.readEvents(usage, eventsFrom, nowMs) }.getOrNull() ?: return null
-        // The apps Wellbeing counts: those with an icon in the app drawer, less the home screen and system UI.
-        val counts = WellbeingRepository.countedPackages(context)
-        val tally = ScreenTimeCalculator.tallyOf(events, midnight, nowMs, counts, eventsFromMs = eventsFrom)
-        val pm = context.packageManager
-        val report = ScreenTimeCalculator.report(tally.perApp, totalMs = tally.onScreenMs) { pkg ->
-            WellbeingRepository.labelOf(pm, pkg)
-        }
-        cached = CachedReport(day, zone, nowMs, report)
-        return report
     }
 
-    private companion object {
-        const val LOOK_BACK_MS = 24 * 60 * 60 * 1000L
-        const val CACHE_TTL_MS = 20_000L
+    private class CachedReport(
+        val app: WeakReference<Context>,
+        val day: LocalDate,
+        val zone: ZoneId,
+        val capturedAtMs: Long,
+        val report: ScreenTimeReport
+    ) {
+        fun matches(targetApp: Context, targetDay: LocalDate, targetZone: ZoneId, nowMs: Long): Boolean =
+            app.get() === targetApp &&
+                day == targetDay &&
+                zone == targetZone &&
+                (nowMs - capturedAtMs) in 0L until CACHE_TTL_MS
+    }
+
+    companion object {
+        private const val LOOK_BACK_MS = 24 * 60 * 60 * 1000L
+        internal const val CACHE_TTL_MS = 20_000L
+        private val cacheLock = Any()
+
+        @Volatile
+        private var sharedCache: CachedReport? = null
+
+        /** Drops the process-wide cached screen-time snapshot. */
+        fun clearSharedCache() {
+            synchronized(cacheLock) { sharedCache = null }
+        }
     }
 }

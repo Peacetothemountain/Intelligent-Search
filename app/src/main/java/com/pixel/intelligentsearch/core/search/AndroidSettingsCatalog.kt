@@ -47,7 +47,8 @@ object AndroidSettingsCatalog {
     val pages: List<Page> = buildList {
         // Network & connections
         add(page("wifi", "Wi-Fi", Settings.ACTION_WIFI_SETTINGS, "wifi",
-            "wifi", "wi fi", "wireless", "wlan", "networks", "wifi networks", "wifi password", "wi fi password"))
+            "wifi", "wi fi", "wireless", "wlan", "networks", "wifi networks", "wifi password", "wi fi password",
+            "wifi calling", "wi fi calling"))
         add(page("network", "Network & Internet", Settings.ACTION_WIRELESS_SETTINGS, "network",
             "network", "internet", "hotspot", "tethering", "wifi hotspot", "portable hotspot", "mobile hotspot", "hot spot",
             "data saver", "private dns"))

@@ -53,6 +53,9 @@ sealed interface LiveAnswer {
 
     /** Today's screen time, or null [report] when Usage Access isn't granted. */
     data class ScreenTime(override val query: String, val report: ScreenTimeReport?) : LiveAnswer
+
+    /** A concise Wikipedia article summary, with its canonical URL for tap-to-open. */
+    data class Wikipedia(override val query: String, val summary: WikipediaSummary) : LiveAnswer
 }
 
 /**
@@ -73,10 +76,11 @@ class LiveAnswerEngine internal constructor(
     private val debounceMs: Long = DEBOUNCE_MS,
     /** Where a switched-off feature's saved answers are deleted, off the main thread the change arrives on. */
     private val cacheCleaner: Executor = Dispatchers.IO.asExecutor(),
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val wikipedia: WikipediaRepository? = null
 ) : SharedPreferences.OnSharedPreferenceChangeListener {
     /** The answers that keep what they fetched on the phone. */
-    enum class Feature { DICTIONARY, WEATHER }
+    enum class Feature { DICTIONARY, WEATHER, WIKIPEDIA }
 
     private val clearGeneration = AtomicLong(0L)
 
@@ -109,7 +113,12 @@ class LiveAnswerEngine internal constructor(
         ),
         screenTime = ScreenTimeRepository(context)::today,
         location = AndroidDeviceLocation(context),
-        ioDispatcher = ioDispatcher
+        ioDispatcher = ioDispatcher,
+        wikipedia = WikipediaRepository(
+            http,
+            AnswerCache(WIKIPEDIA_TTL_MS, 32, DiskAnswerCache(cacheDir(context, "wikipedia"), 64)),
+            AnswerCache(MISS_TTL_MS, 64)
+        )
     )
 
     /** The answer to [question], which was read from [query]. */
@@ -119,8 +128,29 @@ class LiveAnswerEngine internal constructor(
             is LiveAnswerQuery.Weather -> weather(question, query)
             is LiveAnswerQuery.Translate -> emit(translation(question, query))
             LiveAnswerQuery.ScreenTime -> emit(LiveAnswer.ScreenTime(query, screenTime()))
+            is LiveAnswerQuery.Wikipedia -> wikipedia(question, query)
         }
     }.flowOn(ioDispatcher)
+
+    private suspend fun FlowCollector<LiveAnswer>.wikipedia(question: LiveAnswerQuery.Wikipedia, query: String) {
+        val repo = wikipedia ?: return
+        if (!NetworkPolicy.webAnswersAllowed(prefs())) return
+        val generation = clearGeneration.get()
+        val cached = repo.cached(question.topic)
+        if (cached != null) {
+            if (NetworkPolicy.webAnswersAllowed(prefs()) && clearGeneration.get() == generation) {
+                emit(LiveAnswer.Wikipedia(query, cached))
+            }
+            return
+        }
+        if (repo.recentlyMissed(question.topic)) return
+        delay(debounceMs)
+        if (!NetworkPolicy.webAnswersAllowed(prefs()) || clearGeneration.get() != generation) return
+        val summary = repo.fetch(question.topic) { canPersistSince(generation) } ?: return
+        if (NetworkPolicy.webAnswersAllowed(prefs()) && clearGeneration.get() == generation) {
+            emit(LiveAnswer.Wikipedia(query, summary))
+        }
+    }
 
     private suspend fun FlowCollector<LiveAnswer>.define(question: LiveAnswerQuery.Define, query: String) {
         if (!NetworkPolicy.webAnswersAllowed(prefs())) return
@@ -157,13 +187,28 @@ class LiveAnswerEngine internal constructor(
         var onDisk = true
         val place: GeoPlace = if (question.place != null) {
             val language = locale().language
-            val found = weather.cachedPlaces(question.place, language)
+            val parsedPlace = GeoPlaceMatcher.parseQuery(question.place)
+            if (parsedPlace.city.isEmpty()) return
+            val count = if (parsedPlace.qualifiers.isEmpty()) {
+                OpenMeteoParser.DEFAULT_GEOCODE_COUNT
+            } else {
+                OpenMeteoParser.QUALIFIED_GEOCODE_COUNT
+            }
+            val found = weather.cachedPlaces(parsedPlace.city, language, count)
                 ?: run {
                     if (!once()) return
-                    weather.fetchPlaces(question.place, language) { canPersistSince(generation) }
+                    weather.fetchPlaces(parsedPlace.city, language, count) { canPersistSince(generation) }
                 }
-            // "Weather in Paris" means the Paris most people mean: the most populous of the places by that name.
-            found?.maxByOrNull { it.population } ?: return
+            var selected = found?.let { GeoPlaceMatcher.rank(it, parsedPlace).firstOrNull() }
+            if (selected == null && parsedPlace.qualifiers.isNotEmpty() && found.isNullOrEmpty()) {
+                val fallbackPlaces = weather.cachedPlaces(question.place, language)
+                    ?: run {
+                        if (!once()) return
+                        weather.fetchPlaces(question.place, language) { canPersistSince(generation) }
+                    }
+                selected = fallbackPlaces?.let { GeoPlaceMatcher.rank(it, parsedPlace).firstOrNull() }
+            }
+            selected ?: return
         } else {
             // The location set from the weather card wins; without one, debounce before asking the phone's
             // approximate location so typing "weather tokyo" doesn't wake location providers prematurely.
@@ -231,6 +276,7 @@ class LiveAnswerEngine internal constructor(
         when (feature) {
             Feature.DICTIONARY -> dictionary.clear()
             Feature.WEATHER -> weather.clear()
+            Feature.WIKIPEDIA -> wikipedia?.clear()
         }
     }
 
@@ -244,6 +290,7 @@ class LiveAnswerEngine internal constructor(
             if (!kept) clearNow(feature) else when (feature) {
                 Feature.DICTIONARY -> dictionary.pruneExpired()
                 Feature.WEATHER -> weather.pruneExpired()
+                Feature.WIKIPEDIA -> wikipedia?.pruneExpired()
             }
         }
     }
@@ -260,6 +307,14 @@ class LiveAnswerEngine internal constructor(
         if (relevant && !NetworkPolicy.webAnswersKept(changed)) {
             clearGeneration.incrementAndGet()
             runCatching { cacheCleaner.execute { Feature.entries.forEach(::clearNow) } }
+            return
+        }
+        val engineChanged = key == null || key in SettingsManager.SEARCH_ENGINE.allNames
+        if (engineChanged && NetworkPolicy.torSelected(changed)) {
+            clearGeneration.incrementAndGet()
+            dictionary.cancelInFlight()
+            weather.cancelInFlight()
+            wikipedia?.cancelInFlight()
         }
     }
 
@@ -272,13 +327,23 @@ class LiveAnswerEngine internal constructor(
         if (!NetworkPolicy.webAnswersAllowed(prefs()) || name.isBlank()) return@withContext null
         val generation = clearGeneration.get()
         val language = locale().language
-        weather.cachedPlaces(name, language)
-            ?: weather.fetchPlaces(name, language) { canPersistSince(generation) }
+        val parsed = GeoPlaceMatcher.parseQuery(name)
+        if (parsed.city.isEmpty()) return@withContext emptyList()
+        val count = if (parsed.qualifiers.isEmpty()) {
+            OpenMeteoParser.DEFAULT_GEOCODE_COUNT
+        } else {
+            OpenMeteoParser.QUALIFIED_GEOCODE_COUNT
+        }
+        val found = weather.cachedPlaces(parsed.city, language, count)
+            ?: weather.fetchPlaces(parsed.city, language, count) { canPersistSince(generation) }
+            ?: return@withContext null
+        GeoPlaceMatcher.rank(found, parsed)
     }
 
     companion object {
         const val DEBOUNCE_MS = 300L
         const val DICTIONARY_TTL_MS = 30L * 24 * 60 * 60 * 1000
+        const val WIKIPEDIA_TTL_MS = 24L * 60 * 60 * 1000
         const val MISS_TTL_MS = 2L * 60 * 1000
         const val FORECAST_TTL_MS = 15L * 60 * 1000
         const val PLACE_TTL_MS = 30L * 24 * 60 * 60 * 1000
@@ -295,7 +360,7 @@ class LiveAnswerEngine internal constructor(
  * the last waiting caller cancels, so keystroke cancellation still terminates the socket immediately
  * while concurrent Discover + Search fetches share one network request.
  */
-internal class SingleFlight<V> {
+internal class SingleFlight<V>(dispatcher: CoroutineDispatcher = Dispatchers.IO) {
     private class Flight<V>(
         val result: CompletableDeferred<V>,
         val job: Job,
@@ -305,7 +370,7 @@ internal class SingleFlight<V> {
 
     private val lock = Any()
     private val active = HashMap<String, Flight<V>>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     suspend fun run(key: String, block: suspend () -> V): V {
         currentCoroutineContext().ensureActive()
@@ -365,10 +430,20 @@ internal class SingleFlight<V> {
         }
     }
 
-    /** Detaches active keys so subsequent lookups after a privacy clear start fresh. */
+    /** Cancels and detaches all active in-flight requests so privacy clears abort sockets immediately. */
     fun clear() {
-        synchronized(lock) {
+        val toCancel = synchronized(lock) {
+            val snapshot = active.values.toList()
+            for (flight in snapshot) {
+                flight.finished = true
+            }
             active.clear()
+            snapshot
+        }
+        val cause = CancellationException("Cleared")
+        for (flight in toCancel) {
+            flight.job.cancel(cause)
+            flight.result.cancel(cause)
         }
     }
 }

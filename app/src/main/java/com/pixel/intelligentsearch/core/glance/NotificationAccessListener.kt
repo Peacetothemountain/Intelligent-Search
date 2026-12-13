@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +12,8 @@ import android.os.SystemClock
 import android.provider.AlarmClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.get
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,16 +54,43 @@ class NotificationAccessListener : NotificationListenerService() {
     private lateinit var indexer: NotificationIndexer
     // Touched only on the single-threaded notification processing dispatcher (`limitedParallelism(1)`).
     private val reusableRanking = Ranking()
+    @Volatile
+    private var hiddenApps: Set<String> = emptySet()
+    private var prefs: SharedPreferences? = null
+    // Strong reference required because SharedPreferences keeps listeners weakly.
+    private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     override fun onCreate() {
         super.onCreate()
+        val storedPrefs = runCatching { SettingsManager.storedPrefs(applicationContext) }.getOrNull()
+        prefs = storedPrefs
+        hiddenApps = runCatching { storedPrefs?.get(SettingsManager.HIDDEN_APPS) }.getOrNull().orEmpty()
+        val isExcluded: (String) -> Boolean = { pkg ->
+            pkg in hiddenApps || NotificationExtractor.isAppLocked(applicationContext, pkg)
+        }
         indexer = NotificationIndexer(
             index = index,
             // The grant is the opt-in: connected but no longer granted (revoked mid-connect), read nothing.
             isOptedIn = { NotificationAccess.isGranted(applicationContext) },
-            extract = NotificationExtractor(applicationContext, ::lockscreenVisibilityOverride)::extract,
-            unbind = { runCatching { requestUnbind() } }
+            extract = NotificationExtractor(
+                context = applicationContext,
+                lockscreenVisibilityOverride = { key -> lockscreenVisibilityOverride(key) },
+                isHiddenPackage = { pkg -> pkg in hiddenApps },
+                isLockedPackage = { pkg -> NotificationExtractor.isAppLocked(applicationContext, pkg) }
+            )::extract,
+            unbind = { runCatching { requestUnbind() } },
+            isExcludedPackage = isExcluded
         )
+        if (storedPrefs != null) {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+                if (key == null || key == SettingsManager.HIDDEN_APPS.name) {
+                    hiddenApps = runCatching { sp[SettingsManager.HIDDEN_APPS] }.getOrDefault(emptySet())
+                    scope.launch { indexer.purgeExcluded() }
+                }
+            }
+            prefsListener = listener
+            runCatching { storedPrefs.registerOnSharedPreferenceChangeListener(listener) }
+        }
     }
 
     override fun onListenerConnected() {
@@ -87,16 +117,32 @@ class NotificationAccessListener : NotificationListenerService() {
         scope.launch { indexer.onRemoved(sbn.key) }
     }
 
+    override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
+        if (!::indexer.isInitialized) return
+        scope.launch {
+            indexer.purgeExcluded { entry ->
+                lockscreenVisibilityOverride(entry.key, rankingMap) == Notification.VISIBILITY_SECRET
+            }
+        }
+    }
+
     override fun onDestroy() {
         isConnected = false
-        indexer.onDisconnected()
+        prefsListener?.let { listener ->
+            runCatching { prefs?.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
+        prefsListener = null
+        prefs = null
+        if (::indexer.isInitialized) {
+            indexer.onDisconnected()
+        }
         scope.cancel()
         super.onDestroy()
     }
 
     /** The lock screen visibility the notification's channel (or the user) sets for notification [key], if any. */
-    private fun lockscreenVisibilityOverride(key: String): Int = runCatching {
-        if (currentRanking?.getRanking(key, reusableRanking) == true) reusableRanking.lockscreenVisibilityOverride else null
+    private fun lockscreenVisibilityOverride(key: String, rankingMap: RankingMap? = currentRanking): Int = runCatching {
+        if (rankingMap?.getRanking(key, reusableRanking) == true) reusableRanking.lockscreenVisibilityOverride else null
     }.getOrNull() ?: NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE
 
     companion object {
@@ -116,7 +162,8 @@ internal class NotificationIndexer(
     private val index: NotificationIndex,
     private val isOptedIn: () -> Boolean,
     private val extract: (StatusBarNotification) -> IndexedNotification?,
-    private val unbind: () -> Unit
+    private val unbind: () -> Unit,
+    private val isExcludedPackage: (String) -> Boolean = { false }
 ) {
     private val lock = Any()
     /** Monotonic session token bumped on connect/disconnect so a stale async connect cannot repopulate after disconnect. */
@@ -139,7 +186,10 @@ internal class NotificationIndexer(
             unbind()
             return
         }
-        val entries = active.mapNotNull { runCatching { extract(it) }.getOrNull() }
+        val entries = active.mapNotNull { sbn ->
+            if (isExcludedPackage(sbn.packageName)) null
+            else runCatching { extract(sbn) }.getOrNull()
+        }
         synchronized(lock) {
             if (session.get() != sessionToken) return
             if (!isOptedIn()) {
@@ -156,6 +206,13 @@ internal class NotificationIndexer(
         // Trust `connected` (maintained by onConnected/onDisconnected/onOptInChanged and UI syncIndex) instead of
         // repeating a NotificationManager.isNotificationListenerAccessGranted Binder IPC on every notification.
         if (!connected || session.get() != sessionToken) return
+        if (isExcludedPackage(sbn.packageName)) {
+            synchronized(lock) {
+                if (!connected || session.get() != sessionToken) return
+                index.removePackage(sbn.packageName)
+            }
+            return
+        }
         val entry = runCatching { extract(sbn) }.getOrNull()
         synchronized(lock) {
             if (!connected || session.get() != sessionToken) return
@@ -164,6 +221,13 @@ internal class NotificationIndexer(
     }
 
     fun onRemoved(key: String) = index.remove(key)
+
+    /** Purges cached notifications for packages that became hidden/App-Locked or entries matching [isEntryExcluded]. */
+    fun purgeExcluded(isEntryExcluded: (IndexedNotification) -> Boolean = { false }) {
+        synchronized(lock) {
+            index.removeWhere { entry -> isExcludedPackage(entry.packageName) || isEntryExcluded(entry) }
+        }
+    }
 
     fun onDisconnected() {
         synchronized(lock) {
@@ -187,7 +251,11 @@ internal class NotificationIndexer(
  */
 internal class NotificationExtractor(
     private val context: Context,
-    private val lockscreenVisibilityOverride: (String) -> Int = { NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE }
+    private val lockscreenVisibilityOverride: (String) -> Int = { NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE },
+    private val isHiddenPackage: (String) -> Boolean = { pkg ->
+        runCatching { pkg in SettingsManager.storedPrefs(context)[SettingsManager.HIDDEN_APPS] }.getOrDefault(false)
+    },
+    private val isLockedPackage: (String) -> Boolean = { pkg -> isAppLocked(context, pkg) }
 ) {
 
     private val labels = HashMap<String, String>()
@@ -203,6 +271,7 @@ internal class NotificationExtractor(
 
     fun extract(sbn: StatusBarNotification): IndexedNotification? {
         if (sbn.packageName == context.packageName) return null
+        if (isHiddenPackage(sbn.packageName)) return null
         val notification = sbn.notification ?: return null
         // Cheap in-memory checks before any PackageManager / Ranking IPC or label lookups.
         if (notification.visibility == Notification.VISIBILITY_SECRET) return null
@@ -212,7 +281,7 @@ internal class NotificationExtractor(
         val hasMediaSession = runCatching { extras.containsKey(Notification.EXTRA_MEDIA_SESSION) }.getOrElse { return null }
         if (hasMediaSession) return null
         if (lockscreenVisibilityOverride(sbn.key) == Notification.VISIBILITY_SECRET) return null
-        if (isAppLocked(sbn.packageName)) return null
+        if (isLockedPackage(sbn.packageName)) return null
         return extractChecked(
             key = sbn.key,
             packageName = sbn.packageName,
@@ -225,20 +294,6 @@ internal class NotificationExtractor(
         )
     }
 
-    /**
-     * Android 17 QPR2 / Android 18+ native App Lock: notifications from OS-locked apps must never be indexed into
-     * unauthenticated search results.
-     */
-    private fun isAppLocked(packageName: String): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
-            Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.CINNAMON_BUN_2
-        ) return false
-        return runCatching {
-            val flags = PackageManager.ApplicationInfoFlags.of(PackageManager.GET_APP_LOCK_INFO)
-            context.packageManager.getApplicationInfo(packageName, flags).isAppLockEnabled
-        }.getOrDefault(false)
-    }
-
     private fun label(packageName: String): String = labels.getOrPut(packageName) {
         runCatching {
             val pm = context.packageManager
@@ -247,6 +302,19 @@ internal class NotificationExtractor(
     }
 
     companion object {
+        /**
+         * Android 17 QPR2 / Android 18+ native App Lock: notifications from OS-locked apps must never be indexed into
+         * unauthenticated search results.
+         */
+        internal fun isAppLocked(context: Context, packageName: String): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
+                Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.CINNAMON_BUN_2
+            ) return false
+            return runCatching {
+                val flags = PackageManager.ApplicationInfoFlags.of(PackageManager.GET_APP_LOCK_INFO)
+                context.packageManager.getApplicationInfo(packageName, flags).isAppLockEnabled
+            }.getOrDefault(false)
+        }
         private val KNOWN_CLOCKS = setOf(
             "com.google.android.deskclock", "com.android.deskclock", "com.sec.android.app.clockpackage",
             "com.oneplus.deskclock", "com.motorola.timeweatherwidget"
@@ -294,7 +362,7 @@ internal class NotificationExtractor(
             bootTime: Long
         ): IndexedNotification? {
             val messages = messagesOf(extras)
-            val chronometer = chronometerOf(notification, packageName, clockPackages, bootTime)
+            val chronometer = chronometerOf(notification, packageName, clockPackages, bootTime, postedAt = postedAt)
             // Android 17's Clock posts no title: the timer's name ("10m Timer") is the label of its time.
             val title = runCatching {
                 (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
@@ -488,16 +556,18 @@ internal class NotificationExtractor(
             notification: Notification,
             packageName: String,
             clockPackages: Set<String>,
-            bootTime: Long = 0L
+            bootTime: Long = 0L,
+            postedAt: Long = 0L
         ): IndexedNotification.Chronometer? {
             val extras = notification.extras ?: return null
             val fromClock = packageName in clockPackages || notification.category == Notification.CATEGORY_STOPWATCH
             if (!fromClock) return null
             return runCatching {
                 if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) {
+                    val rawWhen = notification.`when`
                     return@runCatching IndexedNotification.Chronometer(
                         countDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN),
-                        baseTime = notification.`when`
+                        baseTime = if (rawWhen > 0L) rawWhen else postedAt
                     )
                 }
                 val time = timerMetricOf(extras)?.getBundle(METRIC_VALUE) ?: return@runCatching null

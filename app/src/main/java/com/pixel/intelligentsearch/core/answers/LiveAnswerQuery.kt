@@ -30,6 +30,9 @@ sealed interface LiveAnswerQuery {
 
     /** Today's screen time and the apps that took it. */
     data object ScreenTime : LiveAnswerQuery
+
+    /** A concise Wikipedia article summary for [topic]. */
+    data class Wikipedia(val topic: String) : LiveAnswerQuery
 }
 
 /**
@@ -65,7 +68,7 @@ object LiveAnswerParser {
     private val DEFINE_SUFFIX = Regex("^(.+?) (?:meaning|definition|define|defined)$")
     private val WHAT_DOES_MEAN = Regex("^what (?:does|do) (.+?) mean$")
     private val WHATS_MEAN = Regex("^what(?:'s| is) (.+?) mean$")
-    private val BARE_QUESTION_WORD = Regex("^([a-z][a-z'-]{1,29})\\?$")
+    private val BARE_QUESTION_WORD = Regex("^([\\p{L}][\\p{L}'-]{1,29})\\?$")
 
     /** An English word or short phrase: letters, with inner apostrophes, hyphens and spaces. */
     private val DEFINABLE = Regex("^[\\p{L}][\\p{L}'\\- ]{0,39}$")
@@ -82,13 +85,17 @@ object LiveAnswerParser {
 
     // The text runs to the last "to" or "in" before the language, as the words to translate may have their own: "translate
     // nice to meet you to spanish", "i live in london in french". No language's name has a "to" or "in" in it.
-    private val TRANSLATE_FROM_TO = Regex("^translate (.+) from ([\\p{L} ]+?) (?:to|into) ([\\p{L} ]+)$")
-    private val TRANSLATE_TO = Regex("^translate (.+) (?:to|into|in) ([\\p{L} ]+)$")
-    private val TRANSLATE_ONLY = Regex("^translate (.+)$")
+    private val TRANSLATE_FROM_TO = Regex("^translate(?:\\s*:\\s*|\\s+)(.+) from ([\\p{L} ]+?) (?:to|into) ([\\p{L} ]+)$")
+    private val TRANSLATE_TO = Regex("^translate(?:\\s*:\\s*|\\s+)(.+) (?:to|into|in) ([\\p{L} ]+)$")
+    private val TRANSLATE_FROM = Regex("^translate(?:\\s*:\\s*|\\s+)(.+) from ([\\p{L} ]+)$")
+    private val TRANSLATE_ONLY = Regex("^translate(?:\\s*:\\s*|\\s+)(.+)$")
+    private val TRANSLATE_LEADING_FROM_TO = Regex("^translate(?:\\s*:\\s*|\\s+)from ([\\p{L} ]+?) (?:to|into) (.+)$")
+    private val TRANSLATE_LEADING_TO = Regex("^translate(?:\\s*:\\s*|\\s+)(?:to|into) (.+)$")
+    private val TRANSLATE_LEADING_FROM = Regex("^translate(?:\\s*:\\s*|\\s+)from (.+)$")
     // "how do you say thank you in japanese", and "how to say ..." as it is often typed.
-    private val HOW_DO_YOU_SAY = Regex("^how (?:(?:do|would|can|should) (?:you|i|we) |to )say (.+) in ([\\p{L} ]+)$")
+    private val HOW_DO_YOU_SAY = Regex("^how (?:(?:do|would|can|should) (?:you|u|i|we) |to )say (.+) in ([\\p{L} ]+)$")
     private val MEANING_IN = Regex("^(.+) (?:meaning|translation) in ([\\p{L} ]+)$")
-    private val WHAT_IS_IN = Regex("^what(?:'s| is) (.+) in ([\\p{L} ]+)$")
+    private val WHAT_IS_IN = Regex("^what(?:'s|s| is) (.+) in ([\\p{L} ]+)$")
     private val BARE_IN = Regex("^(.+) in ([\\p{L} ]+)$")
 
     /**
@@ -218,8 +225,12 @@ object LiveAnswerParser {
             "(?<![\\p{L}\\p{N}])\\d{1,2}(?::\\d{2})?\\s?[ap]\\.?m\\b\\.?"
     )
 
-    /** A scale the query asks the temperatures in. */
-    private val WEATHER_UNIT = Regex("\\b(?:in )?(celsius|centigrade|fahrenheit)\\b")
+    /** A scale the query asks the temperatures in ("in celsius", "in c", "in °f", "°c", "fahrenheit"). */
+    private val WEATHER_UNIT = Regex(
+        "(?:\\bin\\s+(?:deg(?:rees?)?\\s+)?°?(celsius|centigrade|fahrenheit|c|f)(?=$|[\\s,])|" +
+            "\\b(?:deg(?:rees?)?\\s+)?(celsius|centigrade|fahrenheit)\\b|" +
+            "(?:\\bin\\s+)?°(c|f)(?=$|[\\s,]))"
+    )
 
     /**
      * A stretch of days ("10 day forecast", "this weekend", "next 7 days"): more than the card's one day shows, so
@@ -302,6 +313,26 @@ object LiveAnswerParser {
         "town", "village", "county"
     )
 
+    // ---------------------------------------------------------------------------------------------
+    // WIKIPEDIA
+    // ---------------------------------------------------------------------------------------------
+
+    private val WIKI_EXPLICIT = Regex("^(?:wiki|wikipedia)(?:\\s*:\\s*|\\s+)(.+)$")
+    private val WIKI_QUESTION = Regex("^(?:who(?:'s|s| is| was| were)|what(?:'s|s| is| are| was| were)) (.+)$")
+    private val WIKI_LEADING_ARTICLE = Regex("^(?:a|an|the) ")
+    private val WIKI_SPOKEN_MATH = Regex("\\b(?:times|plus|minus|divided by|multiplied by|squared|cubed|percent of|mod|modulo)\\b")
+    private val WIKI_BLOCKED_TOPICS = setOf(
+        "up", "new", "wrong", "happening", "going on", "next", "calling", "online", "playing", "open", "closed",
+        "left", "right", "good", "bad", "best", "better", "worse", "it", "this", "that", "there", "here", "he",
+        "she", "they", "we", "you", "me", "him", "her", "them", "today", "tomorrow", "yesterday", "now"
+    )
+    private val WIKI_BLOCKED_PREFIXES = listOf("my ", "your ", "our ", "this ", "that ", "today's ", "todays ")
+    private val WIKI_NON_ENCYCLOPEDIC = Regex("\\b(?:weather|forecast|screen ?time|ip(?: address)?|time ?zone|time|date)\\b")
+    private val WIKI_CONVERSION_PAIR = Regex("^[a-z]{2,4} (?:to|in|into) [a-z]{2,4}$")
+    private const val MAX_WIKI_TOPIC_CHARS = 80
+    private const val MAX_WIKI_QUESTION_WORDS = 6
+    private const val MAX_WIKI_EXPLICIT_WORDS = 8
+
     /** What [rawQuery] asks to be answered inline, or null for an ordinary search. */
     fun parse(rawQuery: String): LiveAnswerQuery? {
         val trimmed = rawQuery.trim()
@@ -375,11 +406,14 @@ object LiveAnswerParser {
             }
         }
 
-        if (sentence.startsWith("translate ") || " in " in sentence) {
+        if (sentence.startsWith("translate ") || sentence.startsWith("translate:") || " in " in sentence) {
             parseTranslation(trimmed, sentence)?.let { return it }
         }
         if ("weather" in sentence || "forecast" in sentence) {
             parseWeather(sentence)?.let { return it }
+        }
+        if (first == 'w') {
+            parseWikipedia(trimmed, sentence)?.let { return it }
         }
 
         return null
@@ -398,62 +432,170 @@ object LiveAnswerParser {
     // ---------------------------------------------------------------------------------------------
 
     private fun parseTranslation(original: String, sentence: String): LiveAnswerQuery.Translate? {
-        if (sentence.startsWith("translate ")) {
+        if (sentence.startsWith("translate ") || sentence.startsWith("translate:")) {
             TRANSLATE_FROM_TO.matchEntire(sentence)?.let { match ->
                 val source = TranslationLanguages.codeFor(match.groupValues[2])
                 val target = TranslationLanguages.codeFor(match.groupValues[3])
-                if (source != null && target != null) return translation(original, match.groups[1]!!.range, target, source)
+                if (source != null && target != null) return translation(original, sentence, match.groups[1]!!.range, target, source)
+            }
+            TRANSLATE_LEADING_FROM_TO.matchEntire(sentence)?.let { match ->
+                val source = TranslationLanguages.codeFor(match.groupValues[1])
+                if (source != null) {
+                    val tailGroup = match.groups[2]!!
+                    val split = splitLeadingLanguage(tailGroup.value, tailGroup.range.first)
+                    if (split != null) {
+                        val (target, textRange) = split
+                        return textRange?.let { translation(original, sentence, it, target, source) }
+                    }
+                }
             }
             TRANSLATE_TO.matchEntire(sentence)?.let { match ->
                 val target = TranslationLanguages.codeFor(match.groupValues[2])
-                if (target != null) return translation(original, match.groups[1]!!.range, target, null)
+                if (target != null) return translation(original, sentence, match.groups[1]!!.range, target, null)
+            }
+            TRANSLATE_LEADING_TO.matchEntire(sentence)?.let { match ->
+                val tailGroup = match.groups[1]!!
+                val split = splitLeadingLanguage(tailGroup.value, tailGroup.range.first)
+                if (split != null) {
+                    val (target, textRange) = split
+                    return textRange?.let { translation(original, sentence, it, target, null) }
+                }
+            }
+            TRANSLATE_FROM.matchEntire(sentence)?.let { match ->
+                val source = TranslationLanguages.codeFor(match.groupValues[2])
+                if (source != null) return translation(original, sentence, match.groups[1]!!.range, null, source)
+            }
+            TRANSLATE_LEADING_FROM.matchEntire(sentence)?.let { match ->
+                val tailGroup = match.groups[1]!!
+                val split = splitLeadingLanguage(tailGroup.value, tailGroup.range.first)
+                if (split != null) {
+                    val (source, textRange) = split
+                    return textRange?.let { translation(original, sentence, it, null, source) }
+                }
             }
             TRANSLATE_ONLY.matchEntire(sentence)?.let { match ->
-                return translation(original, match.groups[1]!!.range, null, null)
+                return translation(original, sentence, match.groups[1]!!.range, null, null)
             }
         }
         if (" in " !in sentence) return null
         if (sentence.startsWith("how ") && " say " in sentence) {
             HOW_DO_YOU_SAY.matchEntire(sentence)?.let { match ->
                 val target = TranslationLanguages.codeFor(match.groupValues[2])
-                if (target != null) return translation(original, match.groups[1]!!.range, target, null)
+                if (target != null) return translation(original, sentence, match.groups[1]!!.range, target, null)
             }
         }
         if (" meaning in " in sentence || " translation in " in sentence) {
             MEANING_IN.matchEntire(sentence)?.let { match ->
                 val target = TranslationLanguages.codeFor(match.groupValues[2])
-                if (target != null) return translation(original, match.groups[1]!!.range, target, null)
+                if (target != null) return translation(original, sentence, match.groups[1]!!.range, target, null)
             }
         }
         if (sentence.startsWith("what")) {
             WHAT_IS_IN.matchEntire(sentence)?.let { match ->
                 val target = TranslationLanguages.codeFor(match.groupValues[2])
-                // "what is love in spanish" asks for "love"; "what is your name in japanese" is the question to be said.
-                val asked = match.groups[1]!!.range
-                val whole = match.groupValues[1].split(' ').any { it in PRONOUNS }
-                if (target != null) return translation(original, if (whole) 0..asked.last else asked, target, null)
+                if (target != null) {
+                    val askedGroup = match.groups[1]!!
+                    val askedText = askedGroup.value
+                    val asked = askedGroup.range
+                    val quoted = isWrappedInQuotes(askedText)
+                    val wordForPrefix = "the word for "
+                    val effectiveRange = when {
+                        quoted -> asked
+                        askedText.startsWith(wordForPrefix) && askedText.length > wordForPrefix.length ->
+                            (asked.first + wordForPrefix.length)..asked.last
+                        askedText.split(' ').any { it in PRONOUNS } -> 0..asked.last
+                        else -> asked
+                    }
+                    return translation(original, sentence, effectiveRange, target, null)
+                }
             }
         }
         BARE_IN.matchEntire(sentence)?.let { match ->
             val target = TranslationLanguages.codeFor(match.groupValues[2])
             if (target != null && readsAsPhrase(match.groupValues[1], target)) {
-                return translation(original, match.groups[1]!!.range, target, null)
+                return translation(original, sentence, match.groups[1]!!.range, target, null)
             }
         }
         return null
     }
 
     /**
+     * Splits a leading language name from trailing text, e.g. `"spanish good morning"` or `"simplified chinese: hello"`.
+     * Returns `(languageCode, textRange)` where `textRange` is null when the input names only the language with no text,
+     * or returns null when the prefix does not name a known language.
+     */
+    private fun splitLeadingLanguage(tail: String, baseOffset: Int): Pair<String, IntRange?>? {
+        val trimmedTail = tail.trim()
+        if (trimmedTail.isEmpty()) return null
+        // Check whole tail as a language with no text ("translate to spanish" -> null textRange, reject).
+        TranslationLanguages.codeFor(trimmedTail)?.let { return it to null }
+        // Try colon or spaced-dash delimiter first ("spanish: hello world").
+        val colonIndex = tail.indexOf(':')
+        if (colonIndex > 0) {
+            val lang = TranslationLanguages.codeFor(tail.substring(0, colonIndex))
+            if (lang != null) {
+                val start = nextNonSpace(tail, colonIndex + 1)
+                return lang to (if (start < tail.length) (baseOffset + start)..(baseOffset + tail.lastIndex) else null)
+            }
+        }
+        // Try longest multi-word language prefix (up to 3 words, e.g., "modern standard arabic", "simplified chinese").
+        val tokenEnds = mutableListOf<Int>()
+        var i = 0
+        while (i < tail.length && tokenEnds.size < 3) {
+            while (i < tail.length && tail[i] == ' ') i++
+            if (i >= tail.length) break
+            while (i < tail.length && tail[i] != ' ') i++
+            tokenEnds += i
+        }
+        for (end in tokenEnds.asReversed()) {
+            val candidate = tail.substring(0, end)
+            val lang = TranslationLanguages.codeFor(candidate)
+            if (lang != null) {
+                var textStart = nextNonSpace(tail, end)
+                if (textStart < tail.length && (tail[textStart] == ':' || tail[textStart] == '-')) {
+                    textStart = nextNonSpace(tail, textStart + 1)
+                }
+                val range = if (textStart < tail.length) (baseOffset + textStart)..(baseOffset + tail.lastIndex) else null
+                return lang to range
+            }
+        }
+        return null
+    }
+
+    private fun nextNonSpace(text: String, from: Int): Int {
+        var idx = from
+        while (idx < text.length && text[idx] == ' ') idx++
+        return idx
+    }
+
+    private fun isWrappedInQuotes(raw: String): Boolean {
+        val s = raw.trim()
+        if (s.length < 2) return false
+        val first = s.first()
+        val last = s.last()
+        return (first == '"' && last == '"') ||
+            (first == '\'' && last == '\'') ||
+            (first == '“' && last == '”') ||
+            (first == '‘' && last == '’')
+    }
+
+    /**
      * Whether [text], from a bare "X in <language>" with nothing else asking for a translation, reads as words to
-     * translate into [target]: a phrase with a person, question or courtesy in it, and never a search for songs, films
-     * or lessons in that language. A single word is a title or a name as often as a word ("avengers in hindi",
-     * "netflix in korean"), so it needs to be an everyday word ([EVERYDAY_WORDS]), or a word being brought into English
-     * ("hola in english"), which a title rarely is.
+     * translate into [target]: a phrase with a person, question or courtesy in it, explicitly quoted text, and never
+     * a search for songs, films or lessons in that language. A single unquoted word is a title or a name as often as
+     * a word ("avengers in hindi", "netflix in korean"), so it needs to be an everyday word ([EVERYDAY_WORDS]), or a
+     * word being brought into English ("hola in english"), which a title rarely is.
      */
     private fun readsAsPhrase(text: String, target: String): Boolean {
-        val words = text.trim().trim(*QUOTES).split(' ').map { it.trim(*QUOTES, ',', '.', '!', '?') }
+        val trimmed = text.trim()
+        val quoted = isWrappedInQuotes(trimmed)
+        val unwrapped = trimmed.trim(*QUOTES).trim()
+        if (unwrapped.isEmpty()) return false
+        if (quoted) return true
+        val words = unwrapped.split(' ').map { it.trim(*QUOTES, ',', '.', '!', '?') }.filter { it.isNotEmpty() }
+        if (words.isEmpty()) return false
         if (words.any { it in NOT_TRANSLATABLE }) return false
-        if (HOW_TO.containsMatchIn(text) && !SAID_TO_SOMEONE.containsMatchIn(text)) return false
+        if (HOW_TO.containsMatchIn(unwrapped) && !SAID_TO_SOMEONE.containsMatchIn(unwrapped)) return false
         if (words.size > 1) return words.any { it in PHRASE_WORDS }
         val word = words.single()
         return target == ENGLISH || word in PHRASE_WORDS || word in EVERYDAY_WORDS
@@ -463,19 +605,31 @@ object LiveAnswerParser {
      * The text to translate, cut from [original] at [range] of its lowercased form so the user's own capitals stay.
      * Lowercasing and collapsing spaces can move characters, so the cut is only trusted when it reads the same.
      */
-    private fun translation(original: String, range: IntRange, target: String?, source: String?): LiveAnswerQuery.Translate? {
+    private fun translation(
+        original: String,
+        sentence: String,
+        range: IntRange,
+        target: String?,
+        source: String?
+    ): LiveAnswerQuery.Translate? {
+        val rawSlice = extractOriginalSlice(original, sentence, range).trim()
+        val quoted = isWrappedInQuotes(rawSlice)
+        val text = rawSlice.trim(*QUOTES).trim()
+        if (text.isEmpty() || text.length > MAX_TRANSLATE_CHARS) return null
+        // "translate english" or "spanish in english" name languages, not text (unless explicitly quoted).
+        if (!quoted && source == null && TranslationLanguages.codeFor(text) != null) return null
+        return LiveAnswerQuery.Translate(text, target, source)
+    }
+
+    private fun extractOriginalSlice(original: String, sentence: String, range: IntRange): String {
         val collapsed = original.trim().replace(WHITESPACE, " ")
-        val lowered = collapsed.lowercase(Locale.ROOT)
-        val sentence = lowered.trimEnd('?', '.', '!').trim()
+        val lowered = collapsed.lowercase(Locale.ROOT).replace('’', '\'').replace('‘', '\'')
         val fromOriginal = if (lowered.length == collapsed.length && range.last < collapsed.length) {
             collapsed.substring(range)
         } else null
-        val text = (fromOriginal?.takeIf { it.lowercase(Locale.ROOT) == sentence.substring(range) } ?: sentence.substring(range))
-            .trim().trim(*QUOTES).trim()
-        if (text.isEmpty() || text.length > MAX_TRANSLATE_CHARS) return null
-        // "translate english" or "spanish in english" name languages, not text.
-        if (source == null && TranslationLanguages.codeFor(text) != null) return null
-        return LiveAnswerQuery.Translate(text, target, source)
+        return fromOriginal?.takeIf {
+            it.lowercase(Locale.ROOT).replace('’', '\'').replace('‘', '\'') == sentence.substring(range)
+        } ?: sentence.substring(range)
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -485,8 +639,9 @@ object LiveAnswerParser {
     private fun parseWeather(sentence: String): LiveAnswerQuery.Weather? {
         val asked = sentence.replace(WEATHER_LEAD, "").replace(WEATHER_LIKE, "weather")
         if (!WEATHER_WORD.containsMatchIn(asked) || WEATHER_SPAN.containsMatchIn(asked)) return null
-        val unit = WEATHER_UNIT.find(asked)?.let {
-            if (it.groupValues[1] == "fahrenheit") TemperatureUnit.FAHRENHEIT else TemperatureUnit.CELSIUS
+        val unit = WEATHER_UNIT.find(asked)?.let { match ->
+            val token = match.groupValues[1].ifEmpty { match.groupValues[2].ifEmpty { match.groupValues[3] } }
+            if (token == "fahrenheit" || token == "f") TemperatureUnit.FAHRENHEIT else TemperatureUnit.CELSIUS
         }
         // What's left once the scale, "near me" and a clock time are out is the plain question: "weather near me
         // tomorrow" is "weather tomorrow", here, and "weather tomorrow at 3" too. The card shows the day's hours, so the
@@ -540,6 +695,52 @@ object LiveAnswerParser {
         }
         return place
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // WIKIPEDIA
+    // ---------------------------------------------------------------------------------------------
+
+    private fun parseWikipedia(original: String, sentence: String): LiveAnswerQuery.Wikipedia? {
+        WIKI_EXPLICIT.matchEntire(sentence)?.let { match ->
+            val rawTopic = extractOriginalSlice(original, sentence, match.groups[1]!!.range).trim().trim(*QUOTES).trim()
+            if (rawTopic.length < 2 || rawTopic.length > MAX_WIKI_TOPIC_CHARS) return null
+            if (rawTopic.split(' ').size > MAX_WIKI_EXPLICIT_WORDS) return null
+            return LiveAnswerQuery.Wikipedia(rawTopic)
+        }
+        WIKI_QUESTION.matchEntire(sentence)?.let { match ->
+            val group = match.groups[1]!!
+            val lowerTopic = group.value.trim().trim(*QUOTES).trim()
+            if (lowerTopic.length < 2 || lowerTopic.length > MAX_WIKI_TOPIC_CHARS) return null
+            if (lowerTopic in WIKI_BLOCKED_TOPICS) return null
+            if (WIKI_BLOCKED_PREFIXES.any { lowerTopic.startsWith(it) }) return null
+            if (WIKI_NON_ENCYCLOPEDIC.containsMatchIn(lowerTopic)) return null
+            if (looksLikeMathOrConversion(lowerTopic)) return null
+
+            var range = group.range
+            val articleMatch = WIKI_LEADING_ARTICLE.find(group.value)
+            if (articleMatch != null && articleMatch.range.last + 1 < group.value.length) {
+                range = (group.range.first + articleMatch.range.last + 1)..group.range.last
+            }
+            val rawTopic = extractOriginalSlice(original, sentence, range).trim().trim(*QUOTES).trim()
+            val normalizedTopic = rawTopic.lowercase(Locale.ROOT)
+            if (rawTopic.length < 2 || rawTopic.length > MAX_WIKI_TOPIC_CHARS) return null
+            if (normalizedTopic in WIKI_BLOCKED_TOPICS) return null
+            if (WIKI_NON_ENCYCLOPEDIC.containsMatchIn(normalizedTopic)) return null
+            if (rawTopic.split(' ').size > MAX_WIKI_QUESTION_WORDS) return null
+            return LiveAnswerQuery.Wikipedia(rawTopic)
+        }
+        return null
+    }
+
+    private fun looksLikeMathOrConversion(lowerTopic: String): Boolean {
+        val first = lowerTopic[0]
+        if (first.isDigit() || first in "$€£¥₹") return true
+        if (WIKI_SPOKEN_MATH.containsMatchIn(lowerTopic)) return true
+        if (WIKI_CONVERSION_PAIR.matches(lowerTopic)) return true
+        val hasDigit = lowerTopic.any(Char::isDigit)
+        if (hasDigit && lowerTopic.any { it in "+*/=^%×÷" }) return true
+        return false
+    }
 }
 
 /**
@@ -549,22 +750,28 @@ object LiveAnswerParser {
 object TranslationLanguages {
     private val BY_NAME: Map<String, String> = buildMap {
         fun add(code: String, vararg names: String) = names.forEach { put(it, code) }
-        add("af", "afrikaans"); add("ar", "arabic"); add("be", "belarusian"); add("bg", "bulgarian")
-        add("bn", "bengali", "bangla"); add("ca", "catalan"); add("cs", "czech"); add("cy", "welsh")
-        add("da", "danish"); add("de", "german", "deutsch"); add("el", "greek"); add("en", "english")
-        add("eo", "esperanto"); add("es", "spanish", "español", "espanol", "castilian"); add("et", "estonian")
-        add("fa", "persian", "farsi"); add("fi", "finnish"); add("fr", "french", "français", "francais")
-        add("ga", "irish", "irish gaelic"); add("gl", "galician"); add("gu", "gujarati"); add("he", "hebrew")
-        add("hi", "hindi"); add("hr", "croatian"); add("ht", "haitian", "haitian creole"); add("hu", "hungarian")
-        add("id", "indonesian"); add("is", "icelandic"); add("it", "italian", "italiano"); add("ja", "japanese")
-        add("ka", "georgian"); add("kn", "kannada"); add("ko", "korean"); add("lt", "lithuanian")
-        add("lv", "latvian"); add("mk", "macedonian"); add("mr", "marathi"); add("ms", "malay")
-        add("mt", "maltese"); add("nl", "dutch", "nederlands", "flemish"); add("no", "norwegian")
-        add("pl", "polish"); add("pt", "portuguese", "português", "portugues"); add("ro", "romanian")
-        add("ru", "russian"); add("sk", "slovak"); add("sl", "slovenian", "slovene"); add("sq", "albanian")
-        add("sv", "swedish"); add("sw", "swahili"); add("ta", "tamil"); add("te", "telugu"); add("th", "thai")
-        add("tl", "tagalog", "filipino"); add("tr", "turkish"); add("uk", "ukrainian"); add("ur", "urdu")
-        add("vi", "vietnamese"); add("zh", "chinese", "mandarin", "simplified chinese")
+        add("af", "afrikaans"); add("ar", "arabic", "modern standard arabic"); add("be", "belarusian"); add("bg", "bulgarian")
+        add("bn", "bengali", "bangla"); add("ca", "catalan", "català", "catala"); add("cs", "czech", "čeština", "cestina")
+        add("cy", "welsh", "cymraeg")
+        add("da", "danish", "dansk"); add("de", "german", "deutsch"); add("el", "greek", "ellinika")
+        add("en", "english", "american english", "british english")
+        add("eo", "esperanto"); add("es", "spanish", "español", "espanol", "castilian", "castellano"); add("et", "estonian")
+        add("fa", "persian", "farsi", "dari"); add("fi", "finnish", "suomi"); add("fr", "french", "français", "francais")
+        add("ga", "irish", "irish gaelic", "gaelic"); add("gl", "galician"); add("gu", "gujarati"); add("he", "hebrew", "ivrit")
+        add("hi", "hindi", "hindustani"); add("hr", "croatian", "hrvatski"); add("ht", "haitian", "haitian creole")
+        add("hu", "hungarian", "magyar")
+        add("id", "indonesian", "bahasa indonesia", "bahasa"); add("is", "icelandic"); add("it", "italian", "italiano")
+        add("ja", "japanese", "nihongo")
+        add("ka", "georgian"); add("kn", "kannada"); add("ko", "korean", "hangul"); add("lt", "lithuanian")
+        add("lv", "latvian"); add("mk", "macedonian"); add("mr", "marathi"); add("ms", "malay", "bahasa melayu")
+        add("mt", "maltese"); add("nl", "dutch", "nederlands", "flemish"); add("no", "norwegian", "bokmal", "bokmål", "nynorsk")
+        add("pl", "polish", "polski"); add("pt", "portuguese", "português", "portugues", "brazilian portuguese")
+        add("ro", "romanian", "română", "romana")
+        add("ru", "russian", "russkiy"); add("sk", "slovak"); add("sl", "slovenian", "slovene"); add("sq", "albanian", "shqip")
+        add("sv", "swedish", "svenska"); add("sw", "swahili", "kiswahili"); add("ta", "tamil"); add("te", "telugu"); add("th", "thai")
+        add("tl", "tagalog", "filipino", "pilipino"); add("tr", "turkish", "türkçe", "turkce"); add("uk", "ukrainian"); add("ur", "urdu")
+        add("vi", "vietnamese", "tiếng việt", "tieng viet")
+        add("zh", "chinese", "mandarin", "mandarin chinese", "simplified chinese", "traditional chinese")
     }
 
     /** Every language code a query can name. */
@@ -572,7 +779,7 @@ object TranslationLanguages {
 
     /** The code for a typed language name ("Spanish", "spanish language"), or null if it isn't one of [CODES]. */
     fun codeFor(name: String): String? {
-        val key = name.trim().lowercase(Locale.ROOT).removeSuffix(" language").trim()
+        val key = name.trim().trim('"', '\'', '“', '”', '‘', '’').trim().lowercase(Locale.ROOT).removeSuffix(" language").trim()
         return BY_NAME[key]
     }
 

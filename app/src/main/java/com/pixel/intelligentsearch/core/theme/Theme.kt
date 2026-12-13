@@ -42,6 +42,9 @@ fun IntelligentSearchTheme(
 
     val view = LocalView.current
     if (!view.isInEditMode) {
+        LaunchedEffect(context) {
+            DynamicThemeDetector.ensureObserverRegistered(context)
+        }
         LaunchedEffect(view, darkTheme) {
             val activity = view.context.findActivity() ?: return@LaunchedEffect
             val window = activity.window

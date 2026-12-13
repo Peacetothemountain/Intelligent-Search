@@ -208,6 +208,10 @@
         <property
             android:name="android.app.appfunctions.app_metadata"
             android:resource="@xml/app_functions_app_metadata" />
+        <!-- Android 18 / 37.2+: opt into native per-app user control settings for AppFunctions. -->
+        <property
+            android:name="android.app.appfunctions.PROPERTY_SUPPORTS_APP_FUNCTION_USER_CONTROL"
+            android:value="true" />
 
         <!-- Declare default searchable activity for system search integration -->
         <meta-data
@@ -276,11 +280,11 @@
             android:label="@string/discover_shortcut_label"
             android:icon="@drawable/ic_discover_launcher_shortcut"
             android:roundIcon="@drawable/ic_discover_launcher_shortcut"
-            android:theme="@style/Theme.IntelligentSearch.Overlay.Launcher"
+            android:theme="@style/Theme.IntelligentSearch.Discover"
             android:windowSoftInputMode="adjustResize|stateHidden"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|layoutDirection|smallestScreenSize|density|uiMode|fontScale"
             android:launchMode="singleTask"
-            android:taskAffinity="com.pixel.intelligentsearch.searchoverlay"
+            android:taskAffinity="com.pixel.intelligentsearch.discover"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.pixel.intelligentsearch.action.OPEN_DISCOVER" />
@@ -492,6 +496,9 @@
             <intent-filter>
                 <action android:name="android.speech.RecognitionService" />
             </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/recognition_service" />
         </service>
 
         <!-- Android loses the assistant binding when the app updates; this asks it to bind again (see the class). -->
@@ -530,10 +537,6 @@
             <property
                 android:name="android.app.appfunctions.v2"
                 android:value="intelligent_search_app_functions.xml" />
-            <!-- Android 18 / 37.2+: opt into native per-app user control settings for AppFunctions. -->
-            <property
-                android:name="android.app.appfunctions.PROPERTY_SUPPORTS_APP_FUNCTION_USER_CONTROL"
-                android:value="true" />
             <intent-filter>
                 <action android:name="android.app.appfunctions.AppFunctionService" />
             </intent-filter>

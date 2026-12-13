@@ -91,4 +91,15 @@
         <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/transparent_splash</item>
     </style>
+
+    <!-- Dedicated opaque theme for DiscoverActivity so it uses standard Android open and predictive-back
+         transitions without wallpaper bleed or permanent translucent overdraw behind an opaque surface. -->
+    <style name="Theme.IntelligentSearch.Discover" parent="Theme.IntelligentSearch">
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+    </style>
 </resources>

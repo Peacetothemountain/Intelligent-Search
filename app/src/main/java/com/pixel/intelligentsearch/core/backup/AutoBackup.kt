@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.backup
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -12,6 +13,7 @@ import com.pixel.intelligentsearch.di.appEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -23,6 +25,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -56,6 +59,10 @@ class AutoBackup internal constructor(
 
     private val state = context.getSharedPreferences(STATE_FILE, Context.MODE_PRIVATE)
 
+    /** Test seam allowing non-KDF-benchmark unit tests to lower PBKDF2 iterations within the valid >=10,000 floor. */
+    @androidx.annotation.VisibleForTesting
+    internal var pbkdf2Iterations: Int = BackupCryptoEngine.PBKDF2_ITERATIONS
+
     val isEnabled: Boolean
         get() = state.getBoolean(KEY_ENABLED, false) && folderUri != null && (state.contains(KEY_WRAPPED) || hasPasskey())
 
@@ -81,8 +88,9 @@ class AutoBackup internal constructor(
     /**
      * Turns automatic backups on: keeps access to [folder], derives the key from [passphrase] (which is wiped
      * here), stores it wrapped by the Keystore and schedules the weekly job. Returns false if the key could not
-     * be protected, in which case nothing is changed.
+     * be protected or the wrap metadata could not be durably committed, in which case nothing is changed.
      */
+    @SuppressLint("UseKtx", "ApplySharedPref") // Must inspect synchronous commit() result to fail closed on write failure.
     fun enable(folder: Uri, passphrase: CharArray, rekeying: Boolean = false): Boolean {
         // A backup no one can restore is worse than none: an empty or short passphrase is refused here, whatever the UI did.
         if (passphrase.size < MIN_PASSPHRASE_LENGTH) {
@@ -91,113 +99,160 @@ class AutoBackup internal constructor(
         }
         val salt = BackupCryptoEngine.generateRandomSalt()
         val derived = try {
-            BackupCryptoEngine.deriveKeyFromPassphrase(passphrase, salt)
+            BackupCryptoEngine.deriveKeyFromPassphrase(passphrase, salt, pbkdf2Iterations)
         } finally {
             MemorySanitizer.wipe(passphrase)
         }
         val raw = derived.encoded
-        // A Keystore key left by an earlier turn-off, wrapping nothing now: one that exists but can't be loaded is
-        // never replaced while it protects something, so it would refuse every new key.
-        if (!state.contains(KEY_WRAPPED)) runCatching(forgetWrapKey)
-        val wrapped = try {
-            try {
-                wrap(raw)
-            } catch (e: Exception) {
-                if (isTransientKeystoreFailure(e)) throw e
-                // Rekeying or replacing over a broken wrap key (e.g. after PASSKEY_ONLY): purge the unreadable alias and retry.
-                runCatching(forgetWrapKey)
-                wrap(raw)
+        return try {
+            synchronized(configLock) {
+                val hadWrapped = state.contains(KEY_WRAPPED)
+                val previousFolder = folderUri
+                // A Keystore key left by an earlier turn-off, wrapping nothing now: one that exists but can't be loaded is
+                // never replaced while it protects something, so it would refuse every new key.
+                if (!hadWrapped) runCatching(forgetWrapKey)
+                val wrapped = try {
+                    try {
+                        wrap(raw)
+                    } catch (e: Exception) {
+                        if (isTransientKeystoreFailure(e)) throw e
+                        // Rekeying or replacing over a broken wrap key (e.g. after PASSKEY_ONLY): purge the unreadable alias and retry.
+                        runCatching(forgetWrapKey)
+                        wrap(raw)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not protect the automatic backup key: ${e.javaClass.simpleName}")
+                    return false
+                }
+                val tookPermission = runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        folder,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                    true
+                }.getOrDefault(false)
+                val editor = state.edit()
+                    .putBoolean(KEY_ENABLED, true)
+                    .putString(KEY_FOLDER, folder.toString())
+                    .putString(KEY_SALT, BackupCryptoEngine.encodeBase64(salt))
+                    .putString(KEY_WRAPPED, BackupCryptoEngine.encodeBase64(wrapped.second))
+                    .putString(KEY_WRAP_IV, BackupCryptoEngine.encodeBase64(wrapped.first))
+                // A new passphrase mends only its own key: a lost folder or an unreadable passkey is still to be told.
+                if (!rekeying || lastFailure == PASSKEY_ONLY) editor.remove(KEY_LAST_FAILURE)
+                if (!editor.commit()) {
+                    Log.w(TAG, "Could not commit automatic backup wrap metadata")
+                    if (!hadWrapped) runCatching(forgetWrapKey)
+                    if (tookPermission && previousFolder != folder) releaseFolderPermission(folder)
+                    return false
+                }
+                configGeneration.incrementAndGet()
+                schedule(context)
+                true
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not protect the automatic backup key: ${e.javaClass.simpleName}")
-            return false
         } finally {
             MemorySanitizer.wipe(raw)
         }
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(folder, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        }
-        state.edit {
-            putBoolean(KEY_ENABLED, true)
-            putString(KEY_FOLDER, folder.toString())
-            putString(KEY_SALT, BackupCryptoEngine.encodeBase64(salt))
-            putString(KEY_WRAPPED, BackupCryptoEngine.encodeBase64(wrapped.second))
-            putString(KEY_WRAP_IV, BackupCryptoEngine.encodeBase64(wrapped.first))
-            // A new passphrase mends only its own key: a lost folder or an unreadable passkey is still to be told.
-            if (!rekeying || lastFailure == PASSKEY_ONLY) remove(KEY_LAST_FAILURE)
-        }
-        schedule(context)
-        return true
     }
 
     /**
      * Turns automatic backups on with the backup passkey alone: keeps access to [folder] and schedules the weekly job.
-     * Returns false, changing nothing, when no passkey is set up.
+     * Returns false, changing nothing, when no passkey is set up or the configuration could not be durably committed.
      */
+    @SuppressLint("UseKtx", "ApplySharedPref") // Must inspect synchronous commit() result to fail closed on write failure.
     fun enableWithPasskey(folder: Uri): Boolean {
         if (!hasPasskey()) return false
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(folder, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        return synchronized(configLock) {
+            if (!hasPasskey()) return false
+            val previousFolder = folderUri
+            val tookPermission = runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    folder,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                true
+            }.getOrDefault(false)
+            val committed = state.edit()
+                .putBoolean(KEY_ENABLED, true)
+                .putString(KEY_FOLDER, folder.toString())
+                .remove(KEY_SALT)
+                .remove(KEY_WRAPPED)
+                .remove(KEY_WRAP_IV)
+                .remove(KEY_LAST_FAILURE)
+                .commit()
+            if (!committed) {
+                Log.w(TAG, "Could not commit passkey automatic backup configuration")
+                if (tookPermission && previousFolder != folder) releaseFolderPermission(folder)
+                return false
+            }
+            configGeneration.incrementAndGet()
+            if (!operationLock.isLocked) runCatching(forgetWrapKey)
+            schedule(context)
+            true
         }
-        state.edit {
-            putBoolean(KEY_ENABLED, true)
-            putString(KEY_FOLDER, folder.toString())
-            remove(KEY_SALT)
-            remove(KEY_WRAPPED)
-            remove(KEY_WRAP_IV)
-            remove(KEY_LAST_FAILURE)
-        }
-        runCatching(forgetWrapKey)
-        schedule(context)
-        return true
     }
 
     /** Turns automatic backups off and forgets the key and folder access. Backups already written stay. */
     fun disable() {
+        val disableGen = synchronized(configLock) {
+            val gen = configGeneration.incrementAndGet()
+            AppJob.AUTO_BACKUP.cancel(context)
+            state.edit { putBoolean(KEY_ENABLED, false) }
+            gen
+        }
         // Fast uncontended path avoids runBlocking completely on all threads.
         if (operationLock.tryLock()) {
             try {
-                performDisableLocked()
+                performDisableLocked(disableGen)
             } finally {
                 operationLock.unlock()
             }
             return
         }
-        // Contended with an in-flight runOnce(): immediately flip enabled off and cancel the job so runOnce()
-        // won't persist stale status, then finish cleanup off the Main Thread without ever calling runBlocking on Main.
-        AppJob.AUTO_BACKUP.cancel(context)
-        state.edit { putBoolean(KEY_ENABLED, false) }
+        // Contended with an in-flight runOnce(): enabled is already false and the job is cancelled; finish cleanup
+        // off the Main Thread once runOnce() releases operationLock, aborting if a newer enable*() superseded it.
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            disableScope.launch {
-                operationLock.withLock { performDisableLocked() }
+            lastDisableJob = disableScope.launch {
+                operationLock.withLock { performDisableLocked(disableGen) }
             }
         } else {
             runBlocking {
-                operationLock.withLock { performDisableLocked() }
+                operationLock.withLock { performDisableLocked(disableGen) }
             }
         }
     }
 
     /** Suspend variant of [disable] for coroutine callers. */
     suspend fun disableAsync() = withContext(Dispatchers.IO) {
+        val disableGen = synchronized(configLock) {
+            val gen = configGeneration.incrementAndGet()
+            AppJob.AUTO_BACKUP.cancel(context)
+            state.edit { putBoolean(KEY_ENABLED, false) }
+            gen
+        }
         operationLock.withLock {
-            performDisableLocked()
+            performDisableLocked(disableGen)
         }
     }
 
-    private fun performDisableLocked() {
-        AppJob.AUTO_BACKUP.cancel(context)
-        folderUri?.let { uri ->
-            val settings = context.getSharedPreferences(com.pixel.intelligentsearch.core.data.SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
-            val stillSearched = uri.toString() in com.pixel.intelligentsearch.core.data.UserGrantedFiles.folderUris(settings)
-            val release = if (stillSearched) Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            else Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            runCatching { context.contentResolver.releasePersistableUriPermission(uri, release) }
+    private fun releaseFolderPermission(uri: Uri) {
+        val settings = context.getSharedPreferences(com.pixel.intelligentsearch.core.data.SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        val stillSearched = uri.toString() in com.pixel.intelligentsearch.core.data.UserGrantedFiles.folderUris(settings)
+        val release = if (stillSearched) Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        else Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { context.contentResolver.releasePersistableUriPermission(uri, release) }
+    }
+
+    @SuppressLint("UseKtx", "ApplySharedPref")
+    private fun performDisableLocked(expectedGen: Long) {
+        synchronized(configLock) {
+            if (configGeneration.get() != expectedGen) return
+            AppJob.AUTO_BACKUP.cancel(context)
+            folderUri?.let(::releaseFolderPermission)
+            state.edit().clear().commit()
+            // Nothing is wrapped with the Keystore key any more. A key that exists but can no longer be loaded is never
+            // replaced while it protects something, so left in place it made turning backups on again fail for good.
+            runCatching(forgetWrapKey)
         }
-        state.edit { clear() }
-        // Nothing is wrapped with the Keystore key any more. A key that exists but can no longer be loaded is never
-        // replaced while it protects something, so left in place it made turning backups on again fail for good.
-        runCatching(forgetWrapKey)
     }
 
     /**
@@ -207,11 +262,15 @@ class AutoBackup internal constructor(
      */
     suspend fun runOnce(backupManager: BackupManager): Result<Unit> = withContext(Dispatchers.IO) {
         operationLock.withLock {
-            val folder = folderUri ?: return@withLock Result.failure(IllegalStateException("No backup folder"))
-            val salt = runCatching { state.getString(KEY_SALT, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
-            val wrapped = runCatching { state.getString(KEY_WRAPPED, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
-            val iv = runCatching { state.getString(KEY_WRAP_IV, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
-            val passphraseMaterial = if (salt != null && wrapped != null && iv != null) Triple(salt, wrapped, iv) else null
+            val (runGen, folder, passphraseMaterial) = synchronized(configLock) {
+                val gen = configGeneration.get()
+                val uri = folderUri
+                val salt = runCatching { state.getString(KEY_SALT, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
+                val wrapped = runCatching { state.getString(KEY_WRAPPED, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
+                val iv = runCatching { state.getString(KEY_WRAP_IV, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
+                Triple(gen, uri, if (salt != null && wrapped != null && iv != null) Triple(salt, wrapped, iv) else null)
+            }
+            if (folder == null) return@withLock Result.failure(IllegalStateException("No backup folder"))
             val hasPassphraseKey = passphraseMaterial != null
             if (!hasPassphraseKey && !hasPasskey()) {
                 return@withLock Result.failure(IllegalStateException("Automatic backup is not set up"))
@@ -236,7 +295,7 @@ class AutoBackup internal constructor(
                 } else null
                 val writtenId = try {
                     val treeDoc = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
-                    val name = FILE_PREFIX + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + FILE_SUFFIX
+                    val name = FILE_PREFIX + SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date()) + FILE_SUFFIX
                     val file = DocumentsContract.createDocument(context.contentResolver, treeDoc, "application/json", name)
                         ?: throw IllegalStateException("The backup folder can't be written to")
                     unfinished = file
@@ -269,14 +328,16 @@ class AutoBackup internal constructor(
                 if (e is CancellationException) throw e
                 Result.failure(e)
             }
-            if (isEnabled) {
-                state.edit {
-                    if (result.isSuccess) {
-                        putLong(KEY_LAST_SUCCESS, System.currentTimeMillis())
-                        if (note != null) putString(KEY_LAST_FAILURE, note) else remove(KEY_LAST_FAILURE)
-                    } else {
-                        val e = result.exceptionOrNull()
-                        putString(KEY_LAST_FAILURE, if (passphraseUnread && e is PasskeyException) BOTH_UNREADABLE else failureText(e))
+            synchronized(configLock) {
+                if (configGeneration.get() == runGen && isEnabled) {
+                    state.edit {
+                        if (result.isSuccess) {
+                            putLong(KEY_LAST_SUCCESS, System.currentTimeMillis())
+                            if (note != null) putString(KEY_LAST_FAILURE, note) else remove(KEY_LAST_FAILURE)
+                        } else {
+                            val e = result.exceptionOrNull()
+                            putString(KEY_LAST_FAILURE, if (passphraseUnread && e is PasskeyException) BOTH_UNREADABLE else failureText(e))
+                        }
                     }
                 }
             }
@@ -352,7 +413,11 @@ class AutoBackup internal constructor(
     companion object {
         private const val TAG = "AutoBackup"
         private val operationLock = Mutex()
+        private val configLock = Any()
+        private val configGeneration = AtomicLong(0L)
         private val disableScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        @Volatile
+        internal var lastDisableJob: Job? = null
         const val KEEP = 4
         /** Shown under a backup that was made, but for the passphrase alone, since the passkey's key couldn't be read. */
         const val PASSPHRASE_ONLY = "Saved for your passphrase only: this phone couldn't read its backup passkey's key. If this stays, set up the passkey again."
@@ -363,6 +428,9 @@ class AutoBackup internal constructor(
         const val MIN_PASSPHRASE_LENGTH = 10
         const val FILE_PREFIX = "IntelligentSearch-auto-"
         const val FILE_SUFFIX = ".json"
+        private val AUTOMATIC_BACKUP_NAME_REGEX = Regex(
+            "^" + Regex.escape(FILE_PREFIX) + """\d{4}-\d{2}-\d{2}-\d{4}(?:\d{2})?""" + Regex.escape(FILE_SUFFIX) + "$"
+        )
         private const val STATE_FILE = "auto_backup_state"
         private const val WRAP_KEY_ALIAS = "auto_backup_wrap_key"
         private const val KEY_ENABLED = "enabled"
@@ -373,7 +441,8 @@ class AutoBackup internal constructor(
         private const val KEY_LAST_SUCCESS = "last_success_ms"
         private const val KEY_LAST_FAILURE = "last_failure"
 
-        fun isAutomaticBackupName(name: String): Boolean = name.startsWith(FILE_PREFIX) && name.endsWith(FILE_SUFFIX)
+        /** Recognizes both legacy (`yyyy-MM-dd-HHmm.json`) and second-precision (`yyyy-MM-dd-HHmmss.json`) names. */
+        fun isAutomaticBackupName(name: String): Boolean = AUTOMATIC_BACKUP_NAME_REGEX.matches(name)
 
         /** The entries to delete so only the newest [keep] remain; names sort by their timestamp. */
         fun <T> oldestBeyond(entries: List<Pair<T, String>>, keep: Int): List<Pair<T, String>> =

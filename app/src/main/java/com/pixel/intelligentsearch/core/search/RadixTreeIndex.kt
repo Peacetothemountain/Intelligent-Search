@@ -392,6 +392,28 @@ class RadixTreeIndex<T> {
     }
 
     /**
+     * Returns values stored at the exact [rawKey] node in O(K) where K = key length,
+     * independent of subtree size and never truncated by top-K prefix limits.
+     */
+    fun searchExact(rawKey: String): List<T> {
+        val key = rawKey.trim().lowercase(java.util.Locale.ROOT)
+        if (key.isEmpty()) return emptyList()
+        var currentNode = snapshot.root
+        var offset = 0
+        val keyLen = key.length
+        while (offset < keyLen) {
+            val child = currentNode.findChildByFirstChar(key[offset]) ?: return emptyList()
+            val edge = child.edge
+            val edgeLen = edge.length
+            if (keyLen - offset < edgeLen) return emptyList()
+            if (!key.regionMatches(offset, edge, 0, edgeLen)) return emptyList()
+            offset += edgeLen
+            currentNode = child
+        }
+        return currentNode.values
+    }
+
+    /**
      * Searches for all values whose keys start with the specified prefix.
      * Completes in O(K) where K = prefix length, independent of index size.
      *

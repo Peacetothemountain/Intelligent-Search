@@ -34,6 +34,7 @@
     <string name="widget_talkback_open_web">Open %1$s</string>
     <string name="widget_talkback_calculator">Calculator</string>
     <string name="widget_talkback_discover">Google Discover</string>
+    <string name="widget_talkback_discover_page">Discover</string>
     <string name="widget_talkback_voice_nebula">Voice Nebula</string>
     <string name="search_hint">Search</string>
     <!-- Doodle days: TalkBack reads "<day> doodle, search for <day>", and tapping the doodle searches for the day. -->

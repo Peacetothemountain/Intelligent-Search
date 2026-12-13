@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.security
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -87,6 +88,8 @@ class StrongBoxSecurityManager @Inject constructor(
         fun delete(alias: String)
         /** Where the Keystore refuses an authentication-bound key, with UserNotAuthenticatedException. */
         fun initCipher(cipher: Cipher, mode: Int, key: SecretKey, spec: GCMParameterSpec?)
+        /** Whether [key] enforces hardware user authentication, or null when that metadata cannot be queried. */
+        fun isUserAuthRequired(key: SecretKey): Boolean? = true
     }
 
     private inner class KeystorePassphraseKeys : PassphraseKeys {
@@ -97,6 +100,14 @@ class StrongBoxSecurityManager @Inject constructor(
         }
         override fun initCipher(cipher: Cipher, mode: Int, key: SecretKey, spec: GCMParameterSpec?) {
             if (spec == null) cipher.init(mode, key) else cipher.init(mode, key, spec)
+        }
+        override fun isUserAuthRequired(key: SecretKey): Boolean? = try {
+            val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+            val keyInfo = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
+            keyInfo.isUserAuthenticationRequired
+        } catch (e: Exception) {
+            Log.w(TAG, "KeyInfo user-auth query failed: ${e.message}")
+            null
         }
     }
 
@@ -336,11 +347,14 @@ class StrongBoxSecurityManager @Inject constructor(
         }
     }
 
+    private fun isDeviceSecure(): Boolean =
+        (context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)?.isDeviceSecure == true
+
     /** A fresh authentication-bound key for the saved passphrase (StrongBox when available, else the TEE). */
     private fun newPassphraseKey(alias: String): SecretKey {
         deleteKey(alias)
         // Binding needs a screen lock; without one there is nothing to bind to, so the key is created unbound.
-        val bind = (context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)?.isDeviceSecure == true
+        val bind = isDeviceSecure()
         if (isStrongBoxSupported()) {
             try {
                 return generateAesKey(alias, isStrongBox = true, requireRecentUserAuth = bind)
@@ -441,9 +455,11 @@ class StrongBoxSecurityManager @Inject constructor(
             passphraseKeys.initCipher(cipher, Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_LENGTH, iv))
             decrypted = cipher.doFinal(cipherBytes)
             val passphrase = String(decrypted, Charsets.UTF_8)
-            // One-time move of a passphrase saved under the old unbound key onto an authentication-bound one; a
-            // successful save deletes the old key.
-            if (originalKey != null) savePassphrase(passphrase)
+            // Upgrade onto a hardware user-auth-bound key when migrating from the legacy V1 key OR when a
+            // screen lock has since been enabled while the active key was originally created unbound.
+            val needsAuthUpgrade = originalKey != null ||
+                (isDeviceSecure() && passphraseKeys.isUserAuthRequired(key) == false)
+            if (needsAuthUpgrade) savePassphrase(passphrase)
             passphrase
         } catch (e: android.security.keystore.UserNotAuthenticatedException) {
             // Too long since the user authenticated: they type the passphrase instead.
@@ -484,6 +500,7 @@ class StrongBoxSecurityManager @Inject constructor(
     private class SavedPassphraseEntries(val cipher: String?, val iv: String?, val keyAlias: String?) {
 
         /** Writes all three in one commit and returns whether they reached storage. */
+        @SuppressLint("UseKtx") // commit()'s boolean result is checked; KTX edit discards it.
         fun writeTo(sp: SharedPreferences): Boolean {
             val editor = sp.edit()
             for ((name, value) in listOf(PREF_PASSPHRASE_CIPHER to cipher, PREF_PASSPHRASE_IV to iv, PREF_PASSPHRASE_KEY_ALIAS to keyAlias)) {

@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.location.LocationManager
@@ -97,13 +98,16 @@ class SystemToggleManager @Inject constructor(
     private val mainHandler by lazy(LazyThreadSafetyMode.PUBLICATION) { Handler(Looper.getMainLooper()) }
 
     private val observerLock = Any()
+    private val cameraLock = Any()
     private var torchObserverCount = 0
     private var wifiObserverCount = 0
     private var broadcastObserverCount = 0
+    private var autoRotateObserverCount = 0
     private var explicitObservingCount = 0
     private val torchWatcherStarted = AtomicBoolean(false)
     private val wifiWatcherStarted = AtomicBoolean(false)
     private val broadcastWatcherStarted = AtomicBoolean(false)
+    private val autoRotateWatcherStarted = AtomicBoolean(false)
 
     // 1. Live Flashlight State
     private val _isFlashlightOn = MutableStateFlow(false)
@@ -203,15 +207,29 @@ class SystemToggleManager @Inject constructor(
             return isAirplaneModeEnabledView
         }
 
+    // 9. Live Auto-Rotate State
+    private val _isAutoRotateEnabled = MutableStateFlow(false)
+    private val isAutoRotateEnabledView = _isAutoRotateEnabled.asStateFlow()
+    val isAutoRotateEnabled: StateFlow<Boolean>
+        get() {
+            if (Build.FINGERPRINT == "robolectric" && autoRotateObserver == null) {
+                _isAutoRotateEnabled.value = checkAutoRotateEnabled()
+            }
+            ensureAutoRotateWatcher()
+            return isAutoRotateEnabledView
+        }
+
     @Volatile
     private var torchCallback: CameraManager.TorchCallback? = null
     @Volatile
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile
     private var toggleReceiver: BroadcastReceiver? = null
+    @Volatile
+    private var autoRotateObserver: ContentObserver? = null
 
     /**
-     * Starts live camera torch, Wi-Fi network, and broadcast observers (ref-counted; pair with [stopObserving]).
+     * Starts live camera torch, Wi-Fi network, broadcast, and auto-rotate observers (ref-counted; pair with [stopObserving]).
      * Safe to skip: query and toggle methods work on-demand even without active observers, and collecting any
      * exposed [StateFlow] starts/stops its corresponding observer automatically.
      */
@@ -221,6 +239,7 @@ class SystemToggleManager @Inject constructor(
             acquireTorchLocked()
             acquireWifiLocked()
             acquireBroadcastLocked()
+            acquireAutoRotateLocked()
         }
     }
 
@@ -232,6 +251,7 @@ class SystemToggleManager @Inject constructor(
             releaseTorchLocked()
             releaseWifiLocked()
             releaseBroadcastLocked()
+            releaseAutoRotateLocked()
         }
     }
 
@@ -242,6 +262,7 @@ class SystemToggleManager @Inject constructor(
                 acquireTorchLocked()
                 acquireWifiLocked()
                 acquireBroadcastLocked()
+                acquireAutoRotateLocked()
             }
         }
     }
@@ -321,6 +342,30 @@ class SystemToggleManager @Inject constructor(
         }
     }
 
+    private fun ensureAutoRotateWatcher() {
+        if (!autoRotateWatcherStarted.compareAndSet(false, true)) return
+        observerScope.launch(Dispatchers.IO) {
+            var observing = false
+            var initialSeeded = false
+            _isAutoRotateEnabled.subscriptionCount
+                .map { it > 0 }
+                .distinctUntilChanged()
+                .collect { active ->
+                    if (active && !observing) {
+                        observing = true
+                        initialSeeded = true
+                        synchronized(observerLock) { acquireAutoRotateLocked() }
+                    } else if (!active && observing) {
+                        observing = false
+                        synchronized(observerLock) { releaseAutoRotateLocked() }
+                    } else if (!active && !initialSeeded && Build.FINGERPRINT != "robolectric") {
+                        initialSeeded = true
+                        if (autoRotateObserver == null) _isAutoRotateEnabled.value = checkAutoRotateEnabled()
+                    }
+                }
+        }
+    }
+
     private fun acquireTorchLocked() {
         if (++torchObserverCount == 1) setupCameraTorch()
     }
@@ -348,12 +393,53 @@ class SystemToggleManager @Inject constructor(
         if (--broadcastObserverCount == 0) teardownBroadcastReceivers()
     }
 
-    private fun resolvePrimaryCameraId(): String? {
-        if (cameraIdResolved) return primaryCameraId
+    private fun acquireAutoRotateLocked() {
+        if (++autoRotateObserverCount == 1) setupAutoRotateObserver()
+    }
+
+    private fun releaseAutoRotateLocked() {
+        if (autoRotateObserverCount <= 0) return
+        if (--autoRotateObserverCount == 0) teardownAutoRotateObserver()
+    }
+
+    private fun setupAutoRotateObserver() {
+        if (autoRotateObserver != null) return
+        _isAutoRotateEnabled.value = checkAutoRotateEnabled()
+        val uri = Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION)
+        val observer = object : ContentObserver(mainHandler) {
+            override fun onChange(selfChange: Boolean) {
+                _isAutoRotateEnabled.value = checkAutoRotateEnabled()
+            }
+        }
         try {
-            val cm = cameraManager ?: return null
+            context.contentResolver.registerContentObserver(uri, false, observer)
+            autoRotateObserver = observer
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to register auto-rotate observer", e)
+        }
+    }
+
+    private fun teardownAutoRotateObserver() {
+        val observer = autoRotateObserver ?: return
+        autoRotateObserver = null
+        try {
+            context.contentResolver.unregisterContentObserver(observer)
+        } catch (_: Throwable) {}
+    }
+
+    /**
+     * Resolves the flashlight camera id, strongly preferring a back-facing camera ([CameraCharacteristics.LENS_FACING_BACK])
+     * with [CameraCharacteristics.FLASH_INFO_AVAILABLE]. Falls back to another flash-capable camera only when no
+     * back-facing camera has a flash unit. Does not poison the cache when the camera list is temporarily empty or throws.
+     */
+    internal fun resolvePrimaryCameraId(): String? = synchronized(cameraLock) {
+        if (cameraIdResolved) return@synchronized primaryCameraId
+        try {
+            val cm = cameraManager ?: return@synchronized null
+            val ids = cm.cameraIdList
+            if (ids.isEmpty()) return@synchronized null
             var fallbackFlashCameraId: String? = null
-            for (id in cm.cameraIdList) {
+            for (id in ids) {
                 val characteristics = try {
                     cm.getCameraCharacteristics(id)
                 } catch (_: Exception) {
@@ -365,7 +451,7 @@ class SystemToggleManager @Inject constructor(
                 if (facing == CameraCharacteristics.LENS_FACING_BACK) {
                     primaryCameraId = id
                     cameraIdResolved = true
-                    return id
+                    return@synchronized id
                 }
                 if (fallbackFlashCameraId == null) {
                     fallbackFlashCameraId = id
@@ -376,7 +462,7 @@ class SystemToggleManager @Inject constructor(
         } catch (e: Exception) {
             Log.w(TAG, "Failed to query camera flash capability", e)
         }
-        return primaryCameraId
+        primaryCameraId
     }
 
     private fun setupCameraTorch() {
@@ -555,11 +641,17 @@ class SystemToggleManager @Inject constructor(
 
     fun toggleTorch(enabled: Boolean) {
         try {
-            val camId = resolvePrimaryCameraId() ?: run {
+            val cm = cameraManager ?: run {
+                _isFlashlightOn.value = false
                 safeToast("Flashlight unavailable", Toast.LENGTH_SHORT)
                 return
             }
-            cameraManager?.setTorchMode(camId, enabled)
+            val camId = resolvePrimaryCameraId() ?: run {
+                _isFlashlightOn.value = false
+                safeToast("Flashlight unavailable", Toast.LENGTH_SHORT)
+                return
+            }
+            cm.setTorchMode(camId, enabled)
             _isFlashlightOn.value = enabled
         } catch (se: SecurityException) {
             Log.w(TAG, "Camera flashlight access restricted", se)
@@ -620,26 +712,70 @@ class SystemToggleManager @Inject constructor(
     private fun checkWifiEnabled(): Boolean =
         try { wifiManager?.isWifiEnabled == true } catch (_: SecurityException) { false } catch (_: Exception) { false }
 
+    private fun checkWifiConnected(): Boolean = try {
+        if (!checkWifiEnabled()) return false
+        val cm = connectivityManager
+        val activeNet = cm?.activeNetwork
+        activeNet != null && cm.getNetworkCapabilities(activeNet)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    } catch (_: Exception) { false }
+
     fun isWifiEnabled(): Boolean =
         if (toggleReceiver == null) checkWifiEnabled().also { _isWifiEnabled.value = it } else _isWifiEnabled.value
 
-    fun toggleWifiDirect(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
-        try {
-            val intent = Intent(Settings.Panel.ACTION_WIFI).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-            if (intent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(intent)
-                return
+    fun isWifiConnected(): Boolean =
+        if (networkCallback == null) {
+            checkWifiConnected().also { connected ->
+                synchronized(activeWifiNetworks) {
+                    activeWifiNetworks.clear()
+                    _isWifiConnected.value = connected
+                }
             }
-            openWifiSettings()
-        } catch (_: Exception) {
-            openWifiSettings()
+        } else {
+            _isWifiConnected.value
         }
+
+    /**
+     * Reads fresh Wi-Fi radio and transport state directly from the OS and syncs the exposed flows so
+     * toggle cards never display stale state on initial open or after returning from a system panel.
+     */
+    fun refreshWifiState(): Pair<Boolean, String> {
+        val wifiOn = checkWifiEnabled()
+        val connected = if (wifiOn) checkWifiConnected() else false
+        _isWifiEnabled.value = wifiOn
+        val effectiveConnected = synchronized(activeWifiNetworks) {
+            if (!wifiOn) {
+                activeWifiNetworks.clear()
+                false
+            } else {
+                if (!connected && networkCallback == null) {
+                    activeWifiNetworks.clear()
+                }
+                connected || (networkCallback != null && activeWifiNetworks.isNotEmpty())
+            }.also { _isWifiConnected.value = it }
+        }
+        val effectiveEnabled = wifiOn || effectiveConnected
+        return effectiveEnabled to wifiStatusText(effectiveEnabled, effectiveConnected)
+    }
+
+    fun toggleWifiDirect(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+        // On Android 12+ (API 31+), prefer the Internet Connectivity panel, falling back to the Wi-Fi panel and Settings.
+        for (action in listOf(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.Panel.ACTION_WIFI)) {
+            try {
+                val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                    return
+                }
+            } catch (_: Exception) {}
+        }
+        openWifiSettings()
     }
 
     private fun seedWifiConnection() {
         try {
+            val wifiOn = checkWifiEnabled()
             val cm = connectivityManager ?: return
-            val activeNet = cm.activeNetwork
+            val activeNet = if (wifiOn) cm.activeNetwork else null
             val hasWifi = activeNet != null &&
                 cm.getNetworkCapabilities(activeNet)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             synchronized(activeWifiNetworks) {
@@ -682,20 +818,29 @@ class SystemToggleManager @Inject constructor(
     // ==========================================
     // 6. AUTO-ROTATE
     // ==========================================
-    fun isAutoRotateEnabled(): Boolean {
+    private fun checkAutoRotateEnabled(): Boolean {
         return try {
             Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
         } catch (_: Exception) { false }
     }
 
+    fun isAutoRotateEnabled(): Boolean =
+        checkAutoRotateEnabled().also { _isAutoRotateEnabled.value = it }
+
+    @Volatile
+    internal var canWriteSystemSettings: () -> Boolean = { Settings.System.canWrite(context) }
+
     fun toggleAutoRotate(enabled: Boolean) {
         try {
-            if (Settings.System.canWrite(context)) {
-                Settings.System.putInt(
+            if (canWriteSystemSettings()) {
+                val wrote = Settings.System.putInt(
                     context.contentResolver,
                     Settings.System.ACCELEROMETER_ROTATION,
                     if (enabled) 1 else 0
                 )
+                if (!wrote) {
+                    openAutoRotateSettings()
+                }
             } else {
                 openAutoRotateSettings()
             }
@@ -703,6 +848,8 @@ class SystemToggleManager @Inject constructor(
             openAutoRotateSettings()
         } catch (_: Exception) {
             openAutoRotateSettings()
+        } finally {
+            _isAutoRotateEnabled.value = checkAutoRotateEnabled()
         }
     }
 
@@ -711,7 +858,7 @@ class SystemToggleManager @Inject constructor(
     }
 
     fun openAutoRotateSettings() {
-        if (!Settings.System.canWrite(context)) {
+        if (!canWriteSystemSettings()) {
             try {
                 val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
                     data = "package:${context.packageName}".toUri()

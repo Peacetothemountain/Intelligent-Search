@@ -64,6 +64,8 @@ object SearchScoringEngine {
     // Frequency & Recency Parameters
     private const val FREQUENCY_WEIGHT = 120.0f
     private const val RECENCY_MAX_BONUS = 350.0f
+    /** Subtitle-only matches (e.g. a folder prefix) receive scaled recency so recent folder hits don't bury title matches. */
+    internal const val SUBTITLE_ONLY_RECENCY_SCALE = 0.25f
     /**
      * What one pick for exactly the query adds is LEARNED_WEIGHT * ln 2 (about 280, less than an exact name's lead over
      * a short prefix, so one stray tap reorders little); repeated picks add less each, up to [LEARNED_MAX].
@@ -130,7 +132,7 @@ object SearchScoringEngine {
         query: String,
         precomputedQueryMetaphone: DoubleMetaphone.MetaphoneResult? = null
     ): PreparedQuery {
-        val q = query.trim().lowercase()
+        val q = query.trim().lowercase(java.util.Locale.ROOT)
         if (q.isEmpty()) {
             return PreparedQuery(
                 q = "",
@@ -246,7 +248,7 @@ object SearchScoringEngine {
     ): ScoreBreakdown {
         val q = preparedQuery.q
         val rawTitle = targetTitle.trim()
-        val title = rawTitle.lowercase()
+        val title = rawTitle.lowercase(java.util.Locale.ROOT)
 
         if (q.isEmpty() || (title.isEmpty() && targetSubtitle.isNullOrBlank())) {
             return ScoreBreakdown.ZERO
@@ -323,7 +325,8 @@ object SearchScoringEngine {
             domain = metadata.domain,
             learnedWeight = metadata.learnedWeight,
             isFavorite = metadata.isFavorite,
-            currentTimeMs = currentTimeMs
+            currentTimeMs = currentTimeMs,
+            recencyScale = if (titleMatchScore == 0.0f) SUBTITLE_ONLY_RECENCY_SCALE else 1.0f
         )
     }
 
@@ -336,10 +339,12 @@ object SearchScoringEngine {
         metadata: ScoringMetadata,
         currentTimeMs: Long = System.currentTimeMillis()
     ): ScoreBreakdown {
-        val matchScore = computeItemMatchScore(preparedQuery, item)
-        if (matchScore <= 0.0f) {
+        val signedScore = computeItemMatchScore(preparedQuery, item)
+        if (signedScore == 0.0f) {
             return ScoreBreakdown.ZERO
         }
+        val subtitleOnly = signedScore < 0.0f
+        val matchScore = if (subtitleOnly) -signedScore else signedScore
         return finalizeScore(
             matchScore = matchScore,
             launchCount = metadata.launchCount,
@@ -348,13 +353,15 @@ object SearchScoringEngine {
             domain = metadata.domain,
             learnedWeight = metadata.learnedWeight,
             isFavorite = metadata.isFavorite,
-            currentTimeMs = currentTimeMs
+            currentTimeMs = currentTimeMs,
+            recencyScale = if (subtitleOnly) SUBTITLE_ONLY_RECENCY_SCALE else 1.0f
         )
     }
 
     /**
      * Computes only the text/subtitle match score for a precomputed [UnifiedSearchCoordinator.SearchItem].
-     * Callers can short-circuit metadata/memory lookups and avoid allocating a [ScoringMetadata] on misses.
+     * Returns a positive score when the title matched, a negative score (`-subtitleScore`) when only the
+     * subtitle matched, or `0f` on miss. Callers can short-circuit metadata/memory lookups without allocations.
      */
     internal fun computeItemMatchScore(
         preparedQuery: PreparedQuery,
@@ -393,7 +400,9 @@ object SearchScoringEngine {
             0.0f
         }
 
-        return maxOf(titleMatchScore, subtitleMatchScore)
+        val best = maxOf(titleMatchScore, subtitleMatchScore)
+        if (best <= 0.0f) return 0.0f
+        return if (titleMatchScore == 0.0f) -best else best
     }
 
     /**
@@ -408,7 +417,8 @@ object SearchScoringEngine {
         domain: EntityDomain,
         learnedWeight: Float,
         isFavorite: Boolean,
-        currentTimeMs: Long
+        currentTimeMs: Long,
+        recencyScale: Float = 1.0f
     ): ScoreBreakdown {
         if (matchScore <= 0.0f) return ScoreBreakdown.ZERO
 
@@ -420,7 +430,7 @@ object SearchScoringEngine {
         }
 
         // 3. Recency Scoring (Exponential Half-Life Decay)
-        val recencyScore = computeRecencyScore(lastUsedTimestampMs, currentTimeMs, domain)
+        val recencyScore = computeRecencyScore(lastUsedTimestampMs, currentTimeMs, domain) * recencyScale
 
         // 4. Learned picks: sub-linear, so a habit counts and a long one doesn't grow without end.
         val learnedScore = if (learnedWeight > 0f) {
@@ -639,7 +649,7 @@ object SearchScoringEngine {
             }
         }
         return if (allMatched && anySubtitleHit) {
-            if (allExact) SCORE_PREFIX_MAX * 0.85f else SCORE_SUBSTRING_MAX * 0.85f
+            if (allExact) SCORE_PREFIX_MAX * 0.85f else SCORE_SUBSTRING_MAX * 0.3f
         } else {
             0.0f
         }
@@ -694,7 +704,7 @@ object SearchScoringEngine {
         targetSubtitle: String,
         titleMatchScore: Float
     ): Float {
-        val sub = targetSubtitle.trim().lowercase()
+        val sub = targetSubtitle.trim().lowercase(java.util.Locale.ROOT)
         if (sub.isEmpty()) return 0.0f
 
         var score = 0.0f
@@ -729,7 +739,7 @@ object SearchScoringEngine {
                 }
             }
             if (allMatched) {
-                score = if (allExact) SCORE_PREFIX_MAX * 0.85f else SCORE_SUBSTRING_MAX * 0.85f
+                score = if (allExact) SCORE_PREFIX_MAX * 0.85f else SCORE_SUBSTRING_MAX * 0.3f
             }
         }
 
@@ -1075,7 +1085,7 @@ object SearchScoringEngine {
      * typed), with at least one heard by sound: "jon smyth" and "jon sm" are John Smith, while "remind me" is not
      * Serena Raymond. Words that only start the title's words are left to the other matches.
      */
-    private fun eachWordSoundsLikeItem(
+    internal fun eachWordSoundsLikeItem(
         queryWords: List<String>,
         queryWordMetaphones: List<DoubleMetaphone.MetaphoneResult>,
         titleWords: List<String>,
@@ -1178,7 +1188,7 @@ object SearchScoringEngine {
      * Whether two first-sound masks from [firstSoundsMaskOf] agree. Double Metaphone drops every vowel and reads B as P,
      * so alone it hears "battery" as "Potter" and "water" as "Father". "Kathy" and "Cathy", or "Fil" and "Phil", still agree.
      */
-    private fun startsWithSameSoundMask(firstMask: Int, secondMask: Int): Boolean {
+    internal fun startsWithSameSoundMask(firstMask: Int, secondMask: Int): Boolean {
         if (firstMask == 0 || secondMask == 0) return true
         return if (firstMask > 0 && secondMask > 0) (firstMask and secondMask) != 0 else firstMask == secondMask
     }
@@ -1202,7 +1212,7 @@ object SearchScoringEngine {
         val next = if (start + 1 < word.length) word[start + 1].lowercaseChar() else '\u0000'
         val softens = next == 'e' || next == 'i' || next == 'y'
         return when {
-            first == 'a' || first == 'e' || first == 'i' || first == 'o' || first == 'u' || first == 'y' -> soundBit('a')
+            first == 'a' || first == 'e' || first == 'i' || first == 'o' || first == 'u' || first == 'y' || first == 'ı' -> soundBit('a')
             (first == 'k' || first == 'g' || first == 'p') && next == 'n' -> soundBit('n')
             first == 'w' && next == 'r' -> soundBit('r')
             first == 'p' && next == 's' -> soundBit('s')
@@ -1287,33 +1297,41 @@ object SearchScoringEngine {
     private fun matchesAcronym(query: String, rawTitle: String): Boolean {
         if (query.length < 2 || rawTitle.isEmpty()) return false
 
-        // Extract both word-only initials ("ym" for "YouTube Music") and CamelCase+word initials ("ytm").
+        // Extract both word-only initials ("ym" for "YouTube Music") and CamelCase+word initials ("ytm"),
+        // folding diacritics before comparing so "es" matches "Éclair Studio" and "is" matches "İstanbul Studio".
         val camelInitials = StringBuilder()
         val wordInitials = StringBuilder()
+        var hasPrev = false
+        var prevWasLetterOrDigit = false
+        var prevWasLower = false
         for (i in rawTitle.indices) {
             val c = rawTitle[i]
-            if (i == 0 && c.isLetterOrDigit()) {
-                camelInitials.append(c)
-                wordInitials.append(c)
-            } else if (c.isLetterOrDigit()) {
-                val prev = rawTitle[i - 1]
-                val isAfterDelimiter = !prev.isLetterOrDigit()
-                val isCamelCaseTransition = prev.isLowerCase() && c.isUpperCase()
-                if (isAfterDelimiter) {
-                    wordInitials.append(c)
-                    camelInitials.append(c)
-                } else if (isCamelCaseTransition) {
-                    camelInitials.append(c)
-                }
+            if (c.code >= 0x80 && QueryNormalizer.isCombiningMark(c)) continue
+            if (!c.isLetterOrDigit()) {
+                hasPrev = true
+                prevWasLetterOrDigit = false
+                prevWasLower = false
+                continue
             }
+            if (!hasPrev || !prevWasLetterOrDigit) {
+                wordInitials.append(c)
+                camelInitials.append(c)
+            } else if (prevWasLower && c.isUpperCase()) {
+                camelInitials.append(c)
+            }
+            hasPrev = true
+            prevWasLetterOrDigit = true
+            prevWasLower = c.isLowerCase()
         }
 
-        val camelStr = camelInitials.toString()
-        if (camelStr.length >= query.length && camelStr.startsWith(query, ignoreCase = true)) {
+        val foldedQuery = QueryNormalizer.foldInitials(query)
+        if (foldedQuery.length < 2) return false
+        val camelStr = QueryNormalizer.foldInitials(camelInitials.toString())
+        if (camelStr.length >= foldedQuery.length && camelStr.startsWith(foldedQuery)) {
             return true
         }
-        val wordStr = wordInitials.toString()
-        return wordStr.length >= query.length && wordStr.startsWith(query, ignoreCase = true)
+        val wordStr = QueryNormalizer.foldInitials(wordInitials.toString())
+        return wordStr.length >= foldedQuery.length && wordStr.startsWith(foldedQuery)
     }
 
     private fun computeRecencyScore(lastUsedMs: Long, currentTimeMs: Long, domain: EntityDomain): Float {

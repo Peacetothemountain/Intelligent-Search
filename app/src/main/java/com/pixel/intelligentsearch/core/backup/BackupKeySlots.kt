@@ -40,8 +40,10 @@ data class KeySlot(
 /** The key-slot scheme: content keys, wrapping them for each slot, and the passkey's wrapping key. */
 object BackupKeySlots {
 
-    /** Envelope schema that carries key slots instead of a single key. Older app versions can't open it. */
-    const val SCHEMA_VERSION = 2
+    /** Legacy key-slot envelope schema (v2, without authenticated header metadata). */
+    const val SCHEMA_VERSION_V2 = 2
+    /** Current envelope schema carrying authenticated header metadata (v3). Older app versions can't open it. */
+    const val SCHEMA_VERSION = BackupCryptoEngine.SCHEMA_VERSION_V3
     private const val KEY_BYTES = 32
     private const val GCM_TAG_BITS = 128
     private const val PASSKEY_HKDF_INFO = "Intelligent Search backup passkey key v1"
@@ -51,22 +53,30 @@ object BackupKeySlots {
     /** A fresh random AES-256 key for one backup's settings. */
     fun newContentKey(): ByteArray = ByteArray(KEY_BYTES).also(random::nextBytes)
 
-    /** Wraps [contentKey] with [kek] as a slot of [type]; the slot type is authenticated with it, so slots can't be swapped. */
-    fun wrap(contentKey: ByteArray, kek: SecretKey, type: String): Pair<ByteArray, ByteArray> {
+    /**
+     * Wraps [contentKey] with [kek] as a slot of [type].
+     * When [headerHash] is provided (Schema v3), authenticates both the slot type and the canonical envelope header hash
+     * (`"INTELLIGENT_SEARCH_KEY_SLOT|3|<type>|<headerHash>"`); when null (legacy Schema v2), authenticates
+     * `"INTELLIGENT_SEARCH_KEY_SLOT|<type>"`.
+     */
+    fun wrap(contentKey: ByteArray, kek: SecretKey, type: String, headerHash: String? = null): Pair<ByteArray, ByteArray> {
         val iv = BackupCryptoEngine.generateRandomIv()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, kek, GCMParameterSpec(GCM_TAG_BITS, iv))
-        cipher.updateAAD(aad(type))
+        cipher.updateAAD(aad(type, headerHash))
         return iv to cipher.doFinal(contentKey)
     }
 
-    /** The content key from [slot], or an [javax.crypto.AEADBadTagException] when [kek] isn't the slot's key. */
-    fun unwrap(slot: KeySlot, kek: SecretKey): ByteArray {
+    /**
+     * The content key from [slot], or an [javax.crypto.AEADBadTagException] when [kek] isn't the slot's key or when
+     * the slot type or Schema v3 [headerHash] does not match.
+     */
+    fun unwrap(slot: KeySlot, kek: SecretKey, headerHash: String? = null): ByteArray {
         val iv = BackupCryptoEngine.decodeBase64(slot.wrapIvBase64)
         require(iv.size == 12) { "Invalid key slot IV length: ${iv.size}" }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, kek, GCMParameterSpec(GCM_TAG_BITS, iv))
-        cipher.updateAAD(aad(slot.type))
+        cipher.updateAAD(aad(slot.type, headerHash))
         val key = cipher.doFinal(BackupCryptoEngine.decodeBase64(slot.wrappedKeyBase64))
         if (key.size != KEY_BYTES) {
             MemorySanitizer.wipe(key)
@@ -119,5 +129,11 @@ object BackupKeySlots {
         }
     }
 
-    private fun aad(type: String): ByteArray = "INTELLIGENT_SEARCH_KEY_SLOT|$type".toByteArray(Charsets.UTF_8)
+    /** GCM AAD for wrapping and unwrapping a key slot of [type], binding [headerHash] when non-null (Schema v3). */
+    internal fun aad(type: String, headerHash: String? = null): ByteArray =
+        if (headerHash != null) {
+            "INTELLIGENT_SEARCH_KEY_SLOT|$SCHEMA_VERSION|$type|$headerHash".toByteArray(Charsets.UTF_8)
+        } else {
+            "INTELLIGENT_SEARCH_KEY_SLOT|$type".toByteArray(Charsets.UTF_8)
+        }
 }

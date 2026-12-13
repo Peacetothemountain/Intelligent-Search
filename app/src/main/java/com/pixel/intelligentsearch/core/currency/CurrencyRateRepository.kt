@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Looper
 import android.util.Log
 import com.pixel.intelligentsearch.AppJob
+import com.pixel.intelligentsearch.core.answers.SingleFlight
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.net.HttpsClient
@@ -16,8 +17,16 @@ import com.pixel.intelligentsearch.core.net.fetch
 import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.di.appEntryPoint
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Clock
@@ -49,7 +58,8 @@ class CurrencyRateRepository internal constructor(
     private val clock: Clock = Clock.systemDefaultZone(),
     private val onMainThread: () -> Boolean = { false },
     private val loader: Executor = Dispatchers.IO.asExecutor(),
-    private val scheduler: Executor = Executor { it.run() }
+    private val scheduler: Executor = Executor { it.run() },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
     @Inject
@@ -71,8 +81,18 @@ class CurrencyRateRepository internal constructor(
     enum class RefreshResult { UPDATED, UNCHANGED, SKIPPED_OFF, SKIPPED_TOR, FAILED }
 
     @Volatile private var cached: CurrencyRates? = null
+    private val _rates = MutableStateFlow<CurrencyRates?>(null)
+    /** Reactive stream of loaded and refreshed currency rates; null until loaded from disk or fetched. */
+    val rates: StateFlow<CurrencyRates?> = _rates.asStateFlow()
+
     private val loadLock = Any()
     private val loadStarted = AtomicBoolean(false)
+    @Volatile private var conversionObserved = false
+
+    private val refreshFlights = SingleFlight<RefreshResult>(ioDispatcher)
+    private val refreshScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val staleRefreshLock = Any()
+    @Volatile private var lastStaleRefreshAttemptMs: Long = Long.MIN_VALUE
 
     // Once per process is enough: both requests are unique work, so asking again would change nothing. Cleared when
     // the work is cancelled, so that turning fetching back on arranges it again.
@@ -94,8 +114,19 @@ class CurrencyRateRepository internal constructor(
     }
 
     /** The saved rates, read from the file the first time they are wanted. */
-    private fun load(): CurrencyRates = synchronized(loadLock) {
-        cached ?: (store.load() ?: CurrencyRates.BUILT_IN).also { cached = it }
+    private fun load(): CurrencyRates {
+        val loaded = loadInternal()
+        if (conversionObserved && isStale(loaded)) {
+            triggerStaleRefresh()
+        }
+        return loaded
+    }
+
+    private fun loadInternal(): CurrencyRates = synchronized(loadLock) {
+        cached ?: (store.load() ?: CurrencyRates.BUILT_IN).also { loaded ->
+            cached = loaded
+            _rates.value = loaded
+        }
     }
 
     private fun loadInBackground() {
@@ -106,17 +137,67 @@ class CurrencyRateRepository internal constructor(
     /** Whether rates may be fetched ([NetworkPolicy.liveRatesAllowed]). */
     fun liveRatesAllowed(): Boolean = NetworkPolicy.liveRatesAllowed(settingsManager.prefs)
 
+    /** Whether dated [rates] are older than [STALE_AFTER_DAYS] days (or dated implausibly far ahead). */
+    fun isStale(rates: CurrencyRates): Boolean {
+        val date = rates.date ?: return false
+        val today = LocalDate.now(clock)
+        return date.isBefore(today.minusDays(STALE_AFTER_DAYS)) ||
+            date.isAfter(today.plusDays(EcbRatesParser.MAX_DAYS_AHEAD))
+    }
+
+    private fun backgroundRefreshAllowed(): Boolean =
+        settingsManager.prefs[SettingsManager.SEARCH_WEB] && liveRatesAllowed()
+
     /**
-     * Called when a currency answer used [rates]. Starts the daily refresh, and when no rates have ever been fetched
-     * (none are saved), asks for a first fetch as soon as there is a network.
+     * Triggers an asynchronous non-blocking background refresh when cached rates are stale and network policy allows
+     * (Web on, non-Tor, Calculator & Live Currency Rates enabled). Concurrent requests coalesce via [SingleFlight].
+     */
+    fun refreshStaleAsync(): Boolean {
+        val saved = cached ?: return false
+        if (!isStale(saved)) return false
+        return triggerStaleRefresh()
+    }
+
+    private fun triggerStaleRefresh(): Boolean {
+        if (!backgroundRefreshAllowed()) return false
+        val nowMs = clock.millis()
+        synchronized(staleRefreshLock) {
+            if (!backgroundRefreshAllowed()) return false
+            if (lastStaleRefreshAttemptMs != Long.MIN_VALUE &&
+                nowMs - lastStaleRefreshAttemptMs in 0L until STALE_REFRESH_COOLDOWN_MS
+            ) {
+                return false
+            }
+            lastStaleRefreshAttemptMs = nowMs
+        }
+        refreshScope.launch {
+            try {
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep existing rates until the next refresh attempt.
+            }
+        }
+        return true
+    }
+
+    /**
+     * Called when a currency answer used [rates]. Starts the daily refresh, refreshes stale cached rates in the
+     * background when network policy allows, and when no rates have ever been fetched (none are saved), asks for a
+     * first fetch as soon as there is a network.
      */
     fun onCurrencyConverted(rates: CurrencyRates) {
+        conversionObserved = true
+        // Built-in rates may only mean the live table lacks a currency, so the saved table decides. On the main
+        // thread it may not have been read yet; the first fetch is then left to a later answer.
+        val saved = cached ?: if (onMainThread()) null else loadInternal()
+        if (saved != null && isStale(saved)) {
+            triggerStaleRefresh()
+        }
         // Called on keystrokes; once both are arranged there's nothing left to check.
         if (dailyScheduled && (firstFetchRequested || !rates.isBuiltIn)) return
         if (!liveRatesAllowed()) return
-        // Built-in rates may only mean the live table lacks a currency, so the saved table decides. On the main
-        // thread it may not have been read yet; the first fetch is then left to a later answer.
-        val saved = cached ?: if (onMainThread()) null else load()
         if (dailyScheduled && (firstFetchRequested || saved?.isBuiltIn != true)) return
         var needDaily = false
         var needFirstFetch = false
@@ -153,6 +234,10 @@ class CurrencyRateRepository internal constructor(
      * setting is changed, and after a backup is restored.
      */
     fun syncSchedule() {
+        if (!backgroundRefreshAllowed()) {
+            refreshFlights.clear()
+            synchronized(staleRefreshLock) { lastStaleRefreshAttemptMs = Long.MIN_VALUE }
+        }
         synchronized(scheduleLock) {
             if (!liveRatesAllowed()) {
                 dailyScheduled = false
@@ -165,31 +250,48 @@ class CurrencyRateRepository internal constructor(
         }
     }
 
-    /** Fetches, checks and saves today's rates, unless fetching isn't allowed. */
-    suspend fun refresh(): RefreshResult = withContext(Dispatchers.IO) {
+    /** Fetches, checks and saves today's rates, unless fetching isn't allowed. Coalesced across concurrent callers. */
+    suspend fun refresh(): RefreshResult = withContext(ioDispatcher) {
         val prefs = settingsManager.prefs
-        if (!prefs[SettingsManager.SEARCH_CALCULATOR] || !prefs[SettingsManager.LIVE_CURRENCY_RATES]) {
+        if (!prefs[SettingsManager.SEARCH_WEB] ||
+            !prefs[SettingsManager.SEARCH_CALCULATOR] ||
+            !prefs[SettingsManager.LIVE_CURRENCY_RATES]
+        ) {
             return@withContext RefreshResult.SKIPPED_OFF
         }
         if (NetworkPolicy.torSelected(prefs)) return@withContext RefreshResult.SKIPPED_TOR
-        val body = http.fetch(ECB_DAILY_URL, EcbRatesParser.MAX_BYTES) ?: return@withContext RefreshResult.FAILED
-        val today = LocalDate.now(clock)
-        val fetched = EcbRatesParser.parse(body, today) ?: return@withContext RefreshResult.FAILED
-        val saved = load().date
-        // A stale copy from a cache along the way never replaces newer rates. A saved table dated later than a real
-        // one could be doesn't count as newer: it would hold off every update until that day.
-        val stale = saved != null && saved <= today.plusDays(EcbRatesParser.MAX_DAYS_AHEAD) &&
-            fetched.date != null && fetched.date < saved
-        if (stale) return@withContext RefreshResult.UNCHANGED
-        synchronized(loadLock) {
-            if (!store.save(fetched)) Log.w(TAG, "Couldn't save currency rates; using them until the app restarts")
-            cached = fetched
+        refreshFlights.run(REFRESH_FLIGHT_KEY) {
+            val currentPrefs = settingsManager.prefs
+            if (!currentPrefs[SettingsManager.SEARCH_WEB] ||
+                !currentPrefs[SettingsManager.SEARCH_CALCULATOR] ||
+                !currentPrefs[SettingsManager.LIVE_CURRENCY_RATES]
+            ) {
+                return@run RefreshResult.SKIPPED_OFF
+            }
+            if (NetworkPolicy.torSelected(currentPrefs)) return@run RefreshResult.SKIPPED_TOR
+            val body = http.fetch(ECB_DAILY_URL, EcbRatesParser.MAX_BYTES) ?: return@run RefreshResult.FAILED
+            val today = LocalDate.now(clock)
+            val fetched = EcbRatesParser.parse(body, today) ?: return@run RefreshResult.FAILED
+            val saved = loadInternal().date
+            // A stale copy from a cache along the way never replaces newer rates. A saved table dated later than a real
+            // one could be doesn't count as newer: it would hold off every update until that day.
+            val stale = saved != null && saved <= today.plusDays(EcbRatesParser.MAX_DAYS_AHEAD) &&
+                fetched.date != null && fetched.date < saved
+            if (stale) return@run RefreshResult.UNCHANGED
+            synchronized(loadLock) {
+                if (!store.save(fetched)) Log.w(TAG, "Couldn't save currency rates; using them until the app restarts")
+                cached = fetched
+                _rates.value = fetched
+            }
+            RefreshResult.UPDATED
         }
-        RefreshResult.UPDATED
     }
 
     companion object {
         private const val TAG = "CurrencyRates"
+        private const val REFRESH_FLIGHT_KEY = "ecb-daily"
+        private const val STALE_AFTER_DAYS = 1L
+        private val STALE_REFRESH_COOLDOWN_MS = TimeUnit.MINUTES.toMillis(15)
         const val ECB_DAILY_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
         const val FILE_NAME = "currency_rates.properties"
     }

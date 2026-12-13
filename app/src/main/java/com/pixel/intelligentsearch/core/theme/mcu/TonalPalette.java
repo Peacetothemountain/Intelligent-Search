@@ -19,6 +19,7 @@ package com.pixel.intelligentsearch.core.theme.mcu;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 // TODO(b/254603377): Use copybara to release material color utilities library directly to github.
 /**
@@ -28,7 +29,7 @@ import java.util.Map;
  */
 public final class TonalPalette {
   Map<Integer, Integer> cache;
-  Hct keyColor;
+  volatile Hct keyColor;
   double hue;
   double chroma;
 
@@ -53,19 +54,19 @@ public final class TonalPalette {
   }
 
   /**
-   * Create tones from a defined HCT hue and chroma.
+   * Create tones from a defined HCT hue and chroma. Key color calculation is deferred lazily until
+   * {@link #getKeyColor()} is invoked.
    *
    * @param hue HCT hue
    * @param chroma HCT chroma
    * @return Tones matching hue and chroma.
    */
   public static TonalPalette fromHueAndChroma(double hue, double chroma) {
-    final Hct keyColor = new KeyColor(hue, chroma).create();
-    return new TonalPalette(hue, chroma, keyColor);
+    return new TonalPalette(hue, chroma, null);
   }
 
   private TonalPalette(double hue, double chroma, Hct keyColor) {
-    cache = new HashMap<>();
+    cache = new ConcurrentHashMap<>();
     this.hue = hue;
     this.chroma = chroma;
     this.keyColor = keyColor;
@@ -103,7 +104,17 @@ public final class TonalPalette {
 
   /** The key color is the first tone, starting from T50, that matches the palette's chroma. */
   public Hct getKeyColor() {
-    return this.keyColor;
+    Hct cached = this.keyColor;
+    if (cached == null) {
+      synchronized (this) {
+        cached = this.keyColor;
+        if (cached == null) {
+          cached = new KeyColor(this.hue, this.chroma).create();
+          this.keyColor = cached;
+        }
+      }
+    }
+    return cached;
   }
 
   /** Key color is a color that represents the hue and chroma of a tonal palette. */

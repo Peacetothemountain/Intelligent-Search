@@ -103,21 +103,37 @@ public final class QuantizerWsmeans {
       counts[i] = count;
     }
 
+    int[] safeStartingClusters = startingClusters != null ? startingClusters : new int[0];
     int clusterCount = min(maxColors, pointCount);
-    if (startingClusters.length != 0) {
-      clusterCount = min(clusterCount, startingClusters.length);
+    if (safeStartingClusters.length != 0) {
+      clusterCount = min(clusterCount, safeStartingClusters.length);
+    }
+    if (pointCount == 0 || clusterCount <= 0) {
+      return new LinkedHashMap<>();
     }
 
     double[][] clusters = new double[clusterCount][];
     int clustersCreated = 0;
-    for (int i = 0; i < startingClusters.length; i++) {
-      clusters[i] = pointProvider.fromInt(startingClusters[i]);
+    int initialCount = min(safeStartingClusters.length, clusterCount);
+    for (int i = 0; i < initialCount; i++) {
+      clusters[i] = pointProvider.fromInt(safeStartingClusters[i]);
       clustersCreated++;
     }
 
     int additionalClustersNeeded = clusterCount - clustersCreated;
     if (additionalClustersNeeded > 0) {
-      for (int i = 0; i < additionalClustersNeeded; i++) {}
+      int[] indices = new int[pointCount];
+      for (int i = 0; i < pointCount; i++) {
+        indices[i] = i;
+      }
+      for (int i = 0; i < additionalClustersNeeded; i++) {
+        int swapIdx = i + random.nextInt(pointCount - i);
+        int chosen = indices[swapIdx];
+        indices[swapIdx] = indices[i];
+        indices[i] = chosen;
+        double[] src = points[chosen];
+        clusters[clustersCreated++] = new double[] {src[0], src[1], src[2]};
+      }
     }
 
     int[] clusterIndices = new int[pointCount];

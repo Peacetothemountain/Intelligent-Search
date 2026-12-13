@@ -81,8 +81,10 @@ internal object BatteryReadings {
      * "Settled" means [settleMs] after the last plug change, so stale fuel-gauge values from before it are ignored.
      * One instance lives for the process so reopening the page keeps what was learned.
      */
-    class CurrentReader(private val settleMs: Long = 10_000L) {
+    class CurrentReader(settleMs: Long = 10_000L) {
         enum class Unit { Unknown, Microamps, Milliamps }
+
+        private val effectiveSettleMs: Long = settleMs.coerceAtLeast(0L)
 
         var unit: Unit = Unit.Unknown
             private set
@@ -99,7 +101,7 @@ internal object BatteryReadings {
         private var signContraryRun = 0
 
         @Synchronized
-        fun isSettled(nowMs: Long): Boolean = lastUnplugged != null && nowMs - plugChangedAtMs >= settleMs
+        fun isSettled(nowMs: Long): Boolean = lastUnplugged != null && nowMs - plugChangedAtMs >= effectiveSettleMs
 
         /**
          * Restarts the settle window at the next reading, keeping the learned unit and sign. Called when the page
@@ -123,14 +125,21 @@ internal object BatteryReadings {
                 signAgreeRun = 0
                 signContraryRun = 0
             }
-            if (raw == 0 || raw == Int.MIN_VALUE) return null
+            if (isInvalidRaw(raw)) return null
             val magnitude = abs(raw.toLong())
-            val settled = nowMs - plugChangedAtMs >= settleMs
+            val settled = nowMs - plugChangedAtMs >= effectiveSettleMs
 
             if (magnitude >= MICROAMP_PROOF) {
+                if (unit == Unit.Milliamps) {
+                    // Reset sign learned under the overturned milliamp assumption (small microamp noise).
+                    invertedSign = false
+                    signLocked = false
+                    signAgreeRun = 0
+                    signContraryRun = 0
+                }
                 unit = Unit.Microamps
             } else if (unit == Unit.Unknown && unplugged && settled) {
-                if (magnitude < MILLIAMP_PROOF_CEILING) {
+                if (magnitude in MIN_MILLIAMP_DRAIN until MILLIAMP_PROOF_CEILING) {
                     if (++smallUnpluggedRun >= CONFIRMATIONS) unit = Unit.Milliamps
                 } else {
                     smallUnpluggedRun = 0
@@ -138,7 +147,7 @@ internal object BatteryReadings {
             }
 
             val ma = toMilliamps(magnitude) ?: return null
-            if (unplugged && settled && ma >= 20f) learnSign(evidenceInverted = raw > 0)
+            if (unplugged && settled && ma >= MIN_MILLIAMP_DRAIN.toFloat()) learnSign(evidenceInverted = raw > 0)
             val result = signed(raw, ma)
             // Never report charging current while unplugged before the vendor's sign convention is locked.
             if (unplugged && !signLocked && result > 0f) return null
@@ -148,10 +157,13 @@ internal object BatteryReadings {
         /** Converts another reading (CURRENT_AVERAGE) with what CURRENT_NOW taught, without learning from it. */
         @Synchronized
         fun convert(raw: Int): Float? {
-            if (raw == 0 || raw == Int.MIN_VALUE) return null
+            if (isInvalidRaw(raw)) return null
             val ma = toMilliamps(abs(raw.toLong())) ?: return null
             return signed(raw, ma)
         }
+
+        private fun isInvalidRaw(raw: Int): Boolean =
+            raw == 0 || raw == Int.MIN_VALUE || raw == Int.MAX_VALUE || abs(raw.toLong()) > MAX_PLAUSIBLE_MICROAMPS
 
         private fun toMilliamps(magnitude: Long): Float? = when (unit) {
             Unit.Microamps -> magnitude / 1000f
@@ -181,6 +193,9 @@ internal object BatteryReadings {
         companion object {
             const val MICROAMP_PROOF = 25_000L
             const val MILLIAMP_PROOF_CEILING = 10_000L
+            const val MIN_MILLIAMP_DRAIN = 20L
+            /** Reject bogus fuel-gauge sentinel readings beyond 50 A (50,000,000 µA). */
+            const val MAX_PLAUSIBLE_MICROAMPS = 50_000_000L
             const val CONFIRMATIONS = 3
             const val SIGN_RELEARN = 10
         }
@@ -191,7 +206,7 @@ internal object BatteryReadings {
      * 10x. Otherwise the vendor likely reports it in another unit or sign, or it still averages over a past state.
      */
     fun averageAgrees(nowMa: Float?, avgMa: Float?): Boolean {
-        if (nowMa == null || avgMa == null || nowMa == 0f || avgMa == 0f) return false
+        if (nowMa == null || avgMa == null || !nowMa.isFinite() || !avgMa.isFinite() || nowMa == 0f || avgMa == 0f) return false
         if ((nowMa > 0f) != (avgMa > 0f)) return false
         val ratio = abs(avgMa) / abs(nowMa)
         return ratio in 0.1f..10f
@@ -199,14 +214,16 @@ internal object BatteryReadings {
 
     /** Exponential smoothing for the time estimates, which would otherwise jump with every reading. */
     fun smooth(previous: Float?, next: Float, alpha: Float = 0.25f): Float =
-        if (previous == null) next else previous + alpha * (next - previous)
+        if (previous == null || !previous.isFinite()) next else previous + alpha * (next - previous)
 
     /**
      * Minutes until empty from the remaining charge (CHARGE_COUNTER, mAh) and the smoothed net current, or null when
      * either is unknown or the battery is not draining meaningfully.
      */
     fun minutesUntilEmpty(remainingMah: Float?, netMa: Float?): Int? {
-        if (remainingMah == null || remainingMah <= 0f || netMa == null || netMa > -20f) return null
+        if (remainingMah == null || !remainingMah.isFinite() || remainingMah <= 0f ||
+            netMa == null || !netMa.isFinite() || netMa > -20f
+        ) return null
         return (remainingMah / -netMa * 60f).roundToInt().takeIf { it > 0 }
     }
 
@@ -215,7 +232,9 @@ internal object BatteryReadings {
      * inferred from CHARGE_COUNTER and the level, so it is only trusted from 10 % upwards.
      */
     fun minutesUntilFull(chargeMah: Float?, level: Int, netMa: Float?): Int? {
-        if (chargeMah == null || chargeMah <= 0f || level !in 10..99 || netMa == null || netMa < 20f) return null
+        if (chargeMah == null || !chargeMah.isFinite() || chargeMah <= 0f ||
+            level !in 10..99 || netMa == null || !netMa.isFinite() || netMa < 20f
+        ) return null
         val fullMah = chargeMah / (level / 100f)
         return ((fullMah - chargeMah) / netMa * 60f).roundToInt().takeIf { it > 0 }
     }

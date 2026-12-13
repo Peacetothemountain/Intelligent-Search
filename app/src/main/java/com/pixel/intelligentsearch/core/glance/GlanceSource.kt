@@ -24,6 +24,7 @@ import com.pixel.intelligentsearch.core.data.SystemDataProvider
 import com.pixel.intelligentsearch.core.system.MediaSessionAccess
 import com.pixel.intelligentsearch.core.system.openPendingOrApp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
@@ -34,6 +35,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
+import java.time.ZonedDateTime
 
 /** Where At a Glance reads from; the screen collects it only while the search is on screen. Tests hand in fixed data. */
 fun interface GlanceSource {
@@ -47,7 +50,11 @@ fun interface GlanceSource {
  * is removed when collection stops, and nothing touches the network or the disk beyond the calendar and contacts
  * providers.
  */
-class AndroidGlanceSource(private val context: Context, private val index: NotificationIndex) : GlanceSource {
+class AndroidGlanceSource(
+    private val context: Context,
+    private val index: NotificationIndex,
+    private val nowTime: () -> ZonedDateTime = ZonedDateTime::now
+) : GlanceSource {
 
     /** Today's birthdays from the last look, shown at once while the contacts are read again. */
     private val birthdayCache = Birthdays.DayCache()
@@ -63,7 +70,7 @@ class AndroidGlanceSource(private val context: Context, private val index: Notif
                 lastContactsGranted = granted
                 birthdayCache.invalidate()
             }
-            Birthdays.upcoming({ Birthdays.load(context) }, birthdayCache).flowOn(Dispatchers.IO)
+            Birthdays.upcoming({ Birthdays.load(context) }, birthdayCache, nowTime).flowOn(Dispatchers.IO)
         } else flowOf(emptyList())
         val timers = if (toggles.timersOn) timerFlow(hiddenApps) else flowOf(emptyList())
         val alarm = if (toggles.alarmOn) alarmFlow() else flowOf(null)
@@ -75,8 +82,8 @@ class AndroidGlanceSource(private val context: Context, private val index: Notif
     }
 
     /**
-     * Events to the end of tomorrow, read as the search comes into view and again whenever the calendar changes while it is
-     * on screen (an event synced or edited), so the card never shows one the user has just moved.
+     * Events to the end of tomorrow, read as the search comes into view and again whenever the calendar changes,
+     * the local day rolls over at midnight, or the date/time zone changes while it is on screen.
      */
     private fun eventFlow(): Flow<List<CalendarEvent>> = callbackFlow {
         val changes = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -88,8 +95,31 @@ class AndroidGlanceSource(private val context: Context, private val index: Notif
         val watching = runCatching {
             context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, changes)
         }.isSuccess
+        val dateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                trySend(Unit)
+            }
+        }
+        val dateFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        val watchingDate = runCatching {
+            ContextCompat.registerReceiver(context, dateReceiver, dateFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }.isSuccess
+        val midnightJob = launch {
+            while (true) {
+                delay(Birthdays.untilNextDay(nowTime()))
+                trySend(Unit)
+            }
+        }
         trySend(Unit)
-        awaitClose { if (watching) context.contentResolver.unregisterContentObserver(changes) }
+        awaitClose {
+            midnightJob.cancel()
+            if (watching) runCatching { context.contentResolver.unregisterContentObserver(changes) }
+            if (watchingDate) runCatching { context.unregisterReceiver(dateReceiver) }
+        }
     }.conflate().map { SystemDataProvider.getUpcomingEvents(context) }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     private fun timerFlow(hiddenApps: Set<String>): Flow<List<GlanceTimer>> = index.entries
@@ -141,17 +171,18 @@ class AndroidGlanceSource(private val context: Context, private val index: Notif
         val controller = snapshot.controller
         val metadata = snapshot.metadata ?: return null
         val title = MediaSessionAccess.titleOf(metadata) ?: return null
+        val packageName = runCatching { controller.packageName }.getOrNull() ?: return null
         val playback = snapshot.playbackState
         val playing = MediaSessionAccess.playingState(playback?.state, playback?.lastPositionUpdateTime, SystemClock.elapsedRealtime()) == true
         val artist = glanceArtistOf(metadata)
-        val appLabel = appLabelOf(controller.packageName)
+        val appLabel = appLabelOf(packageName)
         return GlanceMedia(
             title = title,
             artist = artist,
             appLabel = appLabel,
-            packageName = controller.packageName,
+            packageName = packageName,
             isPlaying = playing,
-            artwork = artworks.artwork(controller.packageName, title, metadata),
+            artwork = artworks.artwork(packageName, title, metadata),
             controls = SessionControls(controller),
             progress = MediaSessionAccess.progressOf(metadata, playback)
         )
@@ -205,18 +236,38 @@ class AndroidGlanceSource(private val context: Context, private val index: Notif
         }
     }
 
-    /** A session's transport controls; equal for the same session. */
-    private class SessionControls(private val controller: MediaController) : MediaControls {
-        override fun play() = controller.transportControls.play()
-        override fun pause() = controller.transportControls.pause()
-        override fun next() = controller.transportControls.skipToNext()
-        override fun previous() = controller.transportControls.skipToPrevious()
-        override fun seekTo(positionMs: Long) = MediaSessionAccess.seekTo(controller, positionMs)
-        override fun open(from: Context) {
-            openPendingOrApp(from, controller.sessionActivity, controller.packageName)
-        }
-        override fun equals(other: Any?) = other is SessionControls && other.controller.sessionToken == controller.sessionToken
-        override fun hashCode() = controller.sessionToken.hashCode()
+    /** A session's transport controls; equal for the same session. All binder IPC calls are guarded against dead sessions. */
+    internal class SessionControls internal constructor(
+        private val sessionKey: Any?,
+        private val doPlay: () -> Unit,
+        private val doPause: () -> Unit,
+        private val doNext: () -> Unit,
+        private val doPrevious: () -> Unit,
+        private val doSeekTo: (Long) -> Unit,
+        private val doOpen: (Context) -> Unit
+    ) : MediaControls {
+        constructor(controller: MediaController) : this(
+            sessionKey = runCatching { controller.sessionToken }.getOrNull(),
+            doPlay = { controller.transportControls.play() },
+            doPause = { controller.transportControls.pause() },
+            doNext = { controller.transportControls.skipToNext() },
+            doPrevious = { controller.transportControls.skipToPrevious() },
+            doSeekTo = { positionMs -> MediaSessionAccess.seekTo(controller, positionMs) },
+            doOpen = { from ->
+                val activity = runCatching { controller.sessionActivity }.getOrNull()
+                val pkg = runCatching { controller.packageName }.getOrNull()
+                if (pkg != null) openPendingOrApp(from, activity, pkg)
+            }
+        )
+
+        override fun play() { runCatching { doPlay() } }
+        override fun pause() { runCatching { doPause() } }
+        override fun next() { runCatching { doNext() } }
+        override fun previous() { runCatching { doPrevious() } }
+        override fun seekTo(positionMs: Long) { runCatching { doSeekTo(positionMs) } }
+        override fun open(from: Context) { runCatching { doOpen(from) } }
+        override fun equals(other: Any?) = other is SessionControls && other.sessionKey == sessionKey
+        override fun hashCode() = sessionKey.hashCode()
     }
 
     companion object {
@@ -231,9 +282,30 @@ internal fun glanceArtistOf(metadata: MediaMetadata): String =
         ?: metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
         ?: metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE))?.trim().orEmpty()
 
-/** [bitmap] with its short side at most [maxSide], keeping its shape; the same picture when it's already small enough. */
-internal fun scaledGlanceArtwork(bitmap: Bitmap, maxSide: Int): Bitmap? = runCatching {
+/**
+ * [bitmap] with its short side at most [maxSide], keeping its shape; the same picture when it's already small enough.
+ * Copies [Bitmap.Config.HARDWARE] bitmaps into software [Bitmap.Config.ARGB_8888] before any scaling/Canvas work so
+ * hardware-backed MediaMetadata covers never fail with IllegalArgumentException and silently disappear.
+ */
+internal fun scaledGlanceArtwork(
+    bitmap: Bitmap,
+    maxSide: Int,
+    isHardware: (Bitmap) -> Boolean = { it.config == Bitmap.Config.HARDWARE },
+    copySoftware: (Bitmap) -> Bitmap? = { it.copy(Bitmap.Config.ARGB_8888, false) }
+): Bitmap? = runCatching {
+    if (bitmap.isRecycled) return@runCatching null
     val side = minOf(bitmap.width, bitmap.height)
     if (side <= 0) return@runCatching null
-    if (side <= maxSide) bitmap else bitmap.scale(bitmap.width * maxSide / side, bitmap.height * maxSide / side)
+    val hardware = isHardware(bitmap)
+    if (side <= maxSide) {
+        return@runCatching if (hardware) copySoftware(bitmap) ?: bitmap else bitmap
+    }
+    val source = if (hardware) {
+        copySoftware(bitmap) ?: return@runCatching null
+    } else {
+        bitmap
+    }
+    val scaled = source.scale(source.width * maxSide / side, source.height * maxSide / side)
+    if (source !== bitmap && scaled !== source) source.recycle()
+    scaled
 }.getOrNull()

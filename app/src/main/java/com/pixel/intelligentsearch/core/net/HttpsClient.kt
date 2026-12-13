@@ -98,6 +98,13 @@ suspend fun <T> withHttpsCall(block: (HttpsCall) -> T): T = withContext(Dispatch
     }
 }
 
+/** Outcome of an HTTPS GET: [Ok] with a 200 body, [NotFound] on HTTP 404, or [Error] on any other failure. */
+sealed interface HttpsGetResult {
+    class Ok(val body: ByteArray) : HttpsGetResult
+    data object NotFound : HttpsGetResult
+    data object Error : HttpsGetResult
+}
+
 /** Fetches a small document over HTTPS. Tests replace it, so they never touch the network. */
 fun interface HttpsGet {
     /**
@@ -105,10 +112,21 @@ fun interface HttpsGet {
      * cancelled [call]. Blocking: call off the main thread.
      */
     fun get(url: String, maxBytes: Int, call: HttpsCall): ByteArray?
+
+    /**
+     * Fetches [url] distinguishing HTTP 200 ([HttpsGetResult.Ok]), HTTP 404 ([HttpsGetResult.NotFound]),
+     * and transient, network, or other non-200 failures ([HttpsGetResult.Error]).
+     */
+    fun getWithStatus(url: String, maxBytes: Int, call: HttpsCall): HttpsGetResult =
+        get(url, maxBytes, call)?.let(HttpsGetResult::Ok) ?: HttpsGetResult.Error
 }
 
 /** [HttpsGet.get] from a coroutine: cancelling it ends the download (and throws, so nothing is made of the null). */
 suspend fun HttpsGet.fetch(url: String, maxBytes: Int): ByteArray? = withHttpsCall { get(url, maxBytes, it) }
+
+/** Status-aware [HttpsGet.getWithStatus] from a coroutine, distinguishing HTTP 404 from transient failures. */
+suspend fun HttpsGet.fetchWithStatus(url: String, maxBytes: Int): HttpsGetResult =
+    withHttpsCall { getWithStatus(url, maxBytes, it) }
 
 /** How a server answered a POST: its HTTP status, and for anything but 200 the start of its error body. */
 data class HttpsResponse(val code: Int, val errorBody: String = "")
@@ -147,13 +165,16 @@ class HttpsClient internal constructor(
         reuseConnections
     )
 
-    override fun get(url: String, maxBytes: Int, call: HttpsCall): ByteArray? {
+    override fun get(url: String, maxBytes: Int, call: HttpsCall): ByteArray? =
+        (getWithStatus(url, maxBytes, call) as? HttpsGetResult.Ok)?.body
+
+    override fun getWithStatus(url: String, maxBytes: Int, call: HttpsCall): HttpsGetResult {
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs)
-        val address = httpsAddress(url) ?: return null
-        val connection = runCatching { open(address) }.getOrNull() ?: return null
-        if (!call.attach(connection)) return null
+        val address = httpsAddress(url) ?: return HttpsGetResult.Error
+        val connection = runCatching { open(address) }.getOrNull() ?: return HttpsGetResult.Error
+        if (!call.attach(connection)) return HttpsGetResult.Error
         val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - nanoTime())
-        if (remainingMs <= 0) return null.also { connection.disconnect() }
+        if (remainingMs <= 0) return HttpsGetResult.Error.also { connection.disconnect() }
         // A read blocked past the deadline ends when the connection is closed under it.
         val watchdog = runCatching { WATCHDOG.schedule(connection::disconnect, remainingMs, TimeUnit.MILLISECONDS) }.getOrNull()
         var cleanEof = false
@@ -161,11 +182,11 @@ class HttpsClient internal constructor(
             connection.prepare(timeoutMs)
             connection.setRequestProperty("Accept", accept)
             connection.connect()
-            if (!call.stillWanted()) return null
+            if (!call.stillWanted()) return HttpsGetResult.Error
             val code = connection.responseCode
             when {
                 code != HttpURLConnection.HTTP_OK -> {
-                    // Anything but 200 (a redirect included, never followed) is a failure. When reusing
+                    // Anything but 200 (a redirect included, never followed) is not a body. When reusing
                     // connections, drain small error bodies (declared or chunked) so keep-alive sockets stay pooled
                     // across frequent 404s instead of disconnecting and forcing a fresh TLS handshake.
                     if (reuseConnections && !call.isCancelled) {
@@ -182,20 +203,28 @@ class HttpsClient internal constructor(
                             }
                         }
                     }
-                    null
+                    if (code == HttpURLConnection.HTTP_NOT_FOUND && !call.isCancelled) {
+                        HttpsGetResult.NotFound
+                    } else {
+                        HttpsGetResult.Error
+                    }
                 }
-                connection.contentLengthLong > maxBytes -> null
+                connection.contentLengthLong > maxBytes -> HttpsGetResult.Error
                 else -> {
                     val expectedLength = connection.contentLengthLong
                     val bytes = connection.inputStream.use {
                         readCapped(it, maxBytes, expectedLength) { call.isCancelled || nanoTime() - deadline > 0 }
                     }
-                    if (bytes != null && !call.isCancelled) cleanEof = true
-                    bytes
+                    if (bytes != null && !call.isCancelled) {
+                        cleanEof = true
+                        HttpsGetResult.Ok(bytes)
+                    } else {
+                        HttpsGetResult.Error
+                    }
                 }
             }
         } catch (_: Exception) {
-            null
+            HttpsGetResult.Error
         } finally {
             watchdog?.cancel(false)
             if (reuseConnections && cleanEof && !call.isCancelled) {

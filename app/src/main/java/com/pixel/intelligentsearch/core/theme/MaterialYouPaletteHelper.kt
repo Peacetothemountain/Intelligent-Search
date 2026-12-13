@@ -1,20 +1,14 @@
 package com.pixel.intelligentsearch.core.theme
 
 import androidx.annotation.ColorInt
-import androidx.compose.ui.graphics.Color
 import com.pixel.intelligentsearch.core.theme.mcu.Contrast
 import com.pixel.intelligentsearch.core.theme.mcu.DynamicColor
 import com.pixel.intelligentsearch.core.theme.mcu.DynamicScheme
 import com.pixel.intelligentsearch.core.theme.mcu.Hct
-import com.pixel.intelligentsearch.core.theme.mcu.SchemeContent
-import com.pixel.intelligentsearch.core.theme.mcu.SchemeExpressive
-import com.pixel.intelligentsearch.core.theme.mcu.SchemeFidelity
-import com.pixel.intelligentsearch.core.theme.mcu.SchemeFruitSalad
-import com.pixel.intelligentsearch.core.theme.mcu.SchemeMonochrome
-import com.pixel.intelligentsearch.core.theme.mcu.SchemeNeutral
-import com.pixel.intelligentsearch.core.theme.mcu.SchemeRainbow
+import com.pixel.intelligentsearch.core.theme.mcu.MathUtils
 import com.pixel.intelligentsearch.core.theme.mcu.SchemeTonalSpot
-import com.pixel.intelligentsearch.core.theme.mcu.SchemeVibrant
+import com.pixel.intelligentsearch.core.theme.mcu.TonalPalette
+import com.pixel.intelligentsearch.core.theme.mcu.Variant
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -22,31 +16,15 @@ import kotlin.math.pow
 /**
  * Authentic Google Material Design 3 / Material You Color Engine (Android 17 / Canary ZP11).
  *
- * Utilizes the official Google Material Color Utilities (M3 HCT color space)
- * to generate harmonized tonal schemes, contrast-aware color roles, and custom
- * dynamic palettes across all Android 14+ / 17 tonal styles:
- * - TONAL_SPOT: Default AOSP / Pixel Monet dynamic style
- * - SPRITZ: Desaturated neutral / slate tonal style
- * - VIBRANT: High saturation, dynamic harmony
- * - EXPRESSIVE: Bold tertiary-shifted expressive style
- * - MONOCHROME: Pure grayscale tonal scheme for minimalists
- * - RAINBOW & FRUIT_SALAD: Playful multi-hue harmonic accents
- *
- * Uses the vendored Apache-2.0 Material Color Utilities subset (`core.theme.mcu`) directly without
- * pulling the Android View Material Components dependency graph.
+ * Utilizes the vendored Apache-2.0 Material Color Utilities subset (`core.theme.mcu`) directly
+ * in the HCT perceptual color space to generate harmonized tonal schemes, contrast-aware color
+ * roles, and saturation-faithful custom dynamic palettes without pulling the Android View
+ * Material Components dependency graph.
  */
 object MaterialYouPaletteHelper {
 
     enum class PaletteStyle {
-        TONAL_SPOT,
-        SPRITZ,
-        VIBRANT,
-        EXPRESSIVE,
-        RAINBOW,
-        FRUIT_SALAD,
-        MONOCHROME,
-        CONTENT,
-        FIDELITY
+        TONAL_SPOT
     }
 
     data class MaterialTonalRoleColors(
@@ -138,8 +116,7 @@ object MaterialYouPaletteHelper {
     }
 
     /**
-     * Instantiates the exact Google Material Color Utilities DynamicScheme subclass
-     * for the requested [PaletteStyle].
+     * Instantiates the Google Material Color Utilities [DynamicScheme] for the requested [PaletteStyle].
      */
     fun createDynamicScheme(
         hct: Hct,
@@ -150,20 +127,16 @@ object MaterialYouPaletteHelper {
         val clampedContrast = contrastLevel.coerceIn(-1.0, 1.0)
         return when (style) {
             PaletteStyle.TONAL_SPOT -> SchemeTonalSpot(hct, isDark, clampedContrast)
-            PaletteStyle.SPRITZ -> SchemeNeutral(hct, isDark, clampedContrast)
-            PaletteStyle.VIBRANT -> SchemeVibrant(hct, isDark, clampedContrast)
-            PaletteStyle.EXPRESSIVE -> SchemeExpressive(hct, isDark, clampedContrast)
-            PaletteStyle.RAINBOW -> SchemeRainbow(hct, isDark, clampedContrast)
-            PaletteStyle.FRUIT_SALAD -> SchemeFruitSalad(hct, isDark, clampedContrast)
-            PaletteStyle.MONOCHROME -> SchemeMonochrome(hct, isDark, clampedContrast)
-            PaletteStyle.CONTENT -> SchemeContent(hct, isDark, clampedContrast)
-            PaletteStyle.FIDELITY -> SchemeFidelity(hct, isDark, clampedContrast)
         }
     }
 
     /**
      * Generates authentic Material 3 / Material You tonal colors from a custom Hue and Saturation,
      * memoized via a thread-safe LRU cache to eliminate CAM16 computation overhead at 120 FPS.
+     *
+     * Unlike [SchemeTonalSpot]'s fixed chromas, [saturation] scales all five tonal palette chromas
+     * proportionally (`share = (saturation / 100.0).coerceIn(0.0, 1.5)`), so `0%` yields true
+     * monochrome/grayscale icons while `100%` matches canonical Tonal Spot chromas.
      *
      * @param hue Seed hue in degrees [0f, 360f].
      * @param saturation Seed saturation in percent [0f, 100f].
@@ -188,11 +161,22 @@ object MaterialYouPaletteHelper {
         }
 
         val normalizedHue = ((hue % 360f + 360f) % 360f).toDouble()
-        val chroma = ((saturation / 100f) * 48.0).coerceIn(4.0, 64.0)
+        val share = (saturation / 100.0).coerceIn(0.0, 1.5)
+        val seedChroma = 48.0 * share
 
-        // Canonical M3 HCT coordinate at tone 50
-        val hct = Hct.from(normalizedHue, chroma, 50.0)
-        val scheme = createDynamicScheme(hct, isDarkSurface, PaletteStyle.TONAL_SPOT, 0.0)
+        // Canonical M3 HCT coordinate at tone 50 with saturation-scaled Tonal Spot palettes
+        val hct = Hct.from(normalizedHue, seedChroma, 50.0)
+        val scheme = DynamicScheme(
+            hct,
+            Variant.TONAL_SPOT,
+            isDarkSurface,
+            0.0,
+            TonalPalette.fromHueAndChroma(normalizedHue, 36.0 * share),
+            TonalPalette.fromHueAndChroma(normalizedHue, 16.0 * share),
+            TonalPalette.fromHueAndChroma(MathUtils.sanitizeDegreesDouble(normalizedHue + 60.0), 24.0 * share),
+            TonalPalette.fromHueAndChroma(normalizedHue, 6.0 * share),
+            TonalPalette.fromHueAndChroma(normalizedHue, 8.0 * share)
+        )
 
         // Ensure 100% opaque alpha (0xFF000000) for crisp icon rendering
         val p = scheme.primary or 0xFF000000.toInt()

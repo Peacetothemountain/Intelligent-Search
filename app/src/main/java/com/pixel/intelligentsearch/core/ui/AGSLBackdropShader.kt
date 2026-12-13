@@ -1,11 +1,24 @@
 package com.pixel.intelligentsearch.core.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.RememberObserver
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -20,12 +33,16 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
 import org.intellij.lang.annotations.Language
+import java.util.WeakHashMap
 
 /**
  * Android 18 Progressive Blur Direction.
@@ -121,7 +138,161 @@ object AGSLBackdropShader {
         return runCatching { RuntimeShader(AGSL_PROGRESSIVE_BLUR_SHADER) }.getOrNull()
     }
 
+    /**
+     * Pure runtime guard deciding whether heavy AGSL backdrop/progressive-blur effects should run:
+     * disabled under Battery Saver, when reduced transparency / cross-window blur is turned off,
+     * when global window blurs are disabled, or under SEVERE/CRITICAL thermal throttling.
+     */
+    fun shouldRenderBackdropBlur(
+        isPowerSaveMode: Boolean,
+        crossWindowBlurEnabled: Boolean,
+        disableWindowBlurs: Boolean = false,
+        severeThermal: Boolean = false
+    ): Boolean = !isPowerSaveMode && crossWindowBlurEnabled && !disableWindowBlurs && !severeThermal
+
+    /** Returns true when Android Battery Saver (`PowerManager.isPowerSaveMode`) is active. */
+    fun isPowerSaveMode(context: Context): Boolean = runCatching {
+        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+    }.getOrDefault(false)
+
+    /**
+     * Returns true when system cross-window blur is enabled (API 31+). Android automatically turns
+     * this off for Reduce blur / Reduced transparency accessibility settings, Battery Saver, and
+     * devices with compositor blurs disabled.
+     */
+    fun isCrossWindowBlurEnabled(context: Context): Boolean {
+        val appContext = context.applicationContext ?: context
+        val windowManager = runCatching {
+            appContext.getSystemService(WindowManager::class.java)
+                ?: context.getSystemService(WindowManager::class.java)
+        }.getOrNull() ?: return false
+        return runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
+    }
+
+    /** Returns true when `Settings.Global.disable_window_blurs` is enabled. */
+    fun areWindowBlursGloballyDisabled(context: Context): Boolean = runCatching {
+        Settings.Global.getInt(context.contentResolver, "disable_window_blurs", 0) != 0
+    }.getOrDefault(false)
+
+    /**
+     * Evaluates Battery Saver, Reduced Transparency / Cross-Window Blur, and thermal guards for [context].
+     */
+    fun isBackdropBlurAllowed(context: Context): Boolean = shouldRenderBackdropBlur(
+        isPowerSaveMode = isPowerSaveMode(context),
+        crossWindowBlurEnabled = isCrossWindowBlurEnabled(context),
+        disableWindowBlurs = areWindowBlursGloballyDisabled(context),
+        severeThermal = ADPFThermalManager.sharedThermalThrottleLevel.value >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    )
+
 }
+
+/**
+ * Shared ref-counted [PowerManager.ACTION_POWER_SAVE_MODE_CHANGED] observer per application [Context],
+ * keeping all backdrop-blur modifiers synchronized with Battery Saver transitions without leaking receivers.
+ */
+private object SharedPowerSaveObserver {
+    private class Entry(initialPowerSave: Boolean) {
+        val state = mutableStateOf(initialPowerSave)
+        var refCount = 0
+        var receiver: BroadcastReceiver? = null
+
+        fun attach(appContext: Context) {
+            if (refCount++ > 0) return
+            val current = AGSLBackdropShader.isPowerSaveMode(appContext)
+            if (state.value != current) state.value = current
+            val powerReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    state.value = AGSLBackdropShader.isPowerSaveMode(context ?: appContext)
+                }
+            }
+            receiver = powerReceiver
+            runCatching {
+                ContextCompat.registerReceiver(
+                    appContext,
+                    powerReceiver,
+                    IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+            }.onFailure {
+                receiver = null
+            }
+        }
+
+        fun detach(appContext: Context) {
+            if (--refCount > 0) return
+            refCount = 0
+            val powerReceiver = receiver
+            receiver = null
+            if (powerReceiver != null) {
+                runCatching { appContext.unregisterReceiver(powerReceiver) }
+            }
+        }
+    }
+
+    private val entries = WeakHashMap<Context, Entry>()
+
+    fun stateFor(appContext: Context): State<Boolean> = synchronized(entries) {
+        val entry = entries.getOrPut(appContext) { Entry(AGSLBackdropShader.isPowerSaveMode(appContext)) }
+        if (entry.refCount == 0) {
+            val current = AGSLBackdropShader.isPowerSaveMode(appContext)
+            if (entry.state.value != current) entry.state.value = current
+        }
+        entry.state
+    }
+
+    fun acquire(appContext: Context) {
+        synchronized(entries) {
+            val entry = entries.getOrPut(appContext) { Entry(AGSLBackdropShader.isPowerSaveMode(appContext)) }
+            entry.attach(appContext)
+        }
+    }
+
+    fun release(appContext: Context) {
+        synchronized(entries) {
+            val entry = entries[appContext] ?: return
+            entry.detach(appContext)
+        }
+    }
+}
+
+/** Observes [PowerManager.isPowerSaveMode] live with a single shared ref-counted receiver. */
+@Composable
+fun rememberPowerSaveMode(): State<Boolean> {
+    val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val state = remember(appContext) { SharedPowerSaveObserver.stateFor(appContext) }
+    DisposableEffect(appContext) {
+        SharedPowerSaveObserver.acquire(appContext)
+        onDispose { SharedPowerSaveObserver.release(appContext) }
+    }
+    return state
+}
+
+/**
+ * Live runtime guard combining Battery Saver ([rememberPowerSaveMode]), Reduced Transparency /
+ * cross-window blur state ([rememberCrossWindowBlurEnabled]), global window-blur settings, and
+ * [ADPFThermalManager.sharedThermalThrottleLevel].
+ */
+@Composable
+fun rememberBackdropBlurAllowed(): State<Boolean> {
+    val context = LocalContext.current
+    val powerSaveState = rememberPowerSaveMode()
+    val crossWindowBlurState = rememberCrossWindowBlurEnabled()
+    val thermalLevelState = ADPFThermalManager.sharedThermalThrottleLevel.collectAsState()
+    return remember(context, powerSaveState, crossWindowBlurState, thermalLevelState) {
+        derivedStateOf {
+            AGSLBackdropShader.shouldRenderBackdropBlur(
+                isPowerSaveMode = powerSaveState.value,
+                crossWindowBlurEnabled = crossWindowBlurState.value,
+                disableWindowBlurs = AGSLBackdropShader.areWindowBlursGloballyDisabled(context),
+                severeThermal = thermalLevelState.value >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
+            )
+        }
+    }
+}
+
+@Volatile
+private var progressiveBlurSupported: Boolean? = null
 
 /**
  * Per-modifier cache for [progressiveEdgeBlur] using Compose 1.13's true multi-pass GPU gradient blur
@@ -140,6 +311,7 @@ private class EdgeBlurEffectCache(
     private var effect: androidx.compose.ui.graphics.RenderEffect? = null
 
     fun effectFor(width: Float, layerHeight: Float, blurred: Float): androidx.compose.ui.graphics.RenderEffect? {
+        if (progressiveBlurSupported == false) return null
         if (hasCachedAttempt && width == lastWidth && layerHeight == lastLayerHeight && blurred == lastBlurred) return effect
         val safeH = layerHeight.coerceAtLeast(1f)
         val steps = 6
@@ -164,8 +336,16 @@ private class EdgeBlurEffectCache(
             }
         }
         val rebuilt = runCatching {
-            BlurRadiusSpec.verticalGradient(stops)
+            val composeEffect = BlurRadiusSpec.verticalGradient(stops)
                 .createRenderEffect(Size(width.coerceAtLeast(1f), safeH), density, TileMode.Clamp)
+            // Eagerly materialize the backing Android RenderEffect inside runCatching so Skia builds that reject
+            // Compose 1.13's MaskedBlurPasses AGSL shader (e.g. Android 13/14 Skia or Robolectric SDK 34) fall back
+            // cleanly to sharp edges instead of throwing ExceptionInInitializerError during RenderNode.setRenderEffect().
+            composeEffect.asAndroidRenderEffect()
+            progressiveBlurSupported = true
+            composeEffect
+        }.onFailure {
+            progressiveBlurSupported = false
         }.getOrNull()
         effect = rebuilt
         hasCachedAttempt = true
@@ -177,47 +357,43 @@ private class EdgeBlurEffectCache(
 }
 
 /**
- * The scroll edge's blur and grain ([AGSL_PROGRESSIVE_BLUR_SHADER]) at one strength over a whole layer, for a row
- * that dissolves as it is swiped away. Strength changes on every frame of a drag, while Skia snapshots uniforms when
- * an effect is made, so the effect is rebuilt only when the strength moves by a quarter pixel or the size changes.
- * Below API 33, or at no strength, there is no effect (the row still fades).
+ * Separable Gaussian blur at one strength over a whole layer, for a row that dissolves as it is swiped away.
+ * Uses Android's native API 31+ [RenderEffect.createBlurEffect] (zero SkSL compilation, works down to API 31)
+ * and rebuilds only when the blur strength moves by a quarter pixel. At no strength or when blur is disallowed,
+ * there is no effect (the row still fades).
  */
-class DissolveEffectCache {
-    private var lastWidth = -1f
-    private var lastHeight = -1f
+class DissolveEffectCache internal constructor(
+    private val effectBuilder: (Float) -> androidx.compose.ui.graphics.RenderEffect?
+) {
+    constructor() : this(DissolveShader::build)
+
     private var lastBlurPx = -1f
     private var effect: androidx.compose.ui.graphics.RenderEffect? = null
 
-    fun effectFor(width: Float, height: Float, blurPx: Float): androidx.compose.ui.graphics.RenderEffect? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || blurPx < 0.5f) return null
+    fun effectFor(
+        width: Float,
+        height: Float,
+        blurPx: Float,
+        allowBlur: Boolean = true
+    ): androidx.compose.ui.graphics.RenderEffect? {
+        if (!allowBlur || width <= 0f || height <= 0f || blurPx < 0.5f) return null
         val step = Math.round(blurPx * 4f) / 4f
-        if (step == lastBlurPx && width == lastWidth && height == lastHeight) return effect
-        effect = DissolveShader.build(width, height, step)
-        lastWidth = width
-        lastHeight = height
+        if (step == lastBlurPx) return effect
+        effect = effectBuilder(step)
         lastBlurPx = step
         return effect
     }
 }
 
-/** One shader shared by every dissolving row: each effect copies the uniforms it was made with. */
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+/** Native API 31+ separable Gaussian blur for dissolving rows (zero SkSL compilation). */
 private object DissolveShader {
-    private val shader: RuntimeShader? by lazy { AGSLBackdropShader.createProgressiveShader() }
-
-    fun build(width: Float, height: Float, blurPx: Float): androidx.compose.ui.graphics.RenderEffect? {
-        val shader = shader ?: return null
-        return runCatching {
-            shader.setColorUniform("uMonetTint", 0)
-            shader.setFloatUniform("uResolution", width.coerceAtLeast(1f), height.coerceAtLeast(1f))
-            shader.setFloatUniform("uOrigin", 0f, 0f)
-            shader.setFloatUniform("uMaxBlurPx", blurPx)
-            shader.setFloatUniform("uStartFraction", 0f)
-            shader.setFloatUniform("uEndFraction", 1f)
-            shader.setIntUniform("uDirection", ProgressiveBlurDirection.Uniform.id)
-            RenderEffect.createRuntimeShaderEffect(shader, "compositedImage").asComposeRenderEffect()
-        }.getOrNull()
-    }
+    fun build(blurPx: Float): androidx.compose.ui.graphics.RenderEffect? = runCatching {
+        RenderEffect.createBlurEffect(
+            blurPx,
+            blurPx,
+            android.graphics.Shader.TileMode.DECAL
+        ).asComposeRenderEffect()
+    }.getOrNull()
 }
 
 /**
@@ -240,6 +416,8 @@ fun Modifier.progressiveEdgeBlur(
     maxBlur: Dp = 18.dp
 ): Modifier {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
+    val blurAllowed by rememberBackdropBlurAllowed()
+    if (!blurAllowed) return this
 
     val density = androidx.compose.ui.platform.LocalDensity.current
     val blurPx = with(density) { maxBlur.toPx().coerceAtLeast(1f) }
@@ -327,6 +505,8 @@ fun Modifier.progressiveEdgeBlur(
     maxBlur: Dp = 18.dp
 ): Modifier {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
+    val blurAllowed by rememberBackdropBlurAllowed()
+    if (!blurAllowed) return this
 
     val density = androidx.compose.ui.platform.LocalDensity.current
     val blurPx = with(density) { maxBlur.toPx().coerceAtLeast(1f) }

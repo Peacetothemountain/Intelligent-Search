@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.get
 
 /**
  * Notification Access, the one grant behind notification search, At a Glance's timers and its Media Controls: the
@@ -39,10 +41,23 @@ object NotificationAccess {
     }
 
     /**
-     * Brings the index in line with Android's grant, as the search opens: whatever was read is forgotten the moment
-     * access is revoked, even if the listener never heard of it.
+     * Brings the index in line with Android's grant and current privacy exclusions, as the search opens:
+     * whatever was read is forgotten the moment access is revoked, and notifications from hidden or OS
+     * App-Locked packages are purged immediately so locked text never lingers in memory.
      */
-    fun syncIndex(context: Context, index: NotificationIndex) {
-        if (!isGranted(context)) index.clear()
+    fun syncIndex(
+        context: Context,
+        index: NotificationIndex,
+        isAppLocked: (String) -> Boolean = { pkg -> NotificationExtractor.isAppLocked(context, pkg) }
+    ) {
+        if (!isGranted(context)) {
+            index.clear()
+            return
+        }
+        val hidden = runCatching { SettingsManager.storedPrefs(context)[SettingsManager.HIDDEN_APPS] }
+            .getOrDefault(emptySet())
+        index.removeWhere { entry ->
+            entry.packageName in hidden || isAppLocked(entry.packageName)
+        }
     }
 }

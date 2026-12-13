@@ -125,27 +125,59 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     @Volatile
     private var nextRenderThreadLookupMs = 0L
 
+    private class PendingMonitorTask(val runnable: Runnable, val delayMs: Long)
+
     // Dedicated background handler shared with FrameMetricsMonitor for thermal polling, frame metrics, and hint-session work.
     // Started asynchronously in init after fields are ready so constructing ADPFThermalManager never blocks Main on
     // HandlerThread.looper or synchronous Binder IPCs.
     private val monitorLock = Any()
+    private val isShutdown = AtomicBoolean(false)
     @Volatile
     private var _monitorHandler: Handler? = null
-    private var pendingMonitorTasks: ArrayList<Runnable>? = null
+    private var pendingMonitorTasks: ArrayList<PendingMonitorTask>? = null
     private val monitorThread = object : HandlerThread("ADPF-Thermal-Monitor") {
         override fun onLooperPrepared() {
-            val prepared = Handler(looper)
-            synchronized(monitorLock) {
-                _monitorHandler = prepared
-                val pending = pendingMonitorTasks
-                if (pending != null) {
+            if (isShutdown.get()) {
+                synchronized(monitorLock) {
+                    pendingMonitorTasks?.clear()
                     pendingMonitorTasks = null
-                    for (i in pending.indices) {
-                        prepared.post(pending[i])
+                }
+                quitSafely()
+                return
+            }
+            val preparedLooper = android.os.Looper.myLooper()
+            if (preparedLooper == null) {
+                quitSafely()
+                return
+            }
+            val prepared = Handler(preparedLooper)
+            val stopped = synchronized(monitorLock) {
+                if (isShutdown.get()) {
+                    pendingMonitorTasks?.clear()
+                    pendingMonitorTasks = null
+                    true
+                } else {
+                    _monitorHandler = prepared
+                    val pending = pendingMonitorTasks
+                    if (pending != null) {
+                        pendingMonitorTasks = null
+                        for (i in pending.indices) {
+                            val task = pending[i]
+                            if (task.delayMs > 0L) {
+                                prepared.postDelayed(task.runnable, task.delayMs)
+                            } else {
+                                prepared.post(task.runnable)
+                            }
+                        }
                     }
+                    false
                 }
             }
-            if (isForeground.get()) {
+            if (stopped) {
+                quitSafely()
+                return
+            }
+            if (isForeground.get() && !isShutdown.get()) {
                 registerThermalListeners()
                 try {
                     powerManager?.currentThermalStatus?.let(::evaluateThermalState)
@@ -159,24 +191,25 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         isDaemon = true
     }
 
-    internal val monitorLooper: android.os.Looper get() = monitorThread.looper
     internal val monitorHandler: Handler
         get() = _monitorHandler ?: synchronized(monitorLock) {
             _monitorHandler ?: Handler(monitorThread.looper).also { _monitorHandler = it }
         }
 
     private fun postToMonitor(task: Runnable) {
+        if (isShutdown.get()) return
         _monitorHandler?.let {
             it.post(task)
             return
         }
         val ready = synchronized(monitorLock) {
+            if (isShutdown.get()) return
             val existing = _monitorHandler
             if (existing != null) {
                 existing
             } else {
-                val queue = pendingMonitorTasks ?: ArrayList<Runnable>(4).also { pendingMonitorTasks = it }
-                queue.add(task)
+                val queue = pendingMonitorTasks ?: ArrayList<PendingMonitorTask>(4).also { pendingMonitorTasks = it }
+                queue.add(PendingMonitorTask(task, 0L))
                 null
             }
         }
@@ -184,13 +217,23 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     }
 
     private fun postDelayedToMonitor(task: Runnable, delayMs: Long) {
+        if (isShutdown.get()) return
         _monitorHandler?.let {
             it.postDelayed(task, delayMs)
             return
         }
-        postToMonitor(Runnable {
-            _monitorHandler?.postDelayed(task, delayMs)
-        })
+        val ready = synchronized(monitorLock) {
+            if (isShutdown.get()) return
+            val existing = _monitorHandler
+            if (existing != null) {
+                existing
+            } else {
+                val queue = pendingMonitorTasks ?: ArrayList<PendingMonitorTask>(4).also { pendingMonitorTasks = it }
+                queue.add(PendingMonitorTask(task, delayMs))
+                null
+            }
+        }
+        ready?.postDelayed(task, delayMs)
     }
 
     private fun removeMonitorCallbacks(task: Runnable) {
@@ -203,7 +246,7 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
             if (existing != null) {
                 existing
             } else {
-                pendingMonitorTasks?.removeAll { it === task }
+                pendingMonitorTasks?.removeAll { it.runnable === task }
                 null
             }
         }
@@ -215,6 +258,7 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
      * [HandlerThread.getLooper] during post-first-frame attachment.
      */
     internal fun whenMonitorReady(mainHandler: Handler, callback: () -> Unit) {
+        if (isShutdown.get()) return
         if (_monitorHandler != null) {
             callback()
             return
@@ -236,27 +280,37 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
 
     private val renderThreadLookupRunnable = Runnable {
         renderThreadLookupPending.set(false)
+        if (!isForeground.get() || isShutdown.get()) return@Runnable
         ensureRenderThreadRegistered()
     }
 
     private val headroomPoll = object : Runnable {
         override fun run() {
-            if (!isForeground.get()) return
+            if (!isForeground.get() || isShutdown.get()) return
             if (renderThreadTid == -1 && !renderThreadSearchExhausted) ensureRenderThreadRegistered()
             updateThermalHeadroom()
-            if (isForeground.get()) {
+            if (isForeground.get() && !isShutdown.get()) {
                 postDelayedToMonitor(this, HEADROOM_POLL_INTERVAL_MS)
             }
         }
     }
 
+    private val monitorExecutor = java.util.concurrent.Executor { task -> postToMonitor(task) }
+
+    private val applyMitigationsRunnable = Runnable {
+        if (isForeground.get() && !isShutdown.get()) {
+            applyThermalMitigations()
+        }
+    }
+
     private val thermalStatusListener = PowerManager.OnThermalStatusChangedListener { status ->
+        if (!isForeground.get() || isShutdown.get()) return@OnThermalStatusChangedListener
         evaluateThermalState(status)
     }
 
     private val powerSaveReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            postToMonitor(Runnable { applyThermalMitigations() })
+            postToMonitor(applyMitigationsRunnable)
         }
     }
 
@@ -270,10 +324,11 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
 
     private fun registerThermalListeners() {
         synchronized(lifecycleLock) {
+            if (!isForeground.get() || isShutdown.get()) return
             if (!thermalListenerRegistered) {
                 try {
                     // Deliver thermal status callbacks on the ADPF background monitor thread so IPC and sessionLock stay off Main.
-                    powerManager?.addThermalStatusListener(::postToMonitor, thermalStatusListener)
+                    powerManager?.addThermalStatusListener(monitorExecutor, thermalStatusListener)
                     thermalListenerRegistered = powerManager != null
                 } catch (e: Throwable) {
                     Log.w(TAG, "Failed to register OnThermalStatusChangedListener: ${e.message}")
@@ -321,8 +376,9 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         } catch (_: Throwable) {}
     }
 
-    /** Restores thermal/power-save listeners and the ADPF hint session when an Activity enters the foreground. */
+    /** Restores thermal/power-save listeners and the ADPF hint session when an Activity or overlay enters the foreground. */
     fun onAppForeground() {
+        if (isShutdown.get()) return
         if (!isForeground.compareAndSet(false, true)) return
         removeMonitorCallbacks(backgroundRunnable)
         removeMonitorCallbacks(foregroundRunnable)
@@ -330,8 +386,8 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     }
 
     /**
-     * Releases the native ADPF hint session and unregisters thermal/power-save listeners while no Activity is
-     * started so the background process holds zero native hint sessions and receives zero wakeups.
+     * Releases the native ADPF hint session and unregisters thermal/power-save listeners while no Activity or
+     * Discover overlay is visible so the background process holds zero native hint sessions and receives zero wakeups.
      */
     fun onAppBackground() {
         if (!isForeground.compareAndSet(true, false)) return
@@ -339,12 +395,57 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         removeMonitorCallbacks(backgroundRunnable)
         removeMonitorCallbacks(headroomPoll)
         removeMonitorCallbacks(renderThreadLookupRunnable)
+        removeMonitorCallbacks(applyMitigationsRunnable)
         renderThreadLookupPending.set(false)
-        postToMonitor(backgroundRunnable)
+        if (!isShutdown.get()) {
+            postToMonitor(backgroundRunnable)
+        }
+    }
+
+    /**
+     * Permanently tears down native hint sessions, system listeners, queued callbacks, and the background monitor
+     * [HandlerThread]. Idempotent and safe to invoke from any thread.
+     */
+    fun shutdown() {
+        if (!isShutdown.compareAndSet(false, true)) return
+        isForeground.set(false)
+        val handler = synchronized(monitorLock) {
+            pendingMonitorTasks?.clear()
+            pendingMonitorTasks = null
+            _monitorHandler.also { _monitorHandler = null }
+        }
+        handler?.removeCallbacksAndMessages(null)
+        renderThreadLookupPending.set(false)
+        closeHintSession()
+        unregisterThermalListeners()
+        headroomLevel = ThermalThrottleLevel.NORMAL
+        if (instanceRef?.get() === this) {
+            instanceRef = null
+        }
+        runCatching { monitorThread.quitSafely() }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun isForegroundForTest(): Boolean = isForeground.get()
+
+    @androidx.annotation.VisibleForTesting
+    internal fun hasRegisteredListenersForTest(): Boolean = synchronized(lifecycleLock) {
+        thermalListenerRegistered || powerSaveReceiverRegistered
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun hasHintSessionForTest(): Boolean = synchronized(sessionLock) { hintSession != null }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun awaitMonitorIdleForTest(timeoutMs: Long = 2_000L): Boolean {
+        if (isShutdown.get()) return true
+        val latch = java.util.concurrent.CountDownLatch(1)
+        postToMonitor(Runnable { latch.countDown() })
+        return latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun restoreForForeground() {
-        if (!isForeground.get()) return
+        if (!isForeground.get() || isShutdown.get()) return
         registerThermalListeners()
         try {
             powerManager?.currentThermalStatus?.let(::evaluateThermalState)
@@ -357,9 +458,10 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     }
 
     private fun teardownForBackground() {
-        if (isForeground.get()) return
+        if (isForeground.get() && !isShutdown.get()) return
         removeMonitorCallbacks(headroomPoll)
         removeMonitorCallbacks(renderThreadLookupRunnable)
+        removeMonitorCallbacks(applyMitigationsRunnable)
         renderThreadLookupPending.set(false)
         closeHintSession()
         unregisterThermalListeners()
@@ -371,6 +473,7 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
      * in the background, so polling is only needed for the finer-grained headroom signal on screen.
      */
     fun startHeadroomMonitoring() {
+        if (isShutdown.get()) return
         removeMonitorCallbacks(headroomPoll)
         postToMonitor(headroomPoll)
     }
@@ -418,32 +521,30 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
 
     /** (Re)creates the hint session for the main thread plus the render thread once known. Monitor thread only. */
     private fun rebuildHintSession() {
-        if (!isForeground.get()) return
+        if (!isForeground.get() || isShutdown.get()) return
         val manager = performanceHintManager ?: return
         try {
             if (renderThreadTid == -1 && !renderThreadSearchExhausted) tryFindRenderThreadTid()
             val mainTid = Process.myPid() // the main thread's tid equals the pid
             val tids = if (renderThreadTid != -1 && renderThreadTid != mainTid) intArrayOf(mainTid, renderThreadTid) else intArrayOf(mainTid)
             val newSession = manager.createHintSession(tids, targetDurationNanos)
-            if (!isForeground.get()) {
-                try {
-                    newSession?.close()
-                } catch (_: Throwable) {}
-                return
-            }
             val preferEfficiency = _thermalThrottleLevel.value >= ThermalThrottleLevel.MODERATE
-            val oldSession = synchronized(sessionLock) {
-                val prev = hintSession
-                hintSession = newSession
-                if (newSession != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                    try {
-                        newSession.setPreferPowerEfficiency(preferEfficiency)
-                    } catch (_: Throwable) {}
+            val toClose = synchronized(sessionLock) {
+                if (!isForeground.get() || isShutdown.get()) {
+                    newSession
+                } else {
+                    val prev = hintSession
+                    hintSession = newSession
+                    if (newSession != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        try {
+                            newSession.setPreferPowerEfficiency(preferEfficiency)
+                        } catch (_: Throwable) {}
+                    }
+                    prev
                 }
-                prev
             }
             try {
-                oldSession?.close()
+                toClose?.close()
             } catch (_: Throwable) {}
         } catch (e: Throwable) {
             Log.w(TAG, "Failed to create HintSession: ${e.message}")

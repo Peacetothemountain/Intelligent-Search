@@ -78,6 +78,30 @@ class NotificationIndex @Inject constructor() {
         }
     }
 
+    /** Removes every indexed notification belonging to [packageName]. */
+    fun removePackage(packageName: String) {
+        _entries.update { current ->
+            if (current.none { it.packageName == packageName }) current
+            else current.filterNot { it.packageName == packageName }
+        }
+    }
+
+    /** Removes every indexed notification belonging to any package in [packages]. */
+    fun removePackages(packages: Set<String>) {
+        if (packages.isEmpty()) return
+        _entries.update { current ->
+            if (current.none { it.packageName in packages }) current
+            else current.filterNot { it.packageName in packages }
+        }
+    }
+
+    /** Removes every indexed notification matching [predicate]. */
+    fun removeWhere(predicate: (IndexedNotification) -> Boolean) {
+        _entries.update { current ->
+            if (current.none(predicate)) current else current.filterNot(predicate)
+        }
+    }
+
     /** Replaces everything with [entries], as when the listener connects and reads what is already showing. */
     fun replaceAll(entries: List<IndexedNotification>) {
         _entries.value = entries.distinctBy { it.key }.sortedByDescending { it.postedAt }.take(MAX_ENTRIES)

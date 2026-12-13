@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.theme.mcu.Hct
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.intellij.lang.annotations.Language
@@ -44,7 +45,7 @@ import org.intellij.lang.annotations.Language
 fun Modifier.pageGlow(strength: () -> Float = { 1f }, clock: State<Float>? = null): Modifier {
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.background.luminance() < 0.5f
-    val tones = remember(scheme.primary) { pageGlowTones(scheme.primary) }
+    val tones = remember(scheme.primary, dark) { pageGlowTones(scheme.primary, dark = dark) }
     val peak = if (dark) PAGE_GLOW_PEAK_DARK else PAGE_GLOW_PEAK_LIGHT
     val currentStrength by androidx.compose.runtime.rememberUpdatedState(strength)
     // A [clock] shared by two glows keeps them in step (a page and the picture of the page underneath it).
@@ -85,11 +86,21 @@ private const val PAGE_GLOW_PACE = 2.2f
 internal const val PAGE_GLOW_FRAME_GAP_MS = 90L
 
 /**
- * The glow's three tones from the theme's [primary]: its hue 20° one way, its own hue, and 20° the other way, each
- * at the morph's deep tone, much darker and richer than the role itself. Their richness follows the primary's own,
- * so a muted or monochrome theme gets a muted or grey glow.
+ * The glow's three tones from the theme's [primary]: its hue 20° one way, its own hue, and 20° the other way.
+ * - On dark pages ([dark] = true): deep tones (value 0.46) richer than the role itself, matching the morph plates.
+ * - On light pages ([dark] = false): airy luminous pastel HCT tones (Tone ~90, low chroma) so light headers read
+ *   as a fresh Material 3 tint rather than staining the page muddy taupe or slate.
+ * In both themes a monochrome/grey primary produces a neutral grey glow.
  */
-internal fun pageGlowTones(primary: Color): List<Color> {
+internal fun pageGlowTones(primary: Color, dark: Boolean = true): List<Color> {
+    if (!dark) {
+        val baseHct = Hct.fromInt(primary.toArgb())
+        val lightChroma = if (baseHct.chroma < 1.0) 0.0 else (baseHct.chroma * 0.42).coerceIn(10.0, 26.0)
+        return listOf(-20.0, 0.0, 20.0).map { offset ->
+            val hue = ((baseHct.hue + offset) % 360.0 + 360.0) % 360.0
+            Color(Hct.from(hue, lightChroma, 90.0).toInt() or 0xFF000000.toInt())
+        }
+    }
     val r = primary.red
     val g = primary.green
     val b = primary.blue
@@ -157,13 +168,22 @@ internal fun rememberSettableMeshClock(
     val resolvedThrottleState = throttleLevelState
         ?: ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val isThermallyThrottled = resolvedThrottleState.value >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    val isPowerSave by rememberPowerSaveMode()
     val animationsEnabled by rememberAnimationsEnabled()
     val stoppedForAccessibility = stopsWithAnimationsRemoved && !animationsEnabled
     val lifecycleOwner = LocalLifecycleOwner.current
     val timeState = remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(lifecycleOwner, isPaused, extraPause, isThermallyThrottled, stoppedForAccessibility, frameGapMs) {
-        if (!isPaused && !extraPause && !isThermallyThrottled && !stoppedForAccessibility) {
+    LaunchedEffect(
+        lifecycleOwner,
+        isPaused,
+        extraPause,
+        isThermallyThrottled,
+        isPowerSave,
+        stoppedForAccessibility,
+        frameGapMs
+    ) {
+        if (!isPaused && !extraPause && !isThermallyThrottled && !isPowerSave && !stoppedForAccessibility) {
             // A tick that comes much later than its gap (a stalled frame) moves the drift by no more than this.
             val longestStep = (frameGapMs + 70L) / 1_000f
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -220,11 +240,9 @@ fun Modifier.materialYouEdgeGlowMesh(
     val strengthState = androidx.compose.runtime.rememberUpdatedState(glowStrength.coerceIn(0f, 1.2f))
 
     val throttleLevelState = ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
-    // Unlike the other mesh backgrounds, this one keeps drifting with animations removed; the overlay screenshots
-    // are recorded with it drifting.
     val timeState = rememberMeshClock(
         isPaused = isPaused,
-        stopsWithAnimationsRemoved = false,
+        stopsWithAnimationsRemoved = true,
         throttleLevelState = throttleLevelState
     )
 
@@ -375,6 +393,15 @@ internal class RuntimeShaderPool(private val source: String, private val maxSize
     fun release(entry: PooledRuntimeShader) {
         if (available.size < maxSize) available.addLast(entry)
     }
+
+    /** Compiles one shader off the main thread when the pool is still empty. */
+    fun prewarm() {
+        synchronized(this) {
+            if (available.isNotEmpty()) return
+        }
+        val shader = runCatching { RuntimeShader(source) }.getOrNull() ?: return
+        release(PooledRuntimeShader(shader, ShaderBrush(shader)))
+    }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -401,6 +428,13 @@ internal fun rememberPooledRuntimeShader(pool: RuntimeShaderPool): PooledRuntime
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private object GeminiPlateShaders {
     val pool = RuntimeShaderPool(AGSL_GEMINI_PLATE)
+}
+
+/** Pre-compiles one Gemini plate AGSL [RuntimeShader] into the pool off the main thread. */
+internal fun prewarmGeminiPlateShader() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        GeminiPlateShaders.pool.prewarm()
+    }
 }
 
 private data class GeminiPlateColors(

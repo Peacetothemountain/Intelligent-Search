@@ -237,13 +237,13 @@ class SearchBangManager @Inject constructor(
 
     private fun buildTokenIndex(bangs: List<SearchBang>, triggerSymbol: String): Map<String, SearchBang> {
         val index = HashMap<String, SearchBang>(bangs.size * 3)
-        val lowerTrigger = triggerSymbol.lowercase()
+        val lowerTrigger = triggerSymbol.lowercase(Locale.ROOT)
         for (bang in bangs) {
             val p0 = bang.displayPrefix
             if (p0.isNotBlank() && !p0[0].isLetterOrDigit()) {
                 index.putIfAbsent(p0, bang)
             }
-            val bare = bang.prefix.trimStart { !it.isLetterOrDigit() }.lowercase()
+            val bare = bang.prefix.trimStart { !it.isLetterOrDigit() }.lowercase(Locale.ROOT)
             if (bare.isNotBlank()) {
                 val pTrigger = "$lowerTrigger$bare"
                 if (pTrigger.isNotBlank() && !pTrigger[0].isLetterOrDigit()) {
@@ -324,7 +324,7 @@ class SearchBangManager @Inject constructor(
     ): SearchBang? {
         if (word.isEmpty() || word[0].isLetterOrDigit()) return null
         if (byToken != null) {
-            return byToken[word.lowercase()]
+            return byToken[word.lowercase(Locale.ROOT)]
         }
         for (bang in availableBangs) {
             val p0 = bang.displayPrefix
@@ -373,9 +373,9 @@ class SearchBangManager @Inject constructor(
     }
 
     fun getBangSuggestions(partialToken: String, availableBangs: List<SearchBang> = getAllBangsSync()): List<SearchBang> {
-        val token = partialToken.trim().lowercase()
+        val token = partialToken.trim().lowercase(Locale.ROOT)
         if (token.isEmpty() || !quickShortcutsEnabled()) return emptyList()
-        val triggerSymbol = getTriggerSymbol().lowercase()
+        val triggerSymbol = getTriggerSymbol().lowercase(Locale.ROOT)
 
         val startsWithTrigger = token.startsWith(triggerSymbol) || token.startsWith("!")
         val bareToken = token.trimStart { !it.isLetterOrDigit() }
@@ -383,11 +383,11 @@ class SearchBangManager @Inject constructor(
         if (!startsWithTrigger && bareToken.isEmpty()) return emptyList()
 
         return availableBangs.filter { bang ->
-            val bare = bang.prefix.trimStart { !it.isLetterOrDigit() }.lowercase()
+            val bare = bang.prefix.trimStart { !it.isLetterOrDigit() }.lowercase(Locale.ROOT)
             val customPrefixWithTrigger = "$triggerSymbol$bare"
             bang.displayPrefix.startsWith(token) ||
             customPrefixWithTrigger.startsWith(token) ||
-            (bareToken.isNotEmpty() && (bare.startsWith(bareToken) || bang.name.lowercase().startsWith(bareToken)))
+            (bareToken.isNotEmpty() && (bare.startsWith(bareToken) || bang.name.lowercase(Locale.ROOT).startsWith(bareToken)))
         }.take(8)
     }
 

@@ -17,6 +17,10 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.security.SecureRandom
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * A passkey's PRF (the WebAuthn "prf" extension, hmac-secret underneath): a 32-byte secret the passkey gives back for
@@ -26,7 +30,10 @@ import java.security.SecureRandom
 interface PasskeyPrf {
     /** Creates a passkey for [userId] and returns its id with the PRF output for [prfSalt]. */
     suspend fun create(activity: Activity, userId: ByteArray, prfSalt: ByteArray): PasskeyPrfResult
-    /** Asks the user for one of [credentialIds] and returns the PRF output for [prfSalt]. */
+    /**
+     * Asks the user for one of [credentialIds] (or any discoverable passkey for [BackupPasskey.RP_ID] when
+     * [credentialIds] is empty) and returns the PRF output for [prfSalt].
+     */
     suspend fun evaluate(activity: Activity, credentialIds: List<String>, prfSalt: ByteArray): PasskeyPrfResult
 }
 
@@ -73,10 +80,12 @@ class CredentialManagerPasskeyPrf : PasskeyPrf {
         } catch (e: GetCredentialCancellationException) {
             throw PasskeyException("Passkey check was canceled.", cancelled = true, cause = e)
         } catch (e: NoCredentialException) {
-            throw PasskeyException(
-                "This backup's passkey isn't on this phone. Sign in to the password manager that holds it, or use the passphrase.",
-                cause = e
-            )
+            val message = if (credentialIds.isEmpty()) {
+                "No existing backup passkey was found on this phone. Sign in to the password manager that holds it, or create a new passkey."
+            } else {
+                "This backup's passkey isn't on this phone. Sign in to the password manager that holds it, or use the passphrase."
+            }
+            throw PasskeyException(message, cause = e)
         } catch (e: GetCredentialException) {
             throw PasskeyException("Couldn't use the passkey: ${e.errorMessage ?: e.type}", cause = e)
         }
@@ -102,15 +111,68 @@ internal object PasskeyRequests {
 
     private val random = SecureRandom()
 
-    /** What the user sees in their password manager. */
+    /** Account name kept stable for password manager compatibility. */
     const val USER_NAME = "Intelligent Search Encrypted Backup"
+
+    private const val DISPLAY_NAME_PREFIX = "Intelligent Search Backup"
+    private const val MAX_DISPLAY_NAME_BYTES = 64
+    private val MONTH_YEAR_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
 
     class Registration(val credentialId: String, val prfEnabled: Boolean, val prfOutput: ByteArray?)
 
-    fun creation(userId: ByteArray, prfSalt: ByteArray): String = JSONObject().apply {
+    /**
+     * Builds a readable, device- and month-tagged WebAuthn `user.displayName` capped to CTAP2's 64-byte limit so
+     * users can tell passkeys apart in Google Password Manager instead of seeing identical entries.
+     */
+    fun buildDisplayName(
+        nowMs: Long = System.currentTimeMillis(),
+        deviceModel: String? = Build.MODEL,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val monthYear = MONTH_YEAR_FORMAT.format(Instant.ofEpochMilli(nowMs).atZone(zoneId))
+        val dateSuffix = " ($monthYear)"
+        val cleanModel = deviceModel
+            ?.trim()
+            ?.filter { !it.isISOControl() }
+            ?.replace(Regex("\\s+"), " ")
+            ?.takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+        val base = "$DISPLAY_NAME_PREFIX$dateSuffix"
+        if (cleanModel == null) return truncateUtf8(base, MAX_DISPLAY_NAME_BYTES)
+        val separator = " · "
+        val fixedBytes = (DISPLAY_NAME_PREFIX + separator + dateSuffix).toByteArray(Charsets.UTF_8).size
+        val modelBudget = MAX_DISPLAY_NAME_BYTES - fixedBytes
+        if (modelBudget < 4) return truncateUtf8(base, MAX_DISPLAY_NAME_BYTES)
+        val fittedModel = truncateUtf8(cleanModel, modelBudget).trimEnd()
+        if (fittedModel.isEmpty()) return truncateUtf8(base, MAX_DISPLAY_NAME_BYTES)
+        return "$DISPLAY_NAME_PREFIX$separator$fittedModel$dateSuffix"
+    }
+
+    private fun truncateUtf8(text: String, maxBytes: Int): String {
+        if (text.toByteArray(Charsets.UTF_8).size <= maxBytes) return text
+        val sb = StringBuilder(text.length)
+        var used = 0
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val piece = text.substring(i, i + charCount)
+            val pieceBytes = piece.toByteArray(Charsets.UTF_8).size
+            if (used + pieceBytes > maxBytes) break
+            sb.append(piece)
+            used += pieceBytes
+            i += charCount
+        }
+        return sb.toString()
+    }
+
+    fun creation(
+        userId: ByteArray,
+        prfSalt: ByteArray,
+        displayName: String = buildDisplayName()
+    ): String = JSONObject().apply {
         put("challenge", b64url(challenge()))
         put("rp", JSONObject().put("id", BackupPasskey.RP_ID).put("name", "Intelligent Search"))
-        put("user", JSONObject().put("id", b64url(userId)).put("name", USER_NAME).put("displayName", USER_NAME))
+        put("user", JSONObject().put("id", b64url(userId)).put("name", USER_NAME).put("displayName", displayName))
         put("pubKeyCredParams", JSONArray().put(JSONObject().put("type", "public-key").put("alg", -7))
             .put(JSONObject().put("type", "public-key").put("alg", -257)))
         put("timeout", 180_000)
@@ -126,9 +188,12 @@ internal object PasskeyRequests {
         put("rpId", BackupPasskey.RP_ID)
         put("timeout", 180_000)
         put("userVerification", "required")
-        put("allowCredentials", JSONArray().apply {
-            credentialIds.forEach { put(JSONObject().put("type", "public-key").put("id", it)) }
-        })
+        // Empty credentialIds requests a discoverable passkey chooser for rpId (used to link an existing passkey).
+        if (credentialIds.isNotEmpty()) {
+            put("allowCredentials", JSONArray().apply {
+                credentialIds.forEach { put(JSONObject().put("type", "public-key").put("id", it)) }
+            })
+        }
         put("extensions", prfExtension(prfSalt))
     }.toString()
 

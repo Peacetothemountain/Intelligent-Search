@@ -38,6 +38,32 @@
         </intent>
     </shortcut>
     <shortcut
+        android:shortcutId="gemini_overlay"
+        android:enabled="true"
+        android:icon="@drawable/ic_logo_gemini"
+        android:shortcutShortLabel="@string/widget_talkback_assistant"
+        android:shortcutLongLabel="@string/widget_talkback_gemini_search">
+        <intent
+            android:action="com.pixel.intelligentsearch.OPEN_GEMINI_PILL_OVERLAY"
+            android:targetPackage="com.pixel.intelligentsearch"
+            android:targetClass="com.pixel.intelligentsearch.feature.gemini.GeminiOverlayActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="calculator"
+        android:enabled="true"
+        android:icon="@drawable/ic_calculator"
+        android:shortcutShortLabel="@string/widget_talkback_calculator"
+        android:shortcutLongLabel="@string/widget_talkback_calculator">
+        <intent
+            android:action="com.pixel.intelligentsearch.LAUNCH_CALCULATOR"
+            android:targetPackage="com.pixel.intelligentsearch"
+            android:targetClass="com.pixel.intelligentsearch.feature.widget.WidgetActivity">
+            <extra
+                android:name="com.pixel.intelligentsearch.extra.CALCULATOR"
+                android:value="true" />
+        </intent>
+    </shortcut>
+    <shortcut
         android:shortcutId="settings"
         android:enabled="true"
         android:icon="@drawable/ic_settings_shortcut"

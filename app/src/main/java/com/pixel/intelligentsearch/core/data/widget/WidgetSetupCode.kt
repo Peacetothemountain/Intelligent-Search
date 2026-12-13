@@ -44,7 +44,7 @@ object WidgetSetupCode {
     /** The buttons every phone has. Any other (the sharer's own app or address) is shared as no button. */
     internal val SHAREABLE_SHORTCUTS = setOf(
         "None", "Google Lens", "Live", "Translate (text)", "Translate (camera)", "Song Search", "Weather", "Sports",
-        "Dictionary", "Homework", "Finance", "Saved", "News", "Calculator", "Voice Nebula", "Discover"
+        "Dictionary", "Homework", "Finance", "Saved", "News", "Calculator", "Voice Nebula", "Discover Page", "Discover"
     )
     private val SHORTCUT_KEYS = setOf("shortcut_1", "shortcut_2", "shortcut_3")
     private val SLOTS = WidgetSettingsStore.DEFAULT_SLOT_ORDER.split(',').toSet()

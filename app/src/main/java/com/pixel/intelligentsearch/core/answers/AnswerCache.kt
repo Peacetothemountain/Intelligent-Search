@@ -1,6 +1,11 @@
 package com.pixel.intelligentsearch.core.answers
 
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -140,13 +145,22 @@ class DiskAnswerCache(private val dir: File, private val maxEntries: Int, privat
             index.remove(name)
             null
         } else if (file.length() > maxBytes) {
+            runCatching { file.delete() }
+            index.remove(name)
             null
         } else {
-            val text = file.readText(Charsets.UTF_8)
-            val savedAt = text.substringBefore('\n').toLongOrNull()
-            val body = text.substringAfter('\n', "")
+            val bytes = file.readBytes()
+            val text = if (bytes.size <= maxBytes) decodeUtf8Strict(bytes) else null
+            if (text == null) {
+                runCatching { file.delete() }
+                index.remove(name)
+                return null
+            }
+            val newline = text.indexOf('\n')
+            val savedAt = if (newline > 0) text.substring(0, newline).toLongOrNull() else null
+            val body = if (newline > 0) text.substring(newline + 1) else ""
             if (savedAt == null || nowMs - savedAt !in 0 until ttlMs || body.isEmpty()) {
-                file.delete()
+                runCatching { file.delete() }
                 index.remove(name)
                 null
             } else Stored(body, savedAt)
@@ -156,14 +170,21 @@ class DiskAnswerCache(private val dir: File, private val maxEntries: Int, privat
     }
 
     fun write(key: String, body: String, nowMs: Long) {
-        if (body.length > maxBytes) return
+        if (body.isEmpty()) return
+        val payload = encodeUtf8Strict("$nowMs\n$body") ?: return
+        if (payload.size > maxBytes) return
         var temp: File? = null
         try {
             val name = fileNameFor(key)
             dir.mkdirs()
             temp = File.createTempFile("answer", ".tmp", dir)
-            temp.writeText("$nowMs\n$body", Charsets.UTF_8)
-            Files.move(temp.toPath(), File(dir, name).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            temp.writeBytes(payload)
+            val target = File(dir, name).toPath()
+            try {
+                Files.move(temp.toPath(), target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp.toPath(), target, StandardCopyOption.REPLACE_EXISTING)
+            }
             val index = ensureIndex()
             index.add(name)
             if (index.size > maxEntries) {
@@ -220,8 +241,15 @@ class DiskAnswerCache(private val dir: File, private val maxEntries: Int, privat
                     }
                     return@runCatching
                 }
-                val savedAt = file.bufferedReader(Charsets.UTF_8).use { it.readLine() }?.toLongOrNull()
-                if (savedAt == null || nowMs - savedAt !in 0 until ttlMs) {
+                if (file.length() > maxBytes) {
+                    file.delete()
+                    return@runCatching
+                }
+                val text = decodeUtf8Strict(file.readBytes())
+                val newline = text?.indexOf('\n') ?: -1
+                val savedAt = if (text != null && newline > 0) text.substring(0, newline).toLongOrNull() else null
+                val hasBody = text != null && newline > 0 && newline + 1 < text.length
+                if (savedAt == null || !hasBody || nowMs - savedAt !in 0 until ttlMs) {
                     file.delete()
                 } else {
                     surviving.add(file.name)
@@ -231,6 +259,26 @@ class DiskAnswerCache(private val dir: File, private val maxEntries: Int, privat
         synchronized(indexLock) {
             existingNames = surviving
         }
+    }
+
+    private fun decodeUtf8Strict(bytes: ByteArray): String? = try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (_: CharacterCodingException) {
+        null
+    }
+
+    private fun encodeUtf8Strict(text: String): ByteArray? = try {
+        val encoded = Charsets.UTF_8.newEncoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .encode(CharBuffer.wrap(text))
+        ByteArray(encoded.remaining()).also { encoded.get(it) }
+    } catch (_: CharacterCodingException) {
+        null
     }
 
     private fun fileNameFor(key: String): String {

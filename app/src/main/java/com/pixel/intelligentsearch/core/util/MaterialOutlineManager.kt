@@ -195,7 +195,13 @@ object MaterialOutlineManager {
      * silhouette mask compatible with Material You. Null when no logo can be told apart from its plate: the caller
      * then shows the full-color icon, never a blank plate.
      */
-    fun extractMonochromeSilhouette(drawable: Drawable): Bitmap? {
+    fun extractMonochromeSilhouette(drawable: Drawable): Bitmap? =
+        extractMonochromeSilhouetteInternal(
+            drawable = drawable,
+            isAdaptiveLayer = drawable is AdaptiveIconDrawable
+        )
+
+    private fun extractMonochromeSilhouetteInternal(drawable: Drawable, isAdaptiveLayer: Boolean): Bitmap? {
         return try {
             val sourceDrawable = if (drawable is AdaptiveIconDrawable) {
                 drawable.foreground ?: drawable
@@ -212,7 +218,7 @@ object MaterialOutlineManager {
                 srcBitmap.recycle()
             }
 
-            silhouetteBitmapFromPixels(pixels, srcSize)
+            silhouetteBitmapFromPixels(pixels, srcSize, isAdaptiveLayer = isAdaptiveLayer)
         } catch (e: Exception) {
             null
         }
@@ -245,9 +251,9 @@ object MaterialOutlineManager {
         if (isColorPicturePixels(pixels)) {
             rendered.recycle()
             if (width == height) {
-                silhouetteBitmapFromPixels(pixels, width)
+                silhouetteBitmapFromPixels(pixels, width, isAdaptiveLayer = true)
             } else {
-                extractMonochromeSilhouette(monochrome)
+                extractMonochromeSilhouetteInternal(monochrome, isAdaptiveLayer = true)
             }
         } else {
             rendered
@@ -269,14 +275,48 @@ object MaterialOutlineManager {
         return bitmap
     }
 
-    private fun silhouetteBitmapFromPixels(pixels: IntArray, srcSize: Int): Bitmap? {
+    /**
+     * Whether [silhouette] extends substantially beyond Android's 72/108 adaptive safe zone (with a small
+     * visual overshoot allowance to ~78% of the canvas), indicating an unpadded full-bleed layer that still
+     * needs the 0.72x inset scale.
+     */
+    private fun exceedsAdaptiveSafeZone(silhouette: IntArray, size: Int): Boolean {
+        val bounds = opaqueBounds(silhouette, size) ?: return false
+        val margin = size * 0.11f
+        val maxSpan = size * 0.78f
+        val width = bounds[2] - bounds[0] + 1
+        val height = bounds[3] - bounds[1] + 1
+        return width > maxSpan ||
+            height > maxSpan ||
+            bounds[0] < margin ||
+            bounds[1] < margin ||
+            bounds[2] > size - 1 - margin ||
+            bounds[3] > size - 1 - margin
+    }
+
+    private fun silhouetteBitmapFromPixels(
+        pixels: IntArray,
+        srcSize: Int,
+        isAdaptiveLayer: Boolean
+    ): Bitmap? {
         val silhouette = silhouetteFromPixels(pixels, srcSize) ?: return null
 
         val outBitmap = createBitmap(srcSize, srcSize, Bitmap.Config.ARGB_8888)
+        val shouldInsetScale = !isAdaptiveLayer || exceedsAdaptiveSafeZone(silhouette, srcSize)
+        if (!shouldInsetScale) {
+            return try {
+                outBitmap.setPixels(silhouette, 0, srcSize, 0, 0, srcSize, srcSize)
+                outBitmap
+            } catch (t: Throwable) {
+                outBitmap.recycle()
+                throw t
+            }
+        }
+
         return try {
             outBitmap.setPixels(silhouette, 0, srcSize, 0, 0, srcSize, srcSize)
 
-            // Scale to inner 72dp safe zone of standard 108dp canvas
+            // Scale full-bleed legacy icons or oversized silhouettes into the inner 72dp safe zone of the 108dp canvas.
             val scaled = createBitmap(srcSize, srcSize, Bitmap.Config.ARGB_8888)
             try {
                 val finalCanvas = Canvas(scaled)

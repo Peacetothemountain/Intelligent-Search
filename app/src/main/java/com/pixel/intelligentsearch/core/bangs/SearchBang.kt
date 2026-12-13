@@ -22,7 +22,7 @@ data class SearchBang(
     }
 
     @Transient
-    val displayPrefix: String = prefix.lowercase()
+    val displayPrefix: String = prefix.lowercase(java.util.Locale.ROOT)
 
     fun buildAppUri(query: String): android.net.Uri? {
         val template = appIntentUriTemplate ?: return null

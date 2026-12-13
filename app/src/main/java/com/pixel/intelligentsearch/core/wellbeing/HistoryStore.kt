@@ -149,6 +149,8 @@ class HistoryStore(private val file: File) {
             if (d.nightPickups > 0) { put("np", d.nightPickups); put("nu", d.nightUseSec) }
             d.longestOnStartMin?.let { put("ls", it) }
             d.longestOnLenMin?.let { put("ll", it) }
+            d.longestOnEndMin?.let { put("le", it) }
+            d.awayEndMin?.let { put("ae", it) }
             put("r", d.rules)
         }
 
@@ -186,7 +188,9 @@ class HistoryStore(private val file: File) {
                 nightUseSec = o.optInt("nu"),
                 longestOnStartMin = optInt("ls"),
                 longestOnLenMin = optInt("ll"),
-                rules = o.optInt("r", 0)
+                rules = o.optInt("r", 0),
+                longestOnEndMin = optInt("le"),
+                awayEndMin = optInt("ae")
             )
         }
     }

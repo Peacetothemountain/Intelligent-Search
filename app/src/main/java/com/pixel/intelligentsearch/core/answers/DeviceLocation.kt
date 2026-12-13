@@ -11,10 +11,37 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
+
+/** Thin seam over [LocationManager] so freshness, timeout, and cancellation logic can be unit tested deterministically. */
+internal interface LocationSource {
+    fun isProviderEnabled(provider: String): Boolean
+    fun getLastKnownLocation(provider: String): Location?
+    fun getCurrentLocation(
+        provider: String,
+        signal: CancellationSignal,
+        executor: Executor,
+        consumer: (Location?) -> Unit
+    )
+}
+
+@android.annotation.SuppressLint("MissingPermission")
+private class AndroidLocationSource(private val manager: LocationManager) : LocationSource {
+    override fun isProviderEnabled(provider: String): Boolean = manager.isProviderEnabled(provider)
+    override fun getLastKnownLocation(provider: String): Location? = manager.getLastKnownLocation(provider)
+    override fun getCurrentLocation(
+        provider: String,
+        signal: CancellationSignal,
+        executor: Executor,
+        consumer: (Location?) -> Unit
+    ) {
+        manager.getCurrentLocation(provider, signal, executor, consumer)
+    }
+}
 
 /** The phone's approximate location, for weather answers about "here". Tests replace it. */
 interface DeviceLocation {
@@ -31,69 +58,100 @@ interface DeviceLocation {
 /**
  * [DeviceLocation] from Android's location service with approximate (coarse) location only, which is all a forecast
  * needs: the app never asks for precise location. A fresh last-known fix (< 15 min) is returned immediately; otherwise
- * live providers are raced concurrently under a single 4s cap, falling back to any last-known fix.
+ * live providers are raced concurrently under a single 4s cap, falling back only to a recent last-known fix (< 30 min).
  */
-class AndroidDeviceLocation(context: Context) : DeviceLocation {
-    private val appContext = context.applicationContext
+class AndroidDeviceLocation internal constructor(
+    private val isPermitted: () -> Boolean,
+    private val locationSource: () -> LocationSource?,
+    private val nowElapsedNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
+    private val nowWallMs: () -> Long = System::currentTimeMillis,
+    private val fixTimeoutMs: Long = FIX_TIMEOUT_MS
+) : DeviceLocation {
+    constructor(context: Context) : this(
+        isPermitted = permissionCheck(context.applicationContext),
+        locationSource = sourceFactory(context.applicationContext)
+    )
 
-    override fun permitted(): Boolean =
-        appContext.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    override fun permitted(): Boolean = isPermitted()
 
     // permitted() is checked first; a permission revoked in between only makes the calls fail, which is caught.
-    @android.annotation.SuppressLint("MissingPermission")
     override suspend fun approximate(): Pair<Double, Double>? {
         if (!permitted()) return null
-        val manager = appContext.getSystemService(LocationManager::class.java) ?: return null
+        val source = locationSource() ?: return null
         val enabledProviders = LIVE_PROVIDERS
-            .filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
+            .filter { runCatching { source.isProviderEnabled(it) }.getOrDefault(false) }
         if (enabledProviders.isEmpty()) return null
 
-        val lastKnown = bestLastKnown(manager)
+        val lastKnown = bestLastKnown(source)
         if (lastKnown != null && isFresh(lastKnown)) {
             return lastKnown.latitude to lastKnown.longitude
         }
 
-        val fresh = withTimeoutOrNull(FIX_TIMEOUT_MS) {
+        val fresh = withTimeoutOrNull(fixTimeoutMs) {
             if (enabledProviders.size == 1) {
-                currentLocation(manager, enabledProviders[0])
+                currentLocation(source, enabledProviders[0])
             } else {
-                raceProviders(manager, enabledProviders)
+                raceProviders(source, enabledProviders)
             }
         }
         if (fresh != null) return fresh.latitude to fresh.longitude
-        val fallback = lastKnown ?: bestLastKnown(manager) ?: return null
-        return fallback.latitude to fallback.longitude
+        val fallback = bestLastKnown(source) ?: lastKnown
+        if (fallback != null && isUsableFallback(fallback)) {
+            return fallback.latitude to fallback.longitude
+        }
+        return null
     }
 
-    @android.annotation.SuppressLint("MissingPermission")
     override suspend fun quick(): Pair<Double, Double>? {
         if (!permitted()) return null
-        val manager = appContext.getSystemService(LocationManager::class.java) ?: return null
-        val known = bestLastKnown(manager)
-        return known?.let { it.latitude to it.longitude } ?: approximate()
+        val source = locationSource() ?: return null
+        val known = bestLastKnown(source)
+        if (known != null && isFresh(known)) {
+            return known.latitude to known.longitude
+        }
+        return approximate()
     }
 
-    @android.annotation.SuppressLint("MissingPermission")
-    private fun bestLastKnown(manager: LocationManager): Location? =
-        LAST_KNOWN_PROVIDERS.firstNotNullOfOrNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
+    private fun bestLastKnown(source: LocationSource): Location? {
+        var best: Location? = null
+        var bestAge = Long.MAX_VALUE
+        for (provider in LAST_KNOWN_PROVIDERS) {
+            val candidate = runCatching { source.getLastKnownLocation(provider) }.getOrNull() ?: continue
+            val age = ageMs(candidate) ?: continue
+            if (age < bestAge) {
+                best = candidate
+                bestAge = age
+            }
+        }
+        return best
+    }
 
-    private fun isFresh(location: Location): Boolean {
+    private fun ageMs(location: Location): Long? {
         val elapsedNanos = location.elapsedRealtimeNanos
         if (elapsedNanos > 0L) {
-            val ageNanos = SystemClock.elapsedRealtimeNanos() - elapsedNanos
-            return ageNanos in 0L..FRESH_FIX_MAX_AGE_NANOS
+            val ageNanos = nowElapsedNanos() - elapsedNanos
+            return if (ageNanos >= 0L) TimeUnit.NANOSECONDS.toMillis(ageNanos) else null
         }
         val timeMs = location.time
-        return timeMs > 0L && (System.currentTimeMillis() - timeMs) in 0L..FRESH_FIX_MAX_AGE_MS
+        if (timeMs > 0L) {
+            val age = nowWallMs() - timeMs
+            return if (age >= 0L) age else null
+        }
+        return null
     }
 
-    @android.annotation.SuppressLint("MissingPermission")
-    private suspend fun currentLocation(manager: LocationManager, provider: String): Location? =
+    private fun isFresh(location: Location): Boolean =
+        ageMs(location)?.let { it <= FRESH_FIX_MAX_AGE_MS } == true
+
+    private fun isUsableFallback(location: Location): Boolean =
+        ageMs(location)?.let { it <= FALLBACK_MAX_AGE_MS } == true
+
+    private suspend fun currentLocation(source: LocationSource, provider: String): Location? =
         suspendCancellableCoroutine { continuation ->
             val signal = CancellationSignal()
             continuation.invokeOnCancellation { signal.cancel() }
             try {
-                manager.getCurrentLocation(provider, signal, Dispatchers.IO.asExecutor()) { location ->
+                source.getCurrentLocation(provider, signal, Dispatchers.IO.asExecutor()) { location ->
                     if (continuation.isActive) continuation.resume(location)
                 }
             } catch (_: Exception) {
@@ -101,8 +159,7 @@ class AndroidDeviceLocation(context: Context) : DeviceLocation {
             }
         }
 
-    @android.annotation.SuppressLint("MissingPermission")
-    private suspend fun raceProviders(manager: LocationManager, providers: List<String>): Location? =
+    private suspend fun raceProviders(source: LocationSource, providers: List<String>): Location? =
         suspendCancellableCoroutine { continuation ->
             val signals = List(providers.size) { CancellationSignal() }
             val completed = AtomicBoolean(false)
@@ -113,8 +170,9 @@ class AndroidDeviceLocation(context: Context) : DeviceLocation {
             }
             continuation.invokeOnCancellation { cancelAll() }
             for (i in providers.indices) {
+                if (completed.get()) break
                 try {
-                    manager.getCurrentLocation(providers[i], signals[i], executor) { location ->
+                    source.getCurrentLocation(providers[i], signals[i], executor) { location ->
                         if (location != null) {
                             if (completed.compareAndSet(false, true)) {
                                 cancelAll()
@@ -135,12 +193,20 @@ class AndroidDeviceLocation(context: Context) : DeviceLocation {
     private companion object {
         const val FIX_TIMEOUT_MS = 4_000L
         val FRESH_FIX_MAX_AGE_MS = TimeUnit.MINUTES.toMillis(15)
-        val FRESH_FIX_MAX_AGE_NANOS = TimeUnit.MINUTES.toNanos(15)
+        val FALLBACK_MAX_AGE_MS = TimeUnit.MINUTES.toMillis(30)
         val LIVE_PROVIDERS = listOf(LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER)
         val LAST_KNOWN_PROVIDERS = listOf(
             LocationManager.FUSED_PROVIDER,
             LocationManager.NETWORK_PROVIDER,
             LocationManager.PASSIVE_PROVIDER
         )
+
+        fun permissionCheck(appContext: Context): () -> Boolean = {
+            appContext.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
+
+        fun sourceFactory(appContext: Context): () -> LocationSource? = {
+            appContext.getSystemService(LocationManager::class.java)?.let(::AndroidLocationSource)
+        }
     }
 }

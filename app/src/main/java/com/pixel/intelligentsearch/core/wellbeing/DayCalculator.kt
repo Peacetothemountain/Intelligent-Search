@@ -82,10 +82,10 @@ private class Showing {
 object DayCalculator {
     /**
      * The rules a day is worked out by. Raised whenever they change, so every saved day the phone still has records for
-     * is worked out again (WellbeingRepository). 3: an app counts until it stops (not when it pauses), a night needs
-     * the screen to have gone off, and the longest stretch on screen and the night's pick-ups are kept.
+     * is worked out again (WellbeingRepository). 4: overnight phone-down handles sleeping past noon, days with no
+     * previous-evening app use, and brief predawn/morning checks past 4 AM, and stores exact wall-clock stretch ends.
      */
-    const val RULES = 3
+    const val RULES = 4
     private const val MERGE_GAP_MS = 30_000L
     private const val FOLLOW_UP_MS = 10 * 60_000L
     private const val BEFORE_SCREEN_ON_MS = 60_000L
@@ -93,13 +93,16 @@ object DayCalculator {
     private const val LONG_SESSION_MS = 15 * 60_000L
     private const val NIGHT_MIN_MS = 3 * 3_600_000L
     private const val DAY_MS = 24 * 3_600_000L
-    private const val HALF_DAY_MS = 12 * 3_600_000L
     /** A look at the phone in the night: this short, with at least [REST_MS] of rest on both sides of it. */
     private const val BRIEF_MS = 5 * 60_000L
     private const val REST_MS = 3_600_000L
-    /** A brief look counts as part of the night from this long before midnight, until 4 AM. */
+    /** A brief look counts as part of the night from this long before midnight. */
     private const val EVENING_MS = 3 * 3_600_000L
-    private const val SMALL_HOURS = 4
+    /** Calendar hours (indices into [hourStarts]) bounding overnight sleep and brief overnight check-ins. */
+    private const val PREDAWN_END_HOUR = 6
+    private const val MORNING_SLEEP_IN_HOUR = 10
+    private const val NOON_HOUR = 12
+    private const val LATE_SLEEP_END_HOUR = 18
     /** Stretches on screen less than this apart are one sitting (the home screen between two apps). */
     private const val SITTING_GAP_MS = 60_000L
     /** An app whose time ended this close before the screen went off was on screen when it did. */
@@ -571,38 +574,83 @@ object DayCalculator {
         }
 
         // The night before: the longest stretch of at least 3 hours with nothing on screen that ends this morning
-        // (before noon). Its end is the day's first use; its start is when the phone went down. The screen has to have
-        // gone off in it (or the phone shut down): hours with no records at all are not a night's rest.
+        // (before noon), or started overnight (before 6 AM) and ended before evening when sleeping past noon. Its end
+        // is the day's first use; its start is when the phone went down (including a dark period before today's first
+        // use when no counted app was opened the evening before). The screen has to have gone off in it (or the phone
+        // shut down): hours with no records at all are not a night's rest.
         val wideUnion = union(wide)
         val darkAt = ArrayList<Long>()
+        val unlockAt = ArrayList<Long>()
         val darkFrom = wideFrom - CAME_BACK_MS
         for (e in events) {
             if (e.timeMs >= end) break
             if ((e.type == EventKind.SCREEN_OFF || e.type == EventKind.SHUTDOWN) && e.timeMs >= darkFrom) {
                 darkAt += e.timeMs
+            } else if (e.type == EventKind.KEYGUARD_HIDDEN && e.timeMs >= darkFrom) {
+                unlockAt += e.timeMs
             }
         }
         fun wentDark(a: Long, b: Long): Boolean {
             val idx = lowerBoundLong(darkAt, a - CAME_BACK_MS)
             return idx < darkAt.size && darkAt[idx] < b
         }
+        // When no counted app was used before today's first use, anchor the night's start at the screen-off after the
+        // last unlock (or the latest screen-off/shutdown) that leaves at least [minRestMs] of rest before [before].
+        fun leadingDownFrom(before: Long, minRestMs: Long): Long? {
+            if (darkAt.isEmpty()) return null
+            for (uIdx in unlockAt.lastIndex downTo 0) {
+                val u = unlockAt[uIdx]
+                if (u >= before) continue
+                val dIdx = lowerBoundLong(darkAt, u)
+                if (dIdx < darkAt.size) {
+                    val dark = darkAt[dIdx]
+                    if (dark < before && before - dark >= minRestMs) return dark
+                }
+            }
+            for (dIdx in darkAt.lastIndex downTo 0) {
+                val dark = darkAt[dIdx]
+                if (dark < before && before - dark >= minRestMs) return dark
+            }
+            return null
+        }
+        val noon = hourStarts[NOON_HOUR]
+        val predawnEnd = hourStarts[PREDAWN_END_HOUR]
+        val morningSleepInEnd = hourStarts[MORNING_SLEEP_IN_HOUR]
+        val lateSleepEnd = hourStarts[LATE_SLEEP_END_HOUR]
+        fun validNightGap(a: Long, b: Long): Boolean =
+            b > dayStart &&
+                b - a >= NIGHT_MIN_MS &&
+                (b <= noon || (a < predawnEnd && b <= lateSleepEnd)) &&
+                wentDark(a, b)
+
         var downFrom = -1L
         var downTo = -1L
         var main = -1
+        if (wideUnion.isNotEmpty() && wideUnion[0][0] > dayStart) {
+            val b = wideUnion[0][0]
+            val a = leadingDownFrom(b, NIGHT_MIN_MS)
+            if (a != null && validNightGap(a, b)) {
+                downFrom = a
+                downTo = b
+                main = 0
+            }
+        }
         for (k in 1 until wideUnion.size) {
             val a = wideUnion[k - 1][1]
             val b = wideUnion[k][0]
-            if (b > dayStart && b <= dayStart + HALF_DAY_MS && b - a >= NIGHT_MIN_MS && b - a > downTo - downFrom && wentDark(a, b)) {
+            if (validNightGap(a, b) && b - a > downTo - downFrom) {
                 downFrom = a
                 downTo = b
                 main = k
             }
         }
         // A brief look at the phone in the night (the time, a message) doesn't end the night: a few minutes on screen
-        // between late evening and 4 AM, with an hour or more of rest on its other side too, is a pick-up inside it.
+        // with an hour or more of rest on its other side too is a pick-up inside it. Predawn checks (before 6 AM,
+        // including e.g. 4:15 AM) bridge with 1+ hour of further rest; later morning checks (before 10 AM) bridge only
+        // when followed by 2+ hours of further rest ending by noon so getting ready after waking isn't absorbed.
         var nightPickups = 0
         var nightUseMs = 0L
-        if (main > 0) {
+        if (main >= 0) {
             fun brief(u: LongArray) = u[1] - u[0] <= BRIEF_MS && u[0] >= dayStart - EVENING_MS
             var i = main - 1
             while (i >= 1 && brief(wideUnion[i]) && wideUnion[i][0] - wideUnion[i - 1][1] >= REST_MS && wentDark(wideUnion[i - 1][1], wideUnion[i][0])) {
@@ -610,10 +658,23 @@ object DayCalculator {
                 downFrom = wideUnion[i - 1][1]
                 i--
             }
+            if (i == 0 && brief(wideUnion[0])) {
+                val lead = leadingDownFrom(wideUnion[0][0], REST_MS)
+                if (lead != null && wentDark(lead, wideUnion[0][0])) {
+                    nightPickups++; nightUseMs += wideUnion[0][1] - wideUnion[0][0]
+                    downFrom = lead
+                }
+            }
             var j = main
-            while (j + 1 < wideUnion.size && brief(wideUnion[j]) && wideUnion[j][0] < hourStarts[SMALL_HOURS] && wideUnion[j + 1][0] - wideUnion[j][1] >= REST_MS && wentDark(wideUnion[j][1], wideUnion[j + 1][0])) {
+            while (j + 1 < wideUnion.size && brief(wideUnion[j])) {
+                val nextEnd = wideUnion[j + 1][0]
+                val restAfter = nextEnd - wideUnion[j][1]
+                val allowedEnd = nextEnd <= noon || (downFrom < predawnEnd && nextEnd <= lateSleepEnd)
+                val isPredawnCheck = wideUnion[j][0] < predawnEnd && restAfter >= REST_MS
+                val isMorningSleepIn = wideUnion[j][0] < morningSleepInEnd && nextEnd <= noon && restAfter >= 2 * REST_MS
+                if (!allowedEnd || (!isPredawnCheck && !isMorningSleepIn) || !wentDark(wideUnion[j][1], nextEnd)) break
                 nightPickups++; nightUseMs += wideUnion[j][1] - wideUnion[j][0]
-                downTo = wideUnion[j + 1][0]
+                downTo = nextEnd
                 j++
             }
         }
@@ -686,7 +747,9 @@ object DayCalculator {
             nightUseSec = if (downTo > 0) (nightUseMs / 1000).toInt() else 0,
             longestOnStartMin = sitting?.let { minuteOf(it[0]) },
             longestOnLenMin = sitting?.let { ((it[1] - it[0]) / 60_000L).toInt() },
-            rules = RULES
+            rules = RULES,
+            longestOnEndMin = sitting?.let { minuteOf(it[1]) },
+            awayEndMin = if (awayFrom >= 0) minuteOf(awayFrom + awayLen) else null
         )
     }
 }

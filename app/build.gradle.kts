@@ -19,8 +19,8 @@ android {
         applicationId = "com.pixel.intelligentsearch"
         minSdk = 31
         targetSdk = 37
-        versionCode = 147
-        versionName = "9.9.4"
+        versionCode = 148
+        versionName = "9.9.5"
     }
 
     // The app is written in English only. Without this, every library's translations (about 80 languages)
@@ -36,11 +36,12 @@ android {
             if (localPropertiesFile.exists()) {
                 localPropertiesFile.inputStream().use { localProperties.load(it) }
             }
-            val customStore = localProperties.getProperty("RELEASE_STORE_FILE")
+            val customStore = (localProperties.getProperty("RELEASE_STORE_FILE") ?: System.getenv("RELEASE_STORE_FILE"))
+                ?.takeIf { it.isNotBlank() }
             val targetStore = when {
-                customStore != null && file(customStore).exists() -> file(customStore)
-                customStore != null && rootProject.file(customStore).exists() -> rootProject.file(customStore)
-                rootProject.file("release.keystore").exists() -> rootProject.file("release.keystore")
+                customStore != null && file(customStore).isFile -> file(customStore)
+                customStore != null && rootProject.file(customStore).isFile -> rootProject.file(customStore)
+                rootProject.file("release.keystore").isFile -> rootProject.file("release.keystore")
                 else -> null
             }
             val storePass = localProperties.getProperty("RELEASE_STORE_PASSWORD") ?: System.getenv("RELEASE_STORE_PASSWORD")
@@ -74,6 +75,8 @@ android {
                     "androidx.window:window",
                     "androidx.fragment:fragment",
                     "androidx.biometric:biometric",
+                    "androidx.appcompat:appcompat",
+                    "androidx.vectordrawable:vectordrawable-animated",
                 )
             }
             val relConfig = signingConfigs.getByName("release")
@@ -93,10 +96,9 @@ android {
             languageVersion.set(JavaLanguageVersion.of(17))
         }
     }
-    // CI fails on any lint warning not in the baseline; regenerate it with ./gradlew updateLintBaseline after
-    // fixing entries. Library-update notices are left to dependency review rather than breaking builds.
+    // CI fails on any lint warning with zero baseline (warningsAsErrors = true). Library-update notices are left
+    // to dependency review rather than breaking builds.
     lint {
-      baseline = file("lint-baseline.xml")
       lintConfig = file("lint.xml")
       warningsAsErrors = true
       abortOnError = true
@@ -122,10 +124,14 @@ android {
           test.systemProperty("roborazzi.test.verify", "true")
           // Robolectric has no window blur; screens are drawn as on a phone that has it on (see CrossWindowBlur.kt).
           test.systemProperty("intelligentsearch.test.crossWindowBlur", "true")
-          // Goldens are inputs: replacing an image must re-run the comparison instead of reusing a cached result.
-          test.inputs.files(project.fileTree("src/test/screenshots")).withPropertyName("screenshotGoldens")
-          // Goldens are recorded on Windows and match on CI's Linux runners; -PskipScreenshots leaves them out of a run.
-          if (project.hasProperty("skipScreenshots")) test.exclude("**/screenshots/**")
+          // Goldens are recorded on Windows and match on CI's Linux runners; -PskipScreenshots leaves them out of a run
+          // and skips registering goldens as task inputs so golden image edits don't bust non-screenshot test caching.
+          if (project.hasProperty("skipScreenshots")) {
+            test.exclude("**/screenshots/**")
+          } else {
+            // Goldens are inputs: replacing an image must re-run the comparison instead of reusing a cached result.
+            test.inputs.files(project.fileTree("src/test/screenshots")).withPropertyName("screenshotGoldens")
+          }
           // The layout audit renders every screen at many device sizes and text sizes; it runs only on request
           // (-PlayoutAudit) and writes its report and captures to build/layout-audit.
           if (!project.hasProperty("layoutAudit")) test.exclude("**/ResponsiveLayoutAuditTest*")
@@ -158,6 +164,10 @@ android {
       resources {
         excludes += listOf(
             "/META-INF/{AL2.0,LGPL2.1}",
+            "/META-INF/LICENSE*",
+            "/META-INF/NOTICE*",
+            "/META-INF/**/LICENSE*",
+            "/META-INF/**/NOTICE*",
             "/META-INF/INDEX.LIST",
             "/META-INF/*.version",
             "/META-INF/DEPENDENCIES",
@@ -170,6 +180,18 @@ android {
       jniLibs {
         useLegacyPackaging = false
       }
+    }
+}
+
+androidComponents {
+    finalizeDsl { ext ->
+        // androidx.baselineprofile copies release's manifest path onto nonMinifiedRelease during its
+        // finalizeDsl callback, discarding app/src/nonMinifiedRelease/AndroidManifest.xml. Re-bind
+        // the build-type overlay manifest here so secondary overlays are exported only in
+        // nonMinifiedRelease for on-device profile collection while release keeps exported="false".
+        ext.sourceSets.findByName("nonMinifiedRelease")
+            ?.manifest
+            ?.srcFile("src/nonMinifiedRelease/AndroidManifest.xml")
     }
 }
 
@@ -254,7 +276,7 @@ dependencies {
   ksp(libs.androidx.appfunctions.compiler)
 }
 
-// The app's code and its unit tests compile with no warnings, as lint runs with none outside its baseline: a
+// The app's code and its unit tests compile with no warnings, as lint runs with zero warnings and no baseline: a
 // deprecation or a nullability mismatch fails the build where it is written. A use that has to stay names its reason
 // in a @Suppress.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {

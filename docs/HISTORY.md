@@ -62,7 +62,8 @@ shipped with. To read release history, use `git log main` or `git log dev`.
 | 9.8 | 141 | see `Release 9.8 (141)` | 2026-11-19 |
 | 9.9.2 | 145 | see `Release 9.9.2 (145)`; 142 to 144 were dev builds before release | 2026-11-28 |
 | 9.9.3 | 146 | see `Release 9.9.3 (146)` | 2026-12-03 |
-| 9.9.4 | 147 | see `Release 9.9.4 (147)` | 2026-12-09 |
+| 9.9.4 | 147 | `4988b48c` | 2026-12-09 |
+| 9.9.5 | 148 | see `Release 9.9.5 (148)` | 2026-12-13 |
 
 Some codes that reached Google Play were never committed with their number: 9.06 (105), 9.1.1 (109), and 111, 117 and
 119. A crash report from one of them belongs to the code between the tags either side of it: 105 sits between
@@ -91,6 +92,7 @@ Crashes already traced to their fixes:
 | `LayoutNodeSubcompositionsState.subcompose` in the overlay's list (a key used twice) | 9.06 (105) | 9.3 (123) (`UniqueLazyItemsTest`) |
 | `Activity.finishAffinity`, "Can not be called to deliver a result" (Back to Home from Settings opened to set up a widget) | 9.6 (134) | 9.6.1 (135): a widget's setup, or Settings opened for an answer, only closes itself |
 | `NavigationEventInput.dispatchOnBackProgressed`, "This input is not added to any dispatcher." (late `BackProgressAnimator` frame after detach on Android 17) | 9.9.2 (144) | 9.9.2 (145): pinned `androidx.navigationevent` + `navigationevent-compose` to `1.2.0` |
+| `MaskedBlurPasses.<clinit>`, SkSL `cannot swizzle value of type 'shader'` under Android 13/14 Skia | 9.9.4 (147) | 9.9.5 (148): `EdgeBlurEffectCache` eagerly validates `asAndroidRenderEffect()` inside `runCatching` with sharp-edge fallback |
 
 ## Commits
 

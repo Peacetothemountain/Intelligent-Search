@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,6 +83,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
@@ -89,10 +91,9 @@ import com.pixel.intelligentsearch.feature.search.today.cards.grid.EditIcons
 import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 /*
@@ -304,49 +305,77 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
     var flips by remember { mutableIntStateOf(0) }
     val shown = chosen.filter { available(context, it, flashlight != null) }
     // Observe Wi-Fi, Bluetooth, Airplane, Location, NFC broadcasts and Auto-Rotate setting changes live while active and
-    // started, unregistering immediately on !active or ON_STOP so tiles stay fresh without leaking background receivers.
+    // started, unregistering synchronously on !active or ON_STOP without waiting on background IO state reads.
     val focused = LocalWindowInfo.current.isWindowFocused
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val appContext = remember(context) { context.applicationContext ?: context }
-    val currentShown by rememberUpdatedState(shown)
-    val states by produceState(emptyMap<QuickControl, Boolean?>(), shown, resumes, flips, focused, active, lifecycle, appContext) {
+    val liveTickFlow = remember { MutableStateFlow(0) }
+    val liveTicks by liveTickFlow.collectAsState()
+    DisposableEffect(active, lifecycle, appContext) {
+        if (!active) return@DisposableEffect onDispose {}
+        var receiverRegistered = false
+        var observerRegistered = false
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                liveTickFlow.update { it + 1 }
+            }
+        }
+        val filter = IntentFilter().apply {
+            for (action in LIVE_CONTROL_BROADCAST_ACTIONS) addAction(action)
+        }
+        val rotationObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                liveTickFlow.update { it + 1 }
+            }
+        }
+        fun register() {
+            if (!receiverRegistered) {
+                receiverRegistered = runCatching {
+                    ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+                    true
+                }.getOrDefault(false)
+            }
+            if (!observerRegistered) {
+                observerRegistered = runCatching {
+                    appContext.contentResolver.registerContentObserver(
+                        Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
+                        false,
+                        rotationObserver
+                    )
+                    true
+                }.getOrDefault(false)
+            }
+        }
+        fun unregister() {
+            if (receiverRegistered) {
+                receiverRegistered = false
+                runCatching { appContext.unregisterReceiver(receiver) }
+            }
+            if (observerRegistered) {
+                observerRegistered = false
+                runCatching { appContext.contentResolver.unregisterContentObserver(rotationObserver) }
+            }
+        }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> register()
+                Lifecycle.Event.ON_STOP -> unregister()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(lifecycleObserver)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            register()
+        }
+        onDispose {
+            lifecycle.removeObserver(lifecycleObserver)
+            unregister()
+        }
+    }
+    val states by produceState(emptyMap<QuickControl, Boolean?>(), shown, resumes, flips, focused, liveTicks, active, lifecycle, appContext) {
         if (!active) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            suspend fun refreshStates() {
-                value = withContext(Dispatchers.IO) { currentShown.associateWith { readState(appContext, it) } }
-            }
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(c: Context, intent: Intent) {
-                    launch { refreshStates() }
-                }
-            }
-            val filter = IntentFilter().apply {
-                for (action in LIVE_CONTROL_BROADCAST_ACTIONS) addAction(action)
-            }
-            val receiverRegistered = runCatching {
-                ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-                true
-            }.getOrDefault(false)
-            val rotationObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) {
-                    launch { refreshStates() }
-                }
-            }
-            val observerRegistered = runCatching {
-                appContext.contentResolver.registerContentObserver(
-                    Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
-                    false,
-                    rotationObserver
-                )
-                true
-            }.getOrDefault(false)
-            try {
-                refreshStates()
-                awaitCancellation()
-            } finally {
-                if (receiverRegistered) runCatching { appContext.unregisterReceiver(receiver) }
-                if (observerRegistered) runCatching { appContext.contentResolver.unregisterContentObserver(rotationObserver) }
-            }
+            value = withContext(Dispatchers.IO) { shown.associateWith { readState(appContext, it) } }
         }
     }
 

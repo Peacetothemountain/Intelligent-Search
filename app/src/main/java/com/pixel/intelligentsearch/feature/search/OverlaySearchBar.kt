@@ -60,6 +60,7 @@ import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.data.*
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
+import com.pixel.intelligentsearch.core.ui.festiveOpticalGlassRim
 import com.pixel.intelligentsearch.core.ui.geminiPlateIdleFlow
 import com.pixel.intelligentsearch.core.ui.materialYouGeminiPlate
 import com.pixel.intelligentsearch.core.ui.plateFlowsWhileIdle
@@ -291,6 +292,11 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     active = voice.active,
                     level = { voice.level },
                     cornerRadiusState = searchBarCornerRadiusState
+                )
+                .festiveOpticalGlassRim(
+                    enabled = fullChristmasBar,
+                    cornerRadius = { searchBarCornerRadiusState.value },
+                    isPaused = isPaused
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -729,20 +735,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             }
         }
         }
-        if (fullChristmasBar) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                barRowContent()
-                com.pixel.intelligentsearch.core.ui.FestiveSearchBarDecoration(
-                    isPaused = isPaused,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(horizontal = 8.dp)
-                        .offset(y = 1.dp)
-                )
-            }
-        } else {
-            barRowContent()
-        }
+        barRowContent()
     }
 }
 

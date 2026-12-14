@@ -1542,19 +1542,31 @@ open class SearchWidgetProvider : AppWidgetProvider() {
 
             bindShape(views, context, config)
             bindBackdrop(views, config, darkConfig)
-            val showGarland = (snapshot?.themeMode ?: ThemeMode.resolve(prefs)).isFestive
+            val activeThemeMode = snapshot?.themeMode ?: ThemeMode.resolve(prefs)
+            val showGarland = activeThemeMode.isFestive
+            val ornateGarland = activeThemeMode.isFullChristmas
             if (showGarland) {
                 views.setViewVisibility(R.id.widget_festive_overlay, View.VISIBLE)
                 val outerRadiusDp = config.shape.outerRadius.toFloat()
                 val lightIsDark = !config.isPillLight
-                val lightGarland = FestiveWidgetGarlandBitmap.render(garlandWidthDp, outerRadiusDp, isDark = lightIsDark)
+                val lightGarland = FestiveWidgetGarlandBitmap.render(
+                    widthDp = garlandWidthDp,
+                    cornerRadiusDp = outerRadiusDp,
+                    isDark = lightIsDark,
+                    ornate = ornateGarland
+                )
                 val darkGarland = if (darkConfig != null) {
                     val darkOuterRadiusDp = darkConfig.shape.outerRadius.toFloat()
                     val darkIsDark = !darkConfig.isPillLight
                     if (darkOuterRadiusDp == outerRadiusDp && darkIsDark == lightIsDark) {
                         null
                     } else {
-                        FestiveWidgetGarlandBitmap.render(garlandWidthDp, darkOuterRadiusDp, isDark = darkIsDark)
+                        FestiveWidgetGarlandBitmap.render(
+                            widthDp = garlandWidthDp,
+                            cornerRadiusDp = darkOuterRadiusDp,
+                            isDark = darkIsDark,
+                            ornate = ornateGarland
+                        )
                     }
                 } else {
                     null

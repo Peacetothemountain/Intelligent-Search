@@ -1456,13 +1456,6 @@ private fun SearchOverlayPanelContainer(
             if (themeMode.isFullChristmas) {
                 com.pixel.intelligentsearch.core.ui.FestiveSnowfallOverlay(isPaused = overlayPaused)
             }
-            if (themeMode.isFestive) {
-                OverlayFestiveTrees(
-                    themeMode = themeMode,
-                    bottomSearch = settingsState.bottomSearch,
-                    overlayPaused = overlayPaused
-                )
-            }
             if (listDetail) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     searchColumn(Modifier.width(listPaneWidth).fillMaxHeight())
@@ -1502,53 +1495,6 @@ private fun SearchOverlayPanelContainer(
 }
 
 @Composable
-private fun BoxScope.OverlayFestiveTrees(
-    themeMode: com.pixel.intelligentsearch.core.theme.ThemeMode,
-    bottomSearch: Boolean,
-    overlayPaused: Boolean
-) {
-    val treeSize = if (themeMode.isFullChristmas) 52.dp else 44.dp
-    if (bottomSearch) {
-        // Two clean top-corner flanking trees stay visible above the keyboard & Quick Apps
-        // without bleeding through translucent Quick Apps pills near the bottom bar.
-        val topTreePad = if (themeMode.isFullChristmas) 44.dp else 32.dp
-        com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
-            size = treeSize,
-            ornate = themeMode.isFullChristmas,
-            isPaused = overlayPaused,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 12.dp, top = topTreePad)
-        )
-        com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
-            size = treeSize,
-            ornate = themeMode.isFullChristmas,
-            isPaused = overlayPaused,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 12.dp, top = topTreePad)
-        )
-    } else {
-        com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
-            size = treeSize,
-            ornate = themeMode.isFullChristmas,
-            isPaused = overlayPaused,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 12.dp, bottom = 12.dp)
-        )
-        com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
-            size = treeSize,
-            ornate = themeMode.isFullChristmas,
-            isPaused = overlayPaused,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 12.dp)
-        )
-    }
-}
-
-@Composable
 private fun SearchOverlayColumnBody(
     bottomSearch: Boolean,
     themeMode: com.pixel.intelligentsearch.core.theme.ThemeMode,
@@ -1569,7 +1515,7 @@ private fun SearchOverlayColumnBody(
     ) {
         val contentOffsetPx = with(density) { 20.dp.toPx() }
         if (!bottomSearch) {
-            Spacer(modifier = Modifier.height(if (themeMode.isFullChristmas) 44.dp else if (themeMode.isFestive) 32.dp else 8.dp))
+            Spacer(modifier = Modifier.height(if (themeMode.isFullChristmas) 30.dp else if (themeMode.isFestive) 24.dp else 8.dp))
             Box(modifier = Modifier.graphicsLayer {
                 val p = if (exitingByBack) 1f else overlayProgressAnim.value.coerceIn(0f, 1f)
                 alpha = p

@@ -126,6 +126,7 @@ import com.pixel.intelligentsearch.core.system.openPendingOrApp
 import com.pixel.intelligentsearch.core.theme.LocalThemeMode
 import com.pixel.intelligentsearch.core.ui.FestiveChristmasTree
 import com.pixel.intelligentsearch.core.ui.FestiveHollySprig
+import com.pixel.intelligentsearch.core.ui.FestiveNordicCabinDiorama
 import com.pixel.intelligentsearch.core.ui.FestiveSnowfallOverlay
 import com.pixel.intelligentsearch.core.ui.FestiveStringLights
 import com.pixel.intelligentsearch.core.ui.christmasCountdownText
@@ -1092,35 +1093,15 @@ internal fun TodayPage(
                                 onEditCard = { editState.enter(it.id) }
                             )
                             if (themeMode.isFestive) {
-                                Row(
+                                val confettiFooter = LocalConfetti.current
+                                FestiveNordicCabinDiorama(
+                                    height = if (themeMode.isFullChristmas) 156.dp else 132.dp,
+                                    isPaused = !active,
+                                    onTreeTap = { pos -> confettiFooter.burst(pos) },
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 6.dp, bottom = 4.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.Bottom
-                                ) {
-                                    val confettiFooter = LocalConfetti.current
-                                    FestiveChristmasTree(
-                                        size = if (themeMode.isFullChristmas) 38.dp else 32.dp,
-                                        ornate = themeMode.isFullChristmas,
-                                        isPaused = !active,
-                                        onTap = { pos -> confettiFooter.burst(pos) }
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    FestiveChristmasTree(
-                                        size = if (themeMode.isFullChristmas) 48.dp else 40.dp,
-                                        ornate = themeMode.isFullChristmas,
-                                        isPaused = !active,
-                                        onTap = { pos -> confettiFooter.burst(pos) }
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    FestiveChristmasTree(
-                                        size = if (themeMode.isFullChristmas) 38.dp else 32.dp,
-                                        ornate = themeMode.isFullChristmas,
-                                        isPaused = !active,
-                                        onTap = { pos -> confettiFooter.burst(pos) }
-                                    )
-                                }
+                                        .padding(top = 8.dp)
+                                        .clip(RoundedCornerShape(24.dp))
+                                )
                             }
                         }
                     }
@@ -1796,8 +1777,8 @@ private fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, bi
     val confetti = LocalConfetti.current
     val view = LocalView.current
     val topHeaderPad = when {
-        themeMode.isFullChristmas -> 42.dp
-        themeMode.isFestive -> 34.dp
+        themeMode.isFullChristmas -> 32.dp
+        themeMode.isFestive -> 26.dp
         else -> 10.dp
     }
     Column(Modifier.padding(start = 4.dp, end = 4.dp, top = topHeaderPad, bottom = 2.dp)) {

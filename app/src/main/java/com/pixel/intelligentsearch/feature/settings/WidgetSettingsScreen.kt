@@ -1148,6 +1148,7 @@ private fun WidgetLivePreviewCard(
                 com.pixel.intelligentsearch.core.ui.FestiveWidgetGarlandPreview(
                     cornerRadiusDp = barShape.outerRadius.toFloat(),
                     isDarkPill = !isPreviewPillLight,
+                    ornate = fullChristmasPreview,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .clip(RoundedCornerShape(barShape.outerRadius.dp))

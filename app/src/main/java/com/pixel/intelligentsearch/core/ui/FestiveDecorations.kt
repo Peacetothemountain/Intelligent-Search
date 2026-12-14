@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.ui
 
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,10 +24,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,46 +67,47 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 
-private val BULB_COLORS_DARK = arrayOf(
-    Color(0xFFFF3B4E), // Classic ruby crimson
-    Color(0xFFFFC947), // Warm champagne amber
-    Color(0xFF28DB82), // Jewel holly emerald
-    Color(0xFF5BC2FF), // Winter ice sapphire
-    Color(0xFFFFF1BA)  // Candlelight warm white
+// Blown-glass fairy light palettes by NG Designs.
+private val BULB_COLORS_DARK_FULL = arrayOf(
+    Color(0xFFFFD772), // Champagne amber
+    Color(0xFFFF3E52), // Classic ruby crimson
+    Color(0xFFFFF0C2), // Candlelight pearl
+    Color(0xFF2CE084), // Jewel holly emerald
+    Color(0xFFFFC456)  // Warm honey gold
 )
 
-// Deep saturated jewel bulb palette for light surfaces (all >= 4:1 on white/frosted light cards).
-private val BULB_COLORS_LIGHT = arrayOf(
-    Color(0xFFC91C32), // Deep ruby crimson
+private val BULB_COLORS_DARK_SUBTLE = arrayOf(
+    Color(0xFFFFE08A), // Warm champagne gold
+    Color(0xFFFFF2CC), // Candlelight ivory
+    Color(0xFFFFD468)  // Soft amber gold
+)
+
+// Deep saturated Murano glass jewel tones for light surfaces (all >= 4:1 on white/alabaster).
+private val BULB_COLORS_LIGHT_FULL = arrayOf(
     Color(0xFFB86B00), // Burnished amber gold
+    Color(0xFFC91C32), // Deep ruby crimson
     Color(0xFF0E7C47), // Jewel holly emerald
     Color(0xFF1467B3), // Deep winter sapphire
-    Color(0xFF8A3FA0)  // Heirloom plum amethyst
+    Color(0xFF9E5A04)  // Warm antique bronze
 )
 
-private val PINE_SHADOW = Color(0xFF0C3822)
-private val PINE_DARK = Color(0xFF145233)
-private val PINE_MID = Color(0xFF1F7A4C)
-private val PINE_LIGHT = Color(0xFF39AD71)
-private val PINE_FROST = Color(0xFF69CE98)
-private val TRUNK_DARK = Color(0xFF52301A)
-private val TRUNK_LIGHT = Color(0xFF7D4E2D)
-private val STAR_GOLD = Color(0xFFFFD85E)
-private val STAR_CORE = Color(0xFFFFFCE6)
-private val BRASS_SOCKET = Color(0xFF4F4028)
-private val BRASS_RIM = Color(0xFFB3945E)
-private val RIBBON_CRIMSON = Color(0xFFD92638)
-private val RIBBON_SHADOW = Color(0xFF8C111E)
-private val RIBBON_HIGHLIGHT = Color(0xFFFF6B78)
-private val HOLLY_RED = Color(0xFFE02B3A)
-private val HOLLY_RED_HI = Color(0xFFFF6E77)
-private val SNOW_PURE = Color(0xFFFFFFFF)
-private val SNOW_ICE_TINT = Color(0xFFD6EEFC)
-private val SNOW_LIGHT_MODE_EDGE = Color(0xFF8AB5D1)
-private val ICICLE_TOP = Color(0xFFEBF7FF)
-private val ICICLE_TIP = Color(0xAA9CD0F0)
+private val BULB_COLORS_LIGHT_SUBTLE = arrayOf(
+    Color(0xFFB86B00), // Burnished amber
+    Color(0xFF9A5A04), // Antique gold
+    Color(0xFFC47B10)  // Warm honey brass
+)
+
+private val SOCKET_DARK = Color(0xFF3B3022)
+private val SOCKET_LIGHT = Color(0xFF4C3D2B)
+private val SOCKET_RIM_DARK = Color(0xB8DAC086)
+private val SOCKET_RIM_LIGHT = Color(0xC7B69862)
+private val FILAMENT_CORE = Color(0xFFFFFEF5)
+
+private val STAR_GOLD_DARK = Color(0xFFF4C553)
+private val STAR_GOLD_LIGHT = Color(0xFFBC8010)
 
 private const val FESTIVE_FRAME_GAP_MS = 32L
 
@@ -115,7 +117,7 @@ private const val FESTIVE_FRAME_GAP_MS = 32L
  */
 private object SharedFestiveClock {
     class Host {
-        val phase: MutableFloatState = mutableFloatStateOf(0.85f)
+        val phase: MutableFloatState = mutableFloatStateOf(3.4f)
         private val activeTokens = LinkedHashSet<Any>()
         var driverToken by mutableStateOf<Any?>(null)
             private set
@@ -209,12 +211,14 @@ private fun rememberFestivePhase(isPaused: Boolean): FloatState {
 }
 
 /**
- * Draped heirloom C9 glass Christmas string lights across the top edge of a surface.
- * - `dense = false` ([com.pixel.intelligentsearch.core.theme.ThemeMode.FESTIVE]): crisp braided cord with
- *   9 sculpted teardrop C9 glass bulbs and soft radial bokeh glow, preserving the user's own palette.
- * - `dense = true` ([com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON]): lush 3-swag
- *   evergreen pine garland with layered pine needle fronds, crimson berry accents, twin velvet ribbon bows
- *   at the swag peaks, and 13 sculpted glowing C9 bulbs.
+ * Architectural blown-glass fairy string lights draped cleanly along the top edge of a surface.
+ * - `dense = false` ([com.pixel.intelligentsearch.core.theme.ThemeMode.FESTIVE]): fine braided
+ *   champagne-bronze wire with 7 monochromatic warm champagne-candlelight blown-glass bulbs so the
+ *   user's wallpaper palette remains undisturbed.
+ * - `dense = true` ([com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON]): graceful
+ *   3-swag catenary with 11 multi-layer optical jewel blown-glass bulbs (champagne gold, ruby,
+ *   emerald, candlelight) featuring wide inverse-square ambient glow, inner HDR corona, machined
+ *   brass collar, tungsten filament core, and Fresnel specular catchlight.
  */
 @Composable
 fun FestiveStringLights(
@@ -224,8 +228,7 @@ fun FestiveStringLights(
 ) {
     val phase = rememberFestivePhase(isPaused)
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val heightDp = if (dense) 50.dp else 36.dp
-    val garlandLayer = if (dense) rememberGraphicsLayer() else null
+    val heightDp = if (dense) 38.dp else 30.dp
     Spacer(
         modifier = modifier
             .fillMaxWidth()
@@ -235,34 +238,30 @@ fun FestiveStringLights(
                 val w = size.width
                 val h = size.height
                 val swags = if (dense) 3 else 2
-                val sag = if (dense) h * 0.44f else h * 0.42f
                 val topY = h * 0.14f
+                val sag = if (dense) h * 0.38f else h * 0.36f
                 val swagW = (w + 8f) / swags
 
                 val cordPath = Path().apply {
                     moveTo(-4f, topY)
                     for (i in 0 until swags) {
                         val x0 = -4f + i * swagW
-                        val cx = x0 + swagW * 0.5f
-                        val x1 = x0 + swagW
-                        quadraticTo(cx, topY + sag * 2f, x1, topY)
+                        quadraticTo(x0 + swagW * 0.5f, topY + sag * 2f, x0 + swagW, topY)
                     }
                 }
 
-                // Sample helper for exact quadratic swag position + slope
                 fun swagY(frac: Float): Float {
                     val local = (frac * swags) % 1f
-                    return topY + 2f * local * (1f - local) * sag * 2f
+                    return topY + 4f * local * (1f - local) * sag
                 }
 
                 fun swagSlopeDeg(frac: Float): Float {
                     val local = (frac * swags) % 1f
                     val dy = (1f - 2f * local) * 4f * sag
-                    val dx = swagW
-                    return (atan2(dy, dx) * (180.0 / PI)).toFloat() * 0.42f
+                    return (atan2(dy, swagW) * (180.0 / PI)).toFloat() * 0.30f
                 }
 
-                val bulbCount = if (dense) 13 else 9
+                val bulbCount = if (dense) 11 else 7
                 val bulbXs = FloatArray(bulbCount)
                 val bulbYs = FloatArray(bulbCount)
                 val bulbTiltDeg = FloatArray(bulbCount)
@@ -273,170 +272,35 @@ fun FestiveStringLights(
                     bulbTiltDeg[i] = swagSlopeDeg(frac)
                 }
 
-                val bulbR = (if (dense) 4.4.dp else 3.8.dp).toPx()
-                val haloR = bulbR * (if (dense) 4.2f else 3.4f)
-                val bulbPath = createC9BulbPath(bulbR)
-                val filamentPath = createC9BulbPath(bulbR * 0.48f)
-
-                // Cached smooth radial bokeh brushes (zero allocations during draw)
-                val bulbPalette = if (isDark) BULB_COLORS_DARK else BULB_COLORS_LIGHT
-                val haloMul = if (isDark) 1f else 0.52f
-                val radialHaloBrushes = Array(bulbPalette.size) { idx ->
-                    val c = bulbPalette[idx]
-                    Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to c.copy(alpha = (if (dense) 0.58f else 0.46f) * haloMul),
-                            0.35f to c.copy(alpha = (if (dense) 0.24f else 0.18f) * haloMul),
-                            1.0f to Color.Transparent
-                        ),
-                        center = Offset(0f, bulbR * 1.15f),
-                        radius = haloR
-                    )
-                }
-                val bulbRimStroke = if (isDark) null else Stroke(width = 0.65.dp.toPx(), join = StrokeJoin.Round)
-                val filamentAlphaMul = if (isDark) 0.64f else 0.34f
-
-                // Precompute pine needle fronds + berry positions for Tis the Season
-                val frondCount = if (dense) 44 else 0
-                val frondStartX = FloatArray(frondCount)
-                val frondStartY = FloatArray(frondCount)
-                val frondEndX = FloatArray(frondCount)
-                val frondEndY = FloatArray(frondCount)
-                val frondColorIdx = IntArray(frondCount)
-                val frondLenPx = 6.5.dp.toPx()
-                for (s in 0 until frondCount) {
-                    val frac = (s + 0.5f) / frondCount
-                    val sx = w * frac
-                    val sy = swagY(frac)
-                    val side = if (s % 2 == 0) 1f else -1f
-                    val angleSpread = 0.55f + (s % 3) * 0.22f
-                    val len = frondLenPx * (0.78f + (s % 4) * 0.12f)
-                    frondStartX[s] = sx
-                    frondStartY[s] = sy
-                    frondEndX[s] = sx + side * len * 0.65f
-                    frondEndY[s] = sy + (if (s % 5 == 0) -0.35f else 1f) * len * angleSpread
-                    frondColorIdx[s] = s % 3
-                }
-                val frondColors = arrayOf(PINE_SHADOW, PINE_MID, PINE_LIGHT)
-                val frondStrokeWidth = 1.8.dp.toPx()
-
-                val cordColor = if (dense) PINE_SHADOW else if (isDark) Color(0xAA7F9E8F) else Color(0xAA3A5245)
-                val cordStroke = Stroke(width = (if (dense) 4.4.dp else 1.7.dp).toPx(), cap = StrokeCap.Round)
-                val garlandMidStroke = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
-                val garlandFrostStroke = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
-                val bowScale = (h * 0.025f).coerceIn(0.75f, 1.35f)
-                val bowX1 = w / 3f
-                val bowX2 = (w * 2f) / 3f
-                val bowY = topY + 2.dp.toPx()
-                val berryR = 1.7.dp.toPx()
-                val berryOffsetY = 1.dp.toPx()
-                val intW = ceil(w).toInt()
-                val intH = ceil(h).toInt()
-                var garlandRecorded = false
+                val bulbScale = (if (dense) 0.94f else 0.84f) * density
+                val bulbResources = OpticalBulbResources(
+                    palette = when {
+                        dense && isDark -> BULB_COLORS_DARK_FULL
+                        dense -> BULB_COLORS_LIGHT_FULL
+                        isDark -> BULB_COLORS_DARK_SUBTLE
+                        else -> BULB_COLORS_LIGHT_SUBTLE
+                    },
+                    isDark = isDark,
+                    unitPx = bulbScale
+                )
+                val cordColor = if (isDark) Color(0x57CABCA0) else Color(0x5C362E26)
+                val cordStroke = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
 
                 onDrawBehind {
                     val t = phase.floatValue
-                    if (dense) {
-                        if (garlandLayer != null && intW > 0 && intH > 0) {
-                            if (!garlandRecorded) {
-                                garlandRecorded = true
-                                garlandLayer.record(IntSize(intW, intH)) {
-                                    // Layered evergreen pine garland: deep shadow spine + needle fronds + bright highlight
-                                    drawPath(cordPath, color = PINE_SHADOW.copy(alpha = 0.96f), style = cordStroke)
-                                    for (s in 0 until frondCount) {
-                                        drawLine(
-                                            color = frondColors[frondColorIdx[s]],
-                                            start = Offset(frondStartX[s], frondStartY[s]),
-                                            end = Offset(frondEndX[s], frondEndY[s]),
-                                            strokeWidth = frondStrokeWidth,
-                                            cap = StrokeCap.Round
-                                        )
-                                    }
-                                    drawPath(cordPath, color = PINE_MID.copy(alpha = 0.85f), style = garlandMidStroke)
-                                    drawPath(cordPath, color = PINE_FROST.copy(alpha = 0.45f), style = garlandFrostStroke)
-
-                                    // Tiny glossy crimson berries nestled into the pine boughs
-                                    for (b in 0 until 6) {
-                                        val frac = (b + 0.5f) / 6f
-                                        val bx = w * frac
-                                        val by = swagY(frac) + berryOffsetY
-                                        drawCircle(HOLLY_RED, radius = berryR, center = Offset(bx - berryR * 0.7f, by))
-                                        drawCircle(HOLLY_RED_HI, radius = berryR * 0.9f, center = Offset(bx + berryR * 0.75f, by + berryR * 0.35f))
-                                    }
-
-                                    // Twin crimson velvet bows tied cleanly at the swag peaks
-                                    drawVelvetBowAt(Offset(bowX1, bowY), bowScale)
-                                    drawVelvetBowAt(Offset(bowX2, bowY), bowScale)
-                                }
-                            }
-                            drawLayer(garlandLayer)
-                        }
-                    } else {
-                        drawPath(cordPath, color = cordColor, style = cordStroke)
-                    }
-
-                    // Sculpted teardrop C9 bulbs with gentle breeze sway and smooth bokeh bloom
+                    drawPath(cordPath, color = cordColor, style = cordStroke)
                     for (i in 0 until bulbCount) {
-                        val bx = bulbXs[i]
-                        val by = bulbYs[i]
-                        val colorIdx = i % bulbPalette.size
-                        val c = bulbPalette[colorIdx]
-                        // Dual-wave heirloom twinkle: steady warm glow + soft alternating shimmer
-                        val primaryWave = 0.5f + 0.5f * sin(t * 2.1f + i * 1.45f)
-                        val shimmerWave = 0.5f + 0.5f * sin(t * 4.3f - i * 2.1f)
-                        val brightness = 0.68f + 0.24f * primaryWave + 0.08f * shimmerWave
-                        val swayDeg = bulbTiltDeg[i] + sin(t * 1.35f + i * 0.9f) * 3.2f
-
-                        translate(left = bx, top = by) {
-                            rotate(degrees = swayDeg, pivot = Offset.Zero) {
-                                // Smooth radial bokeh halo
-                                drawCircle(
-                                    brush = radialHaloBrushes[colorIdx],
-                                    radius = haloR * (0.90f + 0.14f * brightness),
-                                    center = Offset(0f, bulbR * 1.15f),
-                                    alpha = brightness
-                                )
-                                // Brass socket collar + highlight rim
-                                drawRoundRect(
-                                    color = BRASS_SOCKET,
-                                    topLeft = Offset(-bulbR * 0.44f, -bulbR * 0.20f),
-                                    size = Size(bulbR * 0.88f, bulbR * 0.62f),
-                                    cornerRadius = CornerRadius(bulbR * 0.16f, bulbR * 0.16f)
-                                )
-                                drawLine(
-                                    color = BRASS_RIM,
-                                    start = Offset(-bulbR * 0.36f, bulbR * 0.28f),
-                                    end = Offset(bulbR * 0.36f, bulbR * 0.28f),
-                                    strokeWidth = (bulbR * 0.16f).coerceAtLeast(1f),
-                                    cap = StrokeCap.Round
-                                )
-                                // Teardrop C9 glass body
-                                drawPath(
-                                    path = bulbPath,
-                                    color = c.copy(alpha = (0.88f + 0.12f * brightness).coerceIn(0f, 1f))
-                                )
-                                if (bulbRimStroke != null) {
-                                    drawPath(
-                                        path = bulbPath,
-                                        color = Color(0x38000000),
-                                        style = bulbRimStroke
-                                    )
-                                }
-                                // Incandescent inner filament glow
-                                translate(left = 0f, top = bulbR * 0.48f) {
-                                    drawPath(
-                                        path = filamentPath,
-                                        color = STAR_CORE.copy(alpha = filamentAlphaMul * brightness)
-                                    )
-                                }
-                                // Crisp curved glass specular glint
-                                drawCircle(
-                                    color = Color.White.copy(alpha = 0.88f * brightness),
-                                    radius = bulbR * 0.24f,
-                                    center = Offset(-bulbR * 0.28f, bulbR * 0.92f)
-                                )
-                            }
-                        }
+                        val slow = 0.5f + 0.5f * sin(t * 1.4f + i * 1.55f)
+                        val brightness = (0.74f + 0.26f * slow).coerceIn(0f, 1.15f)
+                        val swayDeg = bulbTiltDeg[i] + sin(t * 0.95f + i * 0.85f) * 1.9f
+                        drawOpticalFairyBulb(
+                            res = bulbResources,
+                            x = bulbXs[i],
+                            y = bulbYs[i],
+                            tiltDeg = swayDeg,
+                            colorIdx = i % bulbResources.palette.size,
+                            brightness = brightness
+                        )
                     }
                 }
             }
@@ -444,12 +308,12 @@ fun FestiveStringLights(
 }
 
 /**
- * Hand-crafted multi-tier sculpted Nordic spruce Christmas tree with shaded pine boughs, golden pearl
- * garlands, glossy 3D ornaments, crimson tree skirt, and radiant 8-point Bethlehem star topper.
- * - When [ornate] is true ([com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON]): adds
- *   soft snow pillows along the bough edges, brighter starlight aura, and miniature wrapped gifts at the base.
- * - When [onTap] is provided: tapping the tree triggers a Pixel haptic tick, a golden twinkle cascade
- *   down the ornaments, and invokes [onTap] with the tree's center in window coordinates.
+ * Rotating 3D Helical Light Christmas Tree by **NG Designs**.
+ *
+ * Projects a perspective double-helix of luminous champagne-gold, ruby, and emerald glass light
+ * pearls wrapped around a translucent Murano Fresnel glass cone core, topped with a 4-point
+ * optical diffraction star. All coordinate and depth-sort buffers are allocated once in
+ * [drawWithCache] so animation frames allocate zero objects.
  */
 @Composable
 fun FestiveChristmasTree(
@@ -461,11 +325,11 @@ fun FestiveChristmasTree(
 ) {
     var onScreen by remember { mutableStateOf(true) }
     val phase = rememberFestivePhase(isPaused || !onScreen)
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val view = LocalView.current
     val context = LocalContext.current
     var sparkleStartPhase by remember { mutableFloatStateOf(-10f) }
     var windowCenter by remember { mutableStateOf(Offset.Unspecified) }
-    val staticTreeLayer = rememberGraphicsLayer()
 
     val visibilityMod = Modifier.onGloballyPositioned { coords ->
         val bounds = coords.boundsInWindow()
@@ -491,232 +355,310 @@ fun FestiveChristmasTree(
             .then(interactionMod)
             .clearAndSetSemantics {}
             .drawWithCache {
-                val w = this.size.width
-                val h = this.size.height
-                val cx = w * 0.5f
-
-                // 4 lush scalloped evergreen tiers (bottom -> top) with curved bough scallops
-                fun scallopedTier(apexY: Float, baseY: Float, halfW: Float, drop: Float): Path = Path().apply {
-                    val left = cx - halfW
-                    val right = cx + halfW
-                    moveTo(cx, apexY)
-                    quadraticTo(cx - halfW * 0.45f, (apexY + baseY) * 0.54f, left, baseY)
-                    // 3 gentle organic bough scallops along the bottom edge
-                    val seg = (right - left) / 3f
-                    quadraticTo(left + seg * 0.5f, baseY + drop, left + seg, baseY + drop * 0.18f)
-                    quadraticTo(cx, baseY + drop * 1.15f, left + seg * 2f, baseY + drop * 0.18f)
-                    quadraticTo(right - seg * 0.5f, baseY + drop, right, baseY)
-                    quadraticTo(cx + halfW * 0.45f, (apexY + baseY) * 0.54f, cx, apexY)
-                    close()
-                }
-
-                val tier1 = scallopedTier(h * 0.44f, h * 0.83f, w * 0.42f, h * 0.045f)
-                val tier2 = scallopedTier(h * 0.30f, h * 0.67f, w * 0.36f, h * 0.042f)
-                val tier3 = scallopedTier(h * 0.19f, h * 0.51f, w * 0.29f, h * 0.038f)
-                val tier4 = scallopedTier(h * 0.11f, h * 0.36f, w * 0.21f, h * 0.032f)
-
-                val tier1Brush = Brush.verticalGradient(listOf(PINE_MID, PINE_DARK, PINE_SHADOW), h * 0.44f, h * 0.88f)
-                val tier2Brush = Brush.verticalGradient(listOf(PINE_LIGHT, PINE_MID, PINE_DARK), h * 0.30f, h * 0.72f)
-                val tier3Brush = Brush.verticalGradient(listOf(PINE_LIGHT, PINE_MID, PINE_DARK), h * 0.19f, h * 0.55f)
-                val tier4Brush = Brush.verticalGradient(listOf(PINE_FROST, PINE_LIGHT, PINE_MID), h * 0.11f, h * 0.40f)
-                val trunkBrush = Brush.horizontalGradient(listOf(TRUNK_DARK, TRUNK_LIGHT, TRUNK_DARK), cx - w * 0.09f, cx + w * 0.09f)
-
-                // Snow pillows perched on upper bough slopes in Tis the Season
-                val snowCap4 = Path().apply {
-                    moveTo(cx, h * 0.11f)
-                    quadraticTo(cx - w * 0.10f, h * 0.20f, cx - w * 0.16f, h * 0.29f)
-                    quadraticTo(cx - w * 0.04f, h * 0.26f, cx + w * 0.05f, h * 0.28f)
-                    quadraticTo(cx + w * 0.12f, h * 0.23f, cx + w * 0.15f, h * 0.27f)
-                    quadraticTo(cx + w * 0.08f, h * 0.18f, cx, h * 0.11f)
-                    close()
-                }
-                val snowCap3 = Path().apply {
-                    moveTo(cx - w * 0.25f, h * 0.49f)
-                    quadraticTo(cx - w * 0.14f, h * 0.44f, cx - w * 0.05f, h * 0.49f)
-                    quadraticTo(cx - w * 0.15f, h * 0.53f, cx - w * 0.25f, h * 0.49f)
-                    close()
-                }
-                val snowCap2 = Path().apply {
-                    moveTo(cx + w * 0.06f, h * 0.65f)
-                    quadraticTo(cx + w * 0.20f, h * 0.60f, cx + w * 0.33f, h * 0.66f)
-                    quadraticTo(cx + w * 0.20f, h * 0.70f, cx + w * 0.06f, h * 0.65f)
-                    close()
-                }
-                val snowCap1 = Path().apply {
-                    moveTo(cx - w * 0.38f, h * 0.81f)
-                    quadraticTo(cx - w * 0.22f, h * 0.77f, cx - w * 0.10f, h * 0.82f)
-                    quadraticTo(cx - w * 0.24f, h * 0.86f, cx - w * 0.38f, h * 0.81f)
-                    close()
-                }
-                val snowBrush = Brush.verticalGradient(listOf(SNOW_PURE, SNOW_ICE_TINT), 0f, h)
-
-                // Draped golden garlands across tiers
-                val garland1 = Path().apply {
-                    moveTo(cx - w * 0.17f, h * 0.33f)
-                    quadraticTo(cx, h * 0.40f, cx + w * 0.19f, h * 0.34f)
-                }
-                val garland2 = Path().apply {
-                    moveTo(cx - w * 0.27f, h * 0.50f)
-                    quadraticTo(cx, h * 0.59f, cx + w * 0.28f, h * 0.51f)
-                }
-                val garland3 = Path().apply {
-                    moveTo(cx - w * 0.35f, h * 0.72f)
-                    quadraticTo(cx, h * 0.82f, cx + w * 0.36f, h * 0.73f)
-                }
-
-                val starCenter = Offset(cx, h * 0.095f)
-                val starOuter = createFivePointStarPath(starCenter.x, starCenter.y, w * 0.125f, w * 0.048f)
-                val starHaloBrush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to STAR_CORE.copy(alpha = if (ornate) 0.90f else 0.70f),
-                        0.40f to STAR_GOLD.copy(alpha = if (ornate) 0.48f else 0.30f),
-                        1.0f to Color.Transparent
-                    ),
-                    center = starCenter,
-                    radius = w * (if (ornate) 0.26f else 0.19f)
+                val treeCache = HelicalTreeCache(
+                    cx = this.size.width * 0.5f,
+                    bottomY = this.size.height * 0.96f,
+                    height = this.size.height * 0.90f,
+                    isDark = isDark,
+                    ornate = ornate
                 )
-
-                val ornaments = arrayOf(
-                    Offset(cx - w * 0.09f, h * 0.29f),
-                    Offset(cx + w * 0.09f, h * 0.34f),
-                    Offset(cx - w * 0.18f, h * 0.47f),
-                    Offset(cx + w * 0.02f, h * 0.49f),
-                    Offset(cx + w * 0.19f, h * 0.48f),
-                    Offset(cx - w * 0.24f, h * 0.64f),
-                    Offset(cx - w * 0.03f, h * 0.66f),
-                    Offset(cx + w * 0.21f, h * 0.64f),
-                    Offset(cx - w * 0.25f, h * 0.80f),
-                    Offset(cx + w * 0.14f, h * 0.80f)
-                )
-                val ornamentR = (w * 0.044f).coerceAtLeast(1.8f)
-                val garlandStroke = Stroke(width = (w * 0.025f).coerceAtLeast(1.1f), cap = StrokeCap.Round)
-                val layerW = ceil(w).toInt().coerceAtLeast(1)
-                val layerH = ceil(h).toInt().coerceAtLeast(1)
-                // Record static skirt, trunk, spruce tiers, and snow caps once per size/ornate change so animated
-                // twinkle frames blit a single GPU layer instead of re-rasterizing 10+ gradient vector paths.
-                staticTreeLayer.record(size = IntSize(layerW, layerH)) {
-                    drawOval(
-                        color = RIBBON_SHADOW.copy(alpha = 0.88f),
-                        topLeft = Offset(cx - w * 0.22f, h * 0.90f),
-                        size = Size(w * 0.44f, h * 0.08f)
-                    )
-                    drawRoundRect(
-                        brush = trunkBrush,
-                        topLeft = Offset(cx - w * 0.075f, h * 0.83f),
-                        size = Size(w * 0.15f, h * 0.12f),
-                        cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
-                    )
-                    drawPath(tier1, brush = tier1Brush)
-                    drawPath(tier2, brush = tier2Brush)
-                    drawPath(tier3, brush = tier3Brush)
-                    drawPath(tier4, brush = tier4Brush)
-                    if (ornate) {
-                        drawPath(snowCap1, brush = snowBrush, alpha = 0.86f)
-                        drawPath(snowCap2, brush = snowBrush, alpha = 0.88f)
-                        drawPath(snowCap3, brush = snowBrush, alpha = 0.90f)
-                        drawPath(snowCap4, brush = snowBrush, alpha = 0.92f)
-                    }
-                }
-
                 onDrawBehind {
                     val t = phase.floatValue
                     val burstElapsed = (t - sparkleStartPhase).let { if (it in 0f..1.4f) it else -1f }
-                    val burstBoost = if (burstElapsed >= 0f) (1f - burstElapsed / 1.4f) else 0f
-
-                    drawLayer(staticTreeLayer)
-
-                    // Golden tinsel garlands
-                    val garlandAlpha = (0.72f + 0.24f * burstBoost).coerceIn(0f, 1f)
-                    drawPath(garland1, color = STAR_GOLD.copy(alpha = garlandAlpha), style = garlandStroke)
-                    drawPath(garland2, color = STAR_GOLD.copy(alpha = garlandAlpha * 0.95f), style = garlandStroke)
-                    drawPath(garland3, color = STAR_GOLD.copy(alpha = garlandAlpha * 0.90f), style = garlandStroke)
-
-                    // 3D-shaded glowing ornaments
-                    for (i in ornaments.indices) {
-                        val pos = ornaments[i]
-                        val wave = 0.5f + 0.5f * sin(t * 2.6f + i * 1.35f)
-                        val boost = (wave + burstBoost * 0.85f).coerceIn(0f, 1f)
-                        val color = BULB_COLORS_DARK[i % BULB_COLORS_DARK.size]
-                        drawCircle(
-                            color = color.copy(alpha = 0.34f * (0.55f + 0.45f * boost)),
-                            radius = ornamentR * (1.85f + 0.45f * burstBoost),
-                            center = pos
-                        )
-                        drawCircle(color = color, radius = ornamentR, center = pos)
-                        // Specular crescent glint
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.82f),
-                            radius = ornamentR * 0.32f,
-                            center = Offset(pos.x - ornamentR * 0.28f, pos.y - ornamentR * 0.28f)
-                        )
-                    }
-
-                    // Miniature wrapped Christmas gifts tucked at the base in Tis the Season
-                    if (ornate) {
-                        // Left crimson present with gold cross ribbon
-                        val g1X = cx - w * 0.28f
-                        val g1Y = h * 0.86f
-                        val g1W = w * 0.16f
-                        val g1H = h * 0.11f
-                        drawRoundRect(
-                            color = RIBBON_CRIMSON,
-                            topLeft = Offset(g1X, g1Y),
-                            size = Size(g1W, g1H),
-                            cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
-                        )
-                        drawRect(STAR_GOLD, Offset(g1X + g1W * 0.42f, g1Y), Size(g1W * 0.16f, g1H))
-                        drawRect(STAR_GOLD, Offset(g1X, g1Y + g1H * 0.40f), Size(g1W, g1H * 0.18f))
-
-                        // Right winter-blue present with crimson ribbon
-                        val g2X = cx + w * 0.13f
-                        val g2Y = h * 0.875f
-                        val g2W = w * 0.145f
-                        val g2H = h * 0.095f
-                        drawRoundRect(
-                            color = Color(0xFF2D8EC7),
-                            topLeft = Offset(g2X, g2Y),
-                            size = Size(g2W, g2H),
-                            cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
-                        )
-                        drawRect(RIBBON_HIGHLIGHT, Offset(g2X + g2W * 0.42f, g2Y), Size(g2W * 0.16f, g2H))
-                        drawRect(RIBBON_HIGHLIGHT, Offset(g2X, g2Y + g2H * 0.40f), Size(g2W, g2H * 0.18f))
-                    }
-
-                    // Radiant Bethlehem star topper with soft glow & cross-flare
-                    val starPulse = (0.76f + 0.24f * sin(t * 2.2f) + 0.35f * burstBoost).coerceIn(0f, 1.25f)
-                    drawCircle(
-                        brush = starHaloBrush,
-                        radius = w * (if (ornate) 0.26f else 0.19f) * (0.92f + 0.12f * starPulse),
-                        center = starCenter,
-                        alpha = starPulse.coerceIn(0f, 1f)
-                    )
-                    // Crisp horizontal & vertical starlight twinkle rays
-                    val rayLen = w * (if (ornate) 0.18f else 0.13f) * (0.85f + 0.20f * starPulse)
-                    drawLine(
-                        color = STAR_CORE.copy(alpha = 0.65f * starPulse.coerceIn(0f, 1f)),
-                        start = Offset(starCenter.x - rayLen, starCenter.y),
-                        end = Offset(starCenter.x + rayLen, starCenter.y),
-                        strokeWidth = (w * 0.020f).coerceAtLeast(1f),
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = STAR_CORE.copy(alpha = 0.65f * starPulse.coerceIn(0f, 1f)),
-                        start = Offset(starCenter.x, starCenter.y - rayLen),
-                        end = Offset(starCenter.x, starCenter.y + rayLen),
-                        strokeWidth = (w * 0.020f).coerceAtLeast(1f),
-                        cap = StrokeCap.Round
-                    )
-                    drawPath(starOuter, color = STAR_GOLD)
-                    drawCircle(color = STAR_CORE, radius = w * 0.036f, center = starCenter)
+                    val spinBoost = if (burstElapsed >= 0f) (1f - burstElapsed / 1.4f) else 0f
+                    drawHelicalLightTree(treeCache, t, spinBoost)
                 }
             }
     )
 }
 
 /**
- * Full-screen 3-layer cinematic winter snowfall for [com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON].
- * Combines far out-of-focus snow bokeh orbs, mid swaying snow flurries, and foreground slowly rotating
- * 6-branch dendritic ice crystals with subtle top-edge winter warmth — zero per-frame allocations.
+ * Editorial atmospheric Nordic Cabin, layered snow-dusted Alpine Pines, and Hero 3D Helical Light
+ * Tree diorama for the Discover (`TodayPage`) footer by **NG Designs**.
+ *
+ * Performance guarantee: ALL static layers (alpine mountain peaks, misty far treeline, valley fog,
+ * rolling snowdrifts, winding snow path, painterly drooping conifers with volumetric snow pillows,
+ * and 3/4-perspective dark cedar timber cabin with overhanging snow roof & stone chimney) are
+ * recorded ONCE into a GPU [rememberGraphicsLayer]. Animated ticks blit that single GPU layer and
+ * draw only the gentle hearth firelight pulse, 5 translucent chimney smoke wisps, and the rotating
+ * 3D Helical Light Tree — pausing immediately when scrolled off-screen.
+ */
+@Composable
+fun FestiveNordicCabinDiorama(
+    modifier: Modifier = Modifier,
+    height: Dp = 152.dp,
+    isPaused: Boolean = false,
+    onTreeTap: ((Offset) -> Unit)? = null
+) {
+    var onScreen by remember { mutableStateOf(true) }
+    val phase = rememberFestivePhase(isPaused || !onScreen)
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val view = LocalView.current
+    val context = LocalContext.current
+    var sparkleStartPhase by remember { mutableFloatStateOf(-10f) }
+    var treeWindowCenter by remember { mutableStateOf(Offset.Unspecified) }
+    val staticSceneLayer = rememberGraphicsLayer()
+
+    Spacer(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .onGloballyPositioned { coords ->
+                val bounds = coords.boundsInWindow()
+                onScreen = bounds.width > 0f && bounds.height > 0f
+                if (bounds.width > 0f && bounds.height > 0f) {
+                    treeWindowCenter = Offset(
+                        x = bounds.left + bounds.width * 0.72f,
+                        y = bounds.top + bounds.height * 0.58f
+                    )
+                }
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                sparkleStartPhase = phase.floatValue
+                PixelHapticEngine.playButtonTap(context, view)
+                if (treeWindowCenter != Offset.Unspecified) onTreeTap?.invoke(treeWindowCenter)
+            }
+            .clearAndSetSemantics {}
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val intW = ceil(w).toInt().coerceAtLeast(1)
+                val intH = ceil(h).toInt().coerceAtLeast(1)
+
+                // Cabin anchor geometry shared between static GPU cache and animated hearth glow.
+                val cabCx = w * 0.44f
+                val cabBaseY = h * 0.85f
+                val frontW = minOf(56.dp.toPx(), w * 0.165f)
+                val sideW = frontW * 0.42f
+                val wallH = frontW * 0.56f
+                val roofH = frontW * 0.46f
+                val fLeft = cabCx - frontW * 0.58f
+                val fRight = fLeft + frontW
+                val sRight = fRight + sideW
+                val wallTop = cabBaseY - wallH
+                val ridgeX = (fLeft + fRight) * 0.5f
+                val ridgeY = wallTop - roofH
+
+                val chimX = ridgeX + frontW * 0.42f
+                val chimTopY = ridgeY - 3.dp.toPx()
+
+                val winW = frontW * 0.34f
+                val winH = wallH * 0.48f
+                val winX = fLeft + frontW * 0.12f
+                val winY = wallTop + wallH * 0.24f
+
+                val swX = fRight + sideW * 0.28f
+                val swY = wallTop + wallH * 0.25f
+                val swW = sideW * 0.44f
+                val swH = wallH * 0.38f
+
+                val doorW = frontW * 0.20f
+                val doorH = wallH * 0.68f
+                val doorX = fRight - frontW * 0.32f
+                val doorY = cabBaseY - doorH
+                val lanternPos = Offset(doorX - 3.4.dp.toPx(), doorY + 4.2.dp.toPx())
+                val loftPath = Path().apply {
+                    val loftY = ridgeY + roofH * 0.42f
+                    val half = 4.2.dp.toPx()
+                    moveTo(ridgeX, loftY)
+                    lineTo(ridgeX - half, loftY + 6.2.dp.toPx())
+                    lineTo(ridgeX + half, loftY + 6.2.dp.toPx())
+                    close()
+                }
+
+                // Record entire static diorama once on first draw into GPU GraphicsLayer (zero per-frame path rasterization).
+                var sceneRecorded = false
+
+                // Cached animated brushes (zero per-frame allocations).
+                val spillCenter = Offset(cabCx + 4.dp.toPx(), cabBaseY + 4.dp.toPx())
+                val spillRadius = frontW * 1.80f
+                val spillBrush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFFFFD070).copy(alpha = if (isDark) 0.50f else 0.28f),
+                        0.45f to Color(0xFFFFA03E).copy(alpha = if (isDark) 0.20f else 0.10f),
+                        1.0f to Color.Transparent
+                    ),
+                    center = spillCenter,
+                    radius = spillRadius
+                )
+                val winCenter = Offset(winX + winW * 0.5f, winY + winH * 0.5f)
+                val winHaloR = winW * 1.25f
+                val winHaloBrush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFFFFD06E).copy(alpha = if (isDark) 0.54f else 0.26f),
+                        1.0f to Color.Transparent
+                    ),
+                    center = winCenter,
+                    radius = winHaloR
+                )
+                val winFillBrush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFFC260), Color(0xFFFFE492), Color(0xFFFFF6C8)),
+                    startY = winY,
+                    endY = winY + winH
+                )
+                val lanternHaloR = 9.dp.toPx()
+                val lanternBrush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFFFFF2BC),
+                        0.42f to Color(0x70FFBA52),
+                        1.0f to Color.Transparent
+                    ),
+                    center = lanternPos,
+                    radius = lanternHaloR
+                )
+                val smokeUnitBrush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to (if (isDark) Color(0xFFDCEDF8) else Color(0xFF8098AA)),
+                        1.0f to Color.Transparent
+                    ),
+                    center = Offset.Zero,
+                    radius = 1f
+                )
+                val frameColor = if (isDark) Color(0xFF1C1410) else Color(0xFF2E2018)
+                val sillColor = if (isDark) Color(0xFFDCEEF8) else Color.White
+                val winFrameStroke = Stroke(width = 1.dp.toPx())
+                val sideWinStroke = Stroke(width = 0.85.dp.toPx())
+                val smokeRisePx = 28.dp.toPx()
+                val smokeDriftX = 11.dp.toPx()
+                val smokeBaseR = 3.2.dp.toPx()
+                val smokeGrowR = 8.2.dp.toPx()
+
+                // Hero 3D Helical Light Tree standing beside the glowing Nordic cabin.
+                val heroTree = HelicalTreeCache(
+                    cx = w * 0.72f,
+                    bottomY = h * 0.94f,
+                    height = h * 0.72f,
+                    isDark = isDark,
+                    ornate = true
+                )
+
+                onDrawBehind {
+                    val t = phase.floatValue
+                    val burstElapsed = (t - sparkleStartPhase).let { if (it in 0f..1.4f) it else -1f }
+                    val spinBoost = if (burstElapsed >= 0f) (1f - burstElapsed / 1.4f) else 0f
+                    val firePulse = (0.90f + 0.08f * sin(t * 2.5f) + 0.03f * sin(t * 5.3f)).coerceIn(0.82f, 1.0f)
+
+                    // 1. Record static backdrop once per size/theme, then single GPU blit every frame.
+                    if (!sceneRecorded) {
+                        sceneRecorded = true
+                        staticSceneLayer.record(IntSize(intW, intH)) {
+                            drawStaticNordicCabinBackdrop(
+                                w = w,
+                                h = h,
+                                isDark = isDark,
+                                cabCx = cabCx,
+                                cabBaseY = cabBaseY,
+                                frontW = frontW,
+                                sideW = sideW,
+                                wallH = wallH,
+                                roofH = roofH,
+                                fLeft = fLeft,
+                                fRight = fRight,
+                                sRight = sRight,
+                                wallTop = wallTop,
+                                ridgeX = ridgeX,
+                                ridgeY = ridgeY,
+                                chimX = chimX,
+                                chimTopY = chimTopY,
+                                doorX = doorX,
+                                doorY = doorY,
+                                doorW = doorW,
+                                doorH = doorH
+                            )
+                        }
+                    }
+                    drawLayer(staticSceneLayer)
+
+                    // 2. Warm hearth firelight spill across the snowbank in front of the cabin.
+                    scale(scaleX = 1f, scaleY = 0.48f, pivot = spillCenter) {
+                        drawCircle(brush = spillBrush, radius = spillRadius, center = spillCenter, alpha = firePulse)
+                    }
+
+                    // 3. Silky translucent chimney smoke wisps (5 wisps, zero allocations via unit brush scaling).
+                    for (s in 0 until 5) {
+                        val p = ((t * 0.15f + s * 0.20f) % 1f)
+                        val sx = chimX + sin(t * 0.7f + s * 1.6f) * 2.4f * density + p * smokeDriftX
+                        val sy = chimTopY - p * smokeRisePx
+                        val sr = smokeBaseR + p * smokeGrowR
+                        val sa = sin(p * PI.toFloat()) * (if (isDark) 0.16f else 0.18f)
+                        if (sa > 0.01f) {
+                            translate(left = sx, top = sy) {
+                                scale(scaleX = sr, scaleY = sr, pivot = Offset.Zero) {
+                                    drawCircle(brush = smokeUnitBrush, radius = 1f, center = Offset.Zero, alpha = sa)
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Warm flickering hearth windows & porch sconce lantern.
+                    drawRoundRect(
+                        color = Color(0xFFFFC866).copy(alpha = 0.88f * firePulse),
+                        topLeft = Offset(swX, swY),
+                        size = Size(swW, swH),
+                        cornerRadius = CornerRadius(1.2f * density, 1.2f * density)
+                    )
+                    drawRoundRect(
+                        color = frameColor,
+                        topLeft = Offset(swX, swY),
+                        size = Size(swW, swH),
+                        cornerRadius = CornerRadius(1.2f * density, 1.2f * density),
+                        style = sideWinStroke
+                    )
+
+                    drawCircle(brush = winHaloBrush, radius = winHaloR, center = winCenter, alpha = firePulse)
+                    drawRoundRect(
+                        brush = winFillBrush,
+                        topLeft = Offset(winX, winY),
+                        size = Size(winW, winH),
+                        cornerRadius = CornerRadius(1.5f * density, 1.5f * density),
+                        alpha = firePulse
+                    )
+                    drawRoundRect(
+                        color = frameColor,
+                        topLeft = Offset(winX, winY),
+                        size = Size(winW, winH),
+                        cornerRadius = CornerRadius(1.5f * density, 1.5f * density),
+                        style = winFrameStroke
+                    )
+                    drawLine(frameColor, Offset(winX + winW * 0.5f, winY), Offset(winX + winW * 0.5f, winY + winH), strokeWidth = 1f * density)
+                    drawLine(frameColor, Offset(winX, winY + winH * 0.52f), Offset(winX + winW, winY + winH * 0.52f), strokeWidth = 1f * density)
+                    drawRoundRect(
+                        color = sillColor,
+                        topLeft = Offset(winX - 1.2f * density, winY + winH - 0.5f * density),
+                        size = Size(winW + 2.4f * density, 2.0f * density),
+                        cornerRadius = CornerRadius(1f * density, 1f * density)
+                    )
+
+                    // Door upper light pane + attic loft window + porch sconce lantern
+                    drawRoundRect(
+                        color = Color(0xFFFFD680).copy(alpha = 0.88f * firePulse),
+                        topLeft = Offset(doorX + 1.8f * density, doorY + 2.2f * density),
+                        size = Size((doorW - 3.6f * density).coerceAtLeast(1f), doorH * 0.34f),
+                        cornerRadius = CornerRadius(1f * density, 1f * density)
+                    )
+                    drawPath(loftPath, color = Color(0xFFFFD47C).copy(alpha = 0.84f * firePulse))
+                    drawCircle(brush = lanternBrush, radius = lanternHaloR, center = lanternPos, alpha = firePulse)
+                    drawCircle(color = Color(0xFFFFF7DC), radius = 1.15f * density, center = lanternPos)
+
+                    // 5. Hero 3D Helical Light Christmas Tree standing luminous beside the cabin!
+                    drawHelicalLightTree(heroTree, t, spinBoost)
+                }
+            }
+    )
+}
+
+/**
+ * Full-screen volumetric Polar Aurora + 4-layer optically calibrated snowfall for
+ * [com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON].
+ *
+ * - Android 13+ (API 33+): single pooled AGSL `RuntimeShader` ([AGSL_FESTIVE_SNOW_AURORA]) outputting
+ *   premultiplied RGBA directly via `ShaderBrush` (zero Compose recompositions, zero offscreen
+ *   `RenderEffect` copies, translucent over live wallpapers).
+ * - Android 12 (API 31–32): zero-allocation soft radial-gradient Canvas snowfall with subtle aurora
+ *   top veil (no stick-figure snowflake paths, no giant blurry blobs, no gusts).
  */
 @Composable
 fun FestiveSnowfallOverlay(
@@ -725,129 +667,138 @@ fun FestiveSnowfallOverlay(
 ) {
     val phase = rememberFestivePhase(isPaused)
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val pooledShader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        rememberPooledRuntimeShader(FestiveShaderPools.snowAuroraPool)
+    } else {
+        null
+    }
+
     Spacer(
         modifier = modifier
             .fillMaxSize()
             .clearAndSetSemantics {}
             .drawWithCache {
-                val count = 48
-                val baseX = FloatArray(count)
-                val baseY = FloatArray(count)
-                val speed = FloatArray(count)
-                val radiusPx = FloatArray(count)
-                val swayAmp = FloatArray(count)
-                val swayFreq = FloatArray(count)
-                val spinSpeed = FloatArray(count)
-                // 0 = far bokeh orb, 1 = mid crisp flurry, 2 = foreground rotating dendritic crystal
-                val layer = IntArray(count)
-
-                for (i in 0 until count) {
-                    baseX[i] = ((i * 0.6180339f + 0.09f) % 1f)
-                    baseY[i] = ((i * 0.381966f + 0.05f) % 1f)
-                    val kind = when {
-                        i < 18 -> 0
-                        i < 38 -> 1
-                        else -> 2
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && pooledShader != null) {
+                    val w = size.width.coerceAtLeast(1f)
+                    val h = size.height.coerceAtLeast(1f)
+                    pooledShader.shader.setFloatUniform("uRes", w, h)
+                    pooledShader.shader.setFloatUniform("uDp", density)
+                    pooledShader.shader.setFloatUniform("uDark", if (isDark) 1f else 0f)
+                    onDrawBehind {
+                        pooledShader.shader.setFloatUniform("uTime", phase.floatValue)
+                        drawRect(brush = pooledShader.brush)
                     }
-                    layer[i] = kind
-                    when (kind) {
-                        0 -> {
-                            speed[i] = 0.014f + (i % 4) * 0.004f
-                            radiusPx[i] = ((3.4f + (i % 3) * 1.4f).dp).toPx()
-                            swayAmp[i] = ((7f + (i % 3) * 4f).dp).toPx()
-                            swayFreq[i] = 0.42f + (i % 3) * 0.14f
-                            spinSpeed[i] = 0f
-                        }
-                        1 -> {
-                            speed[i] = 0.026f + (i % 5) * 0.007f
-                            radiusPx[i] = ((1.8f + (i % 3) * 0.85f).dp).toPx()
-                            swayAmp[i] = ((11f + (i % 4) * 5f).dp).toPx()
-                            swayFreq[i] = 0.65f + (i % 3) * 0.22f
-                            spinSpeed[i] = 0f
-                        }
-                        else -> {
-                            speed[i] = 0.036f + (i % 4) * 0.009f
-                            radiusPx[i] = ((5.2f + (i % 3) * 1.6f).dp).toPx()
-                            swayAmp[i] = ((16f + (i % 3) * 6f).dp).toPx()
-                            swayFreq[i] = 0.78f + (i % 3) * 0.20f
-                            spinSpeed[i] = (if (i % 2 == 0) 1f else -1f) * (18f + (i % 3) * 10f)
-                        }
-                    }
-                }
-
-                val snowFill = if (isDark) Color(0xFFF4FAFF) else Color(0xFFFFFFFF)
-                val crystalStroke = if (isDark) Color(0xFFE6F6FF) else SNOW_LIGHT_MODE_EDGE
-                val unitSnowflakePath = createUnitDendriticSnowflakePath()
-                val crystalUnitStrokes = Array(3) { idx ->
-                    val crystalR = ((5.2f + idx * 1.6f).dp).toPx()
-                    Stroke(
-                        width = (crystalR * 0.17f).coerceAtLeast(1.1f) / crystalR.coerceAtLeast(1f),
-                        cap = StrokeCap.Round
-                    )
-                }
-                val topGlowBrush = Brush.verticalGradient(
-                    colorStops = if (isDark) {
-                        arrayOf(
-                            0.0f to Color(0x1FFFD166),
-                            0.18f to Color(0x141F7A4C),
-                            0.42f to Color.Transparent
-                        )
-                    } else {
-                        arrayOf(
-                            0.0f to Color(0x208AC8EB),
-                            0.24f to Color.Transparent
-                        )
-                    },
-                    startY = 0f,
-                    endY = size.height.coerceAtLeast(1f)
-                )
-
-                onDrawBehind {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 0f || h <= 0f) return@onDrawBehind
-                    drawRect(brush = topGlowBrush)
-
-                    val t = phase.floatValue
+                } else {
+                    // API 31-32 fallback: 78 calibrated soft radial flakes (zero allocations in draw).
+                    val count = 78
+                    val x0 = FloatArray(count)
+                    val y0 = FloatArray(count)
+                    val vy = FloatArray(count)
+                    val rad = FloatArray(count)
+                    val amp = FloatArray(count)
+                    val freq = FloatArray(count)
+                    val baseAlpha = FloatArray(count)
                     for (i in 0 until count) {
-                        val yFrac = (baseY[i] + t * speed[i]) % 1f
-                        val y = yFrac * (h + 32f) - 16f
-                        val drift = sin(t * swayFreq[i] + i * 1.7f) + 0.35f * sin(t * swayFreq[i] * 2.1f + i)
-                        val x = ((baseX[i] * w + drift * swayAmp[i]) % w + w) % w
-                        val edgeFade = (yFrac / 0.10f).coerceIn(0f, 1f) * ((1f - yFrac) / 0.12f).coerceIn(0f, 1f)
-                        val r = radiusPx[i]
+                        val h1 = halton(i + 17, 2)
+                        val h2 = halton(i + 17, 3)
+                        val h3 = halton(i + 17, 5)
+                        val depth = when {
+                            i < 34 -> 0
+                            i < 66 -> 1
+                            else -> 2
+                        }
+                        x0[i] = h1
+                        y0[i] = h2
+                        vy[i] = when (depth) {
+                            0 -> 0.032f + h3 * 0.015f
+                            1 -> 0.056f + h3 * 0.022f
+                            else -> 0.088f + h3 * 0.028f
+                        }
+                        rad[i] = when (depth) {
+                            0 -> (1.1f + h3 * 0.45f).dp.toPx()
+                            1 -> (1.7f + h3 * 0.65f).dp.toPx()
+                            else -> (2.7f + h3 * 0.90f).dp.toPx()
+                        }
+                        amp[i] = when (depth) {
+                            0 -> 4.dp.toPx()
+                            1 -> 7.dp.toPx()
+                            else -> 11.dp.toPx()
+                        }
+                        freq[i] = 0.42f + h3 * 0.34f
+                        baseAlpha[i] = when (depth) {
+                            0 -> 0.32f + h3 * 0.20f
+                            1 -> 0.56f + h3 * 0.24f
+                            else -> 0.46f + h3 * 0.16f
+                        }
+                    }
+                    val topMistBrush = Brush.verticalGradient(
+                        colorStops = if (isDark) {
+                            arrayOf(
+                                0.0f to Color(0x281FB876),
+                                0.16f to Color(0x16F4C553),
+                                0.36f to Color.Transparent
+                            )
+                        } else {
+                            arrayOf(
+                                0.0f to Color(0x52B5D1E6),
+                                0.38f to Color.Transparent
+                            )
+                        },
+                        startY = 0f,
+                        endY = size.height.coerceAtLeast(1f)
+                    )
+                    val darkFlakeBrush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color(0xFFF6FBFF),
+                            0.48f to Color(0x88DCEEFF),
+                            1.0f to Color.Transparent
+                        ),
+                        center = Offset.Zero,
+                        radius = 1f
+                    )
+                    val lightSkyFlakeBrush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.White,
+                            0.52f to Color(0x88FFFFFF),
+                            1.0f to Color.Transparent
+                        ),
+                        center = Offset.Zero,
+                        radius = 1f
+                    )
+                    val lightGroundFlakeBrush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color(0xFF729BC0),
+                            0.50f to Color(0x55729BC0),
+                            1.0f to Color.Transparent
+                        ),
+                        center = Offset.Zero,
+                        radius = 1f
+                    )
 
-                        when (layer[i]) {
-                            0 -> {
-                                // Far soft bokeh snow orb
-                                val a = (if (isDark) 0.19f else 0.34f) * edgeFade
-                                if (!isDark) {
-                                    drawCircle(SNOW_LIGHT_MODE_EDGE.copy(alpha = a * 0.5f), radius = r * 1.15f, center = Offset(x, y))
-                                }
-                                drawCircle(snowFill.copy(alpha = a), radius = r, center = Offset(x, y))
+                    onDrawBehind {
+                        val w = size.width
+                        val h = size.height
+                        if (w <= 0f || h <= 0f) return@onDrawBehind
+                        drawRect(brush = topMistBrush)
+                        val t = phase.floatValue
+                        for (i in 0 until count) {
+                            val yFrac = (y0[i] + t * vy[i]) % 1f
+                            val y = yFrac * (h + 24f) - 12f
+                            val drift = sin(t * freq[i] + i * 1.7f) * amp[i] + t * vy[i] * w * 0.12f
+                            val x = ((x0[i] * w + drift) % w + w) % w
+                            val edge = (yFrac / 0.07f).coerceIn(0f, 1f) * ((1f - yFrac) / 0.10f).coerceIn(0f, 1f)
+                            val a = baseAlpha[i] * edge
+                            if (a <= 0.01f) continue
+                            val r = rad[i]
+                            val brush = when {
+                                isDark -> darkFlakeBrush
+                                yFrac < 0.34f -> lightSkyFlakeBrush
+                                else -> lightGroundFlakeBrush
                             }
-                            1 -> {
-                                // Mid crisp snow flurry
-                                val a = (if (isDark) 0.64f else 0.80f) * edgeFade
-                                if (!isDark) {
-                                    drawCircle(SNOW_LIGHT_MODE_EDGE.copy(alpha = a * 0.55f), radius = r * 1.30f, center = Offset(x, y))
-                                }
-                                drawCircle(snowFill.copy(alpha = a), radius = r, center = Offset(x, y))
-                            }
-                            else -> {
-                                // Foreground rotating 6-branch dendritic ice crystal drawn from a single pre-built unit Path
-                                val a = (if (isDark) 0.72f else 0.82f) * edgeFade
-                                val angle = (t * spinSpeed[i] + i * 37f) % 360f
-                                translate(left = x, top = y) {
-                                    rotate(degrees = angle, pivot = Offset.Zero) {
-                                        scale(scaleX = r, scaleY = r, pivot = Offset.Zero) {
-                                            drawPath(
-                                                path = unitSnowflakePath,
-                                                color = crystalStroke.copy(alpha = a),
-                                                style = crystalUnitStrokes[i % 3]
-                                            )
-                                        }
-                                    }
+                            val alphaScaled = if (isDark || yFrac < 0.34f) a else a * 0.52f
+                            translate(left = x, top = y) {
+                                scale(scaleX = r, scaleY = r, pivot = Offset.Zero) {
+                                    drawCircle(brush = brush, radius = 1f, center = Offset.Zero, alpha = alphaScaled)
                                 }
                             }
                         }
@@ -858,150 +809,106 @@ fun FestiveSnowfallOverlay(
 }
 
 /**
- * Sculpted 3D frosted snowdrift blanket, delicate crystalline icicles, glowing micro fairy-lights,
- * and a holly + crimson velvet bow perched cleanly along the upper rim of the Search Bar pill in
+ * Applies the optical winter glass Fresnel rim, silky curved-shoulder chilled-glass sheen, and live
+ * overhead fairy-light caustic reflections directly inside the clipped Search Bar pill in
  * [com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON].
- * Never rendered in [com.pixel.intelligentsearch.core.theme.ThemeMode.FESTIVE] so the user's search bar stays untouched.
+ *
+ * Does not touch the frozen Gemini bar plate shader; composites premultiplied optical lighting
+ * cleanly over the pill surface (zero snow blobs, zero Voronoi noise, zero cold-start overhead
+ * when [enabled] is false).
+ */
+fun Modifier.festiveOpticalGlassRim(
+    enabled: Boolean,
+    cornerRadius: () -> Dp,
+    isPaused: Boolean = false
+): Modifier {
+    if (!enabled) return this
+    return composed {
+        val phase = rememberFestivePhase(isPaused)
+        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        val pooled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            rememberPooledRuntimeShader(FestiveShaderPools.barGlassPool)
+        } else {
+            null
+        }
+        drawWithCache {
+            val w = size.width.coerceAtLeast(1f)
+            val h = size.height.coerceAtLeast(1f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && pooled != null) {
+                pooled.shader.setFloatUniform("uRes", w, h)
+                pooled.shader.setFloatUniform("uDp", density)
+                pooled.shader.setFloatUniform("uDark", if (isDark) 1f else 0f)
+                onDrawWithContent {
+                    drawContent()
+                    val radPx = cornerRadius().toPx().coerceAtMost(minOf(w, h) * 0.5f)
+                    pooled.shader.setFloatUniform("uRadius", radPx)
+                    pooled.shader.setFloatUniform("uTime", phase.floatValue)
+                    drawRoundRect(
+                        brush = pooled.brush,
+                        cornerRadius = CornerRadius(radPx, radPx)
+                    )
+                }
+            } else {
+                // API 31-32 fallback: silky top bezel specular + subtle champagne-crystal rim hairline.
+                val rimBrush = Brush.verticalGradient(
+                    colors = if (isDark) {
+                        listOf(Color(0x8FF6E0A8), Color(0x2E8CB4A2))
+                    } else {
+                        listOf(Color(0x75C49A48), Color(0x3D809C94))
+                    },
+                    startY = 0f,
+                    endY = h
+                )
+                val crownSheen = Brush.verticalGradient(
+                    colorStops = if (isDark) {
+                        arrayOf(0.0f to Color(0x36FFD678), 0.34f to Color.Transparent)
+                    } else {
+                        arrayOf(0.0f to Color(0x20D49824), 0.30f to Color.Transparent)
+                    },
+                    startY = 0f,
+                    endY = h
+                )
+                val stroke = Stroke(width = 1.1.dp.toPx())
+                onDrawWithContent {
+                    drawContent()
+                    val radPx = cornerRadius().toPx().coerceAtMost(minOf(w, h) * 0.5f)
+                    val cr = CornerRadius(radPx, radPx)
+                    drawRoundRect(brush = crownSheen, cornerRadius = cr)
+                    drawRoundRect(brush = rimBrush, cornerRadius = cr, style = stroke)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Legacy search-bar top overlay slot kept source-compatible; optical winter glass treatment now lives
+ * cleanly inside the clipped search pill via [Modifier.festiveOpticalGlassRim].
  */
 @Composable
 fun FestiveSearchBarDecoration(
     modifier: Modifier = Modifier,
     isPaused: Boolean = false
 ) {
-    val phase = rememberFestivePhase(isPaused)
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    Spacer(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(22.dp)
-            .clearAndSetSemantics {}
-            .drawWithCache {
-                val w = size.width
-                val h = size.height
-                // Hug the flat top tangent of the full-capsule search pill so tapered snow corners
-                // never overhang past the circular pill bevel.
-                val left = w * 0.095f
-                val right = w * 0.905f
-                val span = right - left
-
-                // Sculpted snow blanket curving softly downward onto the upper pill shoulders
-                val snowPath = Path().apply {
-                    moveTo(left, h * 0.48f)
-                    cubicTo(left + span * 0.08f, h * 0.14f, left + span * 0.22f, h * 0.34f, left + span * 0.36f, h * 0.16f)
-                    cubicTo(left + span * 0.50f, h * 0.04f, left + span * 0.64f, h * 0.34f, left + span * 0.78f, h * 0.16f)
-                    cubicTo(left + span * 0.88f, h * 0.10f, left + span * 0.94f, h * 0.28f, right, h * 0.48f)
-                    cubicTo(left + span * 0.86f, h * 0.62f, left + span * 0.74f, h * 0.48f, left + span * 0.60f, h * 0.62f)
-                    cubicTo(left + span * 0.46f, h * 0.72f, left + span * 0.32f, h * 0.48f, left + span * 0.18f, h * 0.62f)
-                    cubicTo(left + span * 0.10f, h * 0.66f, left + span * 0.04f, h * 0.56f, left, h * 0.48f)
-                    close()
-                }
-                val snowBrush = Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to SNOW_PURE.copy(alpha = if (isDark) 0.96f else 0.99f),
-                        0.72f to SNOW_ICE_TINT.copy(alpha = if (isDark) 0.92f else 0.96f),
-                        1.0f to Color(0xFFBBDDF2).copy(alpha = if (isDark) 0.82f else 0.90f)
-                    ),
-                    startY = 0f,
-                    endY = h * 0.74f
-                )
-                val snowOutline = if (isDark) Color(0x558BC9EB) else Color(0xAA5A8AA8)
-                val snowOutlineStroke = Stroke(width = (if (isDark) 0.9.dp else 1.05.dp).toPx(), join = StrokeJoin.Round)
-                val snowShadowOffsetY = 1.4.dp.toPx()
-                val snowCloseShadowOffsetY = 0.7.dp.toPx()
-                val shoulder = Offset(w * 0.125f, h * 0.52f)
-                val bowCenter = Offset(w * 0.875f, h * 0.48f)
-                val sprigScale = (h * 0.036f).coerceAtLeast(0.58f)
-
-                // 6 delicate hanging crystal icicles beneath the snowdrift lip
-                val icicleFracs = floatArrayOf(0.20f, 0.33f, 0.49f, 0.63f, 0.77f, 0.86f)
-                val icicleLens = floatArrayOf(0.28f, 0.38f, 0.32f, 0.40f, 0.30f, 0.24f)
-                val iciclePaths = Array(icicleFracs.size) { idx ->
-                    val ix = left + span * icicleFracs[idx]
-                    val top = h * 0.52f
-                    val halfW = (2.1.dp).toPx() * (0.85f + (idx % 2) * 0.22f)
-                    val tipY = top + h * icicleLens[idx]
-                    Path().apply {
-                        moveTo(ix - halfW, top)
-                        lineTo(ix + halfW, top)
-                        lineTo(ix, tipY)
-                        close()
-                    }
-                }
-                val icicleBrush = Brush.verticalGradient(
-                    if (isDark) listOf(ICICLE_TOP, ICICLE_TIP) else listOf(Color(0xFFCDE7F9), Color(0xCC6EA5C9)),
-                    h * 0.50f,
-                    h * 0.96f
-                )
-
-                val bulbPalette = if (isDark) BULB_COLORS_DARK else BULB_COLORS_LIGHT
-                val bulbRadius = 2.6.dp.toPx()
-                val bulbHaloR = bulbRadius * 3.1f
-                val haloMul = if (isDark) 1f else 0.56f
-                val microHaloBrushes = Array(bulbPalette.size) { idx ->
-                    val c = bulbPalette[idx]
-                    Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to c.copy(alpha = 0.55f * haloMul),
-                            0.45f to c.copy(alpha = 0.22f * haloMul),
-                            1.0f to Color.Transparent
-                        ),
-                        center = Offset.Zero,
-                        radius = bulbHaloR
-                    )
-                }
-
-                onDrawBehind {
-                    val t = phase.floatValue
-                    // Hanging crystalline icicles behind the snow edge
-                    for (idx in iciclePaths.indices) {
-                        drawPath(iciclePaths[idx], brush = icicleBrush)
-                    }
-                    // Crisp subtle shadow beneath the snowdrift lip on light backgrounds so white snow separates cleanly.
-                    if (!isDark) {
-                        translate(left = 0f, top = snowShadowOffsetY) {
-                            drawPath(snowPath, color = Color(0x2E1F4054))
-                        }
-                        translate(left = 0f, top = snowCloseShadowOffsetY) {
-                            drawPath(snowPath, color = Color(0x22163345))
-                        }
-                    }
-                    // 3D-shaded frosted snowdrift cap
-                    drawPath(snowPath, brush = snowBrush)
-                    drawPath(snowPath, color = snowOutline, style = snowOutlineStroke)
-
-                    // 7 glowing micro fairy-lights spilling warm color onto the snow
-                    val bulbCount = 7
-                    for (i in 0 until bulbCount) {
-                        val bx = w * (0.16f + i * (0.68f / (bulbCount - 1)))
-                        val by = h * (if (i % 2 == 0) 0.40f else 0.30f)
-                        val wave = 0.5f + 0.5f * sin(t * 2.4f + i * 1.3f)
-                        val glow = 0.72f + 0.28f * wave
-                        val cIdx = i % bulbPalette.size
-                        translate(left = bx, top = by) {
-                            drawCircle(brush = microHaloBrushes[cIdx], radius = bulbHaloR, center = Offset.Zero, alpha = glow)
-                            drawCircle(color = bulbPalette[cIdx], radius = bulbRadius, center = Offset.Zero)
-                            drawCircle(color = Color.White.copy(alpha = 0.85f), radius = bulbRadius * 0.32f, center = Offset(-bulbRadius * 0.25f, -bulbRadius * 0.25f))
-                        }
-                    }
-
-                    // Holly sprig + miniature velvet bow nestled cleanly on the curved pill shoulders
-                    drawHollySprigAt(shoulder, scaleFactor = sprigScale)
-                    drawVelvetBowAt(bowCenter, scaleFactor = sprigScale * 0.78f)
-                }
-            }
-    )
+    // Intentionally empty: replaced by Modifier.festiveOpticalGlassRim inside OverlaySearchBar
+    // so there are no cartoon snow blobs overhanging the search bar.
+    Spacer(modifier = modifier.size(0.dp).clearAndSetSemantics {})
 }
 
 /**
  * Live Compose counterpart to [com.pixel.intelligentsearch.feature.widget.FestiveWidgetGarlandBitmap]
  * for the Widget Customization live preview in [com.pixel.intelligentsearch.core.theme.ThemeMode.FESTIVE]
  * and [com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON].
+ *
+ * Renders the exact 2-arch fine champagne-bronze catenary wire + 4-layer optical blown-glass fairy
+ * bulbs cleanly inside the upper 22dp crown above all widget icons.
  */
 @Composable
 fun FestiveWidgetGarlandPreview(
     cornerRadiusDp: Float,
     modifier: Modifier = Modifier,
-    isDarkPill: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    isDarkPill: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+    ornate: Boolean = true
 ) {
     val isDark = isDarkPill
     Spacer(
@@ -1011,130 +918,134 @@ fun FestiveWidgetGarlandPreview(
             .clearAndSetSemantics {}
             .drawWithCache {
                 val w = size.width
-                val h = size.height
-                val inset = (cornerRadiusDp * 0.52f).coerceIn(10f, 22f).dp.toPx()
+                val inset = (cornerRadiusDp * 0.62f).coerceIn(14f, 22f).dp.toPx()
                 val leftX = inset
                 val rightX = (w - inset).coerceAtLeast(leftX + 24.dp.toPx())
                 val span = rightX - leftX
-                val swags = 3
-                val topY = 3.2.dp.toPx()
-                val sag = 4.6.dp.toPx()
+                val swags = 2
                 val swagW = span / swags
+                val anchorY = 2.0.dp.toPx()
+                val sag = 6.8.dp.toPx()
 
-                fun swagY(frac: Float): Float {
-                    val local = (frac * swags) % 1f
-                    return topY + 2f * local * (1f - local) * sag * 2f
+                fun arcY(f: Float): Float {
+                    val local = (f * swags) % 1f
+                    return anchorY + 4f * local * (1f - local) * sag
                 }
 
-                fun swagTiltDeg(frac: Float): Float {
-                    val local = (frac * swags) % 1f
+                fun arcSlopeDeg(f: Float): Float {
+                    val local = (f * swags) % 1f
                     val dy = (1f - 2f * local) * 4f * sag
-                    return (atan2(dy, swagW) * (180.0 / PI)).toFloat() * 0.35f
+                    return (atan2(dy, swagW) * (180.0 / PI)).toFloat() * 0.26f
                 }
 
                 val cordPath = Path().apply {
-                    moveTo(leftX, topY)
+                    moveTo(leftX, anchorY)
                     for (i in 0 until swags) {
                         val x0 = leftX + i * swagW
-                        quadraticTo(x0 + swagW * 0.5f, topY + sag * 2f, x0 + swagW, topY)
+                        quadraticTo(x0 + swagW * 0.5f, anchorY + sag * 2f, x0 + swagW, anchorY)
                     }
                 }
-                val bulbPalette = if (isDark) BULB_COLORS_DARK else BULB_COLORS_LIGHT
-                val bulbR = 3.2.dp.toPx()
-                val haloR = bulbR * 3.1f
-                val bulbPath = createC9BulbPath(bulbR)
-                val filamentPath = createC9BulbPath(bulbR * 0.45f)
-                val haloMul = if (isDark) 1f else 0.52f
-                val radialHaloBrushes = Array(bulbPalette.size) { idx ->
-                    val c = bulbPalette[idx]
-                    Brush.radialGradient(
+
+                val rimBrush = if (ornate) {
+                    Brush.horizontalGradient(
                         colorStops = arrayOf(
-                            0.0f to c.copy(alpha = 0.58f * haloMul),
-                            0.38f to c.copy(alpha = 0.24f * haloMul),
+                            0.0f to Color.Transparent,
+                            0.25f to (if (isDark) Color(0x70F4C553) else Color(0x57B07814)),
+                            0.50f to (if (isDark) Color(0x9EFFF6D6) else Color(0x47BA1C2C)),
+                            0.75f to (if (isDark) Color(0x70F4C553) else Color(0x57B07814)),
                             1.0f to Color.Transparent
                         ),
-                        center = Offset(0f, bulbR * 1.18f),
-                        radius = haloR
+                        startX = leftX,
+                        endX = rightX
                     )
+                } else {
+                    null
                 }
-                val bulbRimStroke = if (isDark) null else Stroke(width = 0.6.dp.toPx(), join = StrokeJoin.Round)
-                val filamentAlpha = if (isDark) 0.66f else 0.34f
-                val cordDark = Stroke(width = 3.4.dp.toPx(), cap = StrokeCap.Round)
-                val cordMid = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
-                val cordLight = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round)
-                val frondStroke = 1.45.dp.toPx()
-                val frondColors = arrayOf(PINE_SHADOW, PINE_MID, PINE_LIGHT)
-                val bulbCount = 7
-                val sprigScale = (h * 0.032f).coerceAtLeast(0.55f)
+                val cordColor = if (isDark) Color(0x70DAC8A2) else Color(0x663E3226)
+                val cordStroke = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round)
+
+                val palette = when {
+                    ornate && isDark -> BULB_COLORS_DARK_FULL
+                    ornate -> BULB_COLORS_LIGHT_FULL
+                    isDark -> BULB_COLORS_DARK_SUBTLE
+                    else -> BULB_COLORS_LIGHT_SUBTLE
+                }
+                val bulbResources = OpticalBulbResources(
+                    palette = palette,
+                    isDark = isDark,
+                    unitPx = 0.78f * density
+                )
+                val perSwag = if (ornate) 4 else 3
+                val bulbCount = perSwag * swags
+                val bulbXs = FloatArray(bulbCount)
+                val bulbYs = FloatArray(bulbCount)
+                val bulbTilts = FloatArray(bulbCount)
+                for (i in 0 until bulbCount) {
+                    val swagIdx = i / perSwag
+                    val localIdx = i % perSwag
+                    val localF = 0.16f + (localIdx.toFloat() / (perSwag - 1)) * 0.68f
+                    val f = (swagIdx + localF) / swags
+                    bulbXs[i] = leftX + span * f
+                    bulbYs[i] = arcY(f)
+                    bulbTilts[i] = arcSlopeDeg(f)
+                }
+                val rimHeightPx = 1.35.dp.toPx()
 
                 onDrawBehind {
-                    drawPath(cordPath, color = PINE_SHADOW, style = cordDark)
-                    val frondCount = 32
-                    for (i in 0 until frondCount) {
-                        val frac = (i + 0.5f) / frondCount
-                        val fx = leftX + span * frac
-                        val fy = swagY(frac)
-                        val dir = if (i % 2 == 0) 1f else -1f
-                        val len = (4.2f + (i % 3) * 0.7f).dp.toPx()
-                        drawLine(
-                            color = frondColors[i % 3],
-                            start = Offset(fx, fy),
-                            end = Offset(fx + dir * len * 0.65f, fy + len * 0.85f),
-                            strokeWidth = frondStroke,
-                            cap = StrokeCap.Round
+                    if (rimBrush != null) {
+                        drawRect(brush = rimBrush, topLeft = Offset(leftX, 0f), size = Size(span, rimHeightPx))
+                    }
+                    drawPath(cordPath, color = cordColor, style = cordStroke)
+                    for (i in 0 until bulbCount) {
+                        drawOpticalFairyBulb(
+                            res = bulbResources,
+                            x = bulbXs[i],
+                            y = bulbYs[i],
+                            tiltDeg = bulbTilts[i],
+                            colorIdx = i % palette.size,
+                            brightness = 0.94f
                         )
                     }
-                    drawPath(cordPath, color = PINE_MID, style = cordMid)
-                    drawPath(cordPath, color = if (isDark) Color(0xFF8BE5B3) else PINE_FROST, style = cordLight)
-
-                    for (i in 0 until bulbCount) {
-                        val frac = 0.08f + (i.toFloat() / (bulbCount - 1)) * 0.84f
-                        val bx = leftX + span * frac
-                        val by = swagY(frac)
-                        val cIdx = i % bulbPalette.size
-                        translate(left = bx, top = by) {
-                            rotate(degrees = swagTiltDeg(frac), pivot = Offset.Zero) {
-                                drawCircle(brush = radialHaloBrushes[cIdx], radius = haloR, center = Offset(0f, bulbR * 1.18f))
-                                drawRoundRect(
-                                    color = BRASS_SOCKET,
-                                    topLeft = Offset(-bulbR * 0.44f, -bulbR * 0.16f),
-                                    size = Size(bulbR * 0.88f, bulbR * 0.62f),
-                                    cornerRadius = CornerRadius(bulbR * 0.15f, bulbR * 0.15f)
-                                )
-                                drawLine(
-                                    color = BRASS_RIM,
-                                    start = Offset(-bulbR * 0.34f, bulbR * 0.30f),
-                                    end = Offset(bulbR * 0.34f, bulbR * 0.30f),
-                                    strokeWidth = 0.75.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
-                                drawPath(bulbPath, color = bulbPalette[cIdx])
-                                if (bulbRimStroke != null) {
-                                    drawPath(bulbPath, color = Color(0x38000000), style = bulbRimStroke)
-                                }
-                                translate(left = 0f, top = bulbR * 0.46f) {
-                                    drawPath(filamentPath, color = STAR_CORE.copy(alpha = filamentAlpha))
-                                }
-                                drawCircle(Color.White.copy(alpha = 0.88f), radius = bulbR * 0.24f, center = Offset(-bulbR * 0.28f, bulbR * 0.94f))
-                            }
-                        }
-                    }
-
-                    drawHollySprigAt(Offset(leftX + 6.dp.toPx(), topY + 2.6.dp.toPx()), scaleFactor = sprigScale)
-                    drawVelvetBowAt(Offset(rightX - 6.dp.toPx(), topY + 2.6.dp.toPx()), scaleFactor = sprigScale * 0.95f)
                 }
             }
     )
 }
 
-/** Crisp twin holly leaves + 3 glossy crimson berries for Discover cards and countdown pills in Tis the Season. */
+/**
+ * Sculpted 4-point optical holiday star emblem for Discover countdown chips in
+ * [com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON].
+ */
 @Composable
 fun FestiveHollySprig(
     modifier: Modifier = Modifier,
     size: Dp = 22.dp
 ) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Canvas(modifier = modifier.size(size).clearAndSetSemantics {}) {
-        drawHollySprigAt(Offset(this.size.width * 0.5f, this.size.height * 0.5f), scaleFactor = this.size.minDimension / 24f)
+        val cx = this.size.width * 0.5f
+        val cy = this.size.height * 0.5f
+        val outer = this.size.minDimension * 0.44f
+        val inner = outer * 0.30f
+        val starPath = Path().apply {
+            moveTo(cx, cy - outer)
+            quadraticTo(cx + inner * 0.4f, cy - inner * 0.4f, cx + outer, cy)
+            quadraticTo(cx + inner * 0.4f, cy + inner * 0.4f, cx, cy + outer)
+            quadraticTo(cx - inner * 0.4f, cy + inner * 0.4f, cx - outer, cy)
+            quadraticTo(cx - inner * 0.4f, cy - inner * 0.4f, cx, cy - outer)
+            close()
+        }
+        val starColor = if (isDark) STAR_GOLD_DARK else Color(0xFFB41926)
+        drawCircle(
+            color = starColor.copy(alpha = if (isDark) 0.24f else 0.14f),
+            radius = outer * 1.05f,
+            center = Offset(cx, cy)
+        )
+        drawPath(starPath, color = starColor)
+        drawCircle(
+            color = if (isDark) FILAMENT_CORE else Color(0xFFFFE5A3),
+            radius = outer * 0.18f,
+            center = Offset(cx, cy)
+        )
     }
 }
 
@@ -1155,106 +1066,707 @@ fun christmasCountdownText(
     }
 }
 
-private fun createC9BulbPath(r: Float): Path = Path().apply {
-    // Teardrop C9 glass silhouette hanging downward from socket at y = 0.28 * r
-    moveTo(-r * 0.36f, r * 0.30f)
-    cubicTo(-r * 1.05f, r * 0.80f, -r * 0.92f, r * 1.72f, 0f, r * 2.15f)
-    cubicTo(r * 0.92f, r * 1.72f, r * 1.05f, r * 0.80f, r * 0.36f, r * 0.30f)
-    close()
+// -----------------------------------------------------------------------------------------------
+// Shared Zero-Allocation Rendering Primitives (Optical Fairy Bulb, 3D Helical Tree, Nordic Cabin)
+// -----------------------------------------------------------------------------------------------
+
+private class OpticalBulbResources(
+    val palette: Array<Color>,
+    val isDark: Boolean,
+    val unitPx: Float
+) {
+    val wideRadius = (if (isDark) 26f else 15f) * unitPx
+    val tightRadius = (if (isDark) 10f else 6.5f) * unitPx
+    val bulbCenterY = 6.0f * unitPx
+    val bulbPath = Path().apply {
+        moveTo(-1.35f * unitPx, 2.3f * unitPx)
+        cubicTo(-3.45f * unitPx, 4.2f * unitPx, -3.15f * unitPx, 8.2f * unitPx, 0f, 9.7f * unitPx)
+        cubicTo(3.15f * unitPx, 8.2f * unitPx, 3.45f * unitPx, 4.2f * unitPx, 1.35f * unitPx, 2.3f * unitPx)
+        close()
+    }
+    val wideHalos = Array(palette.size) { idx ->
+        val c = palette[idx]
+        val base = if (isDark) 0.28f else 0.13f
+        Brush.radialGradient(
+            colorStops = arrayOf(
+                0.0f to c.copy(alpha = base),
+                0.34f to c.copy(alpha = base * 0.42f),
+                0.68f to c.copy(alpha = base * 0.10f),
+                1.0f to Color.Transparent
+            ),
+            center = Offset(0f, bulbCenterY),
+            radius = wideRadius
+        )
+    }
+    val tightCoronas = Array(palette.size) { idx ->
+        val c = palette[idx]
+        val base = if (isDark) 0.50f else 0.24f
+        Brush.radialGradient(
+            colorStops = arrayOf(
+                0.0f to (if (isDark) Color(0xFFFFFAE8) else c).copy(alpha = base),
+                0.45f to c.copy(alpha = base * 0.55f),
+                1.0f to Color.Transparent
+            ),
+            center = Offset(0f, bulbCenterY),
+            radius = tightRadius
+        )
+    }
+    val glassShells = Array(palette.size) { idx ->
+        val c = palette[idx]
+        Brush.radialGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White,
+                0.28f to (if (isDark) Color(0xFFFFF5D6) else Color(0xFFFFEDC2)),
+                0.65f to c,
+                1.0f to c.copy(alpha = if (isDark) 0.58f else 0.96f)
+            ),
+            center = Offset(-0.75f * unitPx, 5.2f * unitPx),
+            radius = 4.4f * unitPx
+        )
+    }
+    val rimColor = if (isDark) Color(0x47FFFAEC) else Color(0x381C140E)
+    val rimStroke = Stroke(width = (0.6f * unitPx).coerceAtLeast(0.75f))
+    val socketColor = if (isDark) SOCKET_DARK else SOCKET_LIGHT
+    val socketRimColor = if (isDark) SOCKET_RIM_DARK else SOCKET_RIM_LIGHT
+    val filamentWidth = (1.05f * unitPx).coerceAtLeast(1f)
 }
 
-private val BOW_LEFT_TAIL_PATH = Path().apply {
-    moveTo(-1f, 1.5f); lineTo(-6.5f, 10.5f); lineTo(-3.6f, 8.8f); lineTo(-1.5f, 11.2f); lineTo(0.5f, 2f); close()
-}
-private val BOW_RIGHT_TAIL_PATH = Path().apply {
-    moveTo(1f, 1.5f); lineTo(6.5f, 10.5f); lineTo(3.6f, 8.8f); lineTo(1.5f, 11.2f); lineTo(-0.5f, 2f); close()
-}
-private val BOW_LEFT_LOOP_PATH = Path().apply {
-    moveTo(0f, 0f)
-    cubicTo(-5f, -6.5f, -11.5f, -2.5f, -9.5f, 2.2f)
-    cubicTo(-7.5f, 5.2f, -2.5f, 2.5f, 0f, 0f)
-    close()
-}
-private val BOW_RIGHT_LOOP_PATH = Path().apply {
-    moveTo(0f, 0f)
-    cubicTo(5f, -6.5f, 11.5f, -2.5f, 9.5f, 2.2f)
-    cubicTo(7.5f, 5.2f, 2.5f, 2.5f, 0f, 0f)
-    close()
-}
-private val HOLLY_LEFT_LEAF_PATH = Path().apply {
-    moveTo(0f, 0f)
-    cubicTo(-4.5f, -7.5f, -11.5f, -5.5f, -11.5f, 1f)
-    cubicTo(-7.5f, 4.5f, -3f, 3f, 0f, 0f)
-    close()
-}
-private val HOLLY_RIGHT_LEAF_PATH = Path().apply {
-    moveTo(0f, 0f)
-    cubicTo(4.5f, -7.5f, 11.5f, -5.5f, 11.5f, 1f)
-    cubicTo(7.5f, 4.5f, 3f, 3f, 0f, 0f)
-    close()
-}
-
-private fun DrawScope.drawVelvetBowAt(center: Offset, scaleFactor: Float) {
-    translate(left = center.x, top = center.y) {
-        scale(scaleX = scaleFactor, scaleY = scaleFactor, pivot = Offset.Zero) {
-            drawPath(BOW_LEFT_TAIL_PATH, color = RIBBON_SHADOW)
-            drawPath(BOW_RIGHT_TAIL_PATH, color = RIBBON_CRIMSON)
-            drawPath(BOW_LEFT_LOOP_PATH, color = RIBBON_CRIMSON)
-            drawPath(BOW_RIGHT_LOOP_PATH, color = RIBBON_CRIMSON)
-            drawCircle(RIBBON_HIGHLIGHT.copy(alpha = 0.55f), radius = 1.6f, center = Offset(-5.2f, -1.2f))
-            drawCircle(RIBBON_HIGHLIGHT.copy(alpha = 0.55f), radius = 1.6f, center = Offset(5.2f, -1.2f))
-            drawCircle(RIBBON_SHADOW, radius = 2.4f, center = Offset.Zero)
-            drawCircle(RIBBON_HIGHLIGHT, radius = 1.6f, center = Offset(-0.3f, -0.4f))
+private fun DrawScope.drawOpticalFairyBulb(
+    res: OpticalBulbResources,
+    x: Float,
+    y: Float,
+    tiltDeg: Float,
+    colorIdx: Int,
+    brightness: Float
+) {
+    val u = res.unitPx
+    val b = brightness.coerceIn(0f, 1.2f)
+    translate(left = x, top = y) {
+        rotate(degrees = tiltDeg, pivot = Offset.Zero) {
+            drawCircle(
+                brush = res.wideHalos[colorIdx],
+                radius = res.wideRadius,
+                center = Offset(0f, res.bulbCenterY),
+                alpha = b.coerceAtMost(1f)
+            )
+            drawCircle(
+                brush = res.tightCoronas[colorIdx],
+                radius = res.tightRadius,
+                center = Offset(0f, res.bulbCenterY),
+                alpha = b.coerceAtMost(1f)
+            )
+            drawRoundRect(
+                color = res.socketColor,
+                topLeft = Offset(-1.75f * u, -0.7f * u),
+                size = Size(3.5f * u, 3.1f * u),
+                cornerRadius = CornerRadius(0.85f * u, 0.85f * u)
+            )
+            drawRect(
+                color = res.socketRimColor,
+                topLeft = Offset(-1.35f * u, 1.55f * u),
+                size = Size(2.7f * u, 0.7f * u)
+            )
+            drawPath(path = res.bulbPath, brush = res.glassShells[colorIdx])
+            drawPath(path = res.bulbPath, color = res.rimColor, style = res.rimStroke)
+            drawLine(
+                color = FILAMENT_CORE.copy(alpha = (0.94f * b).coerceIn(0f, 1f)),
+                start = Offset(0f, 4.3f * u),
+                end = Offset(0f, 6.4f * u),
+                strokeWidth = res.filamentWidth,
+                cap = StrokeCap.Round
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = if (res.isDark) 0.92f else 0.85f),
+                radius = 0.75f * u,
+                center = Offset(-1.10f * u, 4.9f * u)
+            )
         }
     }
 }
 
-private fun DrawScope.drawHollySprigAt(center: Offset, scaleFactor: Float) {
-    translate(left = center.x, top = center.y) {
-        scale(scaleX = scaleFactor, scaleY = scaleFactor, pivot = Offset.Zero) {
-            drawPath(HOLLY_LEFT_LEAF_PATH, color = PINE_DARK)
-            drawPath(HOLLY_RIGHT_LEAF_PATH, color = PINE_MID)
-            drawLine(PINE_FROST.copy(alpha = 0.55f), Offset.Zero, Offset(-8.5f, -1.2f), strokeWidth = 0.9f, cap = StrokeCap.Round)
-            drawLine(PINE_FROST.copy(alpha = 0.55f), Offset.Zero, Offset(8.5f, -1.2f), strokeWidth = 0.9f, cap = StrokeCap.Round)
-            val r = 2.5f
-            drawCircle(color = HOLLY_RED, radius = r, center = Offset(-1.7f, 2.2f))
-            drawCircle(color = HOLLY_RED_HI, radius = r * 0.92f, center = Offset(2.1f, 2.3f))
-            drawCircle(color = HOLLY_RED, radius = r * 0.90f, center = Offset(0.1f, -0.7f))
-            drawCircle(color = Color.White.copy(alpha = 0.78f), radius = r * 0.30f, center = Offset(-2.2f, 1.5f))
-            drawCircle(color = Color.White.copy(alpha = 0.78f), radius = r * 0.28f, center = Offset(1.5f, 1.7f))
+/** Pre-allocated geometry and brush cache for zero-allocation 3D Helical Light Tree rendering. */
+private class HelicalTreeCache(
+    val cx: Float,
+    val bottomY: Float,
+    val height: Float,
+    val isDark: Boolean,
+    val ornate: Boolean
+) {
+    val topY = bottomY - height
+    val baseR = height * 0.34f
+    val scaleF = height / 150f
+
+    val strand1Count = if (ornate) 68 else 48
+    val strand2Count = if (ornate) 36 else 20
+    val totalPts = strand1Count + strand2Count
+
+    val ptX = FloatArray(totalPts)
+    val ptY = FloatArray(totalPts)
+    val ptZ = FloatArray(totalPts)
+    val ptSize = FloatArray(totalPts)
+    val ptPhase = FloatArray(totalPts)
+    val ptColIdx = IntArray(totalPts) // 0 = ruby, 1 = emerald, 2 = gold, 3 = warm spark
+    val ptIsJewel = BooleanArray(totalPts)
+    val order = IntArray(totalPts) { it }
+
+    val pointColors = arrayOf(
+        if (isDark) Color(0xFFFF4254) else Color(0xFFB81828),
+        if (isDark) Color(0xFF4EE696) else Color(0xFF147A46),
+        if (isDark) Color(0xFFFFD87A) else Color(0xFFB87B0A),
+        if (isDark) Color(0xFFFFF2CC) else Color(0xFF9E6808)
+    )
+
+    val unitHalos = Array(pointColors.size) { idx ->
+        val c = pointColors[idx]
+        Brush.radialGradient(
+            colorStops = arrayOf(
+                0.0f to c.copy(alpha = if (isDark) 0.52f else 0.24f),
+                0.45f to c.copy(alpha = if (isDark) 0.16f else 0.08f),
+                1.0f to Color.Transparent
+            ),
+            center = Offset.Zero,
+            radius = 1f
+        )
+    }
+
+    val floorGlowCenter = Offset(cx, bottomY)
+    val floorGlowRadius = baseR * 1.35f
+    val floorGlowBrush = Brush.radialGradient(
+        colorStops = arrayOf(
+            0.0f to (if (isDark) Color(0x47F4C553) else Color(0x2416653C)),
+            0.55f to (if (isDark) Color(0x1A1EB468) else Color(0x0DB41926)),
+            1.0f to Color.Transparent
+        ),
+        center = floorGlowCenter,
+        radius = floorGlowRadius
+    )
+
+    val corePath = Path().apply {
+        moveTo(cx, topY + height * 0.10f)
+        lineTo(cx - baseR * 0.92f, bottomY - height * 0.04f)
+        quadraticTo(cx, bottomY + height * 0.03f, cx + baseR * 0.92f, bottomY - height * 0.04f)
+        close()
+    }
+    val coreBrush = Brush.horizontalGradient(
+        colorStops = if (isDark) {
+            arrayOf(
+                0.0f to Color(0x3836CE7E),
+                0.32f to Color(0x140E482C),
+                0.68f to Color(0x140E482C),
+                1.0f to Color(0x332EB870)
+            )
+        } else {
+            arrayOf(
+                0.0f to Color(0x47127040),
+                0.28f to Color(0x14167444),
+                0.50f to Color(0x47FFFFFF),
+                0.72f to Color(0x14167444),
+                1.0f to Color(0x42127040)
+            )
+        },
+        startX = cx - baseR * 0.92f,
+        endX = cx + baseR * 0.92f
+    )
+
+    val starCenter = Offset(cx, topY + height * 0.085f)
+    val starBaseR = height * 0.105f
+    val starHaloBrush = Brush.radialGradient(
+        colorStops = arrayOf(
+            0.0f to (if (isDark) Color(0xEBFFFCEC) else Color(0x8CF4C553)),
+            0.34f to (if (isDark) Color(0x6BF4C553) else Color(0x38C88E18)),
+            1.0f to Color.Transparent
+        ),
+        center = starCenter,
+        radius = starBaseR * 2.6f
+    )
+    val starRayColor = if (isDark) Color(0xFFFFFAE6) else STAR_GOLD_LIGHT
+    val backRibbonColor = if (isDark) Color(0x24F4C553) else Color(0x2916653C)
+    val frontRibbonBase = if (isDark) Color(0xFFFFE092) else Color(0xFFB68012)
+}
+
+private fun DrawScope.drawHelicalLightTree(c: HelicalTreeCache, t: Float, spinBoost: Float) {
+    val rotY = t * 0.24f + spinBoost * 1.25f
+    val invBaseR = 1f / (c.baseR + 0.001f)
+    val twoPi = (PI * 2.0).toFloat()
+
+    // 1. Soft floor light glow + translucent Murano Fresnel glass cone.
+    scale(scaleX = 1f, scaleY = 0.22f, pivot = c.floorGlowCenter) {
+        drawCircle(brush = c.floorGlowBrush, radius = c.floorGlowRadius, center = c.floorGlowCenter)
+    }
+    drawPath(c.corePath, brush = c.coreBrush)
+
+    // 2. Project primary helix strand (ruby, emerald, champagne pearls) into pre-allocated arrays.
+    val s1Denom = (c.strand1Count - 1).coerceAtLeast(1).toFloat()
+    for (i in 0 until c.strand1Count) {
+        val u = i / s1Denom
+        val theta = u * 5.4f * twoPi + rotY
+        val r = c.baseR * (1f - u).pow(0.96f)
+        val x3 = cos(theta) * r
+        val z3 = sin(theta) * r
+        val y3 = c.bottomY - c.height * 0.04f - u * (c.height * 0.84f)
+        val isJewel = (i % 7 == 0)
+        val isEmerald = (i % 3 == 1)
+        c.ptX[i] = c.cx + x3
+        c.ptY[i] = y3 + z3 * 0.11f
+        c.ptZ[i] = z3 * invBaseR
+        c.ptSize[i] = if (isJewel) 3.4f else (1.7f + (1f - u) * 1.1f)
+        c.ptPhase[i] = i * 0.65f
+        c.ptColIdx[i] = when {
+            isJewel -> 0
+            isEmerald -> 1
+            else -> 2
+        }
+        c.ptIsJewel[i] = isJewel
+    }
+
+    // Back-half helical golden ribbon segments.
+    val backWidth = (1.0f * c.scaleF).coerceAtLeast(0.75f)
+    for (i in 0 until c.strand1Count - 1) {
+        if ((c.ptZ[i] + c.ptZ[i + 1]) * 0.5f < 0f) {
+            drawLine(
+                color = c.backRibbonColor,
+                start = Offset(c.ptX[i], c.ptY[i]),
+                end = Offset(c.ptX[i + 1], c.ptY[i + 1]),
+                strokeWidth = backWidth,
+                cap = StrokeCap.Round
+            )
         }
     }
+
+    // Project secondary counter-rotating inner starlight helix.
+    val s2Denom = (c.strand2Count - 1).coerceAtLeast(1).toFloat()
+    for (j in 0 until c.strand2Count) {
+        val idx = c.strand1Count + j
+        val u = j / s2Denom
+        val theta = u * 4.2f * twoPi + PI.toFloat() + rotY * 0.85f
+        val r = c.baseR * 0.86f * (1f - u).pow(0.98f)
+        val x3 = cos(theta) * r
+        val z3 = sin(theta) * r
+        val y3 = c.bottomY - c.height * 0.06f - u * (c.height * 0.80f)
+        c.ptX[idx] = c.cx + x3
+        c.ptY[idx] = y3 + z3 * 0.11f
+        c.ptZ[idx] = z3 * invBaseR
+        c.ptSize[idx] = 1.35f + (1f - u) * 0.7f
+        c.ptPhase[idx] = j * 1.1f + 2.0f
+        c.ptColIdx[idx] = 3
+        c.ptIsJewel[idx] = false
+    }
+
+    // Front-half luminous depth-attenuated golden ribbon segments.
+    for (i in 0 until c.strand1Count - 1) {
+        val avgZ = (c.ptZ[i] + c.ptZ[i + 1]) * 0.5f
+        if (avgZ >= 0f) {
+            val depth = 0.5f + 0.5f * avgZ
+            drawLine(
+                color = c.frontRibbonBase.copy(alpha = (0.26f + 0.42f * depth).coerceIn(0f, 1f)),
+                start = Offset(c.ptX[i], c.ptY[i]),
+                end = Offset(c.ptX[i + 1], c.ptY[i + 1]),
+                strokeWidth = ((1.1f + 0.85f * depth) * c.scaleF).coerceAtLeast(0.85f),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+
+    // 3. In-place insertion sort on pre-allocated index buffer (zero allocations, ~O(N) on smooth rotation).
+    val ord = c.order
+    for (i in 1 until c.totalPts) {
+        val key = ord[i]
+        val keyZ = c.ptZ[key]
+        var k = i - 1
+        while (k >= 0 && c.ptZ[ord[k]] > keyZ) {
+            ord[k + 1] = ord[k]
+            k--
+        }
+        ord[k + 1] = key
+    }
+
+    // 4. Draw depth-sorted luminous light pearls with optical radial halos + specular glints.
+    for (n in 0 until c.totalPts) {
+        val idx = ord[n]
+        val depth = (0.5f + 0.5f * c.ptZ[idx]).coerceIn(0f, 1f)
+        val tw = (0.72f + 0.28f * sin(t * 2.2f + c.ptPhase[idx]) + spinBoost * 0.35f).coerceIn(0f, 1f)
+        val rad = (c.ptSize[idx] * c.scaleF * (0.68f + 0.52f * depth)).coerceAtLeast(0.8f)
+        val alpha = ((0.20f + 0.80f * depth.pow(1.3f)) * tw).coerceIn(0f, 1f)
+        val px = c.ptX[idx]
+        val py = c.ptY[idx]
+        val colIdx = c.ptColIdx[idx]
+        val haloR = rad * (if (c.ptIsJewel[idx]) 4.2f else 3.0f)
+
+        translate(left = px, top = py) {
+            scale(scaleX = haloR, scaleY = haloR, pivot = Offset.Zero) {
+                drawCircle(brush = c.unitHalos[colIdx], radius = 1f, center = Offset.Zero, alpha = alpha)
+            }
+        }
+        drawCircle(
+            color = c.pointColors[colIdx].copy(alpha = (alpha * 1.15f).coerceIn(0f, 1f)),
+            radius = rad,
+            center = Offset(px, py)
+        )
+        if (depth > 0.45f) {
+            drawCircle(
+                color = Color(0xFFFFFDF5).copy(alpha = (0.88f * depth).coerceIn(0f, 1f)),
+                radius = rad * 0.42f,
+                center = Offset(px - rad * 0.2f, py - rad * 0.2f)
+            )
+        }
+    }
+
+    // 5. 4-point optical diffraction star topper.
+    val starPulse = (0.85f + 0.15f * sin(t * 1.8f) + spinBoost * 0.35f).coerceIn(0.75f, 1.3f)
+    val sr = c.starBaseR * starPulse
+    drawCircle(
+        brush = c.starHaloBrush,
+        radius = sr * 2.6f,
+        center = c.starCenter,
+        alpha = starPulse.coerceAtMost(1f)
+    )
+    drawDiffractionRay(c.starCenter, 0f, sr * 1.75f, (1.4f * c.scaleF).coerceAtLeast(0.9f), c.starRayColor, 0.90f)
+    drawDiffractionRay(c.starCenter, 90f, sr * 1.35f, (1.3f * c.scaleF).coerceAtLeast(0.9f), c.starRayColor, 0.85f)
+    drawDiffractionRay(c.starCenter, 45f, sr * 0.62f, (0.85f * c.scaleF).coerceAtLeast(0.7f), c.starRayColor, 0.52f)
+    drawDiffractionRay(c.starCenter, -45f, sr * 0.62f, (0.85f * c.scaleF).coerceAtLeast(0.7f), c.starRayColor, 0.52f)
+    drawCircle(
+        color = if (c.isDark) Color.White else STAR_GOLD_DARK,
+        radius = (2.3f * c.scaleF).coerceAtLeast(1.3f),
+        center = c.starCenter
+    )
 }
 
-/** Unit-radius (r = 1) 6-branch crystalline dendritic snowflake path centered at the origin. */
-private fun createUnitDendriticSnowflakePath(): Path = Path().apply {
-    val branchPos = 0.58f
-    val branchLen = 0.34f
-    for (arm in 0 until 6) {
-        val angle = arm * (PI / 3.0)
-        val ca = cos(angle).toFloat()
-        val sa = sin(angle).toFloat()
-        moveTo(0f, 0f)
-        lineTo(ca, sa)
-        val bx = ca * branchPos
-        val by = sa * branchPos
-        val leftAng = angle - 0.65
-        val rightAng = angle + 0.65
-        moveTo(bx, by)
-        lineTo(bx + cos(leftAng).toFloat() * branchLen, by + sin(leftAng).toFloat() * branchLen)
-        moveTo(bx, by)
-        lineTo(bx + cos(rightAng).toFloat() * branchLen, by + sin(rightAng).toFloat() * branchLen)
+private fun DrawScope.drawDiffractionRay(
+    center: Offset,
+    angleDeg: Float,
+    halfLen: Float,
+    thickness: Float,
+    color: Color,
+    alpha: Float
+) {
+    rotate(degrees = angleDeg, pivot = center) {
+        drawLine(
+            color = color.copy(alpha = alpha * 0.55f),
+            start = Offset(center.x - halfLen, center.y),
+            end = Offset(center.x + halfLen, center.y),
+            strokeWidth = thickness,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color.copy(alpha = alpha),
+            start = Offset(center.x - halfLen * 0.52f, center.y),
+            end = Offset(center.x + halfLen * 0.52f, center.y),
+            strokeWidth = thickness * 1.15f,
+            cap = StrokeCap.Round
+        )
     }
-    addOval(Rect(-0.04f, -0.04f, 0.04f, 0.04f))
 }
 
-private fun createFivePointStarPath(cx: Float, cy: Float, outerR: Float, innerR: Float): Path = Path().apply {
-    for (i in 0 until 10) {
-        val r = if (i % 2 == 0) outerR else innerR
-        val angle = -PI / 2.0 + i * (PI / 5.0)
-        val x = cx + (cos(angle) * r).toFloat()
-        val y = cy + (sin(angle) * r).toFloat()
-        if (i == 0) moveTo(x, y) else lineTo(x, y)
+/** Draws all static layers of [FestiveNordicCabinDiorama] once into its cached GPU [GraphicsLayer]. */
+private fun DrawScope.drawStaticNordicCabinBackdrop(
+    w: Float,
+    h: Float,
+    isDark: Boolean,
+    cabCx: Float,
+    cabBaseY: Float,
+    frontW: Float,
+    sideW: Float,
+    wallH: Float,
+    roofH: Float,
+    fLeft: Float,
+    fRight: Float,
+    sRight: Float,
+    wallTop: Float,
+    ridgeX: Float,
+    ridgeY: Float,
+    chimX: Float,
+    chimTopY: Float,
+    doorX: Float,
+    doorY: Float,
+    doorW: Float,
+    doorH: Float
+) {
+    // 1. Distant misty alpine peaks (aerial perspective).
+    val peakPath = Path().apply {
+        moveTo(0f, h); lineTo(0f, h * 0.56f)
+        lineTo(w * 0.16f, h * 0.28f); lineTo(w * 0.32f, h * 0.48f)
+        lineTo(w * 0.54f, h * 0.22f); lineTo(w * 0.73f, h * 0.44f)
+        lineTo(w * 0.89f, h * 0.30f); lineTo(w, h * 0.44f)
+        lineTo(w, h); close()
     }
-    close()
+    drawPath(
+        path = peakPath,
+        brush = Brush.verticalGradient(
+            colors = if (isDark) listOf(Color(0x75264C3A), Color(0x0D0A1812))
+            else listOf(Color(0x7588AEC6), Color(0x14DAE8EE)),
+            startY = h * 0.22f,
+            endY = h * 0.78f
+        )
+    )
+
+    val facetPath = Path().apply {
+        moveTo(w * 0.54f, h * 0.22f); lineTo(w * 0.45f, h * 0.44f); lineTo(w * 0.54f, h * 0.38f); close()
+        moveTo(w * 0.16f, h * 0.28f); lineTo(w * 0.08f, h * 0.47f); lineTo(w * 0.16f, h * 0.42f); close()
+    }
+    drawPath(facetPath, color = if (isDark) Color(0x1F9AD2C6) else Color(0x6BFFFFFF))
+
+    // 2. Far misty conifer ridge + valley mist veil.
+    val farTop = if (isDark) Color(0xFF142E22) else Color(0xFF9EB9B8)
+    val farBot = if (isDark) Color(0xFF0D1F17) else Color(0xFFC0D4D4)
+    val farXs = floatArrayOf(0.05f, 0.14f, 0.24f, 0.33f, 0.60f, 0.69f, 0.82f, 0.93f)
+    for (i in farXs.indices) {
+        drawPainterlyConifer(
+            cx = w * farXs[i],
+            bottomY = h * 0.74f,
+            height = h * (0.26f + (i % 3) * 0.06f),
+            topCol = farTop,
+            botCol = farBot,
+            snowCol = null,
+            warmSide = 0,
+            alpha = 0.54f
+        )
+    }
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color.Transparent, if (isDark) Color(0x6B183A2C) else Color(0xADF2F8F8)),
+            startY = h * 0.44f,
+            endY = h * 0.78f
+        ),
+        topLeft = Offset(0f, h * 0.44f),
+        size = Size(w, h * 0.36f)
+    )
+
+    // 3. Sculpted rolling foreground snowdrift clearing.
+    val hillPath = Path().apply {
+        moveTo(0f, h); lineTo(0f, h * 0.72f)
+        cubicTo(w * 0.22f, h * 0.60f, w * 0.44f, h * 0.66f, w * 0.66f, h * 0.70f)
+        cubicTo(w * 0.84f, h * 0.73f, w * 0.93f, h * 0.66f, w, h * 0.64f)
+        lineTo(w, h); close()
+    }
+    drawPath(
+        path = hillPath,
+        brush = Brush.verticalGradient(
+            colorStops = if (isDark) {
+                arrayOf(0.0f to Color(0xFF274337), 0.45f to Color(0xFF15271E), 1.0f to Color(0xFF09120D))
+            } else {
+                arrayOf(0.0f to Color.White, 0.58f to Color(0xFFEBF3F1), 1.0f to Color(0xFFD2E2DE))
+            },
+            startY = h * 0.60f,
+            endY = h
+        )
+    )
+    val ridgePath = Path().apply {
+        moveTo(0f, h * 0.72f)
+        cubicTo(w * 0.22f, h * 0.60f, w * 0.44f, h * 0.66f, w * 0.66f, h * 0.70f)
+        cubicTo(w * 0.84f, h * 0.73f, w * 0.93f, h * 0.66f, w, h * 0.64f)
+    }
+    drawPath(
+        path = ridgePath,
+        color = if (isDark) Color(0x3DC4E8F8) else Color(0x4782AAC4),
+        style = Stroke(width = 1.dp.toPx())
+    )
+
+    // Soft winding footpath leading gently from cabin doorway to the Helical Tree.
+    val footPath = Path().apply {
+        moveTo(fRight - frontW * 0.24f, cabBaseY)
+        quadraticTo(cabCx + frontW * 0.52f, cabBaseY + 8.dp.toPx(), w * 0.67f, cabBaseY + 11.dp.toPx())
+        quadraticTo(cabCx + frontW * 0.45f, cabBaseY + 13.dp.toPx(), fRight - frontW * 0.40f, cabBaseY + 2.dp.toPx())
+        close()
+    }
+    drawPath(footPath, color = if (isDark) Color(0x1FFFD486) else Color(0x3D88A8BA))
+
+    // 4. Stacked stone chimney + snow cap.
+    val chimPath = Path().apply {
+        moveTo(chimX - 3.6.dp.toPx(), chimTopY + 15.dp.toPx())
+        lineTo(chimX - 2.9.dp.toPx(), chimTopY)
+        lineTo(chimX + 2.9.dp.toPx(), chimTopY)
+        lineTo(chimX + 3.6.dp.toPx(), chimTopY + 15.dp.toPx())
+        close()
+    }
+    drawPath(chimPath, color = if (isDark) Color(0xFF2B2523) else Color(0xFF584E4A))
+    drawRoundRect(
+        color = if (isDark) Color(0xFFDCEEF8) else Color.White,
+        topLeft = Offset(chimX - 3.5.dp.toPx(), chimTopY - 1.5.dp.toPx()),
+        size = Size(7.dp.toPx(), 2.3.dp.toPx()),
+        cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+    )
+
+    // 5. 3/4-perspective dark Nordic cedar cabin walls.
+    val sideWallPath = Path().apply {
+        moveTo(fRight, wallTop)
+        lineTo(sRight, wallTop - 2.5.dp.toPx())
+        lineTo(sRight, cabBaseY - 2.5.dp.toPx())
+        lineTo(fRight, cabBaseY)
+        close()
+    }
+    drawPath(sideWallPath, color = if (isDark) Color(0xFF17110E) else Color(0xFF33231B))
+
+    val frontWallPath = Path().apply {
+        moveTo(fLeft, cabBaseY); lineTo(fLeft, wallTop)
+        lineTo(ridgeX, ridgeY); lineTo(fRight, wallTop)
+        lineTo(fRight, cabBaseY); close()
+    }
+    drawPath(
+        path = frontWallPath,
+        brush = Brush.linearGradient(
+            colors = if (isDark) listOf(Color(0xFF382820), Color(0xFF201612))
+            else listOf(Color(0xFF5E4437), Color(0xFF412E24)),
+            start = Offset(fLeft, ridgeY),
+            end = Offset(fRight, cabBaseY)
+        )
+    )
+    val logSeamColor = if (isDark) Color(0x47000000) else Color(0x331A100C)
+    val logStroke = 0.65.dp.toPx()
+    for (r in 1..4) {
+        val ly = wallTop + (wallH * r) / 5f
+        drawLine(logSeamColor, Offset(fLeft + 1.dp.toPx(), ly), Offset(fRight - 1.dp.toPx(), ly), strokeWidth = logStroke)
+    }
+
+    // Timber doorway frame.
+    drawRoundRect(
+        color = if (isDark) Color(0xFF1A120E) else Color(0xFF312018),
+        topLeft = Offset(doorX, doorY),
+        size = Size(doorW, doorH),
+        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+    )
+
+    // 6. 3/4 side roof snow plane + overhanging eave shadow + sculpted front gable roof snow blanket.
+    val sideRoofPath = Path().apply {
+        moveTo(ridgeX, ridgeY - 3.5.dp.toPx())
+        lineTo(ridgeX + sideW, ridgeY - 5.2.dp.toPx())
+        lineTo(sRight + 4.2.dp.toPx(), wallTop - 0.5.dp.toPx())
+        lineTo(fRight + 5.2.dp.toPx(), wallTop + 2.2.dp.toPx())
+        close()
+    }
+    drawPath(
+        path = sideRoofPath,
+        brush = Brush.linearGradient(
+            colors = if (isDark) listOf(Color(0xFFD2E7F4), Color(0xFF8AB0C8))
+            else listOf(Color(0xFFF4F9FC), Color(0xFFC6DAE8)),
+            start = Offset(ridgeX, ridgeY - 5.dp.toPx()),
+            end = Offset(sRight + 4.dp.toPx(), wallTop + 2.dp.toPx())
+        )
+    )
+
+    val eave = 5.8.dp.toPx()
+    val eavePath = Path().apply {
+        moveTo(ridgeX, ridgeY - 1.2.dp.toPx())
+        lineTo(fLeft - eave, wallTop + 3.0.dp.toPx())
+        lineTo(fLeft - eave + 2.4.dp.toPx(), wallTop + 4.6.dp.toPx())
+        lineTo(ridgeX, ridgeY + 2.2.dp.toPx())
+        lineTo(fRight + eave - 2.4.dp.toPx(), wallTop + 4.6.dp.toPx())
+        lineTo(fRight + eave, wallTop + 3.0.dp.toPx())
+        close()
+    }
+    drawPath(eavePath, color = if (isDark) Color(0xFF120D0B) else Color(0xFF291D16))
+
+    val frontRoofSnow = Path().apply {
+        moveTo(ridgeX, ridgeY - 4.4.dp.toPx())
+        quadraticTo(fLeft + frontW * 0.16f, ridgeY + roofH * 0.36f, fLeft - eave - 1.dp.toPx(), wallTop + 1.6.dp.toPx())
+        quadraticTo(fLeft - eave + 1.4.dp.toPx(), wallTop + 4.4.dp.toPx(), fLeft - eave + 4.8.dp.toPx(), wallTop + 2.5.dp.toPx())
+        lineTo(ridgeX, ridgeY + 1.2.dp.toPx())
+        lineTo(fRight + eave - 4.8.dp.toPx(), wallTop + 2.5.dp.toPx())
+        quadraticTo(fRight + eave - 1.4.dp.toPx(), wallTop + 4.4.dp.toPx(), fRight + eave + 1.dp.toPx(), wallTop + 1.6.dp.toPx())
+        quadraticTo(fRight - frontW * 0.16f, ridgeY + roofH * 0.36f, ridgeX, ridgeY - 4.4.dp.toPx())
+        close()
+    }
+    drawPath(
+        path = frontRoofSnow,
+        brush = Brush.verticalGradient(
+            colors = if (isDark) listOf(Color(0xFFEEF7FC), Color(0xFFAACCE0))
+            else listOf(Color.White, Color(0xFFD4E4EE)),
+            startY = ridgeY - 4.4.dp.toPx(),
+            endY = wallTop + 4.dp.toPx()
+        )
+    )
+
+    // 7. Painterly drooping Alpine Pine Forest framing the snowy clearing.
+    val midTop = if (isDark) Color(0xFF133A27) else Color(0xFF3A6E54)
+    val midBot = if (isDark) Color(0xFF091E14) else Color(0xFF26503B)
+    val fgTop = if (isDark) Color(0xFF0E3120) else Color(0xFF22563C)
+    val fgBot = if (isDark) Color(0xFF06150E) else Color(0xFF153927)
+    val snowPillow = if (isDark) Color(0x3DCEECFA) else Color(0xC2FFFFFF)
+
+    drawPainterlyConifer(w * 0.08f, h * 0.90f, h * 0.50f, midTop, midBot, snowPillow, warmSide = 0, alpha = 0.88f)
+    drawPainterlyConifer(w * 0.18f, h * 0.96f, h * 0.66f, fgTop, fgBot, snowPillow, warmSide = 1, alpha = 0.98f)
+    drawPainterlyConifer(w * 0.27f, h * 0.86f, h * 0.38f, midTop, midBot, snowPillow, warmSide = 1, alpha = 0.84f)
+    drawPainterlyConifer(w * 0.87f, h * 0.95f, h * 0.60f, fgTop, fgBot, snowPillow, warmSide = -1, alpha = 0.96f)
+    drawPainterlyConifer(w * 0.95f, h * 0.88f, h * 0.42f, midTop, midBot, snowPillow, warmSide = 0, alpha = 0.86f)
+}
+
+private fun DrawScope.drawPainterlyConifer(
+    cx: Float,
+    bottomY: Float,
+    height: Float,
+    topCol: Color,
+    botCol: Color,
+    snowCol: Color?,
+    warmSide: Int,
+    alpha: Float
+) {
+    val w = height * 0.38f
+    val topY = bottomY - height
+    drawRect(
+        color = botCol.copy(alpha = alpha),
+        topLeft = Offset(cx - w * 0.08f, bottomY - height * 0.14f),
+        size = Size(w * 0.16f, height * 0.14f)
+    )
+    val bodyBrush = Brush.verticalGradient(
+        colors = listOf(topCol.copy(alpha = alpha), botCol.copy(alpha = alpha)),
+        startY = topY,
+        endY = bottomY
+    )
+    val tiers = 6
+    for (i in 0 until tiers) {
+        val f0 = i.toFloat() / tiers
+        val f1 = (i + 1.42f) / tiers
+        val ty = topY + f0 * height * 0.78f
+        val by = minOf(bottomY - height * 0.05f, topY + f1 * height * 0.80f)
+        val hw = w * ((i + 0.85f) / tiers).pow(0.88f) * (0.93f + 0.09f * sin(i * 2.4f + cx * 0.05f))
+        val sag = (by - ty) * 0.24f
+
+        val boughPath = Path().apply {
+            moveTo(cx, ty)
+            cubicTo(cx - hw * 0.42f, ty + (by - ty) * 0.38f, cx - hw * 0.86f, by - sag * 0.5f, cx - hw, by)
+            quadraticTo(cx - hw * 0.52f, by + sag * 0.65f, cx, by - sag * 0.18f)
+            quadraticTo(cx + hw * 0.52f, by + sag * 0.65f, cx + hw, by)
+            cubicTo(cx + hw * 0.86f, by - sag * 0.5f, cx + hw * 0.42f, ty + (by - ty) * 0.38f, cx, ty)
+            close()
+        }
+        drawPath(boughPath, brush = bodyBrush)
+
+        if (snowCol != null && i < tiers - 1) {
+            val snowPath = Path().apply {
+                moveTo(cx, ty + 0.4f)
+                quadraticTo(cx - hw * 0.44f, ty + (by - ty) * 0.36f, cx - hw * 0.76f, ty + (by - ty) * 0.64f)
+                quadraticTo(cx - hw * 0.36f, ty + (by - ty) * 0.48f, cx, ty + (by - ty) * 0.36f)
+                quadraticTo(cx + hw * 0.34f, ty + (by - ty) * 0.46f, cx + hw * 0.66f, ty + (by - ty) * 0.58f)
+                quadraticTo(cx + hw * 0.38f, ty + (by - ty) * 0.34f, cx, ty + 0.4f)
+                close()
+            }
+            drawPath(snowPath, color = snowCol.copy(alpha = snowCol.alpha * alpha))
+        }
+    }
+
+    if (warmSide != 0) {
+        val bounceCenter = Offset(cx + warmSide * w * 0.48f, bottomY - height * 0.36f)
+        val bounceR = height * 0.48f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(0.0f to Color(0x3DFFC860), 1.0f to Color.Transparent),
+                center = bounceCenter,
+                radius = bounceR
+            ),
+            radius = bounceR,
+            center = bounceCenter,
+            alpha = alpha
+        )
+    }
+}
+
+private fun halton(idx: Int, base: Int): Float {
+    var f = 1f
+    var r = 0f
+    var i = idx
+    while (i > 0) {
+        f /= base
+        r += f * (i % base)
+        i /= base
+    }
+    return r
 }

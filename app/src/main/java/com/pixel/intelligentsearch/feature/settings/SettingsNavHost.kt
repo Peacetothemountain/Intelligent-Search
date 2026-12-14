@@ -881,8 +881,8 @@ fun SettingsScreensHub(
                     com.pixel.intelligentsearch.core.ui.FestiveSnowfallOverlay()
                 }
                 val festiveTopInset = when {
-                    themeMode.isFullChristmas -> 36.dp
-                    themeMode.isFestive -> 28.dp
+                    themeMode.isFullChristmas -> 26.dp
+                    themeMode.isFestive -> 22.dp
                     else -> 0.dp
                 }
                 Box(

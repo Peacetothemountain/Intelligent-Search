@@ -8,10 +8,10 @@ import androidx.compose.ui.graphics.toArgb
 
 /**
  * Full Christmas Material 3 Expressive color schemes for [ThemeMode.TIS_THE_SEASON]:
- * - Dark ("Cozy Christmas Night"): deep midnight pine surfaces, glowing holly crimson primary,
- *   luminous evergreen secondary, and warm candlelight champagne gold tertiary.
- * - Light ("Snowy Holly & Evergreen"): crisp frosted pine page with snow-white cards, rich
- *   classic Christmas crimson primary, fresh spruce secondary, and burnished gold tertiary.
+ * - Dark ("Fireside Pine & Ruby Gold"): velvety midnight pine surfaces, rich holly crimson primary
+ *   with crisp white foreground (WCAG AA), luminous evergreen secondary, and warm champagne gold tertiary.
+ * - Light ("Crisp Alabaster & Holly Velvet"): clean winter alabaster canvas with pure snow-white cards,
+ *   deep velvet crimson primary, alpine spruce secondary, and burnished amber gold tertiary.
  */
 fun christmasColorScheme(darkTheme: Boolean): ColorScheme =
     if (darkTheme) ChristmasDarkColorScheme else ChristmasLightColorScheme
@@ -30,41 +30,41 @@ private val ChristmasOnTertiaryFixed = Color(0xFF281900)
 private val ChristmasOnTertiaryFixedVariant = Color(0xFF5D4200)
 
 private val ChristmasDarkColorScheme: ColorScheme = darkColorScheme(
-    primary = Color(0xFFFF9295),
-    onPrimary = Color(0xFF4F070D),
-    primaryContainer = Color(0xFF8B1D26),
-    onPrimaryContainer = Color(0xFFFFDAD9),
-    secondary = Color(0xFF73D69F),
-    onSecondary = Color(0xFF05391E),
-    secondaryContainer = Color(0xFF175534),
+    primary = Color(0xFFD82939),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF7B111C),
+    onPrimaryContainer = Color(0xFFFFE8E8),
+    secondary = Color(0xFF34C77A),
+    onSecondary = Color(0xFF002111),
+    secondaryContainer = Color(0xFF0F4A2B),
     onSecondaryContainer = Color(0xFFC3F5D7),
-    tertiary = Color(0xFFF8CF6E),
-    onTertiary = Color(0xFF402C00),
-    tertiaryContainer = Color(0xFF5E4302),
-    onTertiaryContainer = Color(0xFFFFE7AC),
+    tertiary = Color(0xFFF4C553),
+    onTertiary = Color(0xFF362500),
+    tertiaryContainer = Color(0xFF563B00),
+    onTertiaryContainer = Color(0xFFFFE8AE),
     // Warm vermilion-amber error family, clearly distinct from crimson primary.
     error = Color(0xFFFFB496),
     onError = Color(0xFF581900),
     errorContainer = Color(0xFF7F2803),
     onErrorContainer = Color(0xFFFFDBCE),
-    background = Color(0xFF0C1510),
-    onBackground = Color(0xFFE5F0E9),
-    surface = Color(0xFF0C1510),
-    onSurface = Color(0xFFE5F0E9),
-    surfaceVariant = Color(0xFF1D2E25),
-    onSurfaceVariant = Color(0xFFBBD0C4),
-    surfaceContainerLowest = Color(0xFF070E0A),
-    surfaceContainerLow = Color(0xFF121E17),
-    surfaceContainer = Color(0xFF17251D),
-    surfaceContainerHigh = Color(0xFF1F3127),
-    surfaceContainerHighest = Color(0xFF293F33),
-    surfaceBright = Color(0xFF30493B),
-    surfaceDim = Color(0xFF09110D),
-    outline = Color(0xFF88A394),
-    outlineVariant = Color(0xFF2E4538),
-    inverseSurface = Color(0xFFE5F0E9),
-    inverseOnSurface = Color(0xFF17241D),
-    inversePrimary = Color(0xFFB51E28),
+    background = Color(0xFF060B08),
+    onBackground = Color(0xFFF0F6F2),
+    surface = Color(0xFF060B08),
+    onSurface = Color(0xFFF0F6F2),
+    surfaceVariant = Color(0xFF1A2B21),
+    onSurfaceVariant = Color(0xFFAEC4B8),
+    surfaceContainerLowest = Color(0xFF040806),
+    surfaceContainerLow = Color(0xFF0B130F),
+    surfaceContainer = Color(0xFF121E17),
+    surfaceContainerHigh = Color(0xFF1A2B21),
+    surfaceContainerHighest = Color(0xFF23382C),
+    surfaceBright = Color(0xFF2A4235),
+    surfaceDim = Color(0xFF050A07),
+    outline = Color(0xFF7E998A),
+    outlineVariant = Color(0xFF273D31),
+    inverseSurface = Color(0xFFF0F6F2),
+    inverseOnSurface = Color(0xFF121E17),
+    inversePrimary = Color(0xFFB41926),
     scrim = Color(0xFF000000),
     primaryFixed = ChristmasPrimaryFixed,
     primaryFixedDim = ChristmasPrimaryFixedDim,
@@ -81,41 +81,41 @@ private val ChristmasDarkColorScheme: ColorScheme = darkColorScheme(
 )
 
 private val ChristmasLightColorScheme: ColorScheme = lightColorScheme(
-    primary = Color(0xFFB51E28),
+    primary = Color(0xFFB41926),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFFFDAD9),
     onPrimaryContainer = Color(0xFF410006),
-    secondary = Color(0xFF1A6B41),
+    secondary = Color(0xFF16653C),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFC0F0D2),
+    secondaryContainer = Color(0xFFC3F2D4),
     onSecondaryContainer = Color(0xFF002111),
-    tertiary = Color(0xFF734C00),
+    tertiary = Color(0xFF7D5100),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFFFE4A1),
-    onTertiaryContainer = Color(0xFF301E00),
+    tertiaryContainer = Color(0xFFFFE5A3),
+    onTertiaryContainer = Color(0xFF2E1C00),
     // Warm burnt vermilion-amber error family, clearly distinct from crimson primary.
     error = Color(0xFFA83400),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFDBCE),
     onErrorContainer = Color(0xFF3B0E00),
-    // Matches surfaceContainer so snow-white pageContainer cards pop clearly on the frosted pine page.
-    background = Color(0xFFE9F2EC),
-    onBackground = Color(0xFF131E18),
-    surface = Color(0xFFF6FBF8),
-    onSurface = Color(0xFF131E18),
-    surfaceVariant = Color(0xFFD9E6DD),
-    onSurfaceVariant = Color(0xFF3C4E43),
+    // Crisp winter alabaster page so snow-white cards pop cleanly without a minty hospital cast.
+    background = Color(0xFFF3F4F1),
+    onBackground = Color(0xFF131C16),
+    surface = Color(0xFFFAFBFA),
+    onSurface = Color(0xFF131C16),
+    surfaceVariant = Color(0xFFE0E6E1),
+    onSurfaceVariant = Color(0xFF425248),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF1F8F3),
-    surfaceContainer = Color(0xFFE9F2EC),
-    surfaceContainerHigh = Color(0xFFDFECE3),
-    surfaceContainerHighest = Color(0xFFD5E4DA),
+    surfaceContainerLow = Color(0xFFF6F8F6),
+    surfaceContainer = Color(0xFFF0F2EE),
+    surfaceContainerHigh = Color(0xFFE7EBE6),
+    surfaceContainerHighest = Color(0xFFDCE3DD),
     surfaceBright = Color(0xFFFFFFFF),
-    surfaceDim = Color(0xFFD7E3DB),
-    outline = Color(0xFF5E7265),
-    outlineVariant = Color(0xFFBACBC0),
-    inverseSurface = Color(0xFF233229),
-    inverseOnSurface = Color(0xFFECF5EE),
+    surfaceDim = Color(0xFFDDE3DE),
+    outline = Color(0xFF5F7065),
+    outlineVariant = Color(0xFFC2CCC5),
+    inverseSurface = Color(0xFF1D2922),
+    inverseOnSurface = Color(0xFFEDF4EF),
     inversePrimary = Color(0xFFFFB3B4),
     scrim = Color(0xFF000000),
     primaryFixed = ChristmasPrimaryFixed,
@@ -133,8 +133,9 @@ private val ChristmasLightColorScheme: ColorScheme = lightColorScheme(
 )
 
 /**
- * Full Christmas widget color set for [ThemeMode.TIS_THE_SEASON], mapping evergreen, crimson, and gold onto
- * [DynamicThemeDetector.ResolvedWidgetColors] so both System and Material search bar widgets transform completely.
+ * Full Christmas widget color set for [ThemeMode.TIS_THE_SEASON], mapping Fireside Pine, ruby, and
+ * champagne gold onto [DynamicThemeDetector.ResolvedWidgetColors] so both System and Material search
+ * bar widgets transform completely.
  */
 fun christmasWidgetColors(isDark: Boolean): DynamicThemeDetector.ResolvedWidgetColors {
     val scheme = christmasColorScheme(isDark)
@@ -143,11 +144,11 @@ fun christmasWidgetColors(isDark: Boolean): DynamicThemeDetector.ResolvedWidgetC
         secondary = scheme.secondary.toArgb(),
         tertiary = scheme.tertiary.toArgb(),
         primaryContainer = scheme.primaryContainer.toArgb(),
-        surfaceContainer = if (isDark) Color(0xFF16271E).toArgb() else Color(0xFFFBFEFC).toArgb(),
+        surfaceContainer = if (isDark) Color(0xFF12241A).toArgb() else Color(0xFFEBF0EC).toArgb(),
         isDynamicActive = true,
         onPrimary = scheme.onPrimary.toArgb(),
         onSurface = scheme.onSurface.toArgb(),
         outline = scheme.outline.toArgb(),
-        lockedPill = if (isDark) Color(0xFF101D16).toArgb() else Color(0xFFFFFFFF).toArgb()
+        lockedPill = if (isDark) Color(0xFF0A150F).toArgb() else Color(0xFFFFFFFF).toArgb()
     )
 }

@@ -293,6 +293,7 @@ class App : Application() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (includeWidgetBitmaps) {
                 com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.clear()
+                com.pixel.intelligentsearch.core.ui.clearFestiveShaderPools()
             } else {
                 com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.trimIdle()
             }

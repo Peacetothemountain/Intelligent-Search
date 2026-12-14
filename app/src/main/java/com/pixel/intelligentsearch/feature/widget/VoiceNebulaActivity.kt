@@ -510,6 +510,15 @@ class VoiceNebulaActivity : ComponentActivity() {
         val sound = remember { FloatArray(SOUND_VALUES) }
         val last = remember { FloatArray(1) }
         val hue = remember(scheme.primary) { hueOf(scheme.primary) }
+        val fullChristmasAurora = themeMode.isFullChristmas
+        val auroraShader = if (fullChristmasAurora && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            com.pixel.intelligentsearch.core.ui.rememberPooledRuntimeShader(
+                com.pixel.intelligentsearch.core.ui.FestiveShaderPools.voiceAuroraPool
+            )
+        } else {
+            null
+        }
+        val auroraEnergy = remember { FloatArray(2) } // [0]=smoothed energy, [1]=onset
         val shown = remember { Animatable(0f) }
         LaunchedEffect(phase, animations) {
             if (phase == Phase.Listening) shown.animateTo(1f, if (animations) spring(dampingRatio = 0.7f, stiffness = 220f) else tween(0))
@@ -559,6 +568,11 @@ class VoiceNebulaActivity : ComponentActivity() {
                             center = androidx.compose.ui.geometry.Offset(size.width / 2f, centerY),
                             radius = size.width * 0.95f
                         )
+                        val auroraBoxSize = nebulaPx * 1.48f
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && auroraShader != null) {
+                            auroraShader.shader.setFloatUniform("uSize", auroraBoxSize)
+                            auroraShader.shader.setFloatUniform("uDark", if (isDarkTheme) 1f else 0f)
+                        }
                         onDrawBehind {
                             val a = shown.value
                             drawRect(shadeBrush, alpha = a)
@@ -569,20 +583,39 @@ class VoiceNebulaActivity : ComponentActivity() {
                             sound[4] = min(1f, max(0f, l - last[0]) * 4f)
                             last[0] = l
                             val drop = if (phase == Phase.Listening) 0f else (1f - a) * settleDropPx
-                            drawIntoCanvas {
-                                painter.draw(
-                                    it.nativeCanvas,
-                                    size.width / 2f,
-                                    centerY + drop,
-                                    nebulaPx,
-                                    seconds,
-                                    sound,
-                                    phase == Phase.Listening,
-                                    isDarkTheme,
-                                    hue,
-                                    moving,
-                                    a
+                            if (fullChristmasAurora && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && auroraShader != null) {
+                                val targetE = if (phase == Phase.Listening) l else 0f
+                                auroraEnergy[0] += (targetE - auroraEnergy[0]) * (if (targetE > auroraEnergy[0]) 0.35f else 0.12f)
+                                auroraEnergy[1] = max(sound[4], auroraEnergy[1] * 0.84f)
+                                val cx = size.width / 2f
+                                val cy = centerY + drop
+                                auroraShader.shader.setFloatUniform("uCenter", cx, cy)
+                                auroraShader.shader.setFloatUniform("uTime", if (moving) seconds else 3.4f)
+                                auroraShader.shader.setFloatUniform("uEnergy", auroraEnergy[0])
+                                auroraShader.shader.setFloatUniform("uOnset", auroraEnergy[1])
+                                auroraShader.shader.setFloatUniform("uShown", a)
+                                val half = auroraBoxSize * 0.72f
+                                drawRect(
+                                    brush = auroraShader.brush,
+                                    topLeft = androidx.compose.ui.geometry.Offset(cx - half, cy - half),
+                                    size = androidx.compose.ui.geometry.Size(half * 2f, half * 2f)
                                 )
+                            } else {
+                                drawIntoCanvas {
+                                    painter.draw(
+                                        it.nativeCanvas,
+                                        size.width / 2f,
+                                        centerY + drop,
+                                        nebulaPx,
+                                        seconds,
+                                        sound,
+                                        phase == Phase.Listening,
+                                        isDarkTheme,
+                                        hue,
+                                        moving,
+                                        a
+                                    )
+                                }
                             }
                         }
                     }

@@ -166,8 +166,9 @@ internal const val AGSL_FESTIVE_SNOW_AURORA = """
         float edgeV = smoothstep(0.0, 0.06, uv.y) * smoothstep(1.0, 0.90, uv.y);
 
         if (uDark > 0.5) {
-            // Vertical-striated Polar Aurora veil near upper horizon.
-            float curtain = exp(-pow((uv.y - 0.13 - 0.035 * sin(uv.x * 3.5 + uTime * 0.22)) * 4.2, 2.0));
+            // Vertical-striated Polar Aurora veil near upper horizon (explicit squaring avoids GPU pow(neg, 2.0) NaN).
+            float cDist = (uv.y - 0.13 - 0.035 * sin(uv.x * 3.5 + uTime * 0.22)) * 4.2;
+            float curtain = exp(-(cDist * cDist));
             float rays = fbm(float2(uv.x * 6.5 + uTime * 0.055, uv.y * 1.4 - uTime * 0.045));
             float rays2 = fbm(float2(uv.x * 10.5 - uTime * 0.07, uv.y * 1.6));
             float auroraMask = curtain * smoothstep(0.26, 0.78, rays) * (0.62 + 0.38 * rays2);
@@ -256,20 +257,25 @@ internal const val AGSL_FESTIVE_BAR_GLASS = """
         float xNorm = clamp(p.x / max(halfSize.x, 1.0), -1.0, 1.0);
 
         float edgeDepth = clamp(-d / (7.5 * dp), 0.0, 1.0);
-        float innerBevel = pow(1.0 - edgeDepth, 2.4);
+        float innerBevel = pow(max(1.0 - edgeDepth, 0.0), 2.4);
         float topCrownMask = smoothstep(0.55, 0.0, yNorm);
 
         // 1. Silky chilled-glass frost kiss tucked softly into upper left/right curved shoulders.
         float shoulder = smoothstep(0.56, 0.98, abs(xNorm)) * smoothstep(0.68, 0.02, yNorm);
-        float softFrost = shoulder * pow(1.0 - clamp(-d / (15.0 * dp), 0.0, 1.0), 1.6);
+        float softFrost = shoulder * pow(max(1.0 - clamp(-d / (15.0 * dp), 0.0, 1.0), 0.0), 1.6);
         float frostA = softFrost * (uDark > 0.5 ? 0.16 : 0.22);
         float3 frostCol = uDark > 0.5 ? float3(0.74, 0.90, 0.98) : float3(0.76, 0.88, 0.96);
 
         // 2. Overhead fairy-light caustic reflections gliding across the curved upper glass crown.
-        float c1 = exp(-pow((xNorm + 0.52 - 0.08 * sin(uTime * 0.45)) * 3.4, 2.0));
-        float c2 = exp(-pow((xNorm - 0.02 - 0.10 * cos(uTime * 0.38)) * 3.2, 2.0));
-        float c3 = exp(-pow((xNorm - 0.54 + 0.08 * sin(uTime * 0.42)) * 3.4, 2.0));
-        float crownBand = exp(-pow(yNorm * 5.8, 2.0)) * (0.45 + 0.55 * innerBevel);
+        // Explicit squaring (dx * dx) prevents GPU pow(negative, 2.0) NaN artifacts.
+        float dx1 = (xNorm + 0.52 - 0.08 * sin(uTime * 0.45)) * 3.4;
+        float dx2 = (xNorm - 0.02 - 0.10 * cos(uTime * 0.38)) * 3.2;
+        float dx3 = (xNorm - 0.54 + 0.08 * sin(uTime * 0.42)) * 3.4;
+        float c1 = exp(-(dx1 * dx1));
+        float c2 = exp(-(dx2 * dx2));
+        float c3 = exp(-(dx3 * dx3));
+        float cy = yNorm * 5.8;
+        float crownBand = exp(-(cy * cy)) * (0.45 + 0.55 * innerBevel);
 
         float3 goldC = uDark > 0.5 ? float3(1.00, 0.85, 0.48) : float3(0.86, 0.62, 0.14);
         float3 rubyC = uDark > 0.5 ? float3(0.98, 0.34, 0.42) : float3(0.80, 0.18, 0.26);
@@ -286,7 +292,8 @@ internal const val AGSL_FESTIVE_BAR_GLASS = """
         float crownSpecA = innerBevel * topCrownMask * (uDark > 0.5 ? 0.18 : 0.24);
         float3 crownSpecCol = uDark > 0.5 ? float3(0.82, 0.92, 0.96) : float3(1.0, 1.0, 1.0);
 
-        float hairline = exp(-pow((d + 0.65 * dp) / (0.85 * dp), 2.0));
+        float hd = (d + 0.65 * dp) / (0.85 * dp);
+        float hairline = exp(-(hd * hd));
         float3 rimCol = uDark > 0.5
             ? mix(float3(0.82, 0.90, 0.92), float3(0.96, 0.84, 0.56), smoothstep(0.65, 0.0, yNorm))
             : mix(float3(0.60, 0.70, 0.74), float3(0.76, 0.60, 0.30), smoothstep(0.55, 0.0, yNorm));
@@ -352,7 +359,7 @@ internal const val AGSL_FESTIVE_VOICE_AURORA = """
         float r = length(p);
         if (r > 1.38 || uShown <= 0.01) return half4(0.0);
 
-        float ang = atan(p.y, p.x);
+        float ang = atan(p.y, p.x + 1e-5);
         float flowT = uTime * (1.0 + uEnergy * 0.35);
         float2 q = float2(
             fbm(p * 1.45 + float2(flowT * 0.24, -flowT * 0.18)),
@@ -361,7 +368,7 @@ internal const val AGSL_FESTIVE_VOICE_AURORA = """
         float f = fbm(p * 1.65 + q * (1.45 + uEnergy * 0.35) + float2(cos(flowT * 0.26), sin(flowT * 0.22)) * 0.45);
         float envelope = exp(-r * r * (1.32 - 0.20 * sin(uTime * 1.6 + ang * 2.0) - uEnergy * 0.18))
             * smoothstep(1.32, 0.16, r);
-        float plasma = smoothstep(0.14, 0.86, f) * envelope * uShown;
+        float plasma = max(smoothstep(0.14, 0.86, f) * envelope * uShown, 0.0);
 
         float3 cEmerald = float3(0.12, 0.86, 0.50);
         float3 cRuby = float3(0.94, 0.22, 0.34);

@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
@@ -237,6 +238,7 @@ fun FestiveStringLights(
             .drawWithCache {
                 val w = size.width
                 val h = size.height
+                if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
                 val swags = if (dense) 3 else 2
                 val topY = h * 0.14f
                 val sag = if (dense) h * 0.38f else h * 0.36f
@@ -355,6 +357,7 @@ fun FestiveChristmasTree(
             .then(interactionMod)
             .clearAndSetSemantics {}
             .drawWithCache {
+                if (this.size.width <= 0f || this.size.height <= 0f) return@drawWithCache onDrawBehind {}
                 val treeCache = HelicalTreeCache(
                     cx = this.size.width * 0.5f,
                     bottomY = this.size.height * 0.96f,
@@ -395,6 +398,7 @@ fun FestiveNordicCabinDiorama(
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val view = LocalView.current
     val context = LocalContext.current
+    val hostDensity = LocalDensity.current
     var sparkleStartPhase by remember { mutableFloatStateOf(-10f) }
     var treeWindowCenter by remember { mutableStateOf(Offset.Unspecified) }
     val staticSceneLayer = rememberGraphicsLayer()
@@ -425,13 +429,15 @@ fun FestiveNordicCabinDiorama(
             .drawWithCache {
                 val w = size.width
                 val h = size.height
+                if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
+                val dp = density
                 val intW = ceil(w).toInt().coerceAtLeast(1)
                 val intH = ceil(h).toInt().coerceAtLeast(1)
 
                 // Cabin anchor geometry shared between static GPU cache and animated hearth glow.
                 val cabCx = w * 0.44f
                 val cabBaseY = h * 0.85f
-                val frontW = minOf(56.dp.toPx(), w * 0.165f)
+                val frontW = minOf(56f * dp, w * 0.165f).coerceAtLeast(12f * dp)
                 val sideW = frontW * 0.42f
                 val wallH = frontW * 0.56f
                 val roofH = frontW * 0.46f
@@ -443,7 +449,7 @@ fun FestiveNordicCabinDiorama(
                 val ridgeY = wallTop - roofH
 
                 val chimX = ridgeX + frontW * 0.42f
-                val chimTopY = ridgeY - 3.dp.toPx()
+                val chimTopY = ridgeY - 3f * dp
 
                 val winW = frontW * 0.34f
                 val winH = wallH * 0.48f
@@ -459,22 +465,52 @@ fun FestiveNordicCabinDiorama(
                 val doorH = wallH * 0.68f
                 val doorX = fRight - frontW * 0.32f
                 val doorY = cabBaseY - doorH
-                val lanternPos = Offset(doorX - 3.4.dp.toPx(), doorY + 4.2.dp.toPx())
+                val lanternPos = Offset(doorX - 3.4f * dp, doorY + 4.2f * dp)
                 val loftPath = Path().apply {
                     val loftY = ridgeY + roofH * 0.42f
-                    val half = 4.2.dp.toPx()
+                    val half = 4.2f * dp
                     moveTo(ridgeX, loftY)
-                    lineTo(ridgeX - half, loftY + 6.2.dp.toPx())
-                    lineTo(ridgeX + half, loftY + 6.2.dp.toPx())
+                    lineTo(ridgeX - half, loftY + 6.2f * dp)
+                    lineTo(ridgeX + half, loftY + 6.2f * dp)
                     close()
                 }
 
-                // Record entire static diorama once on first draw into GPU GraphicsLayer (zero per-frame path rasterization).
-                var sceneRecorded = false
+                // Record static backdrop ONCE into GPU GraphicsLayer using immutable hostDensity
+                // (never passing LayoutNodeDrawScope as density, eliminating any density delegation cycle).
+                staticSceneLayer.record(
+                    density = hostDensity,
+                    layoutDirection = layoutDirection,
+                    size = IntSize(intW, intH)
+                ) {
+                    drawStaticNordicCabinBackdrop(
+                        w = w,
+                        h = h,
+                        dp = dp,
+                        isDark = isDark,
+                        cabCx = cabCx,
+                        cabBaseY = cabBaseY,
+                        frontW = frontW,
+                        sideW = sideW,
+                        wallH = wallH,
+                        roofH = roofH,
+                        fLeft = fLeft,
+                        fRight = fRight,
+                        sRight = sRight,
+                        wallTop = wallTop,
+                        ridgeX = ridgeX,
+                        ridgeY = ridgeY,
+                        chimX = chimX,
+                        chimTopY = chimTopY,
+                        doorX = doorX,
+                        doorY = doorY,
+                        doorW = doorW,
+                        doorH = doorH
+                    )
+                }
 
                 // Cached animated brushes (zero per-frame allocations).
-                val spillCenter = Offset(cabCx + 4.dp.toPx(), cabBaseY + 4.dp.toPx())
-                val spillRadius = frontW * 1.80f
+                val spillCenter = Offset(cabCx + 4f * dp, cabBaseY + 4f * dp)
+                val spillRadius = (frontW * 1.80f).coerceAtLeast(1f)
                 val spillBrush = Brush.radialGradient(
                     colorStops = arrayOf(
                         0.0f to Color(0xFFFFD070).copy(alpha = if (isDark) 0.50f else 0.28f),
@@ -485,7 +521,7 @@ fun FestiveNordicCabinDiorama(
                     radius = spillRadius
                 )
                 val winCenter = Offset(winX + winW * 0.5f, winY + winH * 0.5f)
-                val winHaloR = winW * 1.25f
+                val winHaloR = (winW * 1.25f).coerceAtLeast(1f)
                 val winHaloBrush = Brush.radialGradient(
                     colorStops = arrayOf(
                         0.0f to Color(0xFFFFD06E).copy(alpha = if (isDark) 0.54f else 0.26f),
@@ -497,9 +533,9 @@ fun FestiveNordicCabinDiorama(
                 val winFillBrush = Brush.verticalGradient(
                     colors = listOf(Color(0xFFFFC260), Color(0xFFFFE492), Color(0xFFFFF6C8)),
                     startY = winY,
-                    endY = winY + winH
+                    endY = (winY + winH).coerceAtLeast(winY + 1f)
                 )
-                val lanternHaloR = 9.dp.toPx()
+                val lanternHaloR = (9f * dp).coerceAtLeast(1f)
                 val lanternBrush = Brush.radialGradient(
                     colorStops = arrayOf(
                         0.0f to Color(0xFFFFF2BC),
@@ -515,16 +551,16 @@ fun FestiveNordicCabinDiorama(
                         1.0f to Color.Transparent
                     ),
                     center = Offset.Zero,
-                    radius = 1f
+                    radius = UNIT_RADIAL_PX
                 )
                 val frameColor = if (isDark) Color(0xFF1C1410) else Color(0xFF2E2018)
                 val sillColor = if (isDark) Color(0xFFDCEEF8) else Color.White
-                val winFrameStroke = Stroke(width = 1.dp.toPx())
-                val sideWinStroke = Stroke(width = 0.85.dp.toPx())
-                val smokeRisePx = 28.dp.toPx()
-                val smokeDriftX = 11.dp.toPx()
-                val smokeBaseR = 3.2.dp.toPx()
-                val smokeGrowR = 8.2.dp.toPx()
+                val winFrameStroke = Stroke(width = 1f * dp)
+                val sideWinStroke = Stroke(width = 0.85f * dp)
+                val smokeRisePx = 28f * dp
+                val smokeDriftX = 11f * dp
+                val smokeBaseR = 3.2f * dp
+                val smokeGrowR = 8.2f * dp
 
                 // Hero 3D Helical Light Tree standing beside the glowing Nordic cabin.
                 val heroTree = HelicalTreeCache(
@@ -541,35 +577,7 @@ fun FestiveNordicCabinDiorama(
                     val spinBoost = if (burstElapsed >= 0f) (1f - burstElapsed / 1.4f) else 0f
                     val firePulse = (0.90f + 0.08f * sin(t * 2.5f) + 0.03f * sin(t * 5.3f)).coerceIn(0.82f, 1.0f)
 
-                    // 1. Record static backdrop once per size/theme, then single GPU blit every frame.
-                    if (!sceneRecorded) {
-                        sceneRecorded = true
-                        staticSceneLayer.record(IntSize(intW, intH)) {
-                            drawStaticNordicCabinBackdrop(
-                                w = w,
-                                h = h,
-                                isDark = isDark,
-                                cabCx = cabCx,
-                                cabBaseY = cabBaseY,
-                                frontW = frontW,
-                                sideW = sideW,
-                                wallH = wallH,
-                                roofH = roofH,
-                                fLeft = fLeft,
-                                fRight = fRight,
-                                sRight = sRight,
-                                wallTop = wallTop,
-                                ridgeX = ridgeX,
-                                ridgeY = ridgeY,
-                                chimX = chimX,
-                                chimTopY = chimTopY,
-                                doorX = doorX,
-                                doorY = doorY,
-                                doorW = doorW,
-                                doorH = doorH
-                            )
-                        }
-                    }
+                    // 1. Single GPU blit for sky, mountains, pines, snowdrifts, and cabin shell.
                     drawLayer(staticSceneLayer)
 
                     // 2. Warm hearth firelight spill across the snowbank in front of the cabin.
@@ -580,14 +588,15 @@ fun FestiveNordicCabinDiorama(
                     // 3. Silky translucent chimney smoke wisps (5 wisps, zero allocations via unit brush scaling).
                     for (s in 0 until 5) {
                         val p = ((t * 0.15f + s * 0.20f) % 1f)
-                        val sx = chimX + sin(t * 0.7f + s * 1.6f) * 2.4f * density + p * smokeDriftX
+                        val sx = chimX + sin(t * 0.7f + s * 1.6f) * 2.4f * dp + p * smokeDriftX
                         val sy = chimTopY - p * smokeRisePx
                         val sr = smokeBaseR + p * smokeGrowR
                         val sa = sin(p * PI.toFloat()) * (if (isDark) 0.16f else 0.18f)
                         if (sa > 0.01f) {
+                            val sc = sr / UNIT_RADIAL_PX
                             translate(left = sx, top = sy) {
-                                scale(scaleX = sr, scaleY = sr, pivot = Offset.Zero) {
-                                    drawCircle(brush = smokeUnitBrush, radius = 1f, center = Offset.Zero, alpha = sa)
+                                scale(scaleX = sc, scaleY = sc, pivot = Offset.Zero) {
+                                    drawCircle(brush = smokeUnitBrush, radius = UNIT_RADIAL_PX, center = Offset.Zero, alpha = sa)
                                 }
                             }
                         }
@@ -598,13 +607,13 @@ fun FestiveNordicCabinDiorama(
                         color = Color(0xFFFFC866).copy(alpha = 0.88f * firePulse),
                         topLeft = Offset(swX, swY),
                         size = Size(swW, swH),
-                        cornerRadius = CornerRadius(1.2f * density, 1.2f * density)
+                        cornerRadius = CornerRadius(1.2f * dp, 1.2f * dp)
                     )
                     drawRoundRect(
                         color = frameColor,
                         topLeft = Offset(swX, swY),
                         size = Size(swW, swH),
-                        cornerRadius = CornerRadius(1.2f * density, 1.2f * density),
+                        cornerRadius = CornerRadius(1.2f * dp, 1.2f * dp),
                         style = sideWinStroke
                     )
 
@@ -613,35 +622,35 @@ fun FestiveNordicCabinDiorama(
                         brush = winFillBrush,
                         topLeft = Offset(winX, winY),
                         size = Size(winW, winH),
-                        cornerRadius = CornerRadius(1.5f * density, 1.5f * density),
+                        cornerRadius = CornerRadius(1.5f * dp, 1.5f * dp),
                         alpha = firePulse
                     )
                     drawRoundRect(
                         color = frameColor,
                         topLeft = Offset(winX, winY),
                         size = Size(winW, winH),
-                        cornerRadius = CornerRadius(1.5f * density, 1.5f * density),
+                        cornerRadius = CornerRadius(1.5f * dp, 1.5f * dp),
                         style = winFrameStroke
                     )
-                    drawLine(frameColor, Offset(winX + winW * 0.5f, winY), Offset(winX + winW * 0.5f, winY + winH), strokeWidth = 1f * density)
-                    drawLine(frameColor, Offset(winX, winY + winH * 0.52f), Offset(winX + winW, winY + winH * 0.52f), strokeWidth = 1f * density)
+                    drawLine(frameColor, Offset(winX + winW * 0.5f, winY), Offset(winX + winW * 0.5f, winY + winH), strokeWidth = 1f * dp)
+                    drawLine(frameColor, Offset(winX, winY + winH * 0.52f), Offset(winX + winW, winY + winH * 0.52f), strokeWidth = 1f * dp)
                     drawRoundRect(
                         color = sillColor,
-                        topLeft = Offset(winX - 1.2f * density, winY + winH - 0.5f * density),
-                        size = Size(winW + 2.4f * density, 2.0f * density),
-                        cornerRadius = CornerRadius(1f * density, 1f * density)
+                        topLeft = Offset(winX - 1.2f * dp, winY + winH - 0.5f * dp),
+                        size = Size(winW + 2.4f * dp, 2.0f * dp),
+                        cornerRadius = CornerRadius(1f * dp, 1f * dp)
                     )
 
                     // Door upper light pane + attic loft window + porch sconce lantern
                     drawRoundRect(
                         color = Color(0xFFFFD680).copy(alpha = 0.88f * firePulse),
-                        topLeft = Offset(doorX + 1.8f * density, doorY + 2.2f * density),
-                        size = Size((doorW - 3.6f * density).coerceAtLeast(1f), doorH * 0.34f),
-                        cornerRadius = CornerRadius(1f * density, 1f * density)
+                        topLeft = Offset(doorX + 1.8f * dp, doorY + 2.2f * dp),
+                        size = Size((doorW - 3.6f * dp).coerceAtLeast(1f), doorH * 0.34f),
+                        cornerRadius = CornerRadius(1f * dp, 1f * dp)
                     )
                     drawPath(loftPath, color = Color(0xFFFFD47C).copy(alpha = 0.84f * firePulse))
                     drawCircle(brush = lanternBrush, radius = lanternHaloR, center = lanternPos, alpha = firePulse)
-                    drawCircle(color = Color(0xFFFFF7DC), radius = 1.15f * density, center = lanternPos)
+                    drawCircle(color = Color(0xFFFFF7DC), radius = 1.15f * dp, center = lanternPos)
 
                     // 5. Hero 3D Helical Light Christmas Tree standing luminous beside the cabin!
                     drawHelicalLightTree(heroTree, t, spinBoost)
@@ -678,6 +687,7 @@ fun FestiveSnowfallOverlay(
             .fillMaxSize()
             .clearAndSetSemantics {}
             .drawWithCache {
+                if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind {}
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && pooledShader != null) {
                     val w = size.width.coerceAtLeast(1f)
                     val h = size.height.coerceAtLeast(1f)
@@ -754,7 +764,7 @@ fun FestiveSnowfallOverlay(
                             1.0f to Color.Transparent
                         ),
                         center = Offset.Zero,
-                        radius = 1f
+                        radius = UNIT_RADIAL_PX
                     )
                     val lightSkyFlakeBrush = Brush.radialGradient(
                         colorStops = arrayOf(
@@ -763,7 +773,7 @@ fun FestiveSnowfallOverlay(
                             1.0f to Color.Transparent
                         ),
                         center = Offset.Zero,
-                        radius = 1f
+                        radius = UNIT_RADIAL_PX
                     )
                     val lightGroundFlakeBrush = Brush.radialGradient(
                         colorStops = arrayOf(
@@ -772,7 +782,7 @@ fun FestiveSnowfallOverlay(
                             1.0f to Color.Transparent
                         ),
                         center = Offset.Zero,
-                        radius = 1f
+                        radius = UNIT_RADIAL_PX
                     )
 
                     onDrawBehind {
@@ -796,9 +806,10 @@ fun FestiveSnowfallOverlay(
                                 else -> lightGroundFlakeBrush
                             }
                             val alphaScaled = if (isDark || yFrac < 0.34f) a else a * 0.52f
+                            val sc = r / UNIT_RADIAL_PX
                             translate(left = x, top = y) {
-                                scale(scaleX = r, scaleY = r, pivot = Offset.Zero) {
-                                    drawCircle(brush = brush, radius = 1f, center = Offset.Zero, alpha = alphaScaled)
+                                scale(scaleX = sc, scaleY = sc, pivot = Offset.Zero) {
+                                    drawCircle(brush = brush, radius = UNIT_RADIAL_PX, center = Offset.Zero, alpha = alphaScaled)
                                 }
                             }
                         }
@@ -832,14 +843,14 @@ fun Modifier.festiveOpticalGlassRim(
             null
         }
         drawWithCache {
-            val w = size.width.coerceAtLeast(1f)
-            val h = size.height.coerceAtLeast(1f)
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && pooled != null) {
                 pooled.shader.setFloatUniform("uRes", w, h)
                 pooled.shader.setFloatUniform("uDp", density)
                 pooled.shader.setFloatUniform("uDark", if (isDark) 1f else 0f)
-                onDrawWithContent {
-                    drawContent()
+                onDrawBehind {
                     val radPx = cornerRadius().toPx().coerceAtMost(minOf(w, h) * 0.5f)
                     pooled.shader.setFloatUniform("uRadius", radPx)
                     pooled.shader.setFloatUniform("uTime", phase.floatValue)
@@ -869,8 +880,7 @@ fun Modifier.festiveOpticalGlassRim(
                     endY = h
                 )
                 val stroke = Stroke(width = 1.1.dp.toPx())
-                onDrawWithContent {
-                    drawContent()
+                onDrawBehind {
                     val radPx = cornerRadius().toPx().coerceAtMost(minOf(w, h) * 0.5f)
                     val cr = CornerRadius(radPx, radPx)
                     drawRoundRect(brush = crownSheen, cornerRadius = cr)
@@ -918,6 +928,7 @@ fun FestiveWidgetGarlandPreview(
             .clearAndSetSemantics {}
             .drawWithCache {
                 val w = size.width
+                if (w <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind {}
                 val inset = (cornerRadiusDp * 0.62f).coerceIn(14f, 22f).dp.toPx()
                 val leftX = inset
                 val rightX = (w - inset).coerceAtLeast(leftX + 24.dp.toPx())
@@ -1022,6 +1033,7 @@ fun FestiveHollySprig(
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Canvas(modifier = modifier.size(size).clearAndSetSemantics {}) {
+        if (this.size.minDimension <= 0f) return@Canvas
         val cx = this.size.width * 0.5f
         val cy = this.size.height * 0.5f
         val outer = this.size.minDimension * 0.44f
@@ -1225,12 +1237,12 @@ private class HelicalTreeCache(
                 1.0f to Color.Transparent
             ),
             center = Offset.Zero,
-            radius = 1f
+            radius = UNIT_RADIAL_PX
         )
     }
 
     val floorGlowCenter = Offset(cx, bottomY)
-    val floorGlowRadius = baseR * 1.35f
+    val floorGlowRadius = (baseR * 1.35f).coerceAtLeast(1f)
     val floorGlowBrush = Brush.radialGradient(
         colorStops = arrayOf(
             0.0f to (if (isDark) Color(0x47F4C553) else Color(0x2416653C)),
@@ -1269,7 +1281,7 @@ private class HelicalTreeCache(
     )
 
     val starCenter = Offset(cx, topY + height * 0.085f)
-    val starBaseR = height * 0.105f
+    val starBaseR = (height * 0.105f).coerceAtLeast(1f)
     val starHaloBrush = Brush.radialGradient(
         colorStops = arrayOf(
             0.0f to (if (isDark) Color(0xEBFFFCEC) else Color(0x8CF4C553)),
@@ -1392,9 +1404,10 @@ private fun DrawScope.drawHelicalLightTree(c: HelicalTreeCache, t: Float, spinBo
         val colIdx = c.ptColIdx[idx]
         val haloR = rad * (if (c.ptIsJewel[idx]) 4.2f else 3.0f)
 
+        val haloScale = haloR / UNIT_RADIAL_PX
         translate(left = px, top = py) {
-            scale(scaleX = haloR, scaleY = haloR, pivot = Offset.Zero) {
-                drawCircle(brush = c.unitHalos[colIdx], radius = 1f, center = Offset.Zero, alpha = alpha)
+            scale(scaleX = haloScale, scaleY = haloScale, pivot = Offset.Zero) {
+                drawCircle(brush = c.unitHalos[colIdx], radius = UNIT_RADIAL_PX, center = Offset.Zero, alpha = alpha)
             }
         }
         drawCircle(
@@ -1457,10 +1470,13 @@ private fun DrawScope.drawDiffractionRay(
     }
 }
 
+private const val UNIT_RADIAL_PX = 16f
+
 /** Draws all static layers of [FestiveNordicCabinDiorama] once into its cached GPU [GraphicsLayer]. */
 private fun DrawScope.drawStaticNordicCabinBackdrop(
     w: Float,
     h: Float,
+    dp: Float,
     isDark: Boolean,
     cabCx: Float,
     cabBaseY: Float,
@@ -1481,6 +1497,52 @@ private fun DrawScope.drawStaticNordicCabinBackdrop(
     doorW: Float,
     doorH: Float
 ) {
+    // 0. Framed twilight winter sky backdrop so the rounded Discover footer diorama reads crisply.
+    drawRect(
+        brush = Brush.verticalGradient(
+            colorStops = if (isDark) {
+                arrayOf(
+                    0.0f to Color(0xFF060E0A),
+                    0.50f to Color(0xFF0C1E16),
+                    0.84f to Color(0xFF142E22),
+                    1.0f to Color(0xFF0A1610)
+                )
+            } else {
+                arrayOf(
+                    0.0f to Color(0xFFBCD3E6),
+                    0.52f to Color(0xFFDDEAF0),
+                    0.86f to Color(0xFFEDF2EE),
+                    1.0f to Color(0xFFDCE7E2)
+                )
+            },
+            startY = 0f,
+            endY = h
+        )
+    )
+    if (isDark) {
+        drawRect(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to Color(0x402AC27A),
+                    0.48f to Color(0x17F4C553),
+                    1.0f to Color.Transparent
+                ),
+                center = Offset(w * 0.38f, h * 0.16f),
+                radius = (w * 0.62f).coerceAtLeast(1f)
+            ),
+            size = Size(w, h * 0.72f)
+        )
+        for (s in 0 until 14) {
+            val sx = halton(s + 5, 2) * w
+            val sy = halton(s + 5, 3) * h * 0.36f
+            drawCircle(
+                color = Color(0x80FFFAEC),
+                radius = (0.75f + (s % 2) * 0.35f) * dp,
+                center = Offset(sx, sy)
+            )
+        }
+    }
+
     // 1. Distant misty alpine peaks (aerial perspective).
     val peakPath = Path().apply {
         moveTo(0f, h); lineTo(0f, h * 0.56f)
@@ -1558,39 +1620,39 @@ private fun DrawScope.drawStaticNordicCabinBackdrop(
     drawPath(
         path = ridgePath,
         color = if (isDark) Color(0x3DC4E8F8) else Color(0x4782AAC4),
-        style = Stroke(width = 1.dp.toPx())
+        style = Stroke(width = 1f * dp)
     )
 
     // Soft winding footpath leading gently from cabin doorway to the Helical Tree.
     val footPath = Path().apply {
         moveTo(fRight - frontW * 0.24f, cabBaseY)
-        quadraticTo(cabCx + frontW * 0.52f, cabBaseY + 8.dp.toPx(), w * 0.67f, cabBaseY + 11.dp.toPx())
-        quadraticTo(cabCx + frontW * 0.45f, cabBaseY + 13.dp.toPx(), fRight - frontW * 0.40f, cabBaseY + 2.dp.toPx())
+        quadraticTo(cabCx + frontW * 0.52f, cabBaseY + 8f * dp, w * 0.67f, cabBaseY + 11f * dp)
+        quadraticTo(cabCx + frontW * 0.45f, cabBaseY + 13f * dp, fRight - frontW * 0.40f, cabBaseY + 2f * dp)
         close()
     }
     drawPath(footPath, color = if (isDark) Color(0x1FFFD486) else Color(0x3D88A8BA))
 
     // 4. Stacked stone chimney + snow cap.
     val chimPath = Path().apply {
-        moveTo(chimX - 3.6.dp.toPx(), chimTopY + 15.dp.toPx())
-        lineTo(chimX - 2.9.dp.toPx(), chimTopY)
-        lineTo(chimX + 2.9.dp.toPx(), chimTopY)
-        lineTo(chimX + 3.6.dp.toPx(), chimTopY + 15.dp.toPx())
+        moveTo(chimX - 3.6f * dp, chimTopY + 15f * dp)
+        lineTo(chimX - 2.9f * dp, chimTopY)
+        lineTo(chimX + 2.9f * dp, chimTopY)
+        lineTo(chimX + 3.6f * dp, chimTopY + 15f * dp)
         close()
     }
     drawPath(chimPath, color = if (isDark) Color(0xFF2B2523) else Color(0xFF584E4A))
     drawRoundRect(
         color = if (isDark) Color(0xFFDCEEF8) else Color.White,
-        topLeft = Offset(chimX - 3.5.dp.toPx(), chimTopY - 1.5.dp.toPx()),
-        size = Size(7.dp.toPx(), 2.3.dp.toPx()),
-        cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+        topLeft = Offset(chimX - 3.5f * dp, chimTopY - 1.5f * dp),
+        size = Size(7f * dp, 2.3f * dp),
+        cornerRadius = CornerRadius(1f * dp, 1f * dp)
     )
 
     // 5. 3/4-perspective dark Nordic cedar cabin walls.
     val sideWallPath = Path().apply {
         moveTo(fRight, wallTop)
-        lineTo(sRight, wallTop - 2.5.dp.toPx())
-        lineTo(sRight, cabBaseY - 2.5.dp.toPx())
+        lineTo(sRight, wallTop - 2.5f * dp)
+        lineTo(sRight, cabBaseY - 2.5f * dp)
         lineTo(fRight, cabBaseY)
         close()
     }
@@ -1611,10 +1673,10 @@ private fun DrawScope.drawStaticNordicCabinBackdrop(
         )
     )
     val logSeamColor = if (isDark) Color(0x47000000) else Color(0x331A100C)
-    val logStroke = 0.65.dp.toPx()
+    val logStroke = 0.65f * dp
     for (r in 1..4) {
         val ly = wallTop + (wallH * r) / 5f
-        drawLine(logSeamColor, Offset(fLeft + 1.dp.toPx(), ly), Offset(fRight - 1.dp.toPx(), ly), strokeWidth = logStroke)
+        drawLine(logSeamColor, Offset(fLeft + 1f * dp, ly), Offset(fRight - 1f * dp, ly), strokeWidth = logStroke)
     }
 
     // Timber doorway frame.
@@ -1622,15 +1684,15 @@ private fun DrawScope.drawStaticNordicCabinBackdrop(
         color = if (isDark) Color(0xFF1A120E) else Color(0xFF312018),
         topLeft = Offset(doorX, doorY),
         size = Size(doorW, doorH),
-        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+        cornerRadius = CornerRadius(2f * dp, 2f * dp)
     )
 
     // 6. 3/4 side roof snow plane + overhanging eave shadow + sculpted front gable roof snow blanket.
     val sideRoofPath = Path().apply {
-        moveTo(ridgeX, ridgeY - 3.5.dp.toPx())
-        lineTo(ridgeX + sideW, ridgeY - 5.2.dp.toPx())
-        lineTo(sRight + 4.2.dp.toPx(), wallTop - 0.5.dp.toPx())
-        lineTo(fRight + 5.2.dp.toPx(), wallTop + 2.2.dp.toPx())
+        moveTo(ridgeX, ridgeY - 3.5f * dp)
+        lineTo(ridgeX + sideW, ridgeY - 5.2f * dp)
+        lineTo(sRight + 4.2f * dp, wallTop - 0.5f * dp)
+        lineTo(fRight + 5.2f * dp, wallTop + 2.2f * dp)
         close()
     }
     drawPath(
@@ -1638,31 +1700,31 @@ private fun DrawScope.drawStaticNordicCabinBackdrop(
         brush = Brush.linearGradient(
             colors = if (isDark) listOf(Color(0xFFD2E7F4), Color(0xFF8AB0C8))
             else listOf(Color(0xFFF4F9FC), Color(0xFFC6DAE8)),
-            start = Offset(ridgeX, ridgeY - 5.dp.toPx()),
-            end = Offset(sRight + 4.dp.toPx(), wallTop + 2.dp.toPx())
+            start = Offset(ridgeX, ridgeY - 5f * dp),
+            end = Offset(sRight + 4f * dp, wallTop + 2f * dp)
         )
     )
 
-    val eave = 5.8.dp.toPx()
+    val eave = 5.8f * dp
     val eavePath = Path().apply {
-        moveTo(ridgeX, ridgeY - 1.2.dp.toPx())
-        lineTo(fLeft - eave, wallTop + 3.0.dp.toPx())
-        lineTo(fLeft - eave + 2.4.dp.toPx(), wallTop + 4.6.dp.toPx())
-        lineTo(ridgeX, ridgeY + 2.2.dp.toPx())
-        lineTo(fRight + eave - 2.4.dp.toPx(), wallTop + 4.6.dp.toPx())
-        lineTo(fRight + eave, wallTop + 3.0.dp.toPx())
+        moveTo(ridgeX, ridgeY - 1.2f * dp)
+        lineTo(fLeft - eave, wallTop + 3.0f * dp)
+        lineTo(fLeft - eave + 2.4f * dp, wallTop + 4.6f * dp)
+        lineTo(ridgeX, ridgeY + 2.2f * dp)
+        lineTo(fRight + eave - 2.4f * dp, wallTop + 4.6f * dp)
+        lineTo(fRight + eave, wallTop + 3.0f * dp)
         close()
     }
     drawPath(eavePath, color = if (isDark) Color(0xFF120D0B) else Color(0xFF291D16))
 
     val frontRoofSnow = Path().apply {
-        moveTo(ridgeX, ridgeY - 4.4.dp.toPx())
-        quadraticTo(fLeft + frontW * 0.16f, ridgeY + roofH * 0.36f, fLeft - eave - 1.dp.toPx(), wallTop + 1.6.dp.toPx())
-        quadraticTo(fLeft - eave + 1.4.dp.toPx(), wallTop + 4.4.dp.toPx(), fLeft - eave + 4.8.dp.toPx(), wallTop + 2.5.dp.toPx())
-        lineTo(ridgeX, ridgeY + 1.2.dp.toPx())
-        lineTo(fRight + eave - 4.8.dp.toPx(), wallTop + 2.5.dp.toPx())
-        quadraticTo(fRight + eave - 1.4.dp.toPx(), wallTop + 4.4.dp.toPx(), fRight + eave + 1.dp.toPx(), wallTop + 1.6.dp.toPx())
-        quadraticTo(fRight - frontW * 0.16f, ridgeY + roofH * 0.36f, ridgeX, ridgeY - 4.4.dp.toPx())
+        moveTo(ridgeX, ridgeY - 4.4f * dp)
+        quadraticTo(fLeft + frontW * 0.16f, ridgeY + roofH * 0.36f, fLeft - eave - 1f * dp, wallTop + 1.6f * dp)
+        quadraticTo(fLeft - eave + 1.4f * dp, wallTop + 4.4f * dp, fLeft - eave + 4.8f * dp, wallTop + 2.5f * dp)
+        lineTo(ridgeX, ridgeY + 1.2f * dp)
+        lineTo(fRight + eave - 4.8f * dp, wallTop + 2.5f * dp)
+        quadraticTo(fRight + eave - 1.4f * dp, wallTop + 4.4f * dp, fRight + eave + 1f * dp, wallTop + 1.6f * dp)
+        quadraticTo(fRight - frontW * 0.16f, ridgeY + roofH * 0.36f, ridgeX, ridgeY - 4.4f * dp)
         close()
     }
     drawPath(
@@ -1670,8 +1732,8 @@ private fun DrawScope.drawStaticNordicCabinBackdrop(
         brush = Brush.verticalGradient(
             colors = if (isDark) listOf(Color(0xFFEEF7FC), Color(0xFFAACCE0))
             else listOf(Color.White, Color(0xFFD4E4EE)),
-            startY = ridgeY - 4.4.dp.toPx(),
-            endY = wallTop + 4.dp.toPx()
+            startY = ridgeY - 4.4f * dp,
+            endY = wallTop + 4f * dp
         )
     )
 

@@ -560,15 +560,16 @@ class VoiceNebulaActivity : ComponentActivity() {
                 Modifier
                     .fillMaxSize()
                     .drawWithCache {
+                        if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind {}
                         // Shade gathered around the nebula, wherever the bar is, so it stands out on any wallpaper.
                         val shadeBrush = Brush.radialGradient(
                             0f to shadeCenterColor,
                             0.6f to shadeMidColor,
                             1f to Color.Transparent,
                             center = androidx.compose.ui.geometry.Offset(size.width / 2f, centerY),
-                            radius = size.width * 0.95f
+                            radius = (size.width * 0.95f).coerceAtLeast(1f)
                         )
-                        val auroraBoxSize = nebulaPx * 1.48f
+                        val auroraBoxSize = (nebulaPx * 1.48f).coerceAtLeast(1f)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && auroraShader != null) {
                             auroraShader.shader.setFloatUniform("uSize", auroraBoxSize)
                             auroraShader.shader.setFloatUniform("uDark", if (isDarkTheme) 1f else 0f)

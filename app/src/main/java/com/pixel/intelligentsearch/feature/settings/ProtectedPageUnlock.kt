@@ -18,6 +18,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.pixel.intelligentsearch.di.appEntryPoint
@@ -104,6 +106,40 @@ internal fun ProtectedWindowEffect() {
                 }
             }
         }
+    }
+}
+
+/**
+ * Hardens a Compose dialog's separate [android.view.Window] and [View] tree with `FLAG_SECURE`,
+ * `setHideOverlayWindows(true)`, and Android 14+ `ACCESSIBILITY_DATA_SENSITIVE_YES`. Compose's
+ * `SecureFlagPolicy.Inherit` copies only `FLAG_SECURE`, leaving dialog surfaces exposed to
+ * overlay tapjacking and non-assistive accessibility services unless hardened here.
+ *
+ * Must be called inside the dialog's content composable so walking [LocalView.current]'s parents
+ * reaches its [DialogWindowProvider]. When [alwaysProtect] is false, applies whenever the host
+ * Activity's window is currently hardened by [ProtectedWindowEffect].
+ */
+@Composable
+internal fun ProtectedDialogWindowEffect(alwaysProtect: Boolean = false) {
+    val view = LocalView.current
+    val context = LocalContext.current
+    val activityWindow = context.findActivity()?.window
+    val shouldProtect = alwaysProtect || (activityWindow != null && protectedWindows.containsKey(activityWindow))
+    DisposableEffect(view, shouldProtect) {
+        if (shouldProtect) {
+            var parent: android.view.ViewParent? = view.parent
+            while (parent != null && parent !is DialogWindowProvider) {
+                parent = parent.parent
+            }
+            val dialogWindow = (parent as? DialogWindowProvider)?.window
+            dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            runCatching { dialogWindow?.setHideOverlayWindows(true) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                dialogWindow?.decorView?.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+                view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+            }
+        }
+        onDispose {}
     }
 }
 

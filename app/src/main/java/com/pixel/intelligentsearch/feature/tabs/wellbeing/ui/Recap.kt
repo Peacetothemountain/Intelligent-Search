@@ -121,12 +121,15 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
     val open = view.recap
     var shown by remember { mutableStateOf(open) }
     LaunchedEffect(open) { if (open) shown = true }
-    val y by animateFloatAsState(if (open) 0f else 1f, Springs.spatial(), label = "recap") { if (!open) shown = false }
+    val yState = animateFloatAsState(if (open) 0f else 1f, Springs.spatial(), label = "recap") { if (!open) shown = false }
     val activeWeekStart = view.recapWeekStart?.takeIf { m.isWeekRecapReady(it) } ?: m.recapWeek[0]
     if ((!shown && !open) || !m.isWeekRecapReady(activeWeekStart)) return
-    val completeDays = m.h.days.entries
-        .filter { it.value.complete && it.key.isBefore(m.weekStart(m.today)) }
-        .associate { it.key to it.value }
+    val completeDays = remember(m.h.days, m.today) {
+        val thisWeekStart = m.weekStart(m.today)
+        m.h.days.entries
+            .filter { it.value.complete && it.key.isBefore(thisWeekStart) }
+            .associate { it.key to it.value }
+    }
     val slides = remember(activeWeekStart, completeDays, m.h.is24, m.h.labels, m.h.dailyGoalMin, actions) {
         recapSlides(m, activeWeekStart, view, actions)
     }
@@ -149,7 +152,7 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { translationY = y * size.height }
+            .graphicsLayer { translationY = yState.value * size.height }
             .background(c.background)
             .clickable(remember { MutableInteractionSource() }, null) {}
             .focusRequester(focusRequester)
@@ -211,22 +214,24 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                     // A mouse wheel or trackpad turns the slides too, down or right for the next (a slide's own words
                     // scroll first while they can).
                     .wheelSteps(n, w, minGapMillis = 300L, canStep = { d -> view.recapSlide.coerceIn(0, n - 1) + d in 0 until n }, step = { d -> to(view.recapSlide.coerceIn(0, n - 1) + d) })
-                    .pointerInput(n, w) {
+                    .pointerInput(n, w, isRtl) {
                         val tracker = VelocityTracker()
                         detectHorizontalDragGestures(
                             onDragStart = { tracker.resetTracking() },
                             onDragEnd = {
-                                val v = tracker.calculateVelocity().x
+                                val rawV = tracker.calculateVelocity().x
+                                val v = if (isRtl) -rawV else rawV
                                 val raw = -x.value / w
                                 to(if (abs(v) > 400f) (if (v < 0) kotlin.math.ceil(raw).toInt() else kotlin.math.floor(raw).toInt()) else raw.roundToInt())
                             },
                             onDragCancel = { to(view.recapSlide.coerceIn(0, n - 1)) }
                         ) { change, dx ->
                             tracker.addPosition(change.uptimeMillis, change.position)
+                            val signedDx = if (isRtl) -dx else dx
                             val min = -(n - 1) * w
                             val cur = x.value
                             val k = if (cur > 0f || cur < min) 0.3f else 1f
-                            scope.launch { x.snapTo(cur + dx * k) }
+                            scope.launch { x.snapTo(cur + signedDx * k) }
                             change.consume()
                         }
                     }
@@ -269,65 +274,82 @@ internal fun RecapLayer(m: WellbeingModel, view: ViewState, actions: WellbeingAc
                     }
                 }
             }
-            // Floating toolbar: back, where you are, share slide, next (Done on the last).
+            // Floating toolbar: back, centered slide counter, share slide, next (Done on the last).
             GlassBar(content, blur, { x.value }, RoundedCornerShape(32.dp), Modifier.align(Alignment.BottomCenter).padding(bottom = navBottom + 16.dp, start = 16.dp, end = 16.dp)) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PreviewIconButton(Symbols.ArrowBack, "Previous slide", enabled = slideIndex > 0, tint = c.onSurface, onClick = { to(slideIndex - 1) })
-                    Text(
-                        "${slideIndex + 1} of $n", style = WbType.label14, color = c.onSurface, textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "${slideIndex + 1} of $n: ${slides[slideIndex].title}" }
-                    )
+                Box(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(8.dp)) {
                     PreviewIconButton(
-                        Symbols.IosShare,
-                        "Share slide",
-                        enabled = !sharingSlide,
+                        Symbols.ArrowBack,
+                        "Previous slide",
+                        modifier = Modifier.align(Alignment.CenterStart),
+                        enabled = slideIndex > 0,
                         tint = c.onSurface,
-                        onClick = {
-                            val activeSlide = slides[slideIndex]
-                            val (slideBg, slideFg) = when (activeSlide.tone) {
-                                Tone.P -> c.primaryContainer to c.onPrimaryContainer
-                                Tone.S -> c.secondaryContainer to c.onSecondaryContainer
-                                Tone.T -> tertiaryColors
-                                Tone.H -> c.surfaceContainerHigh to c.onSurface
-                            }
-                            val slideAccent = when (activeSlide.tone) {
-                                Tone.P -> c.primary
-                                Tone.S -> c.secondary
-                                Tone.T -> c.tertiary
-                                Tone.H -> c.primary
-                            }
-                            sharingSlide = true
-                            scope.launch {
-                                val fallback = buildString {
-                                    appendLine(activeSlide.share.eyebrow)
-                                    appendLine(activeSlide.share.heroValue)
-                                    if (activeSlide.share.subtitle.isNotBlank()) appendLine(activeSlide.share.subtitle)
-                                    activeSlide.share.detailLines.forEach { appendLine(it) }
-                                }.trim()
-                                withContext(Dispatchers.Default) {
-                                    val flex = runCatching {
-                                        context.applicationContext.resources.getFont(com.pixel.intelligentsearch.R.font.google_sans_flex)
-                                    }.getOrNull()
-                                    val bmp = renderRecapSlideCard(activeSlide.share, slideBg, slideFg, slideAccent, flex)
-                                    try {
-                                        shareRenderedCard(
-                                            context = context,
-                                            bitmap = bmp,
-                                            fileBaseName = "wellbeing_recap_slide_${slideIndex + 1}",
-                                            fallbackText = fallback,
-                                            chooserTitle = "Share Recap Slide"
-                                        )
-                                    } finally {
-                                        bmp.recycle()
-                                    }
-                                }
-                                sharingSlide = false
-                            }
-                        }
+                        onClick = { to(slideIndex - 1) }
                     )
-                    HGap(4.dp)
-                    val last = slideIndex == n - 1
-                    PreviewButton(if (last) "Done" else "Next", ButtonKind.Filled, trailingIcon = if (last) null else Symbols.ArrowForward, contentDescription = if (last) "Done, close the recap" else "Next slide", onClick = { if (last) view.recap = false else to(slideIndex + 1) })
+                    Text(
+                        "${slideIndex + 1} of $n",
+                        style = WbType.label14,
+                        color = c.onSurface,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "${slideIndex + 1} of $n: ${slides[slideIndex].title}" }
+                    )
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PreviewIconButton(
+                            Symbols.IosShare,
+                            "Share slide",
+                            enabled = !sharingSlide,
+                            tint = c.onSurface,
+                            onClick = {
+                                val activeSlide = slides[slideIndex]
+                                val (slideBg, slideFg) = when (activeSlide.tone) {
+                                    Tone.P -> c.primaryContainer to c.onPrimaryContainer
+                                    Tone.S -> c.secondaryContainer to c.onSecondaryContainer
+                                    Tone.T -> tertiaryColors
+                                    Tone.H -> c.surfaceContainerHigh to c.onSurface
+                                }
+                                val slideAccent = when (activeSlide.tone) {
+                                    Tone.P -> c.primary
+                                    Tone.S -> c.secondary
+                                    Tone.T -> c.tertiary
+                                    Tone.H -> c.primary
+                                }
+                                sharingSlide = true
+                                scope.launch {
+                                    val fallback = buildString {
+                                        appendLine(activeSlide.share.eyebrow)
+                                        appendLine(activeSlide.share.heroValue)
+                                        if (activeSlide.share.subtitle.isNotBlank()) appendLine(activeSlide.share.subtitle)
+                                        activeSlide.share.detailLines.forEach { appendLine(it) }
+                                    }.trim()
+                                    withContext(Dispatchers.Default) {
+                                        val flex = runCatching {
+                                            context.applicationContext.resources.getFont(com.pixel.intelligentsearch.R.font.google_sans_flex)
+                                        }.getOrNull()
+                                        val bmp = renderRecapSlideCard(activeSlide.share, slideBg, slideFg, slideAccent, flex)
+                                        try {
+                                            shareRenderedCard(
+                                                context = context,
+                                                bitmap = bmp,
+                                                fileBaseName = "wellbeing_recap_slide_${slideIndex + 1}",
+                                                fallbackText = fallback,
+                                                chooserTitle = "Share Recap Slide"
+                                            )
+                                        } finally {
+                                            bmp.recycle()
+                                        }
+                                    }
+                                    sharingSlide = false
+                                }
+                            }
+                        )
+                        HGap(4.dp)
+                        val last = slideIndex == n - 1
+                        PreviewButton(if (last) "Done" else "Next", ButtonKind.Filled, trailingIcon = if (last) null else Symbols.ArrowForward, contentDescription = if (last) "Done, close the recap" else "Next slide", onClick = { if (last) view.recap = false else to(slideIndex + 1) })
+                    }
                 }
             }
         }
@@ -606,7 +628,8 @@ private fun renderRecapSlideCard(
         if (typeface != null) this.typeface = typeface
         fontVariationSettings = flexRegular
     }
-    canvas.drawText(data.title.take(32), 120f, 286f, titlePaint)
+    val maxTitleWidth = width - 240f
+    canvas.drawText(ellipsizeSingleLine(data.title, titlePaint, maxTitleWidth), 120f, 286f, titlePaint)
 
     val heroPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = fg.toArgb()
@@ -641,11 +664,12 @@ private fun renderRecapSlideCard(
         if (typeface != null) this.typeface = typeface
         fontVariationSettings = flexRegular
     }
+    val maxDetailWidth = width - 304f
     for (detail in data.detailLines.take(4)) {
         if (yPos > height - 220f) break
         val rect = RectF(120f, yPos - 44f, width - 120f, yPos + 32f)
         canvas.drawRoundRect(rect, 24f, 24f, pillPaint)
-        canvas.drawText(detail.take(48), 152f, yPos + 6f, detailPaint)
+        canvas.drawText(ellipsizeSingleLine(detail, detailPaint, maxDetailWidth), 152f, yPos + 6f, detailPaint)
         yPos += 100f
     }
 
@@ -655,8 +679,15 @@ private fun renderRecapSlideCard(
         if (typeface != null) this.typeface = typeface
         fontVariationSettings = flexRegular
     }
-    canvas.drawText("Intelligent Search · Digital Wellbeing (On-Device)", 120f, height - 120f, footerPaint)
+    canvas.drawText("Intelligent Search · Wellbeing", 120f, height - 120f, footerPaint)
     return bitmap
+}
+
+private fun ellipsizeSingleLine(text: String, paint: Paint, maxWidth: Float): String {
+    if (paint.measureText(text) <= maxWidth) return text
+    val ellipsisW = paint.measureText("…")
+    val count = paint.breakText(text, true, (maxWidth - ellipsisW).coerceAtLeast(0f), null).coerceAtLeast(1)
+    return text.take(count).trimEnd() + "…"
 }
 
 private fun wrapTextLines(text: String, paint: Paint, maxWidth: Float): List<String> {

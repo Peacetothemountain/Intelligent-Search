@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.system
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.di.ApplicationScope
 import android.app.NotificationManager
@@ -22,7 +23,6 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.nfc.NfcAdapter
 import android.os.BatteryManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -128,7 +128,7 @@ class SystemToggleManager @Inject constructor(
     private val isBluetoothEnabledView = _isBluetoothEnabled.asStateFlow()
     val isBluetoothEnabled: StateFlow<Boolean>
         get() {
-            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+            if (isRobolectricTest && toggleReceiver == null) {
                 _isBluetoothEnabled.value = checkBluetoothEnabled()
             }
             ensureBroadcastWatcher()
@@ -140,7 +140,7 @@ class SystemToggleManager @Inject constructor(
     private val isWifiEnabledView = _isWifiEnabled.asStateFlow()
     val isWifiEnabled: StateFlow<Boolean>
         get() {
-            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+            if (isRobolectricTest && toggleReceiver == null) {
                 _isWifiEnabled.value = checkWifiEnabled()
             }
             ensureBroadcastWatcher()
@@ -152,7 +152,7 @@ class SystemToggleManager @Inject constructor(
     private val isWifiConnectedView = _isWifiConnected.asStateFlow()
     val isWifiConnected: StateFlow<Boolean>
         get() {
-            if (Build.FINGERPRINT == "robolectric" && networkCallback == null) {
+            if (isRobolectricTest && networkCallback == null) {
                 seedWifiConnection()
             }
             ensureWifiWatcher()
@@ -164,7 +164,7 @@ class SystemToggleManager @Inject constructor(
     private val isDndEnabledView = _isDndEnabled.asStateFlow()
     val isDndEnabled: StateFlow<Boolean>
         get() {
-            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+            if (isRobolectricTest && toggleReceiver == null) {
                 _isDndEnabled.value = checkDndEnabled()
             }
             ensureBroadcastWatcher()
@@ -176,7 +176,7 @@ class SystemToggleManager @Inject constructor(
     private val isLocationEnabledView = _isLocationEnabled.asStateFlow()
     val isLocationEnabled: StateFlow<Boolean>
         get() {
-            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+            if (isRobolectricTest && toggleReceiver == null) {
                 _isLocationEnabled.value = checkLocationEnabled()
             }
             ensureBroadcastWatcher()
@@ -188,7 +188,7 @@ class SystemToggleManager @Inject constructor(
     private val isBatterySaverEnabledView = _isBatterySaverEnabled.asStateFlow()
     val isBatterySaverEnabled: StateFlow<Boolean>
         get() {
-            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+            if (isRobolectricTest && toggleReceiver == null) {
                 _isBatterySaverEnabled.value = isBatterySaverEnabled()
             }
             ensureBroadcastWatcher()
@@ -200,7 +200,7 @@ class SystemToggleManager @Inject constructor(
     private val isAirplaneModeEnabledView = _isAirplaneModeEnabled.asStateFlow()
     val isAirplaneModeEnabled: StateFlow<Boolean>
         get() {
-            if (Build.FINGERPRINT == "robolectric" && toggleReceiver == null) {
+            if (isRobolectricTest && toggleReceiver == null) {
                 _isAirplaneModeEnabled.value = isAirplaneModeEnabled()
             }
             ensureBroadcastWatcher()
@@ -212,7 +212,7 @@ class SystemToggleManager @Inject constructor(
     private val isAutoRotateEnabledView = _isAutoRotateEnabled.asStateFlow()
     val isAutoRotateEnabled: StateFlow<Boolean>
         get() {
-            if (Build.FINGERPRINT == "robolectric" && autoRotateObserver == null) {
+            if (isRobolectricTest && autoRotateObserver == null) {
                 _isAutoRotateEnabled.value = checkAutoRotateEnabled()
             }
             ensureAutoRotateWatcher()
@@ -255,18 +255,6 @@ class SystemToggleManager @Inject constructor(
         }
     }
 
-    fun registerListenersSafely() {
-        synchronized(observerLock) {
-            if (explicitObservingCount == 0) {
-                explicitObservingCount++
-                acquireTorchLocked()
-                acquireWifiLocked()
-                acquireBroadcastLocked()
-                acquireAutoRotateLocked()
-            }
-        }
-    }
-
     private fun ensureTorchWatcher() {
         if (!torchWatcherStarted.compareAndSet(false, true)) return
         observerScope.launch(Dispatchers.IO) {
@@ -302,7 +290,7 @@ class SystemToggleManager @Inject constructor(
                     } else if (!active && observing) {
                         observing = false
                         synchronized(observerLock) { releaseWifiLocked() }
-                    } else if (!active && !initialSeeded && Build.FINGERPRINT != "robolectric") {
+                    } else if (!active && !initialSeeded && !isRobolectricTest) {
                         initialSeeded = true
                         if (networkCallback == null) seedWifiConnection()
                     }
@@ -334,7 +322,7 @@ class SystemToggleManager @Inject constructor(
                     } else if (!active && observing) {
                         observing = false
                         synchronized(observerLock) { releaseBroadcastLocked() }
-                    } else if (!active && !initialSeeded && Build.FINGERPRINT != "robolectric") {
+                    } else if (!active && !initialSeeded && !isRobolectricTest) {
                         initialSeeded = true
                         if (toggleReceiver == null) seedBroadcastStates()
                     }
@@ -358,7 +346,7 @@ class SystemToggleManager @Inject constructor(
                     } else if (!active && observing) {
                         observing = false
                         synchronized(observerLock) { releaseAutoRotateLocked() }
-                    } else if (!active && !initialSeeded && Build.FINGERPRINT != "robolectric") {
+                    } else if (!active && !initialSeeded && !isRobolectricTest) {
                         initialSeeded = true
                         if (autoRotateObserver == null) _isAutoRotateEnabled.value = checkAutoRotateEnabled()
                     }
@@ -718,21 +706,6 @@ class SystemToggleManager @Inject constructor(
         val activeNet = cm?.activeNetwork
         activeNet != null && cm.getNetworkCapabilities(activeNet)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
     } catch (_: Exception) { false }
-
-    fun isWifiEnabled(): Boolean =
-        if (toggleReceiver == null) checkWifiEnabled().also { _isWifiEnabled.value = it } else _isWifiEnabled.value
-
-    fun isWifiConnected(): Boolean =
-        if (networkCallback == null) {
-            checkWifiConnected().also { connected ->
-                synchronized(activeWifiNetworks) {
-                    activeWifiNetworks.clear()
-                    _isWifiConnected.value = connected
-                }
-            }
-        } else {
-            _isWifiConnected.value
-        }
 
     /**
      * Reads fresh Wi-Fi radio and transport state directly from the OS and syncs the exposed flows so

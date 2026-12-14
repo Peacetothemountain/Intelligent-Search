@@ -111,7 +111,7 @@ internal fun SearchRoleInfoDialog(
                 ) {
                     if (onOpenDeviceHealth != null) {
                         TextButton(onClick = { onOpenDeviceHealth(DEVICE_HEALTH_TAB_DIAGNOSTICS) }) {
-                            Text("Device Health & Security")
+                            Text("Device Health and Security")
                         }
                     }
                     // Once it is the default search engine there is nothing left to run.

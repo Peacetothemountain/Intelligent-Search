@@ -80,8 +80,6 @@
         <package android:name="com.google.android.as" />
         <package android:name="com.google.android.settings.intelligence" />
         <package android:name="com.google.android.apps.nexuslauncher" />
-        <package android:name="com.google.android.apps.googleassistant" />
-        <package android:name="com.google.android.soundsearch" />
         <package android:name="com.shazam.android" />
         <package android:name="com.melodis.midomiMusicIdentifier.freemium" />
         <!-- Chat apps for the buttons on contact results -->
@@ -572,6 +570,16 @@
             android:name="com.pixel.intelligentsearch.AppJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <provider
             android:name="com.pixel.intelligentsearch.core.data.GlobalSearchProvider"

@@ -10,6 +10,7 @@ import java.util.Locale
  * A table of exchange rates: how many units of each currency one unit of [base] buys, keyed by lower-case ISO 4217
  * code. [date] is the day the rates were published, or null for the approximate table built into the app.
  */
+@androidx.compose.runtime.Immutable
 data class CurrencyRates(val base: String, val perBase: Map<String, Double>, val date: LocalDate?) {
 
     val isBuiltIn: Boolean get() = date == null

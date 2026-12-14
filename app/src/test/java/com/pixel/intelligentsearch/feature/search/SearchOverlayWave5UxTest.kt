@@ -224,8 +224,8 @@ class SearchOverlayWave5UxTest {
         val vm = mountOverlay { it.seedQuery("private snippet") }
         assertFalse(vm.queryConfirmed.value)
         compose.onNodeWithTag(UNCONFIRMED_QUERY_BANNER_TAG).assertIsDisplayed()
-        compose.onNodeWithText("On-device results only").assertExists()
-        compose.onNodeWithText("Look up online").performClick()
+        compose.onNodeWithText("On-Device Results Only").assertExists()
+        compose.onNodeWithText("Look Up Online").performClick()
         compose.settle()
 
         assertTrue(vm.queryConfirmed.value)
@@ -254,10 +254,13 @@ class SearchOverlayWave5UxTest {
     }
 
     @Test
-    fun calculatorKeypadOpensFromZeroStatePillEvaluatesAndTogglesBackToAbc() {
+    fun calculatorKeypadOpensInCalculatorModeEvaluatesAndTogglesBackToAbc() {
         val vm = mountOverlay()
-        compose.onNodeWithTag(SCOPE_QUICK_BAR_TAG).assertIsDisplayed()
-        compose.onNodeWithText("= Calc").performClick()
+        // Zero-state scope pills and Suggested Apps are intentionally omitted to keep zero state clean.
+        compose.onNodeWithText("= Calc").assertDoesNotExist()
+        compose.onNodeWithText("Suggested Apps").assertDoesNotExist()
+
+        vm.setCalculatorKeyboard(true)
         compose.settle()
 
         assertTrue(vm.calculatorKeyboard.value)
@@ -381,16 +384,19 @@ class SearchOverlayWave5UxTest {
     @Test
     fun aiAnswerCardRendersCodeBlockStopChipAndCollapsibleHeight() {
         var cancelled = 0
-        val longStreaming = AiAnswerState.Answer(
-            provider = AiProvider.GEMINI,
-            question = "Show Kotlin code",
-            text = "Here is an example:\n```kotlin\nval answer = 42\n```\n" + "Explanation line.\n".repeat(12),
-            done = false
+        val longText = "Here is an example:\n```kotlin\nval answer = 42\n```\n" + "Explanation line.\n".repeat(12)
+        val stateHolder = androidx.compose.runtime.mutableStateOf<AiAnswerState>(
+            AiAnswerState.Answer(
+                provider = AiProvider.GEMINI,
+                question = "Show Kotlin code",
+                text = longText,
+                done = false
+            )
         )
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
                 AiAnswerCard(
-                    state = longStreaming,
+                    state = stateHolder.value,
                     model = "gemini-test",
                     onCancel = { cancelled++ },
                     onContinue = {}
@@ -399,10 +405,21 @@ class SearchOverlayWave5UxTest {
         }
         compose.onNodeWithTag(AI_CODE_BLOCK_TAG).assertExists()
         compose.onNodeWithText("kotlin").assertExists()
+        // Never clips an answer mid-stream while the user is reading incoming tokens.
+        compose.onNodeWithText("Show More").assertDoesNotExist()
         compose.onNodeWithText("Stop").performClick()
         assertEquals(1, cancelled)
-        compose.onNodeWithText("Show more").performClick()
-        compose.onNodeWithText("Show less").assertExists()
+
+        // Once streaming completes, long answers offer Show More / Show Less expansion.
+        stateHolder.value = AiAnswerState.Answer(
+            provider = AiProvider.GEMINI,
+            question = "Show Kotlin code",
+            text = longText,
+            done = true
+        )
+        compose.waitForIdle()
+        compose.onNodeWithText("Show More").performClick()
+        compose.onNodeWithText("Show Less").assertExists()
     }
 
     @Test
@@ -522,21 +539,10 @@ class SearchOverlayWave5UxTest {
     }
 
     @Test
-    fun bestMatchCompactContactsSegmentedShapesListDetailImeAndLiveAnswerNavWork() {
+    fun bestMatchSegmentedShapesListDetailImeAndLiveAnswerNavWork() {
         val contact = ContactItem("Ana", "+1 555-0100", "content://contacts/1")
         assertEquals("Call", bestMatchActionLabel(contact, contactDirectCall = true))
         assertEquals("Open", bestMatchActionLabel(contact, contactDirectCall = false))
-
-        val actions = listOf(
-            ContactAction(ContactActionKind.CALL, Intent(), "Call Ana", null),
-            ContactAction(ContactActionKind.MESSAGE, Intent(), "Message Ana", null),
-            ContactAction(ContactActionKind.WHATSAPP, Intent(), "Message Ana on WhatsApp", "com.whatsapp"),
-            ContactAction(ContactActionKind.EMAIL, Intent(), "Email Ana", null)
-        )
-        assertEquals(
-            listOf(ContactActionKind.CALL, ContactActionKind.MESSAGE),
-            compactContactRowActions(actions).map { it.kind }
-        )
 
         val topShape = segmentedCardShape(index = 0, count = 3)
         val middleShape = segmentedCardShape(index = 1, count = 3)

@@ -1,13 +1,6 @@
 package com.pixel.intelligentsearch.feature.search
 
-import android.content.ContentResolver
-import android.content.Context
-import android.database.ContentObserver
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings
-import android.text.format.DateFormat
+import com.pixel.intelligentsearch.core.ui.rememberShared24HourFormat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -15,10 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -35,7 +25,6 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
@@ -53,12 +42,10 @@ import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.feature.settings.ActionIconMotion
 import com.pixel.intelligentsearch.feature.settings.MaterialMorphShapes
 import kotlinx.coroutines.delay
-import java.lang.ref.WeakReference
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.WeakHashMap
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -189,76 +176,6 @@ private object ClockFormatCache {
     }
 }
 
-/**
- * Shared ref-counted observer for the system 12/24-hour preference so clock composables avoid per-tick
- * `DateFormat.is24HourFormat` ContentResolver IPCs while staying reactive to settings changes.
- */
-private object Shared24HourFormat {
-    private class Entry(initial: Boolean) {
-        val state = mutableStateOf(initial)
-        var refCount = 0
-        var observer: ContentObserver? = null
-
-        fun attach(appContext: Context, resolver: ContentResolver) {
-            if (refCount++ > 0) return
-            val current = DateFormat.is24HourFormat(appContext)
-            if (state.value != current) state.value = current
-            val weakContext = WeakReference(appContext)
-            val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) {
-                    val ctx = weakContext.get() ?: return
-                    state.value = DateFormat.is24HourFormat(ctx)
-                }
-            }
-            observer = contentObserver
-            runCatching {
-                resolver.registerContentObserver(
-                    Settings.System.getUriFor(Settings.System.TIME_12_24),
-                    false,
-                    contentObserver
-                )
-            }
-            val after = DateFormat.is24HourFormat(appContext)
-            if (state.value != after) state.value = after
-        }
-
-        fun detach(resolver: ContentResolver) {
-            if (--refCount > 0) return
-            refCount = 0
-            val contentObserver = observer
-            observer = null
-            if (contentObserver != null) {
-                runCatching { resolver.unregisterContentObserver(contentObserver) }
-            }
-        }
-    }
-
-    private val entries = WeakHashMap<ContentResolver, Entry>()
-
-    fun stateFor(appContext: Context, resolver: ContentResolver): State<Boolean> = synchronized(entries) {
-        val entry = entries.getOrPut(resolver) { Entry(DateFormat.is24HourFormat(appContext)) }
-        if (entry.refCount == 0) {
-            val current = DateFormat.is24HourFormat(appContext)
-            if (entry.state.value != current) entry.state.value = current
-        }
-        entry.state
-    }
-
-    fun acquire(appContext: Context, resolver: ContentResolver) {
-        synchronized(entries) {
-            val entry = entries.getOrPut(resolver) { Entry(DateFormat.is24HourFormat(appContext)) }
-            entry.attach(appContext, resolver)
-        }
-    }
-
-    fun release(resolver: ContentResolver) {
-        synchronized(entries) {
-            val entry = entries[resolver] ?: return
-            entry.detach(resolver)
-        }
-    }
-}
-
 /** Formats [epochMs] in [zone] using the cached 12/24-hour [DateTimeFormatter] without ContentResolver IPC. */
 internal fun formatGlanceTime(
     epochMs: Long,
@@ -268,21 +185,7 @@ internal fun formatGlanceTime(
 ): String = ClockFormatCache.formatter(locale, is24Hour).format(Instant.ofEpochMilli(epochMs).atZone(zone))
 
 @Composable
-internal fun rememberIs24HourFormat(tickBucket: Long): Boolean {
-    val context = LocalContext.current
-    if (Build.FINGERPRINT == "robolectric") {
-        // Robolectric's ShadowSettings does not auto-notify ContentObservers; re-read once per tick.
-        return remember(context, tickBucket) { DateFormat.is24HourFormat(context) }
-    }
-    val appContext = remember(context) { context.applicationContext ?: context }
-    val resolver = remember(appContext) { appContext.contentResolver }
-    val state = remember(appContext, resolver) { Shared24HourFormat.stateFor(appContext, resolver) }
-    DisposableEffect(appContext, resolver) {
-        Shared24HourFormat.acquire(appContext, resolver)
-        onDispose { Shared24HourFormat.release(resolver) }
-    }
-    return state.value
-}
+internal fun rememberIs24HourFormat(tickBucket: Long): Boolean = rememberShared24HourFormat(tickBucket)
 
 /**
  * The hour and minutes the digital face shows at [epochMs] in [zone]: in the phone's 12 hour style the hour has no

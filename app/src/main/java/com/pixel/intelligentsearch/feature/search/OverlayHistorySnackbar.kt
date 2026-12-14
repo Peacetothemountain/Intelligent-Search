@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.search
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -21,6 +22,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -38,8 +43,14 @@ internal fun HistoryClearedSnackbar(
     onUndo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val initiallyVisible = remember { visible }
+    var everVisible by remember { mutableStateOf(visible) }
+    if (visible) everVisible = true
+    if (!everVisible) return
+    val visibleState = remember { MutableTransitionState(initiallyVisible) }
+    visibleState.targetState = visible
     AnimatedVisibility(
-        visible = visible,
+        visibleState = visibleState,
         enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         modifier = modifier

@@ -17,6 +17,7 @@ object AndroidSettingsCatalog {
      * One Settings page: [action] opens it, [keywords] are matched besides the [title]. A page of the app's own settings
      * ([AppSettingsCatalog]) has no action but its [appRoute] key instead.
      */
+    @androidx.compose.runtime.Immutable
     class Page(
         val id: String,
         val title: String,

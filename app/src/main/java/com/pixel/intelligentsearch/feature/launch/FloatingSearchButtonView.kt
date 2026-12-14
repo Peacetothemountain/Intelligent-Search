@@ -11,8 +11,10 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -545,7 +547,7 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
         )
 
         val ACTION_OPEN = AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "Open search")
-        val ACTION_HIDE = AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Hide until you unlock")
+        val ACTION_HIDE = AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Hide until unlock")
         val ACTION_MOVE_LEFT = AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_left, "Move to left edge")
         val ACTION_MOVE_RIGHT = AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_right, "Move to right edge")
         val ACTION_MOVE_UP = AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_up, "Move up")
@@ -600,6 +602,7 @@ internal class FloatingDismissTargetView(context: Context) : LinearLayout(contex
         runCatching { context.resources.getFont(R.font.google_sans_flex) }.getOrNull()?.let { typeface = it }
         fontVariationSettings = "'wght' 500, 'wdth' 100, 'slnt' 0, 'GRAD' 0, 'ROND' 0"
         maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
         isFocusable = false
         isClickable = false
     }
@@ -649,6 +652,7 @@ internal class FloatingDismissTargetView(context: Context) : LinearLayout(contex
             animate()
                 .scaleX(targetScale)
                 .scaleY(targetScale)
+                .setInterpolator(ENGAGE_INTERPOLATOR)
                 .setDuration(ENGAGE_ANIM_MS)
                 .start()
         } else {
@@ -665,6 +669,7 @@ internal class FloatingDismissTargetView(context: Context) : LinearLayout(contex
             animate()
                 .alpha(1f)
                 .translationY(0f)
+                .setInterpolator(ENTER_INTERPOLATOR)
                 .setDuration(ENTER_ANIM_MS)
                 .start()
         } else {
@@ -698,14 +703,24 @@ internal class FloatingDismissTargetView(context: Context) : LinearLayout(contex
 
     private companion object {
         const val ENGAGED_SCALE = 1.08f
-        const val ENGAGE_ANIM_MS = 140L
-        const val ENTER_ANIM_MS = 180L
+        const val ENGAGE_ANIM_MS = 220L
+        const val ENTER_ANIM_MS = 240L
+        val ENGAGE_INTERPOLATOR = UnderdampedSpringInterpolator(
+            dampingRatio = ExpressiveMotionTokens.SPATIAL_FAST_DAMPING,
+            stiffness = ExpressiveMotionTokens.SPATIAL_FAST_STIFFNESS,
+            durationMs = ENGAGE_ANIM_MS,
+        )
+        val ENTER_INTERPOLATOR = UnderdampedSpringInterpolator(
+            dampingRatio = ExpressiveMotionTokens.SPATIAL_FAST_DAMPING,
+            stiffness = ExpressiveMotionTokens.SPATIAL_FAST_STIFFNESS,
+            durationMs = ENTER_ANIM_MS,
+        )
     }
 }
 
 /**
  * Compact Material 3 quick-action pill surfaced beside the docked floating button on an inward flick,
- * offering direct launches for Search, Voice, Lens (when installed and not in Tor mode), and Gemini.
+ * offering direct launches for Voice, Lens (when installed and not in Tor mode), and Gemini.
  */
 @SuppressLint("ViewConstructor")
 internal class FloatingQuickActionMenuView(
@@ -758,6 +773,31 @@ internal class FloatingQuickActionMenuView(
                 isFocusable = false
                 defaultFocusHighlightEnabled = false
                 addView(iconView, FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER))
+                @SuppressLint("ClickableViewAccessibility")
+                setOnTouchListener { v, event ->
+                    if (ValueAnimator.areAnimatorsEnabled()) {
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                v.animate().cancel()
+                                v.animate()
+                                    .scaleX(ACTION_PRESS_SCALE)
+                                    .scaleY(ACTION_PRESS_SCALE)
+                                    .setDuration(ACTION_PRESS_DOWN_MS)
+                                    .start()
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                v.animate().cancel()
+                                v.animate()
+                                    .scaleX(1f)
+                                    .scaleY(1f)
+                                    .setInterpolator(ACTION_RELEASE_INTERPOLATOR)
+                                    .setDuration(ACTION_PRESS_UP_MS)
+                                    .start()
+                            }
+                        }
+                    }
+                    false
+                }
                 setOnClickListener {
                     PixelHapticEngine.playButtonTap(context, this)
                     onSelect(action)
@@ -773,11 +813,13 @@ internal class FloatingQuickActionMenuView(
 
     fun applyColors(colors: FloatingOverlayColors) {
         val strokePx = max(1, dp(1))
+        val rippleColor = ColorUtils.setAlphaComponent(colors.onContainer, 36)
         surfaceDrawable.setColor(colors.surface)
         surfaceDrawable.setStroke(strokePx, colors.border)
         for (slot in slots.values) {
             slot.background.setColor(colors.container)
             slot.background.setStroke(strokePx, colors.border)
+            slot.button.background = RippleDrawable(ColorStateList.valueOf(rippleColor), slot.background, null)
             slot.icon.imageTintList = ColorStateList.valueOf(colors.onContainer)
         }
     }
@@ -786,20 +828,32 @@ internal class FloatingQuickActionMenuView(
         animate().cancel()
         if (animate) {
             alpha = 0f
-            translationX = dp(if (fromRightEdge) 12 else -12).toFloat()
+            scaleX = 0.92f
+            scaleY = 0.92f
+            translationX = dp(if (fromRightEdge) 14 else -14).toFloat()
             animate()
                 .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
                 .translationX(0f)
+                .setInterpolator(ENTER_INTERPOLATOR)
                 .setDuration(ENTER_ANIM_MS)
                 .start()
         } else {
             alpha = 1f
+            scaleX = 1f
+            scaleY = 1f
             translationX = 0f
         }
     }
 
     fun cancelAnimations() {
         animate().cancel()
+        for (slot in slots.values) {
+            slot.button.animate().cancel()
+            slot.button.scaleX = 1f
+            slot.button.scaleY = 1f
+        }
     }
 
     internal fun actionViewForTest(action: FloatingSearchOverlays.QuickAction): View? = slots[action]?.button
@@ -821,13 +875,26 @@ internal class FloatingQuickActionMenuView(
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
     private companion object {
-        const val ACTION_SIZE_DP = 44
+        const val ACTION_SIZE_DP = 48
         const val ACTION_ICON_DP = 22
         const val ACTION_GAP_DP = 6
-        const val ENTER_ANIM_MS = 180L
+        const val ENTER_ANIM_MS = 240L
+        const val ACTION_PRESS_SCALE = 0.90f
+        const val ACTION_PRESS_DOWN_MS = 90L
+        const val ACTION_PRESS_UP_MS = 220L
+
+        val ENTER_INTERPOLATOR = UnderdampedSpringInterpolator(
+            dampingRatio = ExpressiveMotionTokens.SPATIAL_FAST_DAMPING,
+            stiffness = ExpressiveMotionTokens.SPATIAL_FAST_STIFFNESS,
+            durationMs = ENTER_ANIM_MS,
+        )
+        val ACTION_RELEASE_INTERPOLATOR = UnderdampedSpringInterpolator(
+            dampingRatio = ExpressiveMotionTokens.SPATIAL_FAST_DAMPING,
+            stiffness = ExpressiveMotionTokens.SPATIAL_FAST_STIFFNESS,
+            durationMs = ACTION_PRESS_UP_MS,
+        )
 
         fun iconResFor(action: FloatingSearchOverlays.QuickAction): Int = when (action) {
-            FloatingSearchOverlays.QuickAction.SEARCH -> R.drawable.ic_search_lens_expressive
             FloatingSearchOverlays.QuickAction.VOICE -> R.drawable.ic_mic
             FloatingSearchOverlays.QuickAction.LENS -> R.drawable.ic_camera
             FloatingSearchOverlays.QuickAction.GEMINI -> R.drawable.ic_logo_gemini

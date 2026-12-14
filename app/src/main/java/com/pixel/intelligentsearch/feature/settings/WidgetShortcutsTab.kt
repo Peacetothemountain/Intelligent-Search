@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -25,19 +24,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import kotlinx.coroutines.launch
-
-/** Material Design circle button options selectable from the Shortcuts tab (includes Discover Page). */
-internal val MATERIAL_CIRCLE_ACTION_OPTIONS: List<Triple<String, String, Int?>> = listOf(
-    Triple("None", "None", null),
-    Triple("Search", "Search", R.drawable.ic_search_lens_expressive),
-    Triple("Assistant", "Assistant", R.drawable.ic_lens_action),
-    Triple("Now Playing", "Playing", R.drawable.ic_music),
-    Triple("Discover Page", "Discover", R.drawable.ic_discover_page)
-)
 
 /** The Widget Shortcuts tab of the widget editor: the four slots, their order and customization. */
 @Composable
@@ -56,14 +44,12 @@ internal fun WidgetShortcutsTab(
     var localShortcut2 by fields::shortcut2
     var localShortcut3 by fields::shortcut3
     var localSlotOrderStr by fields::slotOrderStr
-    var localActionIcon by fields::actionIcon
     var showShortcutSheet by ui::showShortcutSheet
     var activeShortcutSlot by ui::activeShortcutSlot
     var draggingSlotKey by ui::draggingSlotKey
     var slotItemHeightPx by ui::slotItemHeightPx
     var itemDragOffset by ui::itemDragOffset
-    var localThemeStyle by themeStyle
-    val isSystem = localThemeStyle == "System Default"
+    val isSystem = themeStyle.value == "System Default"
     val swipeThresholdPx = with(density) { 96.dp.toPx() }
 
     // Clear any in-flight drag if the tab or design changes mid-gesture so vertical scroll never stays locked.
@@ -77,7 +63,7 @@ internal fun WidgetShortcutsTab(
     // TAB 2: WIDGET SHORTCUTS
     SettingsSectionHeader("Widget Shortcuts")
     // Inset like the section header above it.
-    Text("Drag the Handle to Reorder, Swipe to Remove and Tap to Change.", style = MaterialTheme.typography.bodyMedium, fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp))
+    Text("Drag the Handle to Reorder, Swipe to Remove and Tap to Change.", style = MaterialTheme.typography.bodyMedium, fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 20.dp, end = 16.dp, bottom = 4.dp))
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -96,15 +82,17 @@ internal fun WidgetShortcutsTab(
         currentOrderList.forEach { slotKey ->
             key(slotKey) {
                 val isDragging = draggingSlotKey == slotKey
-                val elevation by androidx.compose.animation.core.animateDpAsState(
+                val elevationState = androidx.compose.animation.core.animateDpAsState(
                     targetValue = if (isDragging) 8.dp else 0.dp,
                     label = "elevation"
                 )
-                val scale by androidx.compose.animation.core.animateFloatAsState(
+                val scaleState = androidx.compose.animation.core.animateFloatAsState(
                     targetValue = if (isDragging) 1.03f else 1f,
                     label = "scale"
                 )
                 val swipeOffsetX = remember { androidx.compose.animation.core.Animatable(0f) }
+                val liveSwipeX = remember { mutableFloatStateOf(0f) }
+                val isSwiping = remember { mutableStateOf(false) }
 
                 val currentPositionIndex = currentOrderList.indexOf(slotKey)
                 val isMic = slotKey == "mic"
@@ -137,22 +125,27 @@ internal fun WidgetShortcutsTab(
                         .zIndex(10f)
                         .graphicsLayer {
                             translationY = itemDragOffset
-                            scaleX = scale
-                            scaleY = scale
+                            val s = scaleState.value
+                            scaleX = s
+                            scaleY = s
                         }
                 } else {
                     Modifier
                         .zIndex(0f)
                         .graphicsLayer {
-                            translationX = swipeOffsetX.value
-                            scaleX = scale
-                            scaleY = scale
+                            translationX = if (isSwiping.value) liveSwipeX.floatValue else swipeOffsetX.value
+                            val s = scaleState.value
+                            scaleX = s
+                            scaleY = s
                         }
                 }
 
                 Box(
                     modifier = cardModifier
                         .fillMaxWidth()
+                        // The same 4dp side inset as the Appearance and Colors tabs' cards, so the edges line up
+                        // when switching tabs.
+                        .padding(horizontal = 4.dp)
                         .onSizeChanged {
                             if (it.height > 0) {
                                 slotItemHeightPx = it.height.toFloat() + with(density) { 12.dp.toPx() }
@@ -161,9 +154,16 @@ internal fun WidgetShortcutsTab(
                         .pointerInput(slotKey, isDragging, isSystem, isEmpty) {
                             if (!isDragging && !isEmpty) {
                                 detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        liveSwipeX.floatValue = swipeOffsetX.value
+                                        isSwiping.value = true
+                                    },
                                     onDragEnd = {
+                                        val finalOffset = liveSwipeX.floatValue
                                         coroutineScope.launch {
-                                            if (kotlin.math.abs(swipeOffsetX.value) > swipeThresholdPx) {
+                                            swipeOffsetX.snapTo(finalOffset)
+                                            isSwiping.value = false
+                                            if (kotlin.math.abs(finalOffset) > swipeThresholdPx) {
                                                 hapticEngine.performPredictiveBackHaptic(view)
                                                 when (slotKey) {
                                                     "mic" -> localShowVoice = false
@@ -182,7 +182,10 @@ internal fun WidgetShortcutsTab(
                                         }
                                     },
                                     onDragCancel = {
+                                        val finalOffset = liveSwipeX.floatValue
                                         coroutineScope.launch {
+                                            swipeOffsetX.snapTo(finalOffset)
+                                            isSwiping.value = false
                                             swipeOffsetX.animateTo(
                                                 targetValue = 0f,
                                                 animationSpec = androidx.compose.animation.core.spring(
@@ -194,20 +197,23 @@ internal fun WidgetShortcutsTab(
                                     },
                                     onHorizontalDrag = { change: androidx.compose.ui.input.pointer.PointerInputChange, dragAmount: Float ->
                                         change.consume()
-                                        coroutineScope.launch {
-                                            swipeOffsetX.snapTo(swipeOffsetX.value + dragAmount)
-                                        }
+                                        liveSwipeX.floatValue += dragAmount
                                     }
                                 )
                             }
                         }
                 ) {
                     // The card's own colour, outline and drag shadow, with the matte grain on its surface.
+                    val cardShape = remember { RoundedCornerShape(24.dp) }
                     com.pixel.intelligentsearch.core.ui.expressive.MatteShell(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .shadow(elevation, RoundedCornerShape(24.dp)),
-                        shape = RoundedCornerShape(24.dp),
+                            .graphicsLayer {
+                                shadowElevation = elevationState.value.toPx()
+                                shape = cardShape
+                                clip = false
+                            },
+                        shape = cardShape,
                         containerColor = MaterialTheme.colorScheme.pageTrack(0.6f),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
@@ -285,13 +291,16 @@ internal fun WidgetShortcutsTab(
                                     Text(
                                         text = cardTitle,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 16.sp,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                                         fontWeight = FontWeight.Medium
                                     )
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = cardSubtext,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 12.sp
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex
                                     )
                                 }
                             }
@@ -361,75 +370,6 @@ internal fun WidgetShortcutsTab(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    if (!isSystem) {
-        val currentAction = if (localActionIcon == "Gemini") "Assistant" else localActionIcon
-        val actionTile = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-        val actionTaps = remember { mutableStateMapOf<String, Int>() }
-        SettingsCard(lit = false, title = "Circle Action Button") {
-            ShellSelector(
-                options = MATERIAL_CIRCLE_ACTION_OPTIONS,
-                selected = MATERIAL_CIRCLE_ACTION_OPTIONS.firstOrNull { it.first == currentAction }
-                    ?: MATERIAL_CIRCLE_ACTION_OPTIONS.first(),
-                onSelect = {
-                    hapticEngine.performPredictiveBackHaptic(view)
-                    localActionIcon = it.first
-                    actionTaps[it.first] = (actionTaps[it.first] ?: 0) + 1
-                },
-                itemHeight = 64.dp,
-                contentPadding = 6.dp,
-                gap = ButtonGroupDefaults.ConnectedSpaceBetween,
-                indicatorShape = RoundedCornerShape(20.dp),
-                unselectedColor = { actionTile },
-                connected = true
-            ) { (optionKey, label, iconRes), isSel ->
-                val tint = LocalContentColor.current
-                val motion = rememberSelectionMotion(isSel, ActionIconMotion.durationMillis(optionKey), actionTaps[optionKey] ?: 0)
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(4.dp)
-                ) {
-                    if (iconRes != null) {
-                        ComposeActionIcon(
-                            iconType = optionKey,
-                            modifier = Modifier.size(22.dp).clipAround(4.dp),
-                            primaryColor = tint,
-                            secondaryColor = tint,
-                            tertiaryColor = tint,
-                            motion = motion
-                        )
-                    } else {
-                        val pose = remember { ActionIconPose() }
-                        Icon(
-                            Symbols.Filled.Close,
-                            contentDescription = "None",
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clipAround(4.dp)
-                                .graphicsLayer {
-                                    ActionIconMotion.pose(optionKey, motion(), pose)
-                                    val unit = size.width / 24f
-                                    rotationZ = pose.body.rotation
-                                    scaleX = pose.body.scaleX
-                                    scaleY = pose.body.scaleY
-                                    translationX = pose.body.dx * unit
-                                    translationY = pose.body.dy * unit
-                                }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1,
-                        autoSize = oneLineAutoSize(MaterialTheme.typography.labelSmall)
-                    )
                 }
             }
         }

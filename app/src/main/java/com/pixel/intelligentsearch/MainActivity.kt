@@ -1,4 +1,5 @@
 package com.pixel.intelligentsearch
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.feature.widget.launchGeminiCornerOverlay
 import com.pixel.intelligentsearch.core.theme.ThemeMode
 import com.pixel.intelligentsearch.core.data.settings.get
@@ -81,9 +82,6 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
      * calling [setTranslucent](false).
      */
     private var disableWallpaperHold by androidx.compose.runtime.mutableStateOf(false)
-
-    internal val isWallpaperHeldForTest: Boolean get() = wallpaperHeld
-    internal val isWallpaperHoldDisabledForTest: Boolean get() = disableWallpaperHold
 
     private fun shouldDisableWallpaperHold(intent: Intent?): Boolean =
         Companion.shouldDisableWallpaperHold(isExportedEntry = isExportedEntry, intent = intent)
@@ -177,12 +175,22 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
     private val leftWhileWaiting = object : Runnable {
         override fun run() {
             if (isFinishing || (!awaitingSpeech && !awayGrantingAccess)) return
-            if (leftForAnotherTask()) {
-                finishAndRemoveTask()
-                return
-            }
             val now = android.os.SystemClock.uptimeMillis()
-            when (waitedForScreenInSight()) {
+            val inSight: Boolean? = if (hasWindowFocus()) {
+                true
+            } else if (!screenInUse()) {
+                null
+            } else if (!canTellTaskInSight) {
+                false
+            } else {
+                val task = fetchOwnTask()
+                if (task != null && !task.isVisible && (task.topActivity != componentName || awaitingSpeech)) {
+                    finishAndRemoveTask()
+                    return
+                }
+                task?.isVisible == true
+            }
+            when (inSight) {
                 true -> outOfSightFor = 0L
                 false -> outOfSightFor += now - lastWaitCheck
                 null -> Unit
@@ -210,34 +218,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
      */
     private val canTellTaskInSight get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2
 
-    /** This overlay's task as Android sees it now, with the screen on and unlocked; null otherwise. */
-    private fun ownTaskWhileInUse(): android.app.TaskInfo? = runCatching {
-        if (!screenInUse()) return null
+    /** Queries ActivityManager once for this overlay's [android.app.TaskInfo]. */
+    private fun fetchOwnTask(): android.app.TaskInfo? = runCatching {
         getSystemService(android.app.ActivityManager::class.java).appTasks
             .firstOrNull { it.taskInfo?.taskId == taskId }?.taskInfo
     }.getOrNull()
 
-    /**
-     * Whether the user has left this overlay's task for another while it waits: the task is out of sight with the
-     * screen it waits for still on top, or, for a speech recognizer, with the overlay itself on top. A recognizer
-     * started for its words always opens in this task, and many close themselves as they lose the screen, so then
-     * nothing is left to come back from. The screen turning off or locking isn't leaving; the user comes back to it.
-     */
-    private fun leftForAnotherTask(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2) return false
-        val task = ownTaskWhileInUse() ?: return false
-        return !task.isVisible && (task.topActivity != componentName || awaitingSpeech)
-    }
-
-    /**
-     * Whether the screen this overlay waits for is in front of the user now, as far as Android says; null with the
-     * screen off or locked, when nobody is looking at anything.
-     */
-    private fun waitedForScreenInSight(): Boolean? {
-        if (!screenInUse()) return null
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2) return false
-        return ownTaskWhileInUse()?.isVisible == true
-    }
+    /** This overlay's task as Android sees it now, with the screen on and unlocked; null otherwise. */
+    private fun ownTaskWhileInUse(): android.app.TaskInfo? = if (screenInUse()) fetchOwnTask() else null
 
     private fun screenInUse(): Boolean = runCatching {
         getSystemService(android.os.PowerManager::class.java)?.isInteractive == true &&
@@ -276,29 +264,80 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
     /** When the screen was first back in use, unlocked and on, while the overlay was held; 0 until then. */
     private var heldInUseSince = 0L
 
+    /** Registered only while [heldForScreen] waits for the screen to wake/unlock, replacing 2 Hz screen-off polling. */
+    private var screenWakeReceiverRegistered = false
+    private val screenWakeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!heldForScreen || isFinishing) {
+                unregisterScreenWakeReceiver()
+                return
+            }
+            if (screenInUse()) {
+                unregisterScreenWakeReceiver()
+                heldInUseSince = android.os.SystemClock.uptimeMillis()
+                waitWatch.removeCallbacks(heldOutOfSight)
+                waitWatch.postDelayed(heldOutOfSight, HOLD_CHECK_MS)
+            }
+        }
+    }
+
+    private fun registerScreenWakeReceiver(): Boolean {
+        if (screenWakeReceiverRegistered) return true
+        val filter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        val registered = runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                screenWakeReceiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+            )
+            screenWakeReceiverRegistered = true
+        }.isSuccess
+        if (registered && screenInUse()) {
+            unregisterScreenWakeReceiver()
+            heldInUseSince = android.os.SystemClock.uptimeMillis()
+            waitWatch.removeCallbacks(heldOutOfSight)
+            waitWatch.postDelayed(heldOutOfSight, HOLD_CHECK_MS)
+        }
+        return registered
+    }
+
+    private fun unregisterScreenWakeReceiver() {
+        if (!screenWakeReceiverRegistered) return
+        screenWakeReceiverRegistered = false
+        runCatching { unregisterReceiver(screenWakeReceiver) }
+    }
+
     /**
      * While the overlay is held through a fold or the screen locking: once the screen is in use again it either shows
      * (onStart lets the hold go) or the user has gone somewhere else from the lock screen or the other display, and it
-     * closes then as a stop always closes it. Time with the screen off or locked doesn't count.
+     * closes then as a stop always closes it. Time with the screen off or locked doesn't count, and waits passively on
+     * [screenWakeReceiver] so the process can freeze with zero wakeups while the screen stays off.
      */
     private val heldOutOfSight = object : Runnable {
         override fun run() {
             if (isFinishing || !heldForScreen) return
             if (!screenInUse()) {
                 heldInUseSince = 0L
-                waitWatch.postDelayed(this, HOLD_CHECK_MS)
+                if (!registerScreenWakeReceiver()) {
+                    waitWatch.postDelayed(this, HOLD_CHECK_MS)
+                }
                 return
             }
             val now = android.os.SystemClock.uptimeMillis()
             if (heldInUseSince == 0L) heldInUseSince = now
             val inUseFor = now - heldInUseSince
             val left = if (canTellTaskInSight) {
-                inUseFor >= HOLD_GRACE_MS && ownTaskWhileInUse()?.isVisible == false
+                inUseFor >= HOLD_GRACE_MS && fetchOwnTask()?.isVisible == false
             } else {
                 inUseFor >= HOLD_GIVE_UP_MS
             }
             if (left) {
                 heldForScreen = false
+                unregisterScreenWakeReceiver()
                 if (!startInDiscover) searchViewModel.onQueryChanged("")
                 if (isTopOfTask()) finishAndRemoveTask() else finish()
             } else {
@@ -322,6 +361,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         super.onStart()
         waitWatch.removeCallbacks(leftWhileWaiting)
         waitWatch.removeCallbacks(heldOutOfSight)
+        unregisterScreenWakeReceiver()
         heldForScreen = false
         awayInOwnSettings = false
         awayGrantingAccess = false
@@ -338,6 +378,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         waitWatch.removeCallbacks(closeAfterStop)
         waitWatch.removeCallbacks(leftWhileWaiting)
         waitWatch.removeCallbacks(heldOutOfSight)
+        unregisterScreenWakeReceiver()
         runCatching { getSystemService(android.hardware.display.DisplayManager::class.java)?.unregisterDisplayListener(displayChanges) }
         super.onDestroy()
     }
@@ -350,7 +391,10 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         // overlay being rebuilt for a change on the phone (a keyboard plugged in): it is the same search. Nor the
         // screen going off or locking, or the phone folding onto its other display: the user comes back to it.
         val byScreen = !isChangingConfigurations && !isFinishing && stoppedByScreen()
-        if (!startInDiscover && !isChangingConfigurations && !awayGrantingAccess && !awayInOwnSettings && !byScreen) searchViewModel.onQueryChanged("")
+        if (!startInDiscover && !isChangingConfigurations && !awayGrantingAccess && !awayInOwnSettings && !byScreen) {
+            keptOpenForLocalQuery = false
+            searchViewModel.onQueryChanged("")
+        }
         window.decorView.removeCallbacks(attachPerfMonitoring)
         if (perfMonitoringAttached) {
             perfMonitoringAttached = false
@@ -370,7 +414,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             heldForScreen = true
             heldInUseSince = 0L
             waitWatch.removeCallbacks(heldOutOfSight)
-            waitWatch.postDelayed(heldOutOfSight, HOLD_CHECK_MS)
+            if (screenInUse() || !registerScreenWakeReceiver()) {
+                waitWatch.postDelayed(heldOutOfSight, HOLD_CHECK_MS)
+            }
         } else if (!isChangingConfigurations && !isFinishing && !awayInOwnSettings && !awaitingSpeech && !awayGrantingAccess) {
             // Straight after this stop, so nothing can bring back a stopped overlay and its black placeholder. Not
             // inside it: a search started just as this stop arrives (Home, then search again within a second or two)
@@ -477,7 +523,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         super.onResume()
         settingsRevisionAtResume = settingsRevision()
         // Back from App info, say: a permission allowed there is no longer declined.
-        if (Build.FINGERPRINT == "robolectric") {
+        if (isRobolectricTest) {
             com.pixel.intelligentsearch.feature.settings.forgetDeclinesNowAllowed(this)
         } else {
             val appContext = applicationContext
@@ -520,6 +566,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             pendingVoiceAfterUnlock = false
             return
         }
+        keptOpenForLocalQuery = false
         if (checkAndForwardIfSearchOverlayDisabled()) {
             pendingVoiceAfterUnlock = false
             return
@@ -533,11 +580,11 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             return
         }
         searchViewModel.openFresh()
-        val queryExtra = (intent.getStringExtra("query") ?: intent.getStringExtra(SearchManager.QUERY) ?: intent.getStringExtra(Intent.EXTRA_TEXT))?.take(512)
+        val queryExtra = readSanitizedQueryExtra(intent)
         val confirmedInternalQuery = com.pixel.intelligentsearch.core.security.InternalLaunchToken.isInternal(intent) &&
             intent.getBooleanExtra(EXTRA_CONFIRMED_QUERY, false)
         clearConsumedQuery()
-        if (!queryExtra.isNullOrBlank()) {
+        if (queryExtra.isNotEmpty()) {
             if (confirmedInternalQuery) {
                 searchViewModel.onQueryChanged(queryExtra)
             } else {
@@ -697,6 +744,12 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         }
         applySoftInputMode(keyboardVisible = keyboardVisibleOnOpen(prefs))
         super.onCreate(savedInstanceState)
+        if (!startInDiscover && !isRobolectricTest) {
+            // Compile the search bar plate AGSL shader on a background core while Main composes Frame 0.
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                com.pixel.intelligentsearch.core.ui.prewarmGeminiPlateShader()
+            }
+        }
         // Listened for the overlay's whole life, so Settings opened over it can still close it while it's stopped:
         // a call within the app ([OverlayDismissal]), not a broadcast to itself.
         lifecycleScope.launch {
@@ -733,6 +786,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         // search still waits for the words: with Search Overlay off it handed an empty search on and closed instead,
         // so what was said came back to nothing.
         awaitingSpeech = savedInstanceState?.getBoolean(STATE_AWAITING_SPEECH) == true
+        keptOpenForLocalQuery = savedInstanceState?.getBoolean(STATE_KEPT_OPEN_FOR_LOCAL_QUERY) == true
         pendingDiscoverWidgetId = savedInstanceState?.getInt(STATE_PENDING_DISCOVER_WIDGET_ID, 0) ?: 0
         pendingDiscoverWidgetProvider = savedInstanceState?.getString(STATE_PENDING_DISCOVER_WIDGET_PROVIDER)
         if (startInDiscover && pendingDiscoverWidgetId != 0) {
@@ -745,14 +799,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         if (checkAndForwardIfSearchOverlayDisabled()) return
         if (!startInDiscover) {
             val launchIntent = intent
-            val queryExtra = (launchIntent?.getStringExtra("query") ?: launchIntent?.getStringExtra(SearchManager.QUERY) ?: launchIntent?.getStringExtra(Intent.EXTRA_TEXT))?.take(512)
+            val queryExtra = readSanitizedQueryExtra(launchIntent)
             val confirmedInternalQuery = com.pixel.intelligentsearch.core.security.InternalLaunchToken.isInternal(launchIntent) &&
                 launchIntent?.getBooleanExtra(EXTRA_CONFIRMED_QUERY, false) == true
             clearConsumedQuery()
             // Only a fresh open: a restored activity still carries its launch query, which was already used and cleared.
             // Any app can hand one in, so it is searched on the phone only until the user confirms it (seedQuery),
             // except internal Discover-initiated searches stamped with InternalLaunchToken.
-            if (savedInstanceState == null && !queryExtra.isNullOrBlank()) {
+            if (savedInstanceState == null && queryExtra.isNotEmpty()) {
                 if (confirmedInternalQuery) {
                     searchViewModel.onQueryChanged(queryExtra)
                 } else {
@@ -854,7 +908,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                                         runCatching { startActivity(searchIntent) }
                                         closeWithoutAnimation()
                                     },
-                                    onOpenSettings = { openSettings("appearance") }
+                                    onOpenSettings = { openSettings("search_behavior") }
                                 )
                             }
                         }
@@ -1020,10 +1074,6 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         window.setSoftInputMode(stateFlag or adjustResize)
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-    }
-
     /**
      * Handles intents that hand off to another surface (Gemini overlay, Lens, voice, an app picked in Android's own
      * search) and close this activity. A plain speech recognizer is started from the open search instead, which
@@ -1092,7 +1142,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                 }
                 launchLens(translate = true)
             }
-            intent.action == com.pixel.intelligentsearch.feature.widget.ACTION_SEARCH_WEB -> searchWebFromWidget(intent)
+            intent.action == com.pixel.intelligentsearch.feature.widget.ACTION_SEARCH_WEB -> {
+                if (!searchWebFromWidget(intent)) return false
+            }
             // The launcher's "Voice search" shortcut. With no recognizer installed, the overlay opens instead.
             hasBooleanOrStringTrueExtra(intent, "auto_voice") -> {
                 val voice = com.pixel.intelligentsearch.feature.widget.getVoiceSearchIntent(this)
@@ -1130,14 +1182,25 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         android.widget.Toast.makeText(applicationContext, message, android.widget.Toast.LENGTH_LONG).show()
     }
 
+    private fun readSanitizedQueryExtra(intent: Intent?): String {
+        val raw = runCatching {
+            intent?.getStringExtra("query")
+                ?: intent?.getStringExtra(SearchManager.QUERY)
+                ?: intent?.getStringExtra(Intent.EXTRA_TEXT)
+        }.getOrNull()
+        return com.pixel.intelligentsearch.feature.search.SelectedTextSearchActivity.sanitize(raw)
+    }
+
     /**
      * Searches the web for a doodle's day, tapped while no other app could when the widget was drawn
      * ([com.pixel.intelligentsearch.feature.widget.webSearchFromWidgetIntent]): one may have been installed since.
-     * Never in this app, which would only reopen the search with the day; with nothing to search in, a toast says so.
+     * Never in this app, which would only reopen the search with the day; with Web search off, returns false so the
+     * local search overlay opens with the sanitized query instead of launching an external web search.
      */
-    private fun searchWebFromWidget(intent: Intent) {
-        val query = intent.getStringExtra(SearchManager.QUERY)?.take(512)?.takeIf { it.isNotBlank() } ?: return
+    private fun searchWebFromWidget(intent: Intent): Boolean {
+        val query = readSanitizedQueryExtra(intent).takeIf { it.isNotEmpty() } ?: return true
         val prefs = SettingsManager.storedPrefs(this)
+        if (!prefs[SettingsManager.SEARCH_WEB]) return false
         val launch = com.pixel.intelligentsearch.feature.search.webSearchLaunch(
             this, prefs[SettingsManager.SEARCH_ENGINE], prefs[SettingsManager.CUSTOM_SEARCH_ENGINE_URL], query
         )
@@ -1148,6 +1211,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                 applicationContext, com.pixel.intelligentsearch.feature.search.NO_WEB_SEARCH_APP_MESSAGE, android.widget.Toast.LENGTH_SHORT
             ).show()
         }
+        return true
     }
 
     /**
@@ -1191,6 +1255,13 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
 
     private var pendingDiscoverWidgetId = 0
     private var pendingDiscoverWidgetProvider: String? = null
+    private var keptOpenForLocalQuery = false
+
+    private fun isDiscoverWidgetInLayout(widgetId: Int): Boolean =
+        com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
+            .layout.value.cards.any {
+                it.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP && it.widgetId == widgetId
+            }
 
     private val discoverPermissionLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
@@ -1213,25 +1284,39 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         } else {
             pendingDiscoverWidgetId = 0
             pendingDiscoverWidgetProvider = null
-            com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this).remove(widgetId)
+            if (!isDiscoverWidgetInLayout(widgetId)) {
+                com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this).remove(widgetId)
+            }
         }
     }
 
     private val discoverWidgetConfigureLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        handleDiscoverWidgetConfigureResult(result.resultCode)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_DISCOVER_HOST_WIDGET_SETUP) {
+            handleDiscoverWidgetConfigureResult(resultCode)
+        }
+    }
+
+    private fun handleDiscoverWidgetConfigureResult(resultCode: Int) {
         awayGrantingAccess = false
         val widgetId = pendingDiscoverWidgetId
         val provider = pendingDiscoverWidgetProvider
         pendingDiscoverWidgetId = 0
         pendingDiscoverWidgetProvider = null
-        if (widgetId == 0) return@registerForActivityResult
+        if (widgetId == 0) return
         val cards = com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this)
         val store = com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
         val alreadyInLayout = store.layout.value.cards.any {
             it.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP && it.widgetId == widgetId
         }
-        if (result.resultCode == RESULT_OK) {
+        if (resultCode == RESULT_OK) {
             if (alreadyInLayout) {
                 cards.setupDone(widgetId)
             } else {
@@ -1269,7 +1354,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         if (info == null) {
             pendingDiscoverWidgetId = 0
             pendingDiscoverWidgetProvider = null
-            cards.remove(widgetId)
+            if (!isDiscoverWidgetInLayout(widgetId)) cards.remove(widgetId)
             return
         }
         val configure = info.configure
@@ -1284,26 +1369,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                 cards.host.startAppWidgetConfigureActivityForResult(this, widgetId, 0, REQUEST_DISCOVER_HOST_WIDGET_SETUP, null)
             }.isSuccess
             if (hostStarted) {
-                pendingDiscoverWidgetId = 0
-                pendingDiscoverWidgetProvider = null
-                val resolvedProvider = provider?.takeIf { it.isNotBlank() } ?: info.provider.flattenToString()
-                cards.added(widgetId, needsSetup = true)
-                com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext).edit { now ->
-                    now.copy(
-                        cards = now.cards + com.pixel.intelligentsearch.feature.search.today.newAppCard(
-                            widgetId = widgetId,
-                            provider = resolvedProvider,
-                            info = info,
-                            density = resources.displayMetrics.density
-                        )
-                    )
-                }
+                pendingDiscoverWidgetId = widgetId
+                pendingDiscoverWidgetProvider = provider?.takeIf { it.isNotBlank() } ?: info.provider.flattenToString()
                 return
             }
             awayGrantingAccess = false
             pendingDiscoverWidgetId = 0
             pendingDiscoverWidgetProvider = null
-            cards.remove(widgetId)
+            if (!isDiscoverWidgetInLayout(widgetId)) cards.remove(widgetId)
             return
         }
         pendingDiscoverWidgetId = 0
@@ -1331,6 +1404,10 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         val action = intent.getStringExtra(
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_ACTION
         ) ?: return
+        if (!com.pixel.intelligentsearch.core.security.InternalLaunchToken.isInternal(intent)) {
+            clearDiscoverPendingActionExtras()
+            return
+        }
         val perms = intent.getStringArrayExtra(
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_PERMISSIONS
         )
@@ -1373,7 +1450,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                         awayGrantingAccess = false
                         pendingDiscoverWidgetId = 0
                         pendingDiscoverWidgetProvider = null
-                        com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this).remove(widgetId)
+                        if (!isDiscoverWidgetInLayout(widgetId)) {
+                            com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this).remove(widgetId)
+                        }
                     }
                 }
             }
@@ -1421,6 +1500,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_AWAITING_SPEECH, awaitingSpeech)
+        outState.putBoolean(STATE_KEPT_OPEN_FOR_LOCAL_QUERY, keptOpenForLocalQuery)
         if (pendingDiscoverWidgetId != 0) {
             outState.putInt(STATE_PENDING_DISCOVER_WIDGET_ID, pendingDiscoverWidgetId)
             pendingDiscoverWidgetProvider?.let { outState.putString(STATE_PENDING_DISCOVER_WIDGET_PROVIDER, it) }
@@ -1513,6 +1593,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
 
         /** Whether a recreated search is still waiting for its speech recognizer's words ([awaitingSpeech]). */
         private const val STATE_AWAITING_SPEECH = "awaiting_speech"
+        private const val STATE_KEPT_OPEN_FOR_LOCAL_QUERY = "kept_open_for_local_query"
         private const val STATE_PENDING_DISCOVER_WIDGET_ID = "pending_discover_widget_id"
         private const val STATE_PENDING_DISCOVER_WIDGET_PROVIDER = "pending_discover_widget_provider"
 
@@ -1569,12 +1650,21 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         getSharedPreferences(SettingsManager.PREFS_NAME, android.content.Context.MODE_PRIVATE)[SettingsManager.SEARCH_OVERLAY_ENABLED]
 
     private fun checkAndForwardIfSearchOverlayDisabled(): Boolean {
-        if (startInDiscover || searchOverlayEnabled()) return false
+        if (startInDiscover || searchOverlayEnabled()) {
+            keptOpenForLocalQuery = false
+            return false
+        }
         // A speech recognizer this search started is still in flight; already handed on, nothing left to do.
         if (awaitingSpeech || isFinishing) return true
-        val queryExtra = (intent?.getStringExtra("query") ?: intent?.getStringExtra(SearchManager.QUERY) ?: intent?.getStringExtra(Intent.EXTRA_TEXT) ?: "").take(512)
-        // With Web search off, keep selected/shared text on-device instead of forwarding it to Google App.
-        if (queryExtra.isNotEmpty() && !SettingsManager.storedPrefs(this)[SettingsManager.SEARCH_WEB]) return false
+        val webSearchEnabled = SettingsManager.storedPrefs(this)[SettingsManager.SEARCH_WEB]
+        val queryExtra = readSanitizedQueryExtra(intent)
+        // With Web search off, keep selected/shared text or local Voice Nebula results on-device instead of
+        // forwarding an empty query to Google App on resume after clearConsumedQuery() strips the launch extra.
+        if (!webSearchEnabled && (queryExtra.isNotEmpty() || keptOpenForLocalQuery)) {
+            keptOpenForLocalQuery = true
+            return false
+        }
+        keptOpenForLocalQuery = false
         return forwardSearch(queryExtra)
     }
 

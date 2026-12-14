@@ -19,7 +19,7 @@ android {
         applicationId = "com.pixel.intelligentsearch"
         minSdk = 31
         targetSdk = 37
-        versionCode = 148
+        versionCode = 149
         versionName = "9.9.5"
     }
 
@@ -217,7 +217,6 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.runtime.compose)
-  implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.activity.compose)
   // Fix Android 17 predictive-back crash in transitive navigationevent 1.1.0 (late BackProgressAnimator frame after detach).
   implementation(libs.androidx.navigationevent)

@@ -1,15 +1,10 @@
 package com.pixel.intelligentsearch.feature.settings
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.graphics.BlendMode
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
-import android.os.PowerManager
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -22,12 +17,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -64,13 +57,18 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withSave
 import androidx.graphics.shapes.Morph
-import androidx.graphics.shapes.MutableCubic
+import com.pixel.intelligentsearch.core.ui.MorphPathBuilder
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlin.math.ceil
@@ -120,34 +118,6 @@ internal fun morphPoseOf(body: MorphBouncePhysics.Body, out: MorphPose = MorphPo
     out.scale = body.appear.coerceIn(0f, MorphBouncePhysics.MAX_APPEAR)
     out.rotationDegrees = MorphBouncePhysics.drawnRotation(body, body.prevAngle + turned * fraction)
     return out
-}
-
-/**
- * Builds a [Morph]'s outline at a progress into a reused path, cubic by cubic, so drawing a frame allocates nothing
- * (androidx.graphics.shapes' own `toPath` makes a list of cubics every call).
- */
-private class MorphPathBuilder : (MutableCubic) -> Unit {
-    private val cubic = MutableCubic()
-    private var path: android.graphics.Path? = null
-    private var first = true
-
-    fun build(morph: Morph, progress: Float, into: android.graphics.Path) {
-        into.rewind()
-        path = into
-        first = true
-        morph.forEachCubic(progress, cubic, this)
-        into.close()
-        path = null
-    }
-
-    override fun invoke(c: MutableCubic) {
-        val p = path ?: return
-        if (first) {
-            p.moveTo(c.anchor0X, c.anchor0Y)
-            first = false
-        }
-        p.cubicTo(c.control0X, c.control0Y, c.control1X, c.control1Y, c.anchor1X, c.anchor1Y)
-    }
 }
 
 /** A soft, round falloff (close to a Gaussian) of [color] from the center of a circle of radius [UNIT] at the origin. */
@@ -266,22 +236,6 @@ internal fun CardsAboveMorphAnimation(morphAnimationEnabled: Boolean, modifier: 
             cardsPlaceable.place(0, 0)
             area.place(0, cardsPlaceable.height)
         }
-    }
-}
-
-/** Whether Battery Saver is on, following changes while shown. */
-@Composable
-private fun rememberPowerSaveMode(): State<Boolean> {
-    val context = LocalContext.current
-    return produceState(initialValue = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true, context) {
-        val powerManager = context.getSystemService(PowerManager::class.java)
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) {
-                value = powerManager?.isPowerSaveMode == true
-            }
-        }
-        ContextCompat.registerReceiver(context, receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
-        awaitDispose { context.unregisterReceiver(receiver) }
     }
 }
 
@@ -472,7 +426,9 @@ private class HalftoneScratch {
 fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
     val animationsEnabled by rememberAnimationsEnabled()
     val powerSaveMode by rememberPowerSaveMode()
-    if (!animationsEnabled || powerSaveMode) return
+    val thermalThrottle by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val severeThermal = thermalThrottle >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    if (!animationsEnabled || powerSaveMode || severeThermal) return
 
     val context = LocalContext.current
     val view = LocalView.current
@@ -657,7 +613,8 @@ fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
         val activeScene = if (calibrationReady) scene else appliedScene
         sceneInfo.pxPerMetre = activeScene?.pxPerMetre ?: 0f
         sceneInfo.sceneHeightPx = if (calibrationReady) heightPx else appliedHeightPx
-        LaunchedEffect(physics) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(physics, lifecycle) {
             var lastHaptic = 0L
             val onBounce = MorphBouncePhysics.BounceListener { _, _ ->
                 // Under something else that has the user's attention (a system dialog, the notification shade, a
@@ -671,14 +628,16 @@ fun MaterialMorphAnimation(modifier: Modifier = Modifier) {
                     hapticEngine.performPredictiveBackHaptic(view)
                 }
             }
-            snapshotFlow { onScreen.value && appliedScene != null && physics.width > 0f }.collectLatest { ready ->
-                if (!ready) return@collectLatest
-                var last = withFrameNanos { it }
-                while (true) {
-                    val now = withFrameNanos { it }
-                    physics.advance((now - last) / 1_000_000_000f, onBounce)
-                    last = now
-                    frame.longValue = now
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                snapshotFlow { onScreen.value && appliedScene != null && physics.width > 0f }.collectLatest { ready ->
+                    if (!ready) return@collectLatest
+                    var last = withFrameNanos { it }
+                    while (true) {
+                        val now = withFrameNanos { it }
+                        physics.advance((now - last) / 1_000_000_000f, onBounce)
+                        last = now
+                        frame.longValue = now
+                    }
                 }
             }
         }

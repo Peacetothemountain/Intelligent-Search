@@ -130,6 +130,7 @@ internal data class PreviewPill(val fill: Color, val isLight: Boolean)
 internal data class PreviewTheme(val primary: Color, val primaryContainer: Color, val surfaceContainer: Color, val appDark: Boolean)
 
 /** Everything the bar paints for one design (WidgetPreviewColors). */
+@androidx.compose.runtime.Immutable
 internal data class BarColors(
     val backdropAlpha: Float,
     val rim: Color,

@@ -23,7 +23,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -64,15 +63,16 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.raisedContainer
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f))
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             // Compact header: show the Enter cue only when a hardware keyboard is attached (never on touch-only phones),
             // and keep it out of TalkBack so screen readers don't announce verbose keyboard boilerplate.
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -81,19 +81,19 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                             color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(8.dp)
                         )
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Icon(
                         imageVector = Symbols.Filled.AutoAwesome,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(13.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "BEST MATCH",
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = GoogleSansFlex,
                         letterSpacing = 0.5.sp
@@ -109,7 +109,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                 color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.70f),
                                 shape = RoundedCornerShape(8.dp)
                             )
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = "↵ $actionLabel",
@@ -122,7 +122,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             when (val match = bestMatch) {
                 is ContactItem -> Column {
@@ -179,9 +179,11 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                             Spacer(modifier = Modifier.width(8.dp))
                             // A contact with only an email address opens its card, Direct Call or not.
                             val isDirectCall = settingsState.contactDirectCall && match.phoneNumber.isNotBlank()
-                            BestMatchActionPill(
-                                label = if (isDirectCall) "Call" else "Open",
-                                icon = if (isDirectCall) Symbols.Filled.Call else Symbols.AutoMirrored.Filled.ArrowForward
+                            Icon(
+                                imageVector = if (isDirectCall) Symbols.Filled.Call else Symbols.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -229,7 +231,7 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                     Text(
                                         match.name,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 19.sp,
+                                        fontSize = 20.sp,
                                         fontFamily = GoogleSansFlex,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -243,7 +245,12 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
-                                BestMatchActionPill(label = "Open", icon = Symbols.AutoMirrored.Filled.ArrowForward)
+                                Icon(
+                                    imageVector = Symbols.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                         if (match.actions.isNotEmpty() && !otherProfile) {
@@ -328,39 +335,15 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        BestMatchActionPill(label = "Open", icon = Symbols.AutoMirrored.Filled.ArrowForward)
+                        Icon(
+                            imageVector = Symbols.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun BestMatchActionPill(label: String, icon: ImageVector) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier
-            .clearAndSetSemantics {}
-            .background(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                shape = RoundedCornerShape(14.dp)
-            )
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-    ) {
-        Text(
-            text = label,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = GoogleSansFlex
-        )
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.size(15.dp)
-        )
     }
 }

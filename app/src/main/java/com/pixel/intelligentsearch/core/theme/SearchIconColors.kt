@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.core.theme
 
 import android.content.Context
 import androidx.annotation.ColorInt
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.toArgb
 
 /**
@@ -11,6 +12,7 @@ import androidx.compose.ui.graphics.toArgb
  * - [g], the Material G's four colours, which the overlay's lens is drawn in (and the widget's G);
  * - [tiers], Material You's three accent tiers, which the overlay's mic is drawn in (and the widget's other icons).
  */
+@Immutable
 data class SearchIconColors(
     val g: MaterialYouPaletteHelper.FourColorMaterialGPalette,
     val tiers: MaterialYouPaletteHelper.ThreeTierAccentedPalette
@@ -33,6 +35,7 @@ data class SearchIconColors(
     @get:ColorInt val micRightCradle: Int get() = tiers.primaryDarker
 
     /** The theme colours the icons are worked out from. */
+    @Immutable
     data class Accents(@get:ColorInt val primary: Int, @get:ColorInt val secondary: Int, @get:ColorInt val tertiary: Int)
 
     companion object {

@@ -26,23 +26,4 @@
         <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/transparent_splash</item>
     </style>
-
-    <style name="Theme.IntelligentSearch.Overlay.Widget" parent="Theme.IntelligentSearch.Overlay">
-        <item name="android:windowElevation">0dp</item>
-        <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/transparent_splash</item>
-    </style>
-
-    <!-- The home screen's search bar opens the overlay see-through (no wallpaper yet): its blur fades in over the home
-         screen instead of the home screen vanishing in one frame. MainActivity brings the wallpaper in once the blur
-         is full. -->
-    <style name="Theme.IntelligentSearch.Overlay.WidgetLaunch" parent="Theme.IntelligentSearch.Overlay.Widget">
-        <item name="android:windowShowWallpaper">false</item>
-    </style>
-
-    <style name="Theme.IntelligentSearch.Overlay.Launcher" parent="Theme.IntelligentSearch.Overlay">
-        <item name="android:windowElevation">0dp</item>
-        <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/transparent_splash</item>
-    </style>
 </resources>

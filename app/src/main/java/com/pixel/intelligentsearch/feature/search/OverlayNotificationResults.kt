@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.search
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.core.util.Durations
 import androidx.compose.runtime.getValue
 import com.pixel.intelligentsearch.core.ui.rememberAppIcon
@@ -38,32 +39,47 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.glance.IndexedNotification
 import com.pixel.intelligentsearch.core.glance.NotificationAccess
 import com.pixel.intelligentsearch.core.glance.NotificationIndex
 import com.pixel.intelligentsearch.core.system.openPendingOrApp
+import com.pixel.intelligentsearch.core.theme.raisedContainer
 import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.feature.settings.expressiveRowClickable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Volatile
+private var cachedNotificationAccessGranted: Boolean? = null
+
 /**
- * Whether Android grants this app notification access, read again each time the screen resumes (the user grants and
- * takes it back on Android's own Notification Access screen).
+ * Whether Android grants this app notification access, refreshed off the main thread each time the screen resumes
+ * (the user grants and takes it back on Android's own Notification Access screen).
  */
 @Composable
 internal fun rememberNotificationAccessGranted(): Boolean {
     val context = LocalContext.current
-    var granted by remember(context) { mutableStateOf(NotificationAccess.isGranted(context)) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) granted = NotificationAccess.isGranted(context)
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    if (isRobolectricTest) {
+        var granted by remember(appContext) { mutableStateOf(NotificationAccess.isGranted(appContext)) }
+        DisposableEffect(lifecycle, appContext) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) granted = NotificationAccess.isGranted(appContext)
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        return granted
     }
-    return granted
+    return produceState(initialValue = cachedNotificationAccessGranted ?: false, appContext, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val granted = withContext(Dispatchers.IO) { NotificationAccess.isGranted(appContext) }
+            cachedNotificationAccessGranted = granted
+            value = granted
+        }
+    }.value
 }
 
 /**
@@ -72,16 +88,19 @@ internal fun rememberNotificationAccessGranted(): Boolean {
  * access has been revoked since.
  */
 @Composable
-internal fun rememberNotificationHits(query: String, hiddenApps: Set<String>): List<IndexedNotification> {
-    val enabled = rememberNotificationAccessGranted()
+internal fun rememberNotificationHits(
+    query: String,
+    hiddenApps: Set<String>,
+    notificationAccessGranted: Boolean = rememberNotificationAccessGranted()
+): List<IndexedNotification> {
     val context = LocalContext.current
     val index = remember(context) { context.appEntryPoint.notificationIndex() }
-    LaunchedEffect(index, enabled, hiddenApps) {
+    LaunchedEffect(index, notificationAccessGranted, hiddenApps) {
         withContext(Dispatchers.Default) { NotificationAccess.syncIndex(context.applicationContext, index) }
     }
     // Only subscribe to live notification arrivals while notification search is active and a query is typed,
     // so incoming notifications never recompose SearchOverlayScreen when the overlay sits idle.
-    val active = enabled && query.isNotBlank()
+    val active = notificationAccessGranted && query.isNotBlank()
     return produceState(emptyList(), query, index, active, hiddenApps) {
         if (!active) {
             value = emptyList()
@@ -102,13 +121,13 @@ private const val NOTIFICATION_NOW_BUCKET_MS = 15_000L
 internal fun LazyListScope.notificationResultItems(
     hits: List<IndexedNotification>,
     iconPack: String?,
-    highlight: @Composable (IndexedNotification, Shape) -> Modifier,
-    trailingContent: (@Composable (IndexedNotification) -> Unit)? = null,
+    highlight: @Composable @androidx.compose.ui.UiComposable (IndexedNotification, Shape) -> Modifier,
+    trailingContent: (@Composable @androidx.compose.ui.UiComposable (IndexedNotification) -> Unit)? = null,
     onOpened: () -> Unit
 ) {
     if (hits.isEmpty()) return
     val nowBucket = (System.currentTimeMillis() / NOTIFICATION_NOW_BUCKET_MS) * NOTIFICATION_NOW_BUCKET_MS
-    val distinctHits = hits.distinctBy { it.key }
+    val distinctHits = if (hits.size <= 1) hits else hits.distinctBy { it.key }
     val count = distinctHits.size
     resultRow(key = "notifications_header", contentType = "recent_label") { NotificationsHeader() }
     distinctHits.forEachIndexed { index, entry ->
@@ -122,7 +141,7 @@ internal fun LazyListScope.notificationResultItems(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
                     .padding(top = if (index == 0) 2.dp else 1.dp, bottom = if (index == count - 1) 6.dp else 1.dp)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f), shape)
+                    .background(MaterialTheme.colorScheme.raisedContainer, shape)
                     .clip(shape)
                     .then(highlight(entry, shape)),
                 trailingContent = trailingContent?.let { render -> { render(entry) } }

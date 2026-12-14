@@ -378,6 +378,7 @@ fun Modifier.materialYouGeminiPlate(
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal class PooledRuntimeShader(val shader: RuntimeShader, val brush: ShaderBrush)
 
+@androidx.compose.runtime.Stable
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal class RuntimeShaderPool(private val source: String, private val maxSize: Int = 4) {
     private val available = ArrayDeque<PooledRuntimeShader>(maxSize)
@@ -394,13 +395,21 @@ internal class RuntimeShaderPool(private val source: String, private val maxSize
         if (available.size < maxSize) available.addLast(entry)
     }
 
-    /** Compiles one shader off the main thread when the pool is still empty. */
-    fun prewarm() {
-        synchronized(this) {
-            if (available.isNotEmpty()) return
+    /** Compiles up to [count] shaders off the main thread without holding the monitor during SkSL compilation. */
+    fun prewarm(count: Int = 1) {
+        val target = count.coerceIn(1, maxSize)
+        while (true) {
+            val need = synchronized(this) { available.size < target }
+            if (!need) return
+            val shader = runCatching { RuntimeShader(source) }.getOrNull() ?: return
+            release(PooledRuntimeShader(shader, ShaderBrush(shader)))
         }
-        val shader = runCatching { RuntimeShader(source) }.getOrNull() ?: return
-        release(PooledRuntimeShader(shader, ShaderBrush(shader)))
+    }
+
+    /** Drops idle pooled shaders under memory pressure. */
+    @Synchronized
+    fun clear() {
+        available.clear()
     }
 }
 
@@ -520,8 +529,13 @@ fun Modifier.materialYouGeminiPlate(
         shader.setColorUniform("uOuterColor", plateColors.outerArgb)
         shader.setColorUniform("uBottomLiftColor", plateColors.bottomLiftArgb)
         shader.setColorUniform("uTopRimColor", plateColors.topRimArgb)
+        var lastRadiusPx = Float.NaN
         onDrawBehind {
-            shader.setFloatUniform("uRadius", cornerRadiusProvider.value().toPx())
+            val radiusPx = cornerRadiusProvider.value().toPx()
+            if (radiusPx != lastRadiusPx) {
+                lastRadiusPx = radiusPx
+                shader.setFloatUniform("uRadius", radiusPx)
+            }
             drawRect(brush = brush, alpha = clampedAlpha)
         }
     }

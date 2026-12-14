@@ -29,6 +29,9 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.core.util.Durations
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardState
@@ -351,17 +354,20 @@ private fun rememberCountUp(content: ShapedContent, animate: Boolean, canStart: 
 internal fun rememberClockText(enabled: Boolean): String {
     val is24 = rememberIs24HourFormat()
     val locale = LocalConfiguration.current.locales[0]
-    val clock by produceState("", enabled, locale, is24) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val clock by produceState("", enabled, locale, is24, lifecycle) {
         if (!enabled) {
             value = ""
             return@produceState
         }
         val pattern = if (is24) "H:mm" else "h:mm"
         val format = java.time.format.DateTimeFormatter.ofPattern(pattern, locale)
-        while (true) {
-            val now = LocalTime.now()
-            value = format.format(now)
-            delay(((60 - now.second) * 1000L - now.nano / 1_000_000L).coerceAtLeast(200L))
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val now = LocalTime.now()
+                value = format.format(now)
+                delay(((60 - now.second) * 1000L - now.nano / 1_000_000L).coerceAtLeast(200L))
+            }
         }
     }
     return clock

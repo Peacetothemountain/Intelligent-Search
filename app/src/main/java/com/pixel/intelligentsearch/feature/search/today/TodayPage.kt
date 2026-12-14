@@ -30,18 +30,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,6 +97,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.answers.AndroidDeviceLocation
 import com.pixel.intelligentsearch.core.answers.HighLow
@@ -189,8 +192,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Test tags for the Today button, page, and quiet-cards collapse pill. */
-internal const val TODAY_BUTTON_TAG = "today_button"
+/** Test tags for the Today page and quiet-cards collapse pill. */
 internal const val TODAY_PAGE_TAG = "today_page"
 internal const val QUIET_CARDS_PILL_TAG = "quiet_cards_pill"
 
@@ -200,13 +202,11 @@ internal val LocalIs24HourFormat = staticCompositionLocalOf<Boolean?> { null }
 /** Live ticking clock lambda provided by [TodayPage] so leaf timestamps like `rememberAgo` never freeze. */
 internal val LocalTodayNow = staticCompositionLocalOf<(() -> Long)?> { null }
 
-/** Reads the hoisted 24-hour clock preference when inside [TodayPage], or falls back to reading it per configuration. */
+/** Reads the hoisted 24-hour clock preference when inside [TodayPage], or observes the shared system clock format. */
 @Composable
 internal fun rememberIs24HourFormat(): Boolean {
     LocalIs24HourFormat.current?.let { return it }
-    val context = LocalContext.current
-    val config = LocalConfiguration.current
-    return remember(context, config) { android.text.format.DateFormat.is24HourFormat(context) }
+    return com.pixel.intelligentsearch.core.ui.rememberShared24HourFormat()
 }
 
 /** Material's emphasized curves, for the page opening out of its button and closing back into it (and its cards' motion). */
@@ -250,11 +250,12 @@ internal fun TodayLayer(
     onClose: () -> Unit,
     onSearch: (String) -> Unit,
     onOpenSettings: () -> Unit,
-    onOccludedChanged: (Boolean) -> Unit = {}
+    onOccludedChanged: (Boolean) -> Unit = {},
+    animateOpenFromClosed: Boolean = false
 ) {
     val open = isOpen()
     val animate by rememberAnimationsEnabled()
-    val reveal = remember { Animatable(if (open) 1f else 0f) }
+    val reveal = remember { Animatable(if (open && !animateOpenFromClosed) 1f else 0f) }
     val revealed by remember { derivedStateOf { reveal.value > 0f } }
     val occluded by remember { derivedStateOf { reveal.value >= 0.999f } }
     val currentOnOccludedChanged by rememberUpdatedState(onOccludedChanged)
@@ -570,7 +571,8 @@ private class TodayPageState(
 }
 
 /**
- * The Today page: curated Bento + Expressive Shape layout, pull-to-refresh, auto-collapsed quiet cards pill during
+ * The Today page: full-width cards in the page's order by default (Bento and Compact are Edit presets), pull-to-refresh,
+ * auto-collapsed quiet cards pill during
  * browsing (full empty cards visible during Edit Mode), isolated per-card recomposition scopes, and live timestamps.
  */
 @Composable
@@ -666,8 +668,8 @@ internal fun TodayPage(
 
     val notificationsState = rememberNotificationsState(sources, active, catchUpOn)
     val cardStore = remember(context) { cardLayoutStore(context.applicationContext) }
-    val cardLayout by cardStore.layout.collectAsState()
-    val cardsLoaded by cardStore.isLoaded.collectAsState()
+    val cardLayout by cardStore.layout.collectAsStateWithLifecycle()
+    val cardsLoaded by cardStore.isLoaded.collectAsStateWithLifecycle()
     val editState = rememberDiscoverEditState()
     val currentOnEditingChanged by rememberUpdatedState(onEditingChanged)
     LaunchedEffect(editState.editing) {
@@ -675,16 +677,16 @@ internal fun TodayPage(
     }
 
     val widgets = remember(context) { widgetCards(context.applicationContext) }
-    val appsState = widgets.cards.collectAsState()
+    val appsState = widgets.cards.collectAsStateWithLifecycle()
     val siteSource = remember(context) { siteCards(context.applicationContext) }
-    val sitesState = siteSource.sites.collectAsState()
+    val sitesState = siteSource.sites.collectAsStateWithLifecycle()
 
-    val phoneNeedsBattery = remember(cardLayout.cards) {
-        cardLayout.cards.any { it.kind == CardKind.PHONE && (it.mode == CardMode.SHAPED || it.frame.width < 0.75f) }
+    val phoneNeedsBattery = remember(cardLayout.cards, phoneOn) {
+        phoneOn && cardLayout.cards.any { it.kind == CardKind.PHONE }
     }
     val batteryState = remember(sources, active && phoneNeedsBattery) {
         if (active && phoneNeedsBattery) sources.battery() else emptyFlow()
-    }.collectAsState(initial = null)
+    }.collectAsStateWithLifecycle(initialValue = null)
 
     val pageState = remember(sources, nowState, snapshotState, notificationsState, appsState, sitesState, batteryState) {
         TodayPageState(sources, nowState, snapshotState, notificationsState, appsState, sitesState, batteryState)
@@ -883,27 +885,18 @@ internal fun TodayPage(
         }
     }
 
-    val config = LocalConfiguration.current
-    val is24HourState = remember { mutableStateOf(android.text.format.DateFormat.is24HourFormat(context)) }
-    val last24HourKey = remember { arrayOf<Any?>(context, config) }
-    if (last24HourKey[0] !== context || last24HourKey[1] != config) {
-        last24HourKey[0] = context
-        last24HourKey[1] = config
-        is24HourState.value = android.text.format.DateFormat.is24HourFormat(context)
-    }
+    val is24Hour = com.pixel.intelligentsearch.core.ui.rememberShared24HourFormat()
     var setupLaunched by rememberSaveable { mutableStateOf(false) }
     val currentShapedWidgetIds by rememberUpdatedState(shapedWidgetIds)
     val currentWeatherOn by rememberUpdatedState(weatherOn)
     val currentWeatherBlock by rememberUpdatedState(weatherBlock)
     val currentPreloadedWeather by rememberUpdatedState(preloadedWeather)
 
-    DisposableEffect(lifecycleOwner, widgets, context, cache) {
+    DisposableEffect(lifecycleOwner, widgets, cache) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
                 clearRevealed()
             } else if (event == Lifecycle.Event.ON_RESUME) {
-                val now24 = android.text.format.DateFormat.is24HourFormat(context)
-                if (is24HourState.value != now24) is24HourState.value = now24
                 if (setupLaunched && currentActive) {
                     setupLaunched = false
                     val apps = pageState.appsState.value
@@ -988,15 +981,25 @@ internal fun TodayPage(
             FestiveSnowfallOverlay(isPaused = !active)
         }
         CompositionLocalProvider(
-            LocalIs24HourFormat provides is24HourState.value,
+            LocalIs24HourFormat provides is24Hour,
             LocalTodayNow provides pageState.readNow
         ) {
             ConfettiHost {
                 ProvideAmbientBudget {
+                    val pullToRefreshState = rememberPullToRefreshState()
                     PullToRefreshBox(
                         isRefreshing = refreshing,
                         onRefresh = triggerManualRefresh,
+                        state = pullToRefreshState,
                         enabled = !editState.editing,
+                        indicator = {
+                            @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+                            PullToRefreshDefaults.LoadingIndicator(
+                                state = pullToRefreshState,
+                                isRefreshing = refreshing,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        },
                         modifier = Modifier
                             .fillMaxSize()
                             .statusBarsPadding()
@@ -1545,10 +1548,10 @@ private fun NaturalCardBody(
             val trip by produceState<TodayTrip?>(
                 null,
                 nextEvent.eventId, nextEvent.beginMillis, nextEvent.location,
-                state.leaveByOn, state.active, state.locationOk, state.homePlace, state.web, state.webSuggestions, state.engine
+                state.leaveByOn, state.leaveByBlocked, state.active, state.locationOk, state.homePlace, state.web, state.webSuggestions, state.engine
             ) {
                 if (!state.active) return@produceState
-                value = if (state.leaveByOn) state.sources.trip(nextEvent) else null
+                value = if (state.leaveByOn && !state.leaveByBlocked) state.sources.trip(nextEvent) else null
             }
             val askLocation = if (state.leaveByOn && !state.locationOk && !state.leaveByBlocked) onAskLocation else null
             UpNextCard(nextEvent, state.readNow, trip, askLocation)
@@ -1559,7 +1562,13 @@ private fun NaturalCardBody(
         CardKind.NOW_PLAYING -> state.media?.let { NowPlaying(it, isPaused = !state.active) }
         CardKind.CATCH_UP -> LiveCatchUpCard(state.catchUp, state.readNow)
         CardKind.CONTROLS -> QuickControls(state.sources.controls, active = state.active)
-        CardKind.PHONE -> PhoneToday(state.sources, state.active, refreshToken = state.refreshToken)
+        CardKind.PHONE -> PhoneToday(
+            sources = state.sources,
+            active = state.active,
+            refreshToken = state.refreshToken,
+            preloadedBattery = state.batteryState.value,
+            usePreloadedBattery = true
+        )
         CardKind.LEFT_OFF -> LeftOff(state.recentSearches.take(6), onSearch)
         CardKind.WORD -> WordOfTheDay(state.word, onSearch, onNextWord = { state.wordOffset++ })
         CardKind.YEAR -> state.countdown?.let { CountdownCard(it) }
@@ -1655,7 +1664,7 @@ private fun rememberNotificationsState(sources: TodaySources, active: Boolean, e
     val flow = remember(sources, active && enabled) {
         if (active && enabled) sources.notifications() else emptyFlow()
     }
-    val collected = flow.collectAsState(initial = emptyList())
+    val collected = flow.collectAsStateWithLifecycle(initialValue = emptyList())
     return remember(collected, enabled) {
         derivedStateOf { if (enabled) collected.value else emptyList() }
     }

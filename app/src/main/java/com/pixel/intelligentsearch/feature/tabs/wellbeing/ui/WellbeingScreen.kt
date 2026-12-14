@@ -283,8 +283,6 @@ fun WellbeingScreen(
             else (listState.firstVisibleItemScrollOffset / with(density) { TOP_BLUR_RAMP.toPx() }).coerceIn(0f, 1f)
         }
     }
-    val titleIn = remember { Animatable(if (headerGone) 1f else 0f) }
-    LaunchedEffect(headerGone) { titleIn.animateTo(if (headerGone) 1f else 0f, Springs.spatial()) }
 
     val topBar = @Composable { barModifier: Modifier ->
         PageTopBar(
@@ -414,7 +412,7 @@ fun WellbeingScreen(
                     Modifier
                         .fillMaxWidth()
                         .height(appBarHeight + BLUR_SHARP_GAP)
-                        .topBarTint(appBarHeight, appBarHeight + BLUR_SHARP_GAP, { titleIn.value }, slide = true)
+                        .topBarTint(appBarHeight, appBarHeight + BLUR_SHARP_GAP, { topBlurState.value }, slide = false)
                 )
                 topBar(Modifier)
             } else {
@@ -424,8 +422,8 @@ fun WellbeingScreen(
                 }
             }
         }
-        // Floating "Today" return chip whenever browsing a historical Day, Week, or Month.
-        val showTodayChip = model != null && period != null && !model.isCurrent(period) && !covered
+        // Floating return chip whenever browsing a historical Day, Week, or Month (hidden while a snackbar is showing).
+        val showTodayChip = model != null && period != null && !model.isCurrent(period) && !covered && snack == null
         AnimatedVisibility(
             visible = showTodayChip,
             enter = scaleIn(Springs.spatial(), initialScale = 0.85f) + fadeIn(),
@@ -436,24 +434,28 @@ fun WellbeingScreen(
         ) {
             val c = MaterialTheme.colorScheme
             val chipShape = RoundedCornerShape(24.dp)
+            val returnLabel = when (period?.range) {
+                Range.Week -> "This Week"
+                Range.Month -> "This Month"
+                else -> "Today"
+            }
             Row(
                 Modifier
                     .shadow(6.dp, chipShape)
                     .heightIn(min = 48.dp)
-                    .clip(chipShape)
-                    .background(c.primaryContainer)
-                    .bouncyClickable(chipShape, role = Role.Button, onClickLabel = "Jump to today") {
+                    .bouncyClickable(chipShape, role = Role.Button, onClickLabel = "Jump to ${returnLabel.lowercase()}") {
                         if (model != null && period != null) {
                             view.go(Period(period.range, model.today))
                         }
                     }
-                    .semantics { contentDescription = "Return to today" }
+                    .background(c.primaryContainer, chipShape)
+                    .semantics { contentDescription = "Return to ${returnLabel.lowercase()}" }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(Symbols.Today, null, tint = c.onPrimaryContainer, modifier = Modifier.size(18.dp))
-                Text("Today", style = WbType.label14, color = c.onPrimaryContainer)
+                Text(returnLabel, style = WbType.label14, color = c.onPrimaryContainer)
             }
         }
         if (model != null) {
@@ -714,13 +716,12 @@ private fun SheetLayer(view: ViewState, model: WellbeingModel?, actions: Wellbei
                     ) {
                         for (preset in presets) {
                             val on = draftMin == preset
-                            val chipShape = RoundedCornerShape(20.dp)
+                            val chipShape = androidx.compose.foundation.shape.CircleShape
                             Box(
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .clip(chipShape)
-                                    .background(if (on) c.secondaryContainer else c.surfaceContainerHighest)
                                     .bouncyClickable(chipShape, role = Role.RadioButton) { draftMin = preset }
+                                    .background(if (on) c.secondaryContainer else c.surfaceContainerHighest, chipShape)
                                     .semantics { selected = on }
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 contentAlignment = Alignment.Center
@@ -735,13 +736,12 @@ private fun SheetLayer(view: ViewState, model: WellbeingModel?, actions: Wellbei
                     }
                 }
                 SheetButtonGroup {
+                    PreviewButton("Cancel", ButtonKind.Text, onClick = { view.sheet = null })
                     if (existing != null) {
                         PreviewButton("Remove Goal", ButtonKind.Text) {
                             view.sheet = null
                             actions.setDailyGoal(null)
                         }
-                    } else {
-                        PreviewButton("Cancel", ButtonKind.Text, onClick = { view.sheet = null })
                     }
                     PreviewButton("Save Goal", ButtonKind.Filled) {
                         view.sheet = null

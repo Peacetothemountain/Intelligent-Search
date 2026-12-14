@@ -18,7 +18,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.core.*
 import com.pixel.intelligentsearch.core.navigation.Route
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
@@ -790,9 +789,15 @@ fun SettingsScreensHub(
                         }
                         when (route) {
                             Route.Main -> {
+                                var settingsSearching by remember { mutableStateOf(false) }
+                                LaunchedEffect(mainTab.value) {
+                                    if (mainTab.value != com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings) {
+                                        settingsSearching = false
+                                    }
+                                }
                                 com.pixel.intelligentsearch.feature.tabs.SettingsTabs(
                                     tab = mainTab,
-                                    hidePill = false,
+                                    hidePill = settingsSearching,
                                     glowClock = glowClock,
                                     requestedTab = tourTabState.value,
                                     openWidgetSettings = { stableOnNavigate(Route.WidgetCustomization) }
@@ -806,7 +811,8 @@ fun SettingsScreensHub(
                                         showTutorial = showSettingsTutorialState.value,
                                         pillRoom = com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT + com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP,
                                         isActive = currentOnSettingsMain,
-                                        onHighlightSetting = onHighlightSetting
+                                        onHighlightSetting = onHighlightSetting,
+                                        onSearchingChanged = { settingsSearching = it }
                                     )
                                 }
                             }

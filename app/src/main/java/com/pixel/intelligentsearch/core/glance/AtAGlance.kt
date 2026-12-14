@@ -116,6 +116,7 @@ data class GlanceToggles(
 }
 
 /** One card in At a Glance; [key] keeps each in place in the list. */
+@androidx.compose.runtime.Immutable
 sealed interface GlanceItem {
     val key: String
 

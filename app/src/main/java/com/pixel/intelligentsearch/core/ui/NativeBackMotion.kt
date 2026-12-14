@@ -44,15 +44,6 @@ import kotlin.math.min
  */
 @Immutable
 internal data class BackFrame(val left: Float, val top: Float, val scale: Float) {
-    /** This frame scaled by [factor] about its own center. */
-    fun scaledCentered(factor: Float, width: Float, height: Float): BackFrame = BackFrame(
-        left = left + width * scale * (1f - factor) / 2f,
-        top = top + height * scale * (1f - factor) / 2f,
-        scale = scale * factor
-    )
-
-    fun offsetY(dy: Float) = copy(top = top + dy)
-
     companion object {
         val Identity = BackFrame(0f, 0f, 1f)
 

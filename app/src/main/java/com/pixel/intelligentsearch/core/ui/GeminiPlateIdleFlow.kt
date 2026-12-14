@@ -49,10 +49,13 @@ internal fun prewarmIdleFlowShader() {
 @Composable
 fun Modifier.geminiPlateIdleFlow(idle: Boolean, alpha: Float = 1f, motion: IdleFlowMotion = IdleFlowMotion.Subtle): Modifier {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
+    val flow = rememberPlateIdleFlow(idle)
+    // Skip RuntimeShader compilation and draw-cache setup on cold start while strength is still 0.
+    val showing by remember(flow) { derivedStateOf { flow.strength > 0f } }
+    if (!showing) return this
     val pooled = rememberPooledRuntimeShader(IdleFlowShaders.pool) ?: return this
     val shader = pooled.shader
     val brush = pooled.brush
-    val flow = rememberPlateIdleFlow(idle)
     val scheme = MaterialTheme.colorScheme
     val color = remember(scheme) { geminiPlateBottomLiftColor(scheme).toArgb() }
     val plateAlpha = alpha.coerceIn(0f, 1f)

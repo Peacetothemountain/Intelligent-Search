@@ -1,8 +1,13 @@
 package com.pixel.intelligentsearch.feature.search
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.Manifest
-import com.pixel.intelligentsearch.core.util.findActivity
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.RuntimeShaderPool
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.rememberPooledRuntimeShader
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
+import com.pixel.intelligentsearch.core.util.findActivity
 import com.pixel.intelligentsearch.feature.settings.declinedForGood
 import com.pixel.intelligentsearch.feature.settings.forgetDecline
 import com.pixel.intelligentsearch.feature.settings.noteDecline
@@ -12,13 +17,13 @@ import android.content.pm.PackageManager
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -30,6 +35,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
@@ -37,7 +45,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.IntOffset
@@ -139,7 +146,7 @@ internal fun rememberOverlayVoice(onHeard: (text: String) -> Unit, onProblem: (S
     LaunchedEffect(Unit) {
         val app = context.applicationContext ?: context
         if (oldMicRecordChecked.containsKey(app)) return@LaunchedEffect
-        if (android.os.Build.FINGERPRINT == "robolectric") {
+        if (isRobolectricTest) {
             moveOldMicRecord(app)
         } else {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -198,39 +205,71 @@ internal fun Modifier.listeningGlow(active: Boolean, level: () -> Float, cornerR
     // Only the away/showing boundary recomposes; the spread itself is read in the draw phase.
     val showing by remember { derivedStateOf { spreadState.value > 0f } }
     val smoothed = remember { floatArrayOf(0f) }
-    val fieldHolder = remember { LazyListeningField() }
     // Nothing runs while the field is away: no HCT solves, no AGSL shader compilation, no clock, no drawing.
     if (!showing) return@composed this
     val scheme = MaterialTheme.colorScheme
     val colors = remember(scheme.primary, scheme.tertiary) { ramblerGlowColors(scheme.primary, scheme.tertiary) }
-    val field = if (android.os.Build.VERSION.SDK_INT >= 33) fieldHolder.getOrCreate() else null
-    // The clock behind the waves. Their speeds are whole multiples of this loop, so it repeats without a jump. With
-    // animations off it stays at the loop's start: the field rests still, rising only with the voice.
-    val loopsOn by rememberAnimationsEnabled()
-    val clock = if (loopsOn) {
-        rememberInfiniteTransition(label = "listening-field").animateFloat(
-            initialValue = 0f, targetValue = LOOP_SECONDS,
-            animationSpec = infiniteRepeatable(tween((LOOP_SECONDS * 1000).toInt(), easing = LinearEasing)), label = "time",
-        )
+    val pooled = if (android.os.Build.VERSION.SDK_INT >= 33) {
+        rememberPooledRuntimeShader(ListeningFieldShaders.pool)
     } else {
-        remember { mutableFloatStateOf(0f) }
+        null
+    }
+    // The clock behind the waves. Their speeds are whole multiples of this loop, so it repeats without a jump. With
+    // animations off, paused, in Battery Saver, or thermally throttled it stays still, rising only with the voice.
+    val loopsOn by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
+    val animateWaves = loopsOn &&
+        !powerSave &&
+        thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE &&
+        lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    // Pace the slow 12s wave at ~30 fps instead of 120 Hz while listening, cutting GPU wakeups by 75%.
+    val clock = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(lifecycleOwner, animateWaves) {
+        if (!animateWaves) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastNanos = 0L
+            val minStepNanos = 30_000_000L
+            while (isActive) {
+                if (lastNanos != 0L) delay(30L)
+                withFrameNanos { frameNanos ->
+                    if (lastNanos == 0L) {
+                        lastNanos = frameNanos
+                    } else if (frameNanos - lastNanos >= minStepNanos) {
+                        val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.25f)
+                        clock.floatValue = (clock.floatValue + dtSec) % LOOP_SECONDS
+                        lastNanos = frameNanos
+                    }
+                }
+            }
+        }
     }
     drawWithCache {
         val w = size.width
         val h = size.height
         val radius = cornerRadius.toPx().coerceAtMost(h / 2)
         val slices = ((w / (2f * density)).toInt() + 1).coerceAtLeast(1)
-        val column = if (field == null) glowColumn(colors) else null
+        val column = if (pooled == null) glowColumn(colors) else null
         val clip = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(radius))) }
+        if (android.os.Build.VERSION.SDK_INT >= 33 && pooled != null) {
+            pooled.shader.setFloatUniform("uSize", w, h)
+            pooled.shader.setFloatUniform("uDp", density)
+            pooled.shader.setColorUniform("uColor", colors.body.toArgb())
+            pooled.shader.setColorUniform("uLine", colors.line.toArgb())
+        }
         onDrawWithContent {
-            val t = clock.value
+            val t = clock.floatValue
             val spread = spreadState.value
             val target = level().coerceIn(0f, 1f)
             smoothed[0] += (target - smoothed[0]) * (if (target > smoothed[0]) 0.4f else 0.1f)
             val loud = smoothed[0]
-            if (android.os.Build.VERSION.SDK_INT >= 33 && field != null) {
-                field.set(w, h, density, t, loud, spread, colors)
-                drawRoundRect(field.brush, cornerRadius = CornerRadius(radius))
+            if (android.os.Build.VERSION.SDK_INT >= 33 && pooled != null) {
+                pooled.shader.setFloatUniform("uTime", t)
+                pooled.shader.setFloatUniform("uLoud", loud)
+                pooled.shader.setFloatUniform("uSpread", spread)
+                drawRoundRect(pooled.brush, cornerRadius = CornerRadius(radius))
             } else if (column != null) {
                 // Android 12: the same field, one two-dp slice at a time, each a stretched copy of the fade.
                 clipPath(clip) {
@@ -260,35 +299,16 @@ private const val LOOP_SECONDS = 12f
 /** How far from the primary hue towards the tertiary the glow sits: measured from Gboard, pink, blue and orange seeds. */
 private const val GLOW_HUE_TURN = 0.38
 
-/** Retains a lazily compiled [ListeningField] across repeat voice uses without compiling on idle cold start. */
-private class LazyListeningField {
-    private var attempted = false
-    private var field: Any? = null
-
-    @androidx.annotation.RequiresApi(33)
-    fun getOrCreate(): ListeningField? {
-        if (!attempted) {
-            attempted = true
-            field = runCatching { ListeningField() }.getOrNull()
-        }
-        return field as? ListeningField
-    }
+/** Process-scoped AGSL pool for [AGSL_LISTENING_FIELD] so repeat voice opens reuse the compiled shader. */
+@androidx.annotation.RequiresApi(33)
+private object ListeningFieldShaders {
+    val pool = RuntimeShaderPool(AGSL_LISTENING_FIELD, maxSize = 2)
 }
 
-/** The AGSL field and its brush, Android 13 and up. */
-@androidx.annotation.RequiresApi(33)
-private class ListeningField {
-    private val shader = android.graphics.RuntimeShader(AGSL_LISTENING_FIELD)
-    val brush = ShaderBrush(shader)
-
-    fun set(w: Float, h: Float, dp: Float, time: Float, loud: Float, spread: Float, colors: RamblerGlowColors) {
-        shader.setFloatUniform("uSize", w, h)
-        shader.setFloatUniform("uDp", dp)
-        shader.setFloatUniform("uTime", time)
-        shader.setFloatUniform("uLoud", loud)
-        shader.setFloatUniform("uSpread", spread)
-        shader.setColorUniform("uColor", colors.body.toArgb())
-        shader.setColorUniform("uLine", colors.line.toArgb())
+/** Pre-compiles the voice listening-field AGSL shader off the main thread. */
+internal fun prewarmListeningFieldShader() {
+    if (android.os.Build.VERSION.SDK_INT >= 33) {
+        ListeningFieldShaders.pool.prewarm(count = 1)
     }
 }
 

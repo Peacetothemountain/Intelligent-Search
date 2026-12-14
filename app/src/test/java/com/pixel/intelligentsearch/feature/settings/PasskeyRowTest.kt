@@ -213,11 +213,11 @@ class PasskeyRowTest {
 
         compose.onNodeWithText("Remove Passkey from This Phone?").assertExists()
         compose.onNodeWithText("Weekly automatic backups currently rely on this passkey", substring = true).assertExists()
-        compose.onNodeWithText("Remove & Turn Off").assertExists()
+        compose.onNodeWithText("Remove and Turn Off").assertExists()
         // AutoBackup is still enabled before confirmation.
         assertTrue(autoPrefs.getBoolean("enabled", false))
 
-        compose.onNodeWithText("Remove & Turn Off").performClick()
+        compose.onNodeWithText("Remove and Turn Off").performClick()
         advance()
 
         assertFalse(passkey.isSetUp)

@@ -14,6 +14,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.toArgb
 import com.pixel.intelligentsearch.core.data.widget.DEFAULT_LOCKED_PILL_COLOR
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Universal Android Dynamic Color (Material You / Monet) Engine.
@@ -48,7 +49,6 @@ object DynamicThemeDetector {
     private var lastThemeStateCheckTime: Long = 0L
 
     private const val CACHE_TTL_UNOBSERVED_MS = 5000L
-    private const val CACHE_TTL_OBSERVED_MS = 60_000L
 
     @Volatile
     private var cachedDarkWidgetColors: ResolvedWidgetColors? = null
@@ -59,6 +59,9 @@ object DynamicThemeDetector {
     @Volatile
     private var isObserverRegistered = false
 
+    private val observerRegistrationStarted = AtomicBoolean(false)
+
+    @Volatile
     private var registeredObserver: ContentObserver? = null
 
     /** Monotonic version incremented whenever Monet/wallpaper palette invalidates, so Compose themes refresh immediately. */
@@ -139,33 +142,19 @@ object DynamicThemeDetector {
     /**
      * Ensures the Monet / OEM palette and contrast-level [ContentObserver] is registered so live system
      * palette and contrast updates bump [paletteVersion] even on Settings-first cold starts where
-     * [getThemeState] is never invoked. Safe and idempotent to call from any thread.
+     * [getThemeState] is never invoked. Safe and idempotent to call from any thread without holding [cacheLock].
      */
     fun ensureObserverRegistered(context: Context) {
         if (isObserverRegistered) return
-        synchronized(cacheLock) {
-            tryRegisterContentObserver(context)
-        }
-    }
-
-    @androidx.annotation.VisibleForTesting
-    internal fun isObserverRegisteredForTest(): Boolean = isObserverRegistered
-
-    @androidx.annotation.VisibleForTesting
-    internal fun resetObserverForTest(context: Context) {
-        synchronized(cacheLock) {
-            registeredObserver?.let { obs ->
-                runCatching { (context.applicationContext ?: context).contentResolver?.unregisterContentObserver(obs) }
-            }
-            registeredObserver = null
-            isObserverRegistered = false
-        }
+        tryRegisterContentObserver(context)
     }
 
     private fun tryRegisterContentObserver(context: Context) {
         if (isObserverRegistered) return
+        if (!observerRegistrationStarted.compareAndSet(false, true)) return
         var cr: android.content.ContentResolver? = null
         var observer: ContentObserver? = null
+        var succeeded = false
         try {
             val appContext = context.applicationContext ?: context
             val resolver = appContext.contentResolver ?: return
@@ -182,9 +171,14 @@ object DynamicThemeDetector {
             for (uri in paletteSettingUris()) resolver.registerContentObserver(uri, false, obs)
             registeredObserver = obs
             isObserverRegistered = true
+            succeeded = true
         } catch (_: Throwable) {
             // Unregister any partially registered URIs so retries never accumulate leaked observers.
             observer?.let { obs -> runCatching { cr?.unregisterContentObserver(obs) } }
+        } finally {
+            if (!succeeded) {
+                observerRegistrationStarted.set(false)
+            }
         }
     }
 
@@ -197,28 +191,30 @@ object DynamicThemeDetector {
 
     /**
      * Inspects OEM-specific system settings and Android framework resources to determine
-     * the exact dynamic color lifecycle state, utilizing a thread-safe 5-second cache to prevent
-     * synchronous Binder IPC stalls during 120 FPS UI composition and rendering.
+     * the exact dynamic color lifecycle state. Trusts ContentObserver invalidation once
+     * registered (zero periodic polling), falling back to a 5-second cache only before registration.
      */
     fun getThemeState(context: Context): ThemeState {
-        val ttl = if (isObserverRegistered) CACHE_TTL_OBSERVED_MS else CACHE_TTL_UNOBSERVED_MS
-        val now = System.currentTimeMillis()
         val fastCached = cachedThemeState
-        val fastTime = lastThemeStateCheckTime
-        if (fastCached != null && (now - fastTime in 0..ttl)) {
-            return fastCached
+        if (fastCached != null) {
+            if (isObserverRegistered) return fastCached
+            val now = System.currentTimeMillis()
+            if (now - lastThemeStateCheckTime in 0..CACHE_TTL_UNOBSERVED_MS) {
+                return fastCached
+            }
         }
+
+        // Register outside cacheLock so Binder IPCs never stall concurrent Main-thread readers.
+        tryRegisterContentObserver(context)
 
         return synchronized(cacheLock) {
             val cached = cachedThemeState
-            val time = lastThemeStateCheckTime
             val current = System.currentTimeMillis()
-            val lockTtl = if (isObserverRegistered) CACHE_TTL_OBSERVED_MS else CACHE_TTL_UNOBSERVED_MS
-            if (cached != null && (current - time in 0..lockTtl)) {
-                return@synchronized cached
+            if (cached != null) {
+                if (isObserverRegistered || current - lastThemeStateCheckTime in 0..CACHE_TTL_UNOBSERVED_MS) {
+                    return@synchronized cached
+                }
             }
-
-            tryRegisterContentObserver(context)
 
             val evaluatedState = computeThemeState(context)
             if (evaluatedState != cached) {

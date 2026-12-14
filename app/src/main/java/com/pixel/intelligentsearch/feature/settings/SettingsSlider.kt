@@ -55,9 +55,16 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
+import com.pixel.intelligentsearch.feature.search.today.isInViewport
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -85,7 +92,8 @@ internal fun ResetSettingIconButton(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    // Material's own IconButton: the click haptic below is this button's one haptic.
+    // Material's own IconButton with an explicit 48dp touch target around the 20dp icon,
+    // and performClickHaptic below is this button's one haptic.
     IconButton(
         onClick = {
             performClickHaptic(context)
@@ -126,13 +134,7 @@ fun SettingsSliderRow(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null, // decorative: the title is right beside it
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(modifier = Modifier.width(16.dp))
+            SliderLeadingIcon(icon)
             Column(modifier = Modifier.weight(1f)) {
                 // The value (and reset) sit beside the title when they fit, and move under it when large text or a
                 // narrow window leaves no room, so neither is ever clipped (see TitleWithTrailing).
@@ -176,41 +178,63 @@ fun SettingsSliderRow(
 }
 
 /**
+ * A slider block's leading icon and the 16dp gap after it: the same 24dp icon column every settings row has, so a
+ * slider's title starts on the same line as the titles of the rows around it.
+ */
+@Composable
+internal fun SliderLeadingIcon(icon: ImageVector) {
+    Icon(
+        imageVector = icon,
+        contentDescription = null, // decorative: the title is right beside it
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(24.dp)
+    )
+    Spacer(modifier = Modifier.width(16.dp))
+}
+
+/**
  * The "<label> Results" block shared by the Contact, File and Web search screens: title with the count and a reset
  * button (back to [defaultCount]) at its end, as [SettingsSliderRow] shows its value, and a 1 to 20 slider. The title
- * uses the settings row title style, like [PrioritySetting] below it.
+ * uses the settings row title style, like [PrioritySetting] below it, and both carry a leading icon so they line up
+ * with the rows above them.
  */
 @Composable
 fun ResultsCountSetting(key: SettingKey<Int>, label: String, defaultCount: Int) {
     var count by rememberSetting(key)
-    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        TitleWithTrailing {
-            Text(
-                text = "$label Results",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SliderLeadingIcon(Symbols.Outlined.ViewAgenda)
+        Column(modifier = Modifier.weight(1f)) {
+            TitleWithTrailing {
                 Text(
-                    text = "$count",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    text = "$label Results",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                ResetSettingIconButton(contentDescription = "Reset $label Results", onClick = { count = defaultCount })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "$count",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    ResetSettingIconButton(contentDescription = "Reset $label Results", onClick = { count = defaultCount })
+                }
             }
+            Android17Slider(
+                label = "$label results",
+                valueDescription = if (count == 1) "1 result" else "$count results",
+                value = count.toFloat(),
+                onValueChange = { count = it.toInt() },
+                valueRange = 1f..20f,
+                steps = 18,
+                isSquiggly = false,
+                modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)
+            )
         }
-        Android17Slider(
-            label = "$label results",
-            valueDescription = if (count == 1) "1 result" else "$count results",
-            value = count.toFloat(),
-            onValueChange = { count = it.toInt() },
-            valueRange = 1f..20f,
-            steps = 18,
-            isSquiggly = false,
-            modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)
-        )
     }
 }
 
@@ -234,10 +258,21 @@ fun Android17Slider(
 
     // With animations turned off the wave is drawn still, and dragging doesn't roll it either.
     val animationsEnabled by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val windowInfo = LocalWindowInfo.current
+    var isResumed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        isResumed = true
+        onPauseOrDispose { isResumed = false }
+    }
+    var inViewport by remember { mutableStateOf(true) }
     // Kept as State and read only inside the draw phase below: reading it here recomposed the slider (and its
-    // semantics and gesture setup) on every frame for as long as the screen was open. Static/trackless sliders
-    // allocate no infinite transition at all.
-    val phase: State<Float> = if (isSquiggly && showTrack && animationsEnabled) {
+    // semantics and gesture setup) on every frame for as long as the screen was open. Static/trackless, off-screen,
+    // backgrounded, Battery Saver, or severely throttled sliders allocate no infinite transition.
+    val animateSquiggle = isSquiggly && showTrack && animationsEnabled && isResumed && inViewport &&
+        !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    val phase: State<Float> = if (animateSquiggle) {
         rememberInfiniteTransition(label = "squiggle").animateFloat(
             initialValue = 0f,
             targetValue = 2f * Math.PI.toFloat(),
@@ -329,6 +364,10 @@ fun Android17Slider(
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp)
+            .onGloballyPositioned { coords ->
+                val shows = coords.isInViewport(windowInfo.containerSize)
+                if (shows != inViewport) inViewport = shows
+            }
             // Left and Right move a focused slider one step, so a keyboard can set what a tap or a drag sets
             // (WCAG 2.1.1). The track isn't mirrored for right-to-left, so Right always raises the value.
             .onFocusChanged { keyboardFocused.value = it.isFocused }

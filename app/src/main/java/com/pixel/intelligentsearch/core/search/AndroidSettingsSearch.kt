@@ -75,7 +75,9 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
     private class PageEntry(
         val page: AndroidSettingsCatalog.Page,
         val terms: List<Term>,
-        val allWords: List<WordToken>
+        val allWords: List<WordToken>,
+        val allWordTexts: List<String>,
+        val allWordMetaphones: List<DoubleMetaphone.MetaphoneResult>
     )
 
     private class SearchIndex(
@@ -116,7 +118,14 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
                     }
                 }
             }
-            allPages.add(PageEntry(page, terms, wordMap.values.toList()))
+            val words = wordMap.values.toList()
+            val wordTexts = ArrayList<String>(words.size)
+            val wordMetaphones = ArrayList<DoubleMetaphone.MetaphoneResult>(words.size)
+            for (i in words.indices) {
+                wordTexts.add(words[i].text)
+                wordMetaphones.add(words[i].metaphone)
+            }
+            allPages.add(PageEntry(page, terms, words, wordTexts, wordMetaphones))
 
             val termsByChar = HashMap<Char, MutableList<Term>>()
             for (term in terms) {
@@ -174,8 +183,21 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         search(rawQuery, emptyList(), findApps)
 
     /** [search], knowing which contacts are shown for the query ([peopleNames]). */
-    fun search(rawQuery: String, peopleNames: List<String>, findApps: (String) -> List<AppItem>): List<AndroidSettingResult> {
-        val normalized = QueryNormalizer.normalize(rawQuery)
+    fun search(
+        rawQuery: String,
+        peopleNames: List<String>,
+        findApps: (String) -> List<AppItem>
+    ): List<AndroidSettingResult> =
+        searchNormalized(rawQuery, QueryNormalizer.normalize(rawQuery), peopleNames, findApps)
+
+    /** [search] reusing a caller-supplied [normalizedQuery] to avoid double NFD normalization per keystroke. */
+    internal fun searchNormalized(
+        rawQuery: String,
+        normalizedQuery: String,
+        peopleNames: List<String>,
+        findApps: (String) -> List<AppItem>
+    ): List<AndroidSettingResult> {
+        val normalized = normalizedQuery.ifEmpty { QueryNormalizer.normalize(rawQuery) }
         if (normalized.isEmpty()) return emptyList()
         // "battery settings" and "settings wifi" mean the page; "settings" alone is the Settings app's to answer.
         val query = normalized.split(' ').filterNot { it in SETTINGS_WORDS }.joinToString(" ")
@@ -186,16 +208,41 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         }
 
         val apps = findApps(query)
-        val namedApps = apps.filter { QueryNormalizer.normalize(it.name) == query }
+        var namedApps: MutableList<AppItem>? = null
+        var anyAppStartsWith = false
+        for (i in apps.indices) {
+            val app = apps[i]
+            val normName = QueryNormalizer.normalize(app.name)
+            if (normName == query) {
+                if (namedApps == null) namedApps = ArrayList(2)
+                namedApps.add(app)
+            } else if (!anyAppStartsWith && normName.startsWith(query)) {
+                anyAppStartsWith = true
+            }
+        }
         // "chrome settings" asks for the app's settings outright. A bare "chrome" is the app itself, which the apps
         // already show: it gets no App Info row, and no page that merely shares a word with it ("chrome" is not Cast).
-        if (namedApps.isNotEmpty()) {
+        if (namedApps != null) {
             return if (query != normalized) appInfoResults(namedApps, isStrongMatch = true) else emptyList()
         }
         val pages = pageResults(query)
-        val startsAName = apps.any { QueryNormalizer.normalize(it.name).startsWith(query) } ||
-            peopleNames.any { name -> QueryNormalizer.normalize(name).let { it.startsWith(query) || it.split(' ').any { word -> word.startsWith(query) } } }
+        if (pages.isEmpty()) return pages
+        val startsAName = anyAppStartsWith || peopleNames.any { name ->
+            hasWordStartingWith(QueryNormalizer.normalize(name), query)
+        }
         return if (startsAName) pages.filter { it.isStrongMatch } else pages
+    }
+
+    /** Zero-allocation check for whether [text] or any space-delimited word inside [text] starts with [prefix]. */
+    private fun hasWordStartingWith(text: String, prefix: String): Boolean {
+        if (text.startsWith(prefix)) return true
+        var i = text.indexOf(' ')
+        while (i >= 0) {
+            val next = i + 1
+            if (next < text.length && text.startsWith(prefix, next)) return true
+            i = text.indexOf(' ', next)
+        }
+        return false
     }
 
     /** Catalogue page [id] as a result, if it opens on this phone: for pinned pages. */
@@ -417,12 +464,10 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         if (canonicalQueryWords.size >= 2 && entry.allWords.size >= canonicalQueryWords.size &&
             canonicalQueryWords.any { it !in GENERIC_MULTI_TOKENS }
         ) {
-            val bagTargets = entry.allWords.map { it.text }
-            val bagMetaphones = entry.allWords.map { it.metaphone }
             val bagMatch = matchTokensOutOfOrder(
                 queryTokens = canonicalQueryWords,
-                targetTokens = bagTargets,
-                targetMetaphones = bagMetaphones,
+                targetTokens = entry.allWordTexts,
+                targetMetaphones = entry.allWordMetaphones,
                 queryMetaphones = canonicalQueryMetaphones,
                 allowPrefix = true,
                 allowSlips = slips,
@@ -466,11 +511,13 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
         if (queryTokens.isEmpty() || queryTokens.size > MAX_FLEX_TOKENS || queryTokens.size > targetTokens.size) return null
         val qSize = queryTokens.size
         val tSize = targetTokens.size
-        // Build per-query candidate target indices with match quality (4=exact, 3=synonym, 2=prefix, 1=slip).
+        // Build per-query packed candidate arrays ((quality shl 16) or targetIndex) with zero Pair/Integer boxing.
+        val candidateCounts = IntArray(qSize)
         val candidates = Array(qSize) { qi ->
             val typed = queryTokens[qi]
             val isLast = qi == qSize - 1
-            val list = ArrayList<Pair<Int, Int>>(4)
+            var packed = IntArray(minOf(tSize, 4))
+            var count = 0
             for (ti in 0 until tSize) {
                 val word = targetTokens[ti]
                 val quality = tokenMatchQuality(
@@ -483,11 +530,22 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
                     allowPrefix = allowPrefix,
                     allowSlips = allowSlips
                 )
-                if (quality > 0) list.add(ti to quality)
+                if (quality > 0) {
+                    if (count == packed.size) packed = packed.copyOf(packed.size * 2)
+                    val entry = (quality shl 16) or ti
+                    // Insertion sort descending by quality (stable on equal quality, matching sortByDescending).
+                    var pos = count
+                    while (pos > 0 && (packed[pos - 1] ushr 16) < quality) {
+                        packed[pos] = packed[pos - 1]
+                        pos--
+                    }
+                    packed[pos] = entry
+                    count++
+                }
             }
-            if (list.isEmpty()) return null
-            list.sortByDescending { it.second }
-            list
+            if (count == 0) return null
+            candidateCounts[qi] = count
+            packed
         }
 
         val used = BooleanArray(tSize)
@@ -504,7 +562,12 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
                 }
                 return
             }
-            for ((ti, quality) in candidates[qi]) {
+            val row = candidates[qi]
+            val rowCount = candidateCounts[qi]
+            for (idx in 0 until rowCount) {
+                val packed = row[idx]
+                val quality = packed ushr 16
+                val ti = packed and 0xFFFF
                 if (used[ti]) continue
                 used[ti] = true
                 val nextHitTitle = hitTitle || (titleFlags != null && titleFlags[ti].inTitle)
@@ -518,7 +581,7 @@ class AndroidSettingsSearch @Inject constructor(@param:ApplicationContext privat
                 )
                 used[ti] = false
                 // Exact match on a unique target is always optimal for this token when only 1 target exists.
-                if (quality == MATCH_EXACT && candidates[qi].size == 1) break
+                if (quality == MATCH_EXACT && rowCount == 1) break
             }
         }
 

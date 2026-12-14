@@ -21,6 +21,7 @@ import kotlin.math.*
  */
 object MathematicalExpressionEngine {
 
+    @androidx.compose.runtime.Immutable
     sealed class MathEvaluationResult {
         data class Computation(val expression: String, val formattedResult: String, val numericValue: Double) : MathEvaluationResult()
         data class Bitwise(val expression: String, val decimalValue: Long, val hexValue: String, val binaryValue: String) : MathEvaluationResult()
@@ -162,134 +163,112 @@ object MathematicalExpressionEngine {
         return isConversionTargetWord(lastWord)
     }
 
-    private val REGEX_QUESTION_PREFIX = Regex("^(?:what(?:'s|’s|s| is)|how much is|calculate|compute)\\s+", RegexOption.IGNORE_CASE)
-
-    /** A sum's signs as they are said, by the words ([withSigns]). */
-    private val SPOKEN_OPERATORS = mapOf(
-        "times" to "*", "multiplied by" to "*", "plus" to "+", "added to" to "+", "minus" to "-",
-        "divided by" to "/", "over" to "/", "to the power of" to "^", "to the" to "^", "mod" to "%", "modulo" to "%"
-    )
-    private val REGEX_SPOKEN_OPERATOR = Regex(
-        "(?<=[0-9)%])\\s+(times|multiplied\\s+by|plus|added\\s+to|minus|divided\\s+by|over|to\\s+the\\s+power\\s+of|to\\s+the|mod|modulo)\\s+(?=[-0-9(.])",
-        RegexOption.IGNORE_CASE
-    )
-    private val REGEX_SPOKEN_POWER = Regex("(?<=[0-9)])\\s+(squared|cubed)\\b", RegexOption.IGNORE_CASE)
-    private val REGEX_SPOKEN_PERCENT = Regex("(?<=[0-9])\\s*percent\\b", RegexOption.IGNORE_CASE)
-    private val REGEX_SPOKEN_ROOT = Regex("\\b(?:the\\s+)?square\\s+root\\s+of\\s+([0-9.,]+)", RegexOption.IGNORE_CASE)
-
-    private val REGEX_MULTIPLICATION_X = Regex("(?<=[0-9)])(?:(?<!(?<![0-9.])0)\\s*[xX]|\\s+[xX])\\s*(?=[0-9(])")
-    private val REGEX_ALLOWED_CHARS = Regex("^[0-9a-zA-Z.+\\-*/%^!()_,]+$")
-    private val REGEX_BASE_CONVERSION = Regex(
-        "^([0-9a-fA-FxXbBoO]+)\\s+(?:to|in|into)\\s+(hex(?:adecimal)?|dec(?:imal)?|bin(?:ary)?|oct(?:al)?)$",
-        RegexOption.IGNORE_CASE
-    )
-    /**
-     * Hexadecimal digits without "0x", which only a letter among them shows aren't decimal: "ff in decimal". Letters
-     * alone must be two or more with no vowel ("ff", "cd"), 8 or more ("deadbeef"), or all six ("abcdef"), so a word
-     * spelled from a to f ("cafe", "add", "decade") is never read as a number, nor a letter ("b in binary" asks for the
-     * letter's code).
-     */
-    private val REGEX_BARE_HEX = Regex(
-        "^(?=.*[a-fA-F])(?:(?=.*[0-9])|(?=[^aAeE]{2,}$)|(?=.{8})|" +
-            "(?=.*[aA])(?=.*[bB])(?=.*[cC])(?=.*[dD])(?=.*[eE])(?=.*[fF]))[0-9a-fA-F]{1,16}$"
-    )
-    private val REGEX_BITWISE = Regex("^([0-9a-fA-FxXbB]+)\\s+(AND|OR|XOR|SHL|SHR|USHR|<<|>>|>>>|&|\\|)\\s+([0-9a-fA-FxXbB]+)$", RegexOption.IGNORE_CASE)
-    private val REGEX_BITWISE_NOT = Regex("^(?:NOT|~)\\s*([0-9a-fA-FxXbB]+)$", RegexOption.IGNORE_CASE)
-    // A unit may end in digits, as "m2", "km2" and "m3" do.
-    private val REGEX_UNIT_CONVERSION = Regex(
-        "^([-+]?[0-9.,]+(?:[eE][-+]?[0-9]+)?)\\s*([a-zA-Z/_°][a-zA-Z0-9/_°]*)\\s*(?:to|in)\\s*([a-zA-Z/_°][a-zA-Z0-9/_°]*)$",
-        RegexOption.IGNORE_CASE
-    )
-    private val REGEX_CURRENCY_THOUSANDS = Regex("^([0-9.,]+)\\s*([km])\\s+([a-z]+)\\s+(?:to|in)\\s+([a-z]+)$", RegexOption.IGNORE_CASE)
-    // The inches may go unnamed, as in "5'10 in cm" and "5 ft 10 to cm".
-    private val REGEX_FEET_AND_INCHES = Regex(
-        "^(\\d{1,12})\\s*(?:ft|feet|foot|')\\s*(\\d{1,12}(?:[.,]\\d{1,12})?)(?:\\s*(?:in|inch|inches|\"|''))?\\s+(?:to|in)\\s+([a-z_]+)$",
-        RegexOption.IGNORE_CASE
-    )
-    // Units written in two words, joined into their table names: "fl oz", "sq ft", "square meters", "metric ton".
-
-    private val REGEX_FLUID_OUNCE = Regex("\\b(?:fl\\.?\\s*oz|fluid\\s+ounces?)\\b", RegexOption.IGNORE_CASE)
-    private val REGEX_NAUTICAL_MILE = Regex("\\bnautical\\s+miles?\\b", RegexOption.IGNORE_CASE)
-    private val REGEX_SQUARE_OR_CUBIC_UNIT = Regex(
-        "\\b(sq|square|cu|cubic)\\.?\\s+(kilomet(?:er|re)s?|km|miles?|mi|feet|foot|ft|yards?|yd|inch(?:es)?|in|" +
-            "centimet(?:er|re)s?|cm|met(?:er|re)s?|m)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    /** "us gallon", "imperial pint", "uk fl oz": a measure named with the system it is from. */
-    private val REGEX_VOLUME_SYSTEM = Regex(
-        "(?<![a-zA-Z])(us|u\\.s\\.|american|imperial|imp|uk|british)\\s+(gallons?|gal|quarts?|qt|pints?|pt|fl_oz)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    private val REGEX_METRIC_TON = Regex("\\bmetric\\s+tons?\\b", RegexOption.IGNORE_CASE)
-    private val REGEX_SHORT_OR_LONG_TON = Regex("\\b(short|long)\\s+tons?\\b", RegexOption.IGNORE_CASE)
-    /**
-     * Two currencies with no amount, "usd to inr" or "euro to dollar", which asks what one unit is worth; or a kitchen
-     * measure ([KITCHEN_MEASURES]), "cups to ml", what one cup is.
-     */
-    private val REGEX_BARE_CURRENCY_CONVERSION = Regex("^([a-zA-Z]+)\\s+(?:to|in)\\s+([a-zA-Z_]+)$")
-    /** Measures a recipe is in, asked about without an amount ("cups to ml"), by the name one of them goes by. */
-    private val KITCHEN_MEASURES = mapOf(
-        "cup" to "cup", "cups" to "cup", "tbsp" to "tbsp", "tablespoon" to "tablespoon", "tablespoons" to "tablespoon",
-        "tsp" to "tsp", "teaspoon" to "teaspoon", "teaspoons" to "teaspoon"
-    )
-    /** "350 degrees f", "degrees celsius": the scale's name alone is the unit. */
-    private val REGEX_DEGREES_SCALE = Regex(
-        "(?:\\bdeg(?:ree)?s?\\.?|°)\\s*(?=(?:f|c|k|fahrenheit|celsius|kelvin)\\b)",
-        RegexOption.IGNORE_CASE
-    )
-    private val REGEX_SCIENTIFIC_NUMBER = Regex("^[+-]?[0-9]+(?:\\.[0-9]+)?[eE][+-]?[0-9]+$")
-    // A number with only a sign in front ("+14155552671", "-5") has nothing to work out; answering it would
-    // echo every international phone number back as a calculation, with a haptic on each keystroke.
-    private val REGEX_SIGNED_NUMBER = Regex("^[+-]+[0-9.]+$")
-    private val REGEX_SPACE_SEPARATED_NUMBERS = Regex("\\d\\s+\\d")
-    // Phone numbers and dates look like subtraction ("555-1234" would show -679). Matched after
-    // whitespace is stripped, so these shapes never become a calculator card.
-    private val REGEX_PHONE_OR_DATE = Regex(
-        "^\\d{3}-\\d{4}$" +                          // 555-1234
-            "|^\\+?1?-?\\d{3}-\\d{3}-\\d{4}$" +      // 1-800-555-1234, 800-555-1234
-            "|^\\+?1?-?\\(\\d{3}\\)-?\\d{3}-?\\d{4}$" + // (800)555-1234, (415)-555-1234
-            "|^\\d{4}-\\d{1,2}-\\d{1,2}$" +          // 2024-01-31
-            "|^\\d{1,2}-\\d{1,2}-\\d{2,4}$" +        // 01-31-2024
-            "|^\\d{1,2}/\\d{1,2}/\\d{2,4}$" +        // 12/25/2024
-            "|^\\d{4}/\\d{1,2}/\\d{1,2}$"            // 2024/12/25
-    )
-    // A country code and dashed groups of any length: "+44-20-7946-0958", "+91-98765-43210", "+49-30-12345678".
-    private val REGEX_INTERNATIONAL_NUMBER = Regex("^\\+\\d{1,4}(?:-\\d+)+$")
-    /** The fewest digits an international number has, country code included, so "+10-5" is still a sum. */
+    private val REGEX_QUESTION_PREFIX get() = MathPatterns.REGEX_QUESTION_PREFIX
+    private val SPOKEN_OPERATORS get() = MathPatterns.SPOKEN_OPERATORS
+    private val REGEX_SPOKEN_OPERATOR get() = MathPatterns.REGEX_SPOKEN_OPERATOR
+    private val REGEX_SPOKEN_POWER get() = MathPatterns.REGEX_SPOKEN_POWER
+    private val REGEX_SPOKEN_PERCENT get() = MathPatterns.REGEX_SPOKEN_PERCENT
+    private val REGEX_SPOKEN_ROOT get() = MathPatterns.REGEX_SPOKEN_ROOT
+    private val REGEX_MULTIPLICATION_X get() = MathPatterns.REGEX_MULTIPLICATION_X
+    private val REGEX_ALLOWED_CHARS get() = MathPatterns.REGEX_ALLOWED_CHARS
+    private val REGEX_BASE_CONVERSION get() = MathPatterns.REGEX_BASE_CONVERSION
+    private val REGEX_BARE_HEX get() = MathPatterns.REGEX_BARE_HEX
+    private val REGEX_BITWISE get() = MathPatterns.REGEX_BITWISE
+    private val REGEX_BITWISE_NOT get() = MathPatterns.REGEX_BITWISE_NOT
+    private val REGEX_UNIT_CONVERSION get() = UnitTables.REGEX_UNIT_CONVERSION
+    private val REGEX_CURRENCY_THOUSANDS get() = UnitTables.REGEX_CURRENCY_THOUSANDS
+    private val REGEX_FEET_AND_INCHES get() = UnitTables.REGEX_FEET_AND_INCHES
+    private val REGEX_FLUID_OUNCE get() = UnitTables.REGEX_FLUID_OUNCE
+    private val REGEX_NAUTICAL_MILE get() = UnitTables.REGEX_NAUTICAL_MILE
+    private val REGEX_SQUARE_OR_CUBIC_UNIT get() = UnitTables.REGEX_SQUARE_OR_CUBIC_UNIT
+    private val REGEX_VOLUME_SYSTEM get() = UnitTables.REGEX_VOLUME_SYSTEM
+    private val REGEX_METRIC_TON get() = UnitTables.REGEX_METRIC_TON
+    private val REGEX_SHORT_OR_LONG_TON get() = UnitTables.REGEX_SHORT_OR_LONG_TON
+    private val REGEX_BARE_CURRENCY_CONVERSION get() = UnitTables.REGEX_BARE_CURRENCY_CONVERSION
+    private val KITCHEN_MEASURES get() = UnitTables.KITCHEN_MEASURES
+    private val REGEX_DEGREES_SCALE get() = UnitTables.REGEX_DEGREES_SCALE
+    private val REGEX_SCIENTIFIC_NUMBER get() = MathPatterns.REGEX_SCIENTIFIC_NUMBER
+    private val REGEX_SIGNED_NUMBER get() = MathPatterns.REGEX_SIGNED_NUMBER
+    private val REGEX_SPACE_SEPARATED_NUMBERS get() = MathPatterns.REGEX_SPACE_SEPARATED_NUMBERS
+    private val REGEX_PHONE_OR_DATE get() = MathPatterns.REGEX_PHONE_OR_DATE
+    private val REGEX_INTERNATIONAL_NUMBER get() = MathPatterns.REGEX_INTERNATIONAL_NUMBER
     private const val INTERNATIONAL_NUMBER_DIGITS = 8
-    // Digits joined by dashes and nothing else: a subtraction, or a phone number or ZIP+4 code ("94103-1234").
-    private val REGEX_DASHED_DIGITS = Regex("^\\d+(?:-\\d+)+$")
-    // A dash with a space beside it ("98765 - 43210") is a subtraction: nobody writes a phone number or a date that way.
-    private val REGEX_SPACED_DASH = Regex("\\d\\s+-|-\\s+\\d")
-    /** Searches that read as sums: the store "7-11", a "9-5" job, open "24/7", "9/11", "50/50", "20/20" vision. */
-    private val NOT_A_SUM = setOf("24/7", "24/7/365", "9-5", "7-11", "9/11", "9-11", "50/50", "20/20")
-    // "e-40" is a name, and an exponent with no number before it: not e minus 40.
-    private val REGEX_BARE_EXPONENT = Regex("^e[-+]\\d+$")
-    // "2pi", "3π": a number times a constant, a calculation without an operator.
-    private val REGEX_NUMBER_TIMES_CONSTANT = Regex("^[0-9.]+(?:pi|tau|phi)$")
-    // "5 mod 3" is 5 % 3.
-    private val REGEX_MOD_WORD = Regex("(?<=[0-9)])\\s*\\bmod\\b\\s*(?=[0-9(])", RegexOption.IGNORE_CASE)
-    // "sin(30°)": an angle in degrees, worked out in radians as every function takes it.
-    private val REGEX_DEGREES = Regex("([0-9]+(?:[.,][0-9]+)?)\\s*°(?![a-zA-Z])")
-    // "15% of $80": a currency sign in a sum, which the answer leaves off.
-    private val REGEX_CURRENCY_SIGN = Regex("[$€£¥₹]")
-    // Where digits are grouped with a space ("1 000,5" in French), the space is a separator, not two numbers.
-    private val REGEX_SPACE_GROUPED_NUMBER = Regex("(?<![\\d.,])[1-9]\\d{0,2}(?:[ \\u00A0\\u202F]\\d{3})+(?!\\d)")
-    // India's lakh grouping, "1,00,000": a comma before every two digits until the last three.
-    private val REGEX_LAKH_GROUPED_NUMBER = Regex("(?<![\\d.,])\\d{1,2}(?:,\\d{2})+,\\d{3}(?![\\d,])")
-    // Thousands separators ("1,000") between digits, removed only from purely numeric expressions.
-    private val REGEX_THOUSANDS_SEPARATOR = Regex("(?<=\\d),(?=\\d{3}(?!\\d))")
-    // Where the decimal point is ",", "." groups thousands: "1.000" and "12.345.678", never "0.125" or "1.5".
-    private val REGEX_DOT_GROUPED_NUMBER = Regex("(?<![\\d.,])[1-9]\\d{0,2}(?:\\.\\d{3})+(?![\\d.])")
-    // "15% of 80" is 15% times 80; "20% off 59.99" is 59.99 less 20%.
-    private val REGEX_PERCENT_OF = Regex("%\\s*of\\s+", RegexOption.IGNORE_CASE)
-    private val REGEX_PERCENT_OFF = Regex("^(.+?)%\\s*off\\s+(.+)$", RegexOption.IGNORE_CASE)
-    // "$100", and "$1.5k": the thousands go with the amount.
-    private val REGEX_CURRENCY_PREFIX = Regex("([$€£¥₹])\\s*([0-9.,]+(?:[kKmM](?!\\p{L}))?)")
-    private val REGEX_WHITESPACE = Regex("\\s+")
-    // "√16" is the square root of 16; the sign takes only the number right after it, as "sqrt" does.
-    private val REGEX_ROOT_OF_NUMBER = Regex("√\\s*([0-9.,]+)")
-    private val REGEX_FUNC_NO_PAREN = Regex("^(sqrt|cbrt|sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|ln|log|log10|log2|abs|round|floor|ceil|rad|deg)\\s+([+-]?[0-9.,]+(?:[eE][-+]?[0-9]+)?)$", RegexOption.IGNORE_CASE)
+    private val REGEX_DASHED_DIGITS get() = MathPatterns.REGEX_DASHED_DIGITS
+    private val REGEX_SPACED_DASH get() = MathPatterns.REGEX_SPACED_DASH
+    private val NOT_A_SUM get() = MathPatterns.NOT_A_SUM
+    private val REGEX_BARE_EXPONENT get() = MathPatterns.REGEX_BARE_EXPONENT
+    private val REGEX_NUMBER_TIMES_CONSTANT get() = MathPatterns.REGEX_NUMBER_TIMES_CONSTANT
+    private val REGEX_MOD_WORD get() = MathPatterns.REGEX_MOD_WORD
+    private val REGEX_DEGREES get() = MathPatterns.REGEX_DEGREES
+    private val REGEX_CURRENCY_SIGN get() = MathPatterns.REGEX_CURRENCY_SIGN
+    private val REGEX_SPACE_GROUPED_NUMBER get() = MathPatterns.REGEX_SPACE_GROUPED_NUMBER
+    private val REGEX_LAKH_GROUPED_NUMBER get() = MathPatterns.REGEX_LAKH_GROUPED_NUMBER
+    private val REGEX_THOUSANDS_SEPARATOR get() = MathPatterns.REGEX_THOUSANDS_SEPARATOR
+    private val REGEX_DOT_GROUPED_NUMBER get() = MathPatterns.REGEX_DOT_GROUPED_NUMBER
+    private val REGEX_PERCENT_OF get() = MathPatterns.REGEX_PERCENT_OF
+    private val REGEX_PERCENT_OFF get() = MathPatterns.REGEX_PERCENT_OFF
+    private val REGEX_CURRENCY_PREFIX get() = UnitTables.REGEX_CURRENCY_PREFIX
+    private val REGEX_WHITESPACE get() = MathPatterns.REGEX_WHITESPACE
+    private val REGEX_ROOT_OF_NUMBER get() = MathPatterns.REGEX_ROOT_OF_NUMBER
+    private val REGEX_FUNC_NO_PAREN get() = MathPatterns.REGEX_FUNC_NO_PAREN
+
+    /** Deferred holder for math/bitwise regexes so plain non-math queries never pay <clinit> compile cost. */
+    private object MathPatterns {
+        val REGEX_QUESTION_PREFIX = Regex("^(?:what(?:'s|’s|s| is)|how much is|calculate|compute)\\s+", RegexOption.IGNORE_CASE)
+        val SPOKEN_OPERATORS = mapOf(
+            "times" to "*", "multiplied by" to "*", "plus" to "+", "added to" to "+", "minus" to "-",
+            "divided by" to "/", "over" to "/", "to the power of" to "^", "to the" to "^", "mod" to "%", "modulo" to "%"
+        )
+        val REGEX_SPOKEN_OPERATOR = Regex(
+            "(?<=[0-9)%])\\s+(times|multiplied\\s+by|plus|added\\s+to|minus|divided\\s+by|over|to\\s+the\\s+power\\s+of|to\\s+the|mod|modulo)\\s+(?=[-0-9(.])",
+            RegexOption.IGNORE_CASE
+        )
+        val REGEX_SPOKEN_POWER = Regex("(?<=[0-9)])\\s+(squared|cubed)\\b", RegexOption.IGNORE_CASE)
+        val REGEX_SPOKEN_PERCENT = Regex("(?<=[0-9])\\s*percent\\b", RegexOption.IGNORE_CASE)
+        val REGEX_SPOKEN_ROOT = Regex("\\b(?:the\\s+)?square\\s+root\\s+of\\s+([0-9.,]+)", RegexOption.IGNORE_CASE)
+        val REGEX_MULTIPLICATION_X = Regex("(?<=[0-9)])(?:(?<!(?<![0-9.])0)\\s*[xX]|\\s+[xX])\\s*(?=[0-9(])")
+        val REGEX_ALLOWED_CHARS = Regex("^[0-9a-zA-Z.+\\-*/%^!()_,]+$")
+        val REGEX_BASE_CONVERSION = Regex(
+            "^([0-9a-fA-FxXbBoO]+)\\s+(?:to|in|into)\\s+(hex(?:adecimal)?|dec(?:imal)?|bin(?:ary)?|oct(?:al)?)$",
+            RegexOption.IGNORE_CASE
+        )
+        val REGEX_BARE_HEX = Regex(
+            "^(?=.*[a-fA-F])(?:(?=.*[0-9])|(?=[^aAeE]{2,}$)|(?=.{8})|" +
+                "(?=.*[aA])(?=.*[bB])(?=.*[cC])(?=.*[dD])(?=.*[eE])(?=.*[fF]))[0-9a-fA-F]{1,16}$"
+        )
+        val REGEX_BITWISE = Regex("^([0-9a-fA-FxXbB]+)\\s+(AND|OR|XOR|SHL|SHR|USHR|<<|>>|>>>|&|\\|)\\s+([0-9a-fA-FxXbB]+)$", RegexOption.IGNORE_CASE)
+        val REGEX_BITWISE_NOT = Regex("^(?:NOT|~)\\s*([0-9a-fA-FxXbB]+)$", RegexOption.IGNORE_CASE)
+        val REGEX_SCIENTIFIC_NUMBER = Regex("^[+-]?[0-9]+(?:\\.[0-9]+)?[eE][+-]?[0-9]+$")
+        val REGEX_SIGNED_NUMBER = Regex("^[+-]+[0-9.]+$")
+        val REGEX_SPACE_SEPARATED_NUMBERS = Regex("\\d\\s+\\d")
+        val REGEX_PHONE_OR_DATE = Regex(
+            "^\\d{3}-\\d{4}$" +
+                "|^\\+?1?-?\\d{3}-\\d{3}-\\d{4}$" +
+                "|^\\+?1?-?\\(\\d{3}\\)-?\\d{3}-?\\d{4}$" +
+                "|^\\d{4}-\\d{1,2}-\\d{1,2}$" +
+                "|^\\d{1,2}-\\d{1,2}-\\d{2,4}$" +
+                "|^\\d{1,2}/\\d{1,2}/\\d{2,4}$" +
+                "|^\\d{4}/\\d{1,2}/\\d{1,2}$"
+        )
+        val REGEX_INTERNATIONAL_NUMBER = Regex("^\\+\\d{1,4}(?:-\\d+)+$")
+        val REGEX_DASHED_DIGITS = Regex("^\\d+(?:-\\d+)+$")
+        val REGEX_SPACED_DASH = Regex("\\d\\s+-|-\\s+\\d")
+        val NOT_A_SUM = setOf("24/7", "24/7/365", "9-5", "7-11", "9/11", "9-11", "50/50", "20/20")
+        val REGEX_BARE_EXPONENT = Regex("^e[-+]\\d+$")
+        val REGEX_NUMBER_TIMES_CONSTANT = Regex("^[0-9.]+(?:pi|tau|phi)$")
+        val REGEX_MOD_WORD = Regex("(?<=[0-9)])\\s*\\bmod\\b\\s*(?=[0-9(])", RegexOption.IGNORE_CASE)
+        val REGEX_DEGREES = Regex("([0-9]+(?:[.,][0-9]+)?)\\s*°(?![a-zA-Z])")
+        val REGEX_CURRENCY_SIGN = Regex("[$€£¥₹]")
+        val REGEX_SPACE_GROUPED_NUMBER = Regex("(?<![\\d.,])[1-9]\\d{0,2}(?:[ \\u00A0\\u202F]\\d{3})+(?!\\d)")
+        val REGEX_LAKH_GROUPED_NUMBER = Regex("(?<![\\d.,])\\d{1,2}(?:,\\d{2})+,\\d{3}(?![\\d,])")
+        val REGEX_THOUSANDS_SEPARATOR = Regex("(?<=\\d),(?=\\d{3}(?!\\d))")
+        val REGEX_DOT_GROUPED_NUMBER = Regex("(?<![\\d.,])[1-9]\\d{0,2}(?:\\.\\d{3})+(?![\\d.])")
+        val REGEX_PERCENT_OF = Regex("%\\s*of\\s+", RegexOption.IGNORE_CASE)
+        val REGEX_PERCENT_OFF = Regex("^(.+?)%\\s*off\\s+(.+)$", RegexOption.IGNORE_CASE)
+        val REGEX_WHITESPACE = Regex("\\s+")
+        val REGEX_ROOT_OF_NUMBER = Regex("√\\s*([0-9.,]+)")
+        val REGEX_FUNC_NO_PAREN = Regex("^(sqrt|cbrt|sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|ln|log|log10|log2|abs|round|floor|ceil|rad|deg)\\s+([+-]?[0-9.,]+(?:[eE][-+]?[0-9]+)?)$", RegexOption.IGNORE_CASE)
+    }
 
     private fun evaluateScientific(input: String): MathEvaluationResult.Computation? {
         // Fast-reject inputs with no digits and no math operators/symbols before running regex passes.
@@ -960,92 +939,272 @@ object MathematicalExpressionEngine {
     // EXTENDED UNIT & CURRENCY CONVERTER
     // ---------------------------------------------------------------------------------------------
 
-    private val lengthUnits = mapOf(
-        "m" to 1.0, "meter" to 1.0, "meters" to 1.0, "metre" to 1.0, "metres" to 1.0,
-        "km" to 1000.0, "kilometer" to 1000.0, "kilometers" to 1000.0, "kilometre" to 1000.0, "kilometres" to 1000.0,
-        "cm" to 0.01, "centimeter" to 0.01, "centimeters" to 0.01, "centimetre" to 0.01, "centimetres" to 0.01,
-        "mm" to 0.001, "millimeter" to 0.001, "millimeters" to 0.001, "millimetre" to 0.001, "millimetres" to 0.001,
-        "um" to 1e-6, "nm" to 1e-9,
-        "mi" to 1609.344, "mile" to 1609.344, "miles" to 1609.344,
-        "yd" to 0.9144, "yard" to 0.9144, "yards" to 0.9144,
-        "ft" to 0.3048, "foot" to 0.3048, "feet" to 0.3048,
-        "in" to 0.0254, "inch" to 0.0254, "inches" to 0.0254,
-        "nmi" to 1852.0, "nauticalmile" to 1852.0
-    )
+    private val lengthUnits get() = UnitTables.lengthUnits
+    private val massUnitsMetricTon get() = UnitTables.massUnitsMetricTon
+    private val volumeUnits get() = UnitTables.volumeUnits
+    private val imperialVolumeCountries get() = UnitTables.imperialVolumeCountries
+    private val volumeUnitsImperial get() = UnitTables.volumeUnitsImperial
+    private val volumeSystemUnits get() = UnitTables.volumeSystemUnits
+    private val ounceUnits get() = UnitTables.ounceUnits
+    private val UNIT_TABLES_US get() = UnitTables.UNIT_TABLES_US
+    private val UNIT_TABLES_IMPERIAL get() = UnitTables.UNIT_TABLES_IMPERIAL
+    private val UNIT_TABLES_METRIC get() = UnitTables.UNIT_TABLES_METRIC
 
-    private val massUnits = mapOf(
-        "kg" to 1.0, "kilogram" to 1.0, "kilograms" to 1.0,
-        "g" to 0.001, "gram" to 0.001, "grams" to 0.001,
-        "mg" to 1e-6, "milligram" to 1e-6, "milligrams" to 1e-6,
-        "lb" to 0.45359237, "lbs" to 0.45359237, "pound" to 0.45359237, "pounds" to 0.45359237,
-        "oz" to 0.028349523125, "ounce" to 0.028349523125, "ounces" to 0.028349523125,
-        "tonne" to 1000.0, "tonnes" to 1000.0, "t" to 1000.0,
-        "short_ton" to 907.18474, "long_ton" to 1016.0469088,
-        "st" to 6.35029318, "stone" to 6.35029318, "stones" to 6.35029318
-    )
+    /** Deferred holder for unit & currency conversion tables and regexes so non-conversion searches never build them. */
+    private object UnitTables {
+        val REGEX_UNIT_CONVERSION = Regex(
+            "^([-+]?[0-9.,]+(?:[eE][-+]?[0-9]+)?)\\s*([a-zA-Z/_°][a-zA-Z0-9/_°]*)\\s*(?:to|in)\\s*([a-zA-Z/_°][a-zA-Z0-9/_°]*)$",
+            RegexOption.IGNORE_CASE
+        )
+        val REGEX_CURRENCY_THOUSANDS = Regex("^([0-9.,]+)\\s*([km])\\s+([a-z]+)\\s+(?:to|in)\\s+([a-z]+)$", RegexOption.IGNORE_CASE)
+        val REGEX_FEET_AND_INCHES = Regex(
+            "^(\\d{1,12})\\s*(?:ft|feet|foot|')\\s*(\\d{1,12}(?:[.,]\\d{1,12})?)(?:\\s*(?:in|inch|inches|\"|''))?\\s+(?:to|in)\\s+([a-z_]+)$",
+            RegexOption.IGNORE_CASE
+        )
+        val REGEX_FLUID_OUNCE = Regex("\\b(?:fl\\.?\\s*oz|fluid\\s+ounces?)\\b", RegexOption.IGNORE_CASE)
+        val REGEX_NAUTICAL_MILE = Regex("\\bnautical\\s+miles?\\b", RegexOption.IGNORE_CASE)
+        val REGEX_SQUARE_OR_CUBIC_UNIT = Regex(
+            "\\b(sq|square|cu|cubic)\\.?\\s+(kilomet(?:er|re)s?|km|miles?|mi|feet|foot|ft|yards?|yd|inch(?:es)?|in|" +
+                "centimet(?:er|re)s?|cm|met(?:er|re)s?|m)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val REGEX_VOLUME_SYSTEM = Regex(
+            "(?<![a-zA-Z])(us|u\\.s\\.|american|imperial|imp|uk|british)\\s+(gallons?|gal|quarts?|qt|pints?|pt|fl_oz)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val REGEX_METRIC_TON = Regex("\\bmetric\\s+tons?\\b", RegexOption.IGNORE_CASE)
+        val REGEX_SHORT_OR_LONG_TON = Regex("\\b(short|long)\\s+tons?\\b", RegexOption.IGNORE_CASE)
+        val REGEX_BARE_CURRENCY_CONVERSION = Regex("^([a-zA-Z]+)\\s+(?:to|in)\\s+([a-zA-Z_]+)$")
+        val KITCHEN_MEASURES = mapOf(
+            "cup" to "cup", "cups" to "cup", "tbsp" to "tbsp", "tablespoon" to "tablespoon", "tablespoons" to "tablespoon",
+            "tsp" to "tsp", "teaspoon" to "teaspoon", "teaspoons" to "teaspoon"
+        )
+        val REGEX_DEGREES_SCALE = Regex(
+            "(?:\\bdeg(?:ree)?s?\\.?|°)\\s*(?=(?:f|c|k|fahrenheit|celsius|kelvin)\\b)",
+            RegexOption.IGNORE_CASE
+        )
+        val REGEX_CURRENCY_PREFIX = Regex("([$€£¥₹])\\s*([0-9.,]+(?:[kKmM](?!\\p{L}))?)")
 
-    // A "ton" is the 2,000 lb short ton in the US and the metric tonne elsewhere.
-    private val massUnitsMetricTon = massUnits + mapOf("ton" to 1000.0, "tons" to 1000.0)
-    private val massUnitsShortTon = massUnits + mapOf("ton" to 907.18474, "tons" to 907.18474)
+        val lengthUnits = mapOf(
+            "m" to 1.0, "meter" to 1.0, "meters" to 1.0, "metre" to 1.0, "metres" to 1.0,
+            "km" to 1000.0, "kilometer" to 1000.0, "kilometers" to 1000.0, "kilometre" to 1000.0, "kilometres" to 1000.0,
+            "cm" to 0.01, "centimeter" to 0.01, "centimeters" to 0.01, "centimetre" to 0.01, "centimetres" to 0.01,
+            "mm" to 0.001, "millimeter" to 0.001, "millimeters" to 0.001, "millimetre" to 0.001, "millimetres" to 0.001,
+            "um" to 1e-6, "nm" to 1e-9,
+            "mi" to 1609.344, "mile" to 1609.344, "miles" to 1609.344,
+            "yd" to 0.9144, "yard" to 0.9144, "yards" to 0.9144,
+            "ft" to 0.3048, "foot" to 0.3048, "feet" to 0.3048,
+            "in" to 0.0254, "inch" to 0.0254, "inches" to 0.0254,
+            "nmi" to 1852.0, "nauticalmile" to 1852.0
+        )
 
-    private val speedUnits = mapOf(
-        "m/s" to 1.0, "mps" to 1.0,
-        "km/h" to 1000.0 / 3600.0, "kmh" to 1000.0 / 3600.0, "kph" to 1000.0 / 3600.0,
-        "mph" to 0.44704, "mi/h" to 0.44704,
-        "knot" to 1852.0 / 3600.0, "knots" to 1852.0 / 3600.0,
-        "ft/s" to 0.3048, "fps" to 0.3048
-    )
+        val massUnits = mapOf(
+            "kg" to 1.0, "kilogram" to 1.0, "kilograms" to 1.0,
+            "g" to 0.001, "gram" to 0.001, "grams" to 0.001,
+            "mg" to 1e-6, "milligram" to 1e-6, "milligrams" to 1e-6,
+            "lb" to 0.45359237, "lbs" to 0.45359237, "pound" to 0.45359237, "pounds" to 0.45359237,
+            "oz" to 0.028349523125, "ounce" to 0.028349523125, "ounces" to 0.028349523125,
+            "tonne" to 1000.0, "tonnes" to 1000.0, "t" to 1000.0,
+            "short_ton" to 907.18474, "long_ton" to 1016.0469088,
+            "st" to 6.35029318, "stone" to 6.35029318, "stones" to 6.35029318
+        )
 
-    private val digitalUnits = mapOf(
-        "b" to 1.0 / 8.0, "bit" to 1.0 / 8.0, "bits" to 1.0 / 8.0,
-        "byte" to 1.0, "bytes" to 1.0,
-        "kb" to 1000.0, "kilobyte" to 1000.0, "kilobytes" to 1000.0,
-        "mb" to 1e6, "megabyte" to 1e6, "megabytes" to 1e6,
-        "gb" to 1e9, "gigabyte" to 1e9, "gigabytes" to 1e9,
-        "tb" to 1e12, "terabyte" to 1e12, "terabytes" to 1e12,
-        "kib" to 1024.0, "mib" to 1048576.0, "gib" to 1073741824.0, "tib" to 1099511627776.0,
-        "kbit" to 125.0, "kilobit" to 125.0, "kilobits" to 125.0,
-        "mbit" to 1.25e5, "megabit" to 1.25e5, "megabits" to 1.25e5,
-        "gbit" to 1.25e8, "gigabit" to 1.25e8, "gigabits" to 1.25e8,
-        "tbit" to 1.25e11, "terabit" to 1.25e11, "terabits" to 1.25e11
-    )
+        val massUnitsMetricTon = massUnits + mapOf("ton" to 1000.0, "tons" to 1000.0)
+        val massUnitsShortTon = massUnits + mapOf("ton" to 907.18474, "tons" to 907.18474)
 
-    // US liquid measures, all exact by definition: a gallon is 231 cubic inches, 3.785411784 l; a quart is a quarter
-    // of it, a pint an eighth, a cup a sixteenth, a fluid ounce a 128th, a tablespoon half a fluid ounce and a teaspoon
-    // a third of a tablespoon. Rounded factors made "1 cup to tbsp" read 15.9999.
-    private const val US_GALLON = 3.785411784
-    private val volumeUnits = mapOf(
-        "l" to 1.0, "liter" to 1.0, "liters" to 1.0, "litre" to 1.0, "litres" to 1.0,
-        "ml" to 0.001, "milliliter" to 0.001, "milliliters" to 0.001, "millilitre" to 0.001, "millilitres" to 0.001,
-        "gal" to US_GALLON, "gallon" to US_GALLON, "gallons" to US_GALLON,
-        "qt" to US_GALLON / 4, "quart" to US_GALLON / 4, "quarts" to US_GALLON / 4,
-        "pt" to US_GALLON / 8, "pint" to US_GALLON / 8, "pints" to US_GALLON / 8,
-        "cup" to US_GALLON / 16, "cups" to US_GALLON / 16,
-        "fl_oz" to US_GALLON / 128, "floz" to US_GALLON / 128,
-        "tbsp" to US_GALLON / 256, "tablespoon" to US_GALLON / 256, "tablespoons" to US_GALLON / 256,
-        "tsp" to US_GALLON / 768, "teaspoon" to US_GALLON / 768, "teaspoons" to US_GALLON / 768,
-        "m3" to 1000.0, "cu_m" to 1000.0, "cm3" to 0.001, "cu_cm" to 0.001, "cc" to 0.001,
-        "ft3" to 28.316846592, "cu_ft" to 28.316846592, "in3" to 0.016387064, "cu_in" to 0.016387064,
-        "yd3" to 764.554857984, "cu_yd" to 764.554857984,
-        // Named with their system ("us gallon", "imperial pint"), these are the same anywhere.
-        "us_gal" to US_GALLON, "us_qt" to US_GALLON / 4, "us_pt" to US_GALLON / 8, "us_fl_oz" to US_GALLON / 128,
-        "imp_gal" to 4.54609, "imp_qt" to 1.1365225, "imp_pt" to 0.56826125, "imp_fl_oz" to 0.0284130625
-    )
+        val speedUnits = mapOf(
+            "m/s" to 1.0, "mps" to 1.0,
+            "km/h" to 1000.0 / 3600.0, "kmh" to 1000.0 / 3600.0, "kph" to 1000.0 / 3600.0,
+            "mph" to 0.44704, "mi/h" to 0.44704,
+            "knot" to 1852.0 / 3600.0, "knots" to 1852.0 / 3600.0,
+            "ft/s" to 0.3048, "fps" to 0.3048
+        )
 
-    /**
-     * Where a plain gallon, quart, pint and fluid ounce are the imperial ones: the UK and Ireland. The fluid ounce goes
-     * with them, so a pint is 20 fl oz there, not 19.2, and "8 oz to ml" is 227 ml.
-     */
-    private val imperialVolumeCountries = setOf("GB", "IE")
-    private val volumeUnitsImperial = volumeUnits + listOf("gal", "gallon", "gallons").associateWith { 4.54609 } +
-        listOf("qt", "quart", "quarts").associateWith { 1.1365225 } + listOf("pt", "pint", "pints").associateWith { 0.56826125 } +
-        listOf("fl_oz", "floz").associateWith { 0.0284130625 }
+        val digitalUnits = mapOf(
+            "b" to 1.0 / 8.0, "bit" to 1.0 / 8.0, "bits" to 1.0 / 8.0,
+            "byte" to 1.0, "bytes" to 1.0,
+            "kb" to 1000.0, "kilobyte" to 1000.0, "kilobytes" to 1000.0,
+            "mb" to 1e6, "megabyte" to 1e6, "megabytes" to 1e6,
+            "gb" to 1e9, "gigabyte" to 1e9, "gigabytes" to 1e9,
+            "tb" to 1e12, "terabyte" to 1e12, "terabytes" to 1e12,
+            "kib" to 1024.0, "mib" to 1048576.0, "gib" to 1073741824.0, "tib" to 1099511627776.0,
+            "kbit" to 125.0, "kilobit" to 125.0, "kilobits" to 125.0,
+            "mbit" to 1.25e5, "megabit" to 1.25e5, "megabits" to 1.25e5,
+            "gbit" to 1.25e8, "gigabit" to 1.25e8, "gigabits" to 1.25e8,
+            "tbit" to 1.25e11, "terabit" to 1.25e11, "terabits" to 1.25e11
+        )
 
-    /** How the names [REGEX_VOLUME_SYSTEM] reads are written in the tables: "gallons" is "gal". */
-    private val volumeSystemUnits = mapOf(
-        "gallon" to "gal", "gallons" to "gal", "gal" to "gal", "quart" to "qt", "quarts" to "qt", "qt" to "qt",
-        "pint" to "pt", "pints" to "pt", "pt" to "pt", "fl_oz" to "fl_oz"
-    )
+        private const val US_GALLON = 3.785411784
+        val volumeUnits = mapOf(
+            "l" to 1.0, "liter" to 1.0, "liters" to 1.0, "litre" to 1.0, "litres" to 1.0,
+            "ml" to 0.001, "milliliter" to 0.001, "milliliters" to 0.001, "millilitre" to 0.001, "millilitres" to 0.001,
+            "gal" to US_GALLON, "gallon" to US_GALLON, "gallons" to US_GALLON,
+            "qt" to US_GALLON / 4, "quart" to US_GALLON / 4, "quarts" to US_GALLON / 4,
+            "pt" to US_GALLON / 8, "pint" to US_GALLON / 8, "pints" to US_GALLON / 8,
+            "cup" to US_GALLON / 16, "cups" to US_GALLON / 16,
+            "fl_oz" to US_GALLON / 128, "floz" to US_GALLON / 128,
+            "tbsp" to US_GALLON / 256, "tablespoon" to US_GALLON / 256, "tablespoons" to US_GALLON / 256,
+            "tsp" to US_GALLON / 768, "teaspoon" to US_GALLON / 768, "teaspoons" to US_GALLON / 768,
+            "m3" to 1000.0, "cu_m" to 1000.0, "cm3" to 0.001, "cu_cm" to 0.001, "cc" to 0.001,
+            "ft3" to 28.316846592, "cu_ft" to 28.316846592, "in3" to 0.016387064, "cu_in" to 0.016387064,
+            "yd3" to 764.554857984, "cu_yd" to 764.554857984,
+            "us_gal" to US_GALLON, "us_qt" to US_GALLON / 4, "us_pt" to US_GALLON / 8, "us_fl_oz" to US_GALLON / 128,
+            "imp_gal" to 4.54609, "imp_qt" to 1.1365225, "imp_pt" to 0.56826125, "imp_fl_oz" to 0.0284130625
+        )
+
+        val imperialVolumeCountries = setOf("GB", "IE")
+        val volumeUnitsImperial = volumeUnits + listOf("gal", "gallon", "gallons").associateWith { 4.54609 } +
+            listOf("qt", "quart", "quarts").associateWith { 1.1365225 } + listOf("pt", "pint", "pints").associateWith { 0.56826125 } +
+            listOf("fl_oz", "floz").associateWith { 0.0284130625 }
+
+        val volumeSystemUnits = mapOf(
+            "gallon" to "gal", "gallons" to "gal", "gal" to "gal", "quart" to "qt", "quarts" to "qt", "qt" to "qt",
+            "pint" to "pt", "pints" to "pt", "pt" to "pt", "fl_oz" to "fl_oz"
+        )
+
+        val ounceUnits = setOf("oz", "ounce", "ounces")
+
+        val pressureUnits = mapOf(
+            "pa" to 1.0, "pascal" to 1.0, "pascals" to 1.0,
+            "hpa" to 100.0, "kpa" to 1000.0, "mpa" to 1e6,
+            "bar" to 1e5, "bars" to 1e5, "mbar" to 100.0,
+            "psi" to 6894.757293168,
+            "atm" to 101325.0,
+            "mmhg" to 133.322387415, "inhg" to 133.322387415 * 25.4
+        )
+
+        val energyUnits = mapOf(
+            "j" to 1.0, "joule" to 1.0, "joules" to 1.0,
+            "kj" to 1000.0, "kilojoule" to 1000.0, "kilojoules" to 1000.0,
+            "cal" to 4.184, "calorie" to 4.184, "calories" to 4.184,
+            "kcal" to 4184.0, "kilocalorie" to 4184.0, "kilocalories" to 4184.0,
+            "wh" to 3600.0, "kwh" to 3.6e6,
+            "btu" to 1055.05585262
+        )
+
+        val areaUnits = mapOf(
+            "m2" to 1.0, "sqm" to 1.0, "sq_m" to 1.0,
+            "km2" to 1e6, "sqkm" to 1e6, "sq_km" to 1e6,
+            "ft2" to 0.09290304, "sqft" to 0.09290304, "sq_ft" to 0.09290304,
+            "mi2" to 2589988.110336, "sqmi" to 2589988.110336, "sq_mi" to 2589988.110336,
+            "yd2" to 0.83612736, "sq_yd" to 0.83612736, "in2" to 0.00064516, "sq_in" to 0.00064516,
+            "cm2" to 1e-4, "sq_cm" to 1e-4,
+            "acre" to 4046.8564224, "acres" to 4046.8564224,
+            "ha" to 10000.0, "hectare" to 10000.0, "hectares" to 10000.0
+        )
+
+        val timeUnits = mapOf(
+            "ms" to 0.001, "millisecond" to 0.001, "milliseconds" to 0.001,
+            "s" to 1.0, "sec" to 1.0, "secs" to 1.0, "second" to 1.0, "seconds" to 1.0,
+            "min" to 60.0, "mins" to 60.0, "minute" to 60.0, "minutes" to 60.0,
+            "hr" to 3600.0, "hrs" to 3600.0, "h" to 3600.0, "hour" to 3600.0, "hours" to 3600.0,
+            "d" to 86400.0, "day" to 86400.0, "days" to 86400.0,
+            "wk" to 604800.0, "wks" to 604800.0, "week" to 604800.0, "weeks" to 604800.0,
+            "mo" to 2628000.0, "month" to 2628000.0, "months" to 2628000.0,
+            "yr" to 31536000.0, "yrs" to 31536000.0, "year" to 31536000.0, "years" to 31536000.0
+        )
+
+        val UNIT_TABLES_US = listOf(
+            lengthUnits, massUnitsShortTon, speedUnits, digitalUnits, volumeUnits, areaUnits, timeUnits, pressureUnits, energyUnits
+        )
+        val UNIT_TABLES_IMPERIAL = listOf(
+            lengthUnits, massUnitsMetricTon, speedUnits, digitalUnits, volumeUnitsImperial, areaUnits, timeUnits, pressureUnits, energyUnits
+        )
+        val UNIT_TABLES_METRIC = listOf(
+            lengthUnits, massUnitsMetricTon, speedUnits, digitalUnits, volumeUnits, areaUnits, timeUnits, pressureUnits, energyUnits
+        )
+
+        val DOLLAR_WORDS = setOf("dollar", "dollars", "buck", "bucks")
+        val SHARED_NAME_COUNTRIES: Map<String, Map<String, String>> = buildMap {
+            fun shared(words: List<String>, vararg countries: Pair<String, String>) = words.forEach { put(it, countries.toMap()) }
+            shared(
+                listOf("peso", "pesos"), "PH" to "php", "CO" to "cop", "AR" to "ars", "CL" to "clp", "UY" to "uyu",
+                "DO" to "dop", "CU" to "cup"
+            )
+            shared(listOf("krone", "kroner"), "DK" to "dkk", "GL" to "dkk", "FO" to "dkk")
+            shared(listOf("krona", "kronor"), "IS" to "isk")
+            shared(listOf("rupee", "rupees"), "PK" to "pkr", "LK" to "lkr", "NP" to "npr", "MU" to "mur", "SC" to "scr")
+            shared(listOf("dirham", "dirhams"), "MA" to "mad")
+            shared(listOf("riyal", "riyals"), "QA" to "qar", "OM" to "omr", "YE" to "yer")
+            shared(listOf("pound", "pounds"), "EG" to "egp", "LB" to "lbp", "SY" to "syp", "SD" to "sdg", "SS" to "ssp")
+            shared(listOf("lira", "liras"), "LB" to "lbp", "SY" to "syp")
+            shared(
+                listOf("franc", "francs"),
+                *listOf("BJ", "BF", "CI", "GW", "ML", "NE", "SN", "TG").map { it to "xof" }.toTypedArray(),
+                *listOf("CM", "CF", "TD", "CG", "GQ", "GA").map { it to "xaf" }.toTypedArray(),
+                "RW" to "rwf", "BI" to "bif", "DJ" to "djf", "GN" to "gnf", "KM" to "kmf", "CD" to "cdf"
+            )
+        }
+        val REGIONAL_NAMES = DOLLAR_WORDS + DOLLAR_SIGN + YEN_SIGN + SHARED_NAME_COUNTRIES.keys
+        val DOLLAR_SIGN_COUNTRIES = mapOf(
+            "US" to "usd", "CA" to "cad", "AU" to "aud", "NZ" to "nzd", "SG" to "sgd", "HK" to "hkd", "MX" to "mxn"
+        )
+        val CURRENCY_NAMES: Map<String, String> = buildMap {
+            fun names(code: String, vararg words: String) = words.forEach { put(it, code) }
+            names("usd", "dollar", "dollars", "buck", "bucks")
+            names("eur", "euro", "euros")
+            names("gbp", "pound", "pounds", "quid", "sterling")
+            names("jpy", "yen")
+            names("cny", "yuan", "renminbi", "rmb")
+            names("inr", "rupee", "rupees")
+            names("krw", "won")
+            names("mxn", "peso", "pesos")
+            names("brl", "real", "reais")
+            names("chf", "franc", "francs")
+            names("rub", "ruble", "rubles", "rouble", "roubles")
+            names("try", "lira", "liras")
+            names("thb", "baht")
+            names("pln", "zloty", "zlotys")
+            names("ils", "shekel", "shekels")
+            names("zar", "rand")
+            names("aed", "dirham", "dirhams")
+            names("sar", "riyal", "riyals")
+            names("sek", "krona", "kronor")
+            names("nok", "krone", "kroner")
+            names("huf", "forint", "forints")
+            names("czk", "koruna")
+            names("myr", "ringgit")
+            names("idr", "rupiah")
+        }
+        val CURRENCY_PHRASES: Map<String, String> = mapOf(
+            "us dollar" to "usd", "american dollar" to "usd", "canadian dollar" to "cad", "australian dollar" to "aud",
+            "new zealand dollar" to "nzd", "singapore dollar" to "sgd", "hong kong dollar" to "hkd",
+            "mexican peso" to "mxn", "swiss franc" to "chf", "british pound" to "gbp", "pound sterling" to "gbp",
+            "pounds sterling" to "gbp", "indian rupee" to "inr", "japanese yen" to "jpy", "chinese yuan" to "cny",
+            "south african rand" to "zar", "brazilian real" to "brl", "brazilian reais" to "brl",
+            "swedish krona" to "sek", "swedish kronor" to "sek", "norwegian krone" to "nok", "norwegian kroner" to "nok",
+            "danish krone" to "dkk", "danish kroner" to "dkk", "turkish lira" to "try", "russian ruble" to "rub",
+            "polish zloty" to "pln", "south korean won" to "krw", "korean won" to "krw"
+        )
+        val CURRENCY_PHRASE_WORDS = setOf(
+            "dollar", "dollars", "peso", "pesos", "franc", "francs", "pound", "pounds", "sterling",
+            "rupee", "rupees", "yen", "yuan", "rand", "real", "reals", "reais",
+            "krona", "kronas", "kronor", "krone", "krones", "kroner", "lira", "liras",
+            "ruble", "rubles", "zloty", "zlotys", "won", "wons"
+        )
+        val REGEX_CURRENCY_PHRASE = Regex(
+            "(?<![a-zA-Z])(?:" + CURRENCY_PHRASES.keys.sortedByDescending { it.length }.joinToString("|") { it.replace(" ", "\\s+") } + ")s?\\b",
+            RegexOption.IGNORE_CASE
+        )
+    }
+
+    /** Fast ASCII word scan so unit conversions like "100 km to miles" skip the 28-branch [REGEX_CURRENCY_PHRASE]. */
+    private fun mayContainCurrencyPhrase(text: String): Boolean {
+        var start = -1
+        for (i in 0..text.length) {
+            val isLetter = i < text.length && (text[i] in 'a'..'z' || text[i] in 'A'..'Z')
+            if (isLetter) {
+                if (start < 0) start = i
+            } else if (start >= 0) {
+                val len = i - start
+                if (len in 3..8 && text.substring(start, i).lowercase(Locale.ROOT) in UnitTables.CURRENCY_PHRASE_WORDS) {
+                    return true
+                }
+                start = -1
+            }
+        }
+        return false
+    }
 
     /** How the tables' system-named measures are shown: "us_gal" is "US gal". */
     private fun unitLabel(unit: String): String = when {
@@ -1066,61 +1225,6 @@ object MathematicalExpressionEngine {
         name.startsWith("met") -> "m"
         else -> name
     }
-
-    /** Ounces, which mean fluid ounces when converted to or from a volume ("8 oz to ml"). */
-    private val ounceUnits = setOf("oz", "ounce", "ounces")
-
-    private val pressureUnits = mapOf(
-        "pa" to 1.0, "pascal" to 1.0, "pascals" to 1.0,
-        "hpa" to 100.0, "kpa" to 1000.0, "mpa" to 1e6,
-        "bar" to 1e5, "bars" to 1e5, "mbar" to 100.0,
-        "psi" to 6894.757293168,
-        "atm" to 101325.0,
-        "mmhg" to 133.322387415, "inhg" to 133.322387415 * 25.4
-    )
-
-    private val energyUnits = mapOf(
-        "j" to 1.0, "joule" to 1.0, "joules" to 1.0,
-        "kj" to 1000.0, "kilojoule" to 1000.0, "kilojoules" to 1000.0,
-        "cal" to 4.184, "calorie" to 4.184, "calories" to 4.184,
-        "kcal" to 4184.0, "kilocalorie" to 4184.0, "kilocalories" to 4184.0,
-        "wh" to 3600.0, "kwh" to 3.6e6,
-        "btu" to 1055.05585262
-    )
-
-    private val areaUnits = mapOf(
-        "m2" to 1.0, "sqm" to 1.0, "sq_m" to 1.0,
-        "km2" to 1e6, "sqkm" to 1e6, "sq_km" to 1e6,
-        "ft2" to 0.09290304, "sqft" to 0.09290304, "sq_ft" to 0.09290304,
-        "mi2" to 2589988.110336, "sqmi" to 2589988.110336, "sq_mi" to 2589988.110336,
-        "yd2" to 0.83612736, "sq_yd" to 0.83612736, "in2" to 0.00064516, "sq_in" to 0.00064516,
-        "cm2" to 1e-4, "sq_cm" to 1e-4,
-        "acre" to 4046.8564224, "acres" to 4046.8564224,
-        "ha" to 10000.0, "hectare" to 10000.0, "hectares" to 10000.0
-    )
-
-    // A year is the calendar's 365 days and a month a twelfth of it, 30.4167 days, as calculators and Google answer;
-    // the mean Gregorian year (365.2425 days) made "1 year to days" look wrong.
-    private val timeUnits = mapOf(
-        "ms" to 0.001, "millisecond" to 0.001, "milliseconds" to 0.001,
-        "s" to 1.0, "sec" to 1.0, "secs" to 1.0, "second" to 1.0, "seconds" to 1.0,
-        "min" to 60.0, "mins" to 60.0, "minute" to 60.0, "minutes" to 60.0,
-        "hr" to 3600.0, "hrs" to 3600.0, "h" to 3600.0, "hour" to 3600.0, "hours" to 3600.0,
-        "d" to 86400.0, "day" to 86400.0, "days" to 86400.0,
-        "wk" to 604800.0, "wks" to 604800.0, "week" to 604800.0, "weeks" to 604800.0,
-        "mo" to 2628000.0, "month" to 2628000.0, "months" to 2628000.0,
-        "yr" to 31536000.0, "yrs" to 31536000.0, "year" to 31536000.0, "years" to 31536000.0
-    )
-
-    private val UNIT_TABLES_US = listOf(
-        lengthUnits, massUnitsShortTon, speedUnits, digitalUnits, volumeUnits, areaUnits, timeUnits, pressureUnits, energyUnits
-    )
-    private val UNIT_TABLES_IMPERIAL = listOf(
-        lengthUnits, massUnitsMetricTon, speedUnits, digitalUnits, volumeUnitsImperial, areaUnits, timeUnits, pressureUnits, energyUnits
-    )
-    private val UNIT_TABLES_METRIC = listOf(
-        lengthUnits, massUnitsMetricTon, speedUnits, digitalUnits, volumeUnits, areaUnits, timeUnits, pressureUnits, energyUnits
-    )
 
     /** The unit tables for [locale]: what a plain "ton" and a plain "gallon" are depends on the country. */
     private fun unitTables(locale: Locale): List<Map<String, Double>> = when (locale.country) {
@@ -1162,9 +1266,11 @@ object MathematicalExpressionEngine {
         }
         if ('³' in normalized) normalized = normalized.replace('³', '3')
         if (' ' in normalized) {
-            normalized = normalized.replace(REGEX_CURRENCY_PHRASE) { phrase ->
-                val name = phrase.value.lowercase(Locale.ROOT).replace(REGEX_WHITESPACE, " ")
-                CURRENCY_PHRASES[name] ?: CURRENCY_PHRASES[name.removeSuffix("s")] ?: phrase.value
+            if (mayContainCurrencyPhrase(normalized)) {
+                normalized = normalized.replace(REGEX_CURRENCY_PHRASE) { phrase ->
+                    val name = phrase.value.lowercase(Locale.ROOT).replace(REGEX_WHITESPACE, " ")
+                    CURRENCY_PHRASES[name] ?: CURRENCY_PHRASES[name.removeSuffix("s")] ?: phrase.value
+                }
             }
             if (normalized.contains("fl", ignoreCase = true) || normalized.contains("fluid", ignoreCase = true)) {
                 normalized = normalized.replace(REGEX_FLUID_OUNCE, "fl_oz")
@@ -1383,86 +1489,13 @@ object MathematicalExpressionEngine {
     /** What "$" and "¥" are read as, letters so the unit patterns take them. */
     private const val DOLLAR_SIGN = "dollarsign"
     private const val YEN_SIGN = "yensign"
-    private val DOLLAR_WORDS = setOf("dollar", "dollars", "buck", "bucks")
-
-    /**
-     * Currency names several countries' money goes by, each read as the phone's country's own where it is one of them:
-     * "pesos" are Philippine pesos in the Philippines, "kroner" Danish in Denmark. Elsewhere they are [CURRENCY_NAMES]'s.
-     * Where no rate table lists the country's own currency ("rupees" in Pakistan), there is no answer rather than
-     * another country's.
-     */
-    private val SHARED_NAME_COUNTRIES: Map<String, Map<String, String>> = buildMap {
-        fun shared(words: List<String>, vararg countries: Pair<String, String>) = words.forEach { put(it, countries.toMap()) }
-        shared(
-            listOf("peso", "pesos"), "PH" to "php", "CO" to "cop", "AR" to "ars", "CL" to "clp", "UY" to "uyu",
-            "DO" to "dop", "CU" to "cup"
-        )
-        shared(listOf("krone", "kroner"), "DK" to "dkk", "GL" to "dkk", "FO" to "dkk")
-        shared(listOf("krona", "kronor"), "IS" to "isk")
-        shared(listOf("rupee", "rupees"), "PK" to "pkr", "LK" to "lkr", "NP" to "npr", "MU" to "mur", "SC" to "scr")
-        shared(listOf("dirham", "dirhams"), "MA" to "mad")
-        shared(listOf("riyal", "riyals"), "QA" to "qar", "OM" to "omr", "YE" to "yer")
-        shared(listOf("pound", "pounds"), "EG" to "egp", "LB" to "lbp", "SY" to "syp", "SD" to "sdg", "SS" to "ssp")
-        shared(listOf("lira", "liras"), "LB" to "lbp", "SY" to "syp")
-        shared(
-            listOf("franc", "francs"),
-            // The West and Central African CFA francs, and the countries with a franc of their own.
-            *listOf("BJ", "BF", "CI", "GW", "ML", "NE", "SN", "TG").map { it to "xof" }.toTypedArray(),
-            *listOf("CM", "CF", "TD", "CG", "GQ", "GA").map { it to "xaf" }.toTypedArray(),
-            "RW" to "rwf", "BI" to "bif", "DJ" to "djf", "GN" to "gnf", "KM" to "kmf", "CD" to "cdf"
-        )
-    }
-    private val REGIONAL_NAMES = DOLLAR_WORDS + DOLLAR_SIGN + YEN_SIGN + SHARED_NAME_COUNTRIES.keys
-
-    /** Where "$" is the country's own currency, one the built-in rates list. */
-    private val DOLLAR_SIGN_COUNTRIES = mapOf(
-        "US" to "usd", "CA" to "cad", "AU" to "aud", "NZ" to "nzd", "SG" to "sgd", "HK" to "hkd", "MX" to "mxn"
-    )
-
-    /** Currencies by the names people type for them ("50 euros in dollars"), each its ISO 4217 code. */
-    private val CURRENCY_NAMES: Map<String, String> = buildMap {
-        fun names(code: String, vararg words: String) = words.forEach { put(it, code) }
-        names("usd", "dollar", "dollars", "buck", "bucks")
-        names("eur", "euro", "euros")
-        names("gbp", "pound", "pounds", "quid", "sterling")
-        names("jpy", "yen")
-        names("cny", "yuan", "renminbi", "rmb")
-        names("inr", "rupee", "rupees")
-        names("krw", "won")
-        names("mxn", "peso", "pesos")
-        names("brl", "real", "reais")
-        names("chf", "franc", "francs")
-        names("rub", "ruble", "rubles", "rouble", "roubles")
-        names("try", "lira", "liras")
-        names("thb", "baht")
-        names("pln", "zloty", "zlotys")
-        names("ils", "shekel", "shekels")
-        names("zar", "rand")
-        names("aed", "dirham", "dirhams")
-        names("sar", "riyal", "riyals")
-        names("sek", "krona", "kronor")
-        names("nok", "krone", "kroner")
-        names("huf", "forint", "forints")
-        names("czk", "koruna")
-        names("myr", "ringgit")
-        names("idr", "rupiah")
-    }
-
-    /** Currencies named in more than one word, read before the units are: "canadian dollars" is "cad". */
-    private val CURRENCY_PHRASES: Map<String, String> = mapOf(
-        "us dollar" to "usd", "american dollar" to "usd", "canadian dollar" to "cad", "australian dollar" to "aud",
-        "new zealand dollar" to "nzd", "singapore dollar" to "sgd", "hong kong dollar" to "hkd",
-        "mexican peso" to "mxn", "swiss franc" to "chf", "british pound" to "gbp", "pound sterling" to "gbp",
-        "pounds sterling" to "gbp", "indian rupee" to "inr", "japanese yen" to "jpy", "chinese yuan" to "cny",
-        "south african rand" to "zar", "brazilian real" to "brl", "brazilian reais" to "brl",
-        "swedish krona" to "sek", "swedish kronor" to "sek", "norwegian krone" to "nok", "norwegian kroner" to "nok",
-        "danish krone" to "dkk", "danish kroner" to "dkk", "turkish lira" to "try", "russian ruble" to "rub",
-        "polish zloty" to "pln", "south korean won" to "krw", "korean won" to "krw"
-    )
-    private val REGEX_CURRENCY_PHRASE = Regex(
-        "(?<![a-zA-Z])(?:" + CURRENCY_PHRASES.keys.sortedByDescending { it.length }.joinToString("|") { it.replace(" ", "\\s+") } + ")s?\\b",
-        RegexOption.IGNORE_CASE
-    )
+    private val DOLLAR_WORDS get() = UnitTables.DOLLAR_WORDS
+    private val SHARED_NAME_COUNTRIES get() = UnitTables.SHARED_NAME_COUNTRIES
+    private val REGIONAL_NAMES get() = UnitTables.REGIONAL_NAMES
+    private val DOLLAR_SIGN_COUNTRIES get() = UnitTables.DOLLAR_SIGN_COUNTRIES
+    private val CURRENCY_NAMES get() = UnitTables.CURRENCY_NAMES
+    private val CURRENCY_PHRASES get() = UnitTables.CURRENCY_PHRASES
+    private val REGEX_CURRENCY_PHRASE get() = UnitTables.REGEX_CURRENCY_PHRASE
 
     /** Absolute zero in Celsius, allowing for the rounding in -459.67 °F. */
     private const val ABSOLUTE_ZERO_C = -273.15 - 1e-9

@@ -15,6 +15,7 @@ import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
 /** A contact's birthday in the coming week: [daysAway] 0 is today; [turning] is the age reached, when the year is known. */
+@androidx.compose.runtime.Immutable
 data class GlanceBirthday(
     val contactId: Long,
     val lookupKey: String,

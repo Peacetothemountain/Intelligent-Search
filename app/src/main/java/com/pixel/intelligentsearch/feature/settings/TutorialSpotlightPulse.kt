@@ -39,11 +39,12 @@ internal fun FluidSpotlightPulseRing(
     targetRadius: Float,
     primaryColor: Color,
     tertiaryColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    shouldAnimate: Boolean = true
 ) {
     val animate by rememberAnimationsEnabled()
-    if (!animate) {
-        // Animations off: the resting frame, the focal ring and its glow, still.
+    if (!animate || !shouldAnimate) {
+        // Animations off or backgrounded/throttled: the resting frame, the focal ring and its glow, still.
         val still = remember { mutableFloatStateOf(1f) }
         PulseRingCanvas(targetCenter, targetRadius, primaryColor, tertiaryColor, still, still, still, modifier)
         return

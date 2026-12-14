@@ -1,4 +1,5 @@
 package com.pixel.intelligentsearch.feature.settings
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.core.theme.ThemeMode
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.SettingsManager
@@ -110,6 +111,13 @@ class SettingsActivity : ComponentActivity() {
         // buffer on Android 17). Direct launches to other sub-pages (e.g. Widget Customization) stay opaque.
         if (initialRoute == Route.Main || initialRoute == Route.Debug) {
             window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+            // Compile Settings' AGSL shaders on a background core while Main composes Frame 0.
+            if (!isRobolectricTest) {
+                lifecycleScope.launch(Dispatchers.Default) {
+                    com.pixel.intelligentsearch.feature.tabs.ui.prewarmProgressiveBlurShader()
+                    prewarmBugdroidShaders()
+                }
+            }
         }
 
         // The search's screen time, and the Wellbeing and Gallery pages found by searching, open the main page on
@@ -160,12 +168,26 @@ class SettingsActivity : ComponentActivity() {
                 }
             }
         }
+
+        // Pre-compile the 3D storage sphere AGSL shader and warm storage telemetry off-main so tapping
+        // Device Health renders Internal Storage on frame 0 alongside Battery and RAM.
+        if (!isRobolectricTest) {
+            val appCtx = applicationContext
+            val openingDiagnostics = initialRoute is Route.DeviceHealth
+            lifecycleScope.launch(Dispatchers.Default) {
+                if (!openingDiagnostics) kotlinx.coroutines.delay(600L)
+                prewarmStorageSphereShader()
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    prewarmDiagnosticsStorage(appCtx)
+                }
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
         // Back from App info, say: a permission allowed there is no longer declined.
-        if (android.os.Build.FINGERPRINT == "robolectric") {
+        if (isRobolectricTest) {
             forgetDeclinesNowAllowed(this)
         } else {
             val appContext = applicationContext

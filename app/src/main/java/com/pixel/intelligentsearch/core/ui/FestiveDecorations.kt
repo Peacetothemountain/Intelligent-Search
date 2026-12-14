@@ -459,25 +459,30 @@ fun FestiveChristmasTree(
     isPaused: Boolean = false,
     onTap: ((Offset) -> Unit)? = null
 ) {
-    val phase = rememberFestivePhase(isPaused)
+    var onScreen by remember { mutableStateOf(true) }
+    val phase = rememberFestivePhase(isPaused || !onScreen)
     val view = LocalView.current
     val context = LocalContext.current
     var sparkleStartPhase by remember { mutableFloatStateOf(-10f) }
     var windowCenter by remember { mutableStateOf(Offset.Unspecified) }
+    val staticTreeLayer = rememberGraphicsLayer()
 
+    val visibilityMod = Modifier.onGloballyPositioned { coords ->
+        val bounds = coords.boundsInWindow()
+        onScreen = bounds.width > 0f && bounds.height > 0f
+        if (onTap != null) windowCenter = bounds.center
+    }
     val interactionMod = if (onTap != null) {
-        Modifier
-            .onGloballyPositioned { coords -> windowCenter = coords.boundsInWindow().center }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                sparkleStartPhase = phase.floatValue
-                PixelHapticEngine.playButtonTap(context, view)
-                if (windowCenter != Offset.Unspecified) onTap(windowCenter)
-            }
+        visibilityMod.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null
+        ) {
+            sparkleStartPhase = phase.floatValue
+            PixelHapticEngine.playButtonTap(context, view)
+            if (windowCenter != Offset.Unspecified) onTap(windowCenter)
+        }
     } else {
-        Modifier
+        visibilityMod
     }
 
     Spacer(
@@ -585,13 +590,11 @@ fun FestiveChristmasTree(
                 )
                 val ornamentR = (w * 0.044f).coerceAtLeast(1.8f)
                 val garlandStroke = Stroke(width = (w * 0.025f).coerceAtLeast(1.1f), cap = StrokeCap.Round)
-
-                onDrawBehind {
-                    val t = phase.floatValue
-                    val burstElapsed = (t - sparkleStartPhase).let { if (it in 0f..1.4f) it else -1f }
-                    val burstBoost = if (burstElapsed >= 0f) (1f - burstElapsed / 1.4f) else 0f
-
-                    // Crimson festive tree skirt + shaded cedar trunk
+                val layerW = ceil(w).toInt().coerceAtLeast(1)
+                val layerH = ceil(h).toInt().coerceAtLeast(1)
+                // Record static skirt, trunk, spruce tiers, and snow caps once per size/ornate change so animated
+                // twinkle frames blit a single GPU layer instead of re-rasterizing 10+ gradient vector paths.
+                staticTreeLayer.record(size = IntSize(layerW, layerH)) {
                     drawOval(
                         color = RIBBON_SHADOW.copy(alpha = 0.88f),
                         topLeft = Offset(cx - w * 0.22f, h * 0.90f),
@@ -603,20 +606,24 @@ fun FestiveChristmasTree(
                         size = Size(w * 0.15f, h * 0.12f),
                         cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
                     )
-
-                    // 4 layered shaded spruce tiers
                     drawPath(tier1, brush = tier1Brush)
                     drawPath(tier2, brush = tier2Brush)
                     drawPath(tier3, brush = tier3Brush)
                     drawPath(tier4, brush = tier4Brush)
-
-                    // Soft snow cushions on boughs in Tis the Season
                     if (ornate) {
                         drawPath(snowCap1, brush = snowBrush, alpha = 0.86f)
                         drawPath(snowCap2, brush = snowBrush, alpha = 0.88f)
                         drawPath(snowCap3, brush = snowBrush, alpha = 0.90f)
                         drawPath(snowCap4, brush = snowBrush, alpha = 0.92f)
                     }
+                }
+
+                onDrawBehind {
+                    val t = phase.floatValue
+                    val burstElapsed = (t - sparkleStartPhase).let { if (it in 0f..1.4f) it else -1f }
+                    val burstBoost = if (burstElapsed >= 0f) (1f - burstElapsed / 1.4f) else 0f
+
+                    drawLayer(staticTreeLayer)
 
                     // Golden tinsel garlands
                     val garlandAlpha = (0.72f + 0.24f * burstBoost).coerceIn(0f, 1f)

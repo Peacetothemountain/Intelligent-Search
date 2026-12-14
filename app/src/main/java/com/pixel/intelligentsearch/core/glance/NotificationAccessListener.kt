@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.glance
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
@@ -56,15 +57,16 @@ class NotificationAccessListener : NotificationListenerService() {
     private val reusableRanking = Ranking()
     @Volatile
     private var hiddenApps: Set<String> = emptySet()
+    @Volatile
+    private var destroyed = false
+    @Volatile
     private var prefs: SharedPreferences? = null
     // Strong reference required because SharedPreferences keeps listeners weakly.
+    @Volatile
     private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     override fun onCreate() {
         super.onCreate()
-        val storedPrefs = runCatching { SettingsManager.storedPrefs(applicationContext) }.getOrNull()
-        prefs = storedPrefs
-        hiddenApps = runCatching { storedPrefs?.get(SettingsManager.HIDDEN_APPS) }.getOrNull().orEmpty()
         val isExcluded: (String) -> Boolean = { pkg ->
             pkg in hiddenApps || NotificationExtractor.isAppLocked(applicationContext, pkg)
         }
@@ -75,21 +77,40 @@ class NotificationAccessListener : NotificationListenerService() {
             extract = NotificationExtractor(
                 context = applicationContext,
                 lockscreenVisibilityOverride = { key -> lockscreenVisibilityOverride(key) },
-                isHiddenPackage = { pkg -> pkg in hiddenApps },
-                isLockedPackage = { pkg -> NotificationExtractor.isAppLocked(applicationContext, pkg) }
+                // NotificationIndexer already checked `isExcluded` (hidden + App-Locked) before calling extract().
+                isHiddenPackage = { false },
+                isLockedPackage = { false }
             )::extract,
             unbind = { runCatching { requestUnbind() } },
             isExcludedPackage = isExcluded
         )
-        if (storedPrefs != null) {
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
-                if (key == null || key == SettingsManager.HIDDEN_APPS.name) {
-                    hiddenApps = runCatching { sp[SettingsManager.HIDDEN_APPS] }.getOrDefault(emptySet())
-                    scope.launch { indexer.purgeExcluded() }
+        val initPrefs = {
+            if (!destroyed) {
+                val storedPrefs = runCatching { SettingsManager.storedPrefs(applicationContext) }.getOrNull()
+                if (!destroyed && storedPrefs != null) {
+                    prefs = storedPrefs
+                    hiddenApps = runCatching { storedPrefs[SettingsManager.HIDDEN_APPS] }.getOrNull().orEmpty()
+                    val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+                        if (key == null || key == SettingsManager.HIDDEN_APPS.name) {
+                            hiddenApps = runCatching { sp[SettingsManager.HIDDEN_APPS] }.getOrDefault(emptySet())
+                            scope.launch { indexer.purgeExcluded() }
+                        }
+                    }
+                    prefsListener = listener
+                    runCatching { storedPrefs.registerOnSharedPreferenceChangeListener(listener) }
+                    if (destroyed) {
+                        runCatching { storedPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+                        prefsListener = null
+                        prefs = null
+                    }
                 }
             }
-            prefsListener = listener
-            runCatching { storedPrefs.registerOnSharedPreferenceChangeListener(listener) }
+        }
+        if (isRobolectricTest) {
+            initPrefs()
+        } else {
+            // Single-threaded FIFO scope guarantees prefs initialize before any queued listener event.
+            scope.launch { initPrefs() }
         }
     }
 
@@ -127,12 +148,15 @@ class NotificationAccessListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         isConnected = false
-        prefsListener?.let { listener ->
-            runCatching { prefs?.unregisterOnSharedPreferenceChangeListener(listener) }
-        }
+        val listener = prefsListener
+        val storedPrefs = prefs
         prefsListener = null
         prefs = null
+        if (listener != null && storedPrefs != null) {
+            runCatching { storedPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
         if (::indexer.isInitialized) {
             indexer.onDisconnected()
         }
@@ -186,13 +210,16 @@ internal class NotificationIndexer(
             unbind()
             return
         }
+        val excludedCache = HashMap<String, Boolean>(active.size)
         val entries = active.mapNotNull { sbn ->
-            if (isExcludedPackage(sbn.packageName)) null
-            else runCatching { extract(sbn) }.getOrNull()
+            val excluded = excludedCache.getOrPut(sbn.packageName) { isExcludedPackage(sbn.packageName) }
+            if (excluded) null else runCatching { extract(sbn) }.getOrNull()
         }
+        // Re-check opt-in outside the lock so NotificationManager IPC never stalls Main-thread disconnect.
+        val stillOptedIn = isOptedIn()
         synchronized(lock) {
             if (session.get() != sessionToken) return
-            if (!isOptedIn()) {
+            if (!stillOptedIn) {
                 connected = false
                 index.clear()
                 return
@@ -224,8 +251,17 @@ internal class NotificationIndexer(
 
     /** Purges cached notifications for packages that became hidden/App-Locked or entries matching [isEntryExcluded]. */
     fun purgeExcluded(isEntryExcluded: (IndexedNotification) -> Boolean = { false }) {
+        // Evaluate PackageManager IPCs outside the lock once per distinct package so onDisconnected() never stalls.
+        val snapshot = index.entries.value
+        if (snapshot.isEmpty()) return
+        val distinctPackages = HashSet<String>(snapshot.size)
+        for (entry in snapshot) distinctPackages.add(entry.packageName)
+        val excludedPackages = HashSet<String>()
+        for (pkg in distinctPackages) {
+            if (isExcludedPackage(pkg)) excludedPackages.add(pkg)
+        }
         synchronized(lock) {
-            index.removeWhere { entry -> isExcludedPackage(entry.packageName) || isEntryExcluded(entry) }
+            index.removeWhere { entry -> entry.packageName in excludedPackages || isEntryExcluded(entry) }
         }
     }
 
@@ -410,78 +446,53 @@ internal class NotificationExtractor(
          * A code not part of a longer number; a word may run into it ("OTP-482913"), a number can't ("555-1234"), nor a
          * decimal point (the "37.4219,-122.0840" of a dropped pin).
          */
-        private val CODE = Regex("(?<!\\p{N})(?<!\\p{N}-)(?<!\\p{N}[.,])$DIGITS(?!\\p{N})(?![.,]\\p{N})")
-        /**
-         * Where a number is a street address's ("2045 Oak Ave", "1600 Amphitheatre Pkwy"), a room, a gate or a time
-         * ("at 1400"), not a code: the words around it say so.
-         */
-        private val ADDRESS_AFTER = Regex(
-            "^\\s+(?:\\p{Lu}\\p{L}*\\.?\\s+){1,3}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|" +
-                "Pkwy|Parkway|Ct|Court|Pl|Place|Hwy|Highway|Sq|Square|Ter|Terrace|Cres|Crescent)(?!\\p{L})"
-        )
-        private val PLACE_BEFORE = Regex(
-            "(?<!\\p{L})(?:room|rm|suite|ste|gate|unit|apt|flat|floor|platform|flight|at)\\.?\\s*#?\\s*$",
-            RegexOption.IGNORE_CASE
-        )
-        /**
-         * Words of a shop's offer ("Use code FALL2026 at checkout for 20% off"): there a plain "code" is a promo code.
-         * A word that names a sign-in code outright (OTP, verification) still counts.
-         */
-        private val SHOPPING_WORD = Regex(
-            "(?<!\\p{L})(?:checkout|check out|discount|promo|coupon|voucher|sale|free shipping|\\d+\\s?% off|off your|" +
-                "off orders?|save \\d+)(?!\\p{L})",
-            RegexOption.IGNORE_CASE
-        )
-        private val PLAIN_CODE_WORD = Regex("codes?", RegexOption.IGNORE_CASE)
-        /**
-         * A shop's code: letters then digits, or digits then letters, as "SAVE20", "FALL2026" and "50OFF" are, or a word,
-         * its amount and "OFF", as "GET20OFF" is.
-         */
-        private val PROMO_CODE = Regex("[A-Z]+\\d+(?:OFF)?|\\d+[A-Z]+")
-        /** "Dropped pin": a place on a map, not a PIN. */
-        private val DROPPED_PIN = Regex("(?<!\\p{L})dropped\\s+pin(?!\\p{L})", RegexOption.IGNORE_CASE)
-        private val GOOGLE_CODE = Regex("(?<![\\p{L}\\p{N}])G-\\p{Nd}{5,8}(?![\\p{N}])")
-        /** "Enter 482913 to sign in": a code that names no code word but says what it's for. */
-        private val SIGN_IN_PROMPT = Regex(
-            "(?<!\\p{L})(?:enter|use|type)\\s+$DIGITS(?!\\p{N})\\s+to\\s+(?:sign|log)[- ]?in(?!\\p{L})",
-            RegexOption.IGNORE_CASE
-        )
-        /** A code of capital letters and digits ("K7P-2Q9", "4X7QF"); one only right after its word ([LABEL_REACH]). */
-        private val LETTERS_CODE = Regex(
-            "(?<![\\p{L}\\p{N}-])(?=[A-Z\\d-]*\\d)(?=[A-Z\\d-]*[A-Z])(?:[A-Z\\d]{4,8}|[A-Z\\d]{3,4}-[A-Z\\d]{3,4})(?![\\p{L}\\p{N}-])"
-        )
-        /**
-         * A word saying a number is a code, in the languages most phones use. A word may end in code ("Codes",
-         * German "Bestätigungscode", Dutch "verificatiecode", Turkish "kodu", Spanish "código"); Chinese, Japanese and
-         * Korean words have no spaces around them, so they're found anywhere.
-         */
-        private val CODE_WORD = Regex(
-            "(?<![\\p{L}\\p{M}\\p{N}])(?:" +
-                "otp|passcode|verification|verify|one[- ]?time|2fa|two[- ]factor|pin|clave|token|authentication|" +
-                "temporary password|einmalpasswort|m[ãa] x[áa]c (?:th[ựu]c|nh[ậa]n|minh)|(?:ה)?קוד|" +
-                "mot de passe [àa] usage unique|do[ğg]rulama|(?:ال)?رمز(?:ك|كم)?|كود|कोड|ओटीपी|код(?:а|у|ом|ы)?|" +
-                "\\p{L}*(?:codes?|kod(?:u|y|e|em|un|um|unuz)?|codic[ei]|c[oó]digos?)" +
-                ")(?![\\p{L}\\p{M}\\p{N}])" +
-                "|验证码|驗證碼|校验码|校驗碼|动态码|動態碼|認証コード|確認コード|認証番号|確認番号|인증\\s?(?:번호|코드)",
-            RegexOption.IGNORE_CASE
-        )
-        /**
-         * Codes that aren't a sign-in code, joined or not: "barcode", "zip code", "dress code", "source code", "error
-         * code", "tax code", and India's postal "pincode".
-         */
-        private val NOT_SIGN_IN_CODE = Regex(
-            "(?<![\\p{L}\\p{N}])(?:(?:bar|post(?:al)?|zip|promo|qr|area|dress|country|source|discount|coupon|voucher|gift|pin|" +
-                "error|status|course|tax|product|tracking)[ -]?|uni|en|de)codes?(?![\\p{L}\\p{N}])",
-            RegexOption.IGNORE_CASE
-        )
-        /**
-         * "PIN code" is a card's or a parcel locker's PIN too, so it's India's postal code only as one: six digits
-         * ([POSTAL_PIN]) beside a word about a delivery or address, and nothing asking to share it or open a locker.
-         */
-        private val PIN_CODE = Regex("(?<![\\p{L}\\p{N}])pin[ -]codes?(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
-        private val DELIVERY_WORD = Regex("(?<!\\p{L})(?:deliver\\p{L}*|address\\p{L}*|courier|shipping|parcel|postal)(?!\\p{L})", RegexOption.IGNORE_CASE)
-        private val POSTAL_PIN = Regex("(?<!\\p{N})[1-9]\\p{Nd}{2} ?\\p{Nd}{3}(?!\\p{N})")
-        private val ACCESS_WORD = Regex("(?<!\\p{L})(?:share|locker|agent|pick ?up|collect\\p{L}*|unlock|open)(?!\\p{L})", RegexOption.IGNORE_CASE)
+        /** Deferred holder for OTP detection regexes so calling [isAppLocked] never triggers regex compilation. */
+        private object OtpPatterns {
+            val CODE = Regex("(?<!\\p{N})(?<!\\p{N}-)(?<!\\p{N}[.,])$DIGITS(?!\\p{N})(?![.,]\\p{N})")
+            val ADDRESS_AFTER = Regex(
+                "^\\s+(?:\\p{Lu}\\p{L}*\\.?\\s+){1,3}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|" +
+                    "Pkwy|Parkway|Ct|Court|Pl|Place|Hwy|Highway|Sq|Square|Ter|Terrace|Cres|Crescent)(?!\\p{L})"
+            )
+            val PLACE_BEFORE = Regex(
+                "(?<!\\p{L})(?:room|rm|suite|ste|gate|unit|apt|flat|floor|platform|flight|at)\\.?\\s*#?\\s*$",
+                RegexOption.IGNORE_CASE
+            )
+            val SHOPPING_WORD = Regex(
+                "(?<!\\p{L})(?:checkout|check out|discount|promo|coupon|voucher|sale|free shipping|\\d+\\s?% off|off your|" +
+                    "off orders?|save \\d+)(?!\\p{L})",
+                RegexOption.IGNORE_CASE
+            )
+            val PLAIN_CODE_WORD = Regex("codes?", RegexOption.IGNORE_CASE)
+            val PROMO_CODE = Regex("[A-Z]+\\d+(?:OFF)?|\\d+[A-Z]+")
+            val DROPPED_PIN = Regex("(?<!\\p{L})dropped\\s+pin(?!\\p{L})", RegexOption.IGNORE_CASE)
+            val GOOGLE_CODE = Regex("(?<![\\p{L}\\p{N}])G-\\p{Nd}{5,8}(?![\\p{N}])")
+            val SIGN_IN_PROMPT = Regex(
+                "(?<!\\p{L})(?:enter|use|type)\\s+$DIGITS(?!\\p{N})\\s+to\\s+(?:sign|log)[- ]?in(?!\\p{L})",
+                RegexOption.IGNORE_CASE
+            )
+            val LETTERS_CODE = Regex(
+                "(?<![\\p{L}\\p{N}-])(?=[A-Z\\d-]*\\d)(?=[A-Z\\d-]*[A-Z])(?:[A-Z\\d]{4,8}|[A-Z\\d]{3,4}-[A-Z\\d]{3,4})(?![\\p{L}\\p{N}-])"
+            )
+            val CODE_WORD = Regex(
+                "(?<![\\p{L}\\p{M}\\p{N}])(?:" +
+                    "otp|passcode|verification|verify|one[- ]?time|2fa|two[- ]factor|pin|clave|token|authentication|" +
+                    "temporary password|einmalpasswort|m[ãa] x[áa]c (?:th[ựu]c|nh[ậa]n|minh)|(?:ה)?קוד|" +
+                    "mot de passe [àa] usage unique|do[ğg]rulama|(?:ال)?رمز(?:ك|كم)?|كود|कोड|ओटीपी|код(?:а|у|ом|ы)?|" +
+                    "\\p{L}*(?:codes?|kod(?:u|y|e|em|un|um|unuz)?|codic[ei]|c[oó]digos?)" +
+                    ")(?![\\p{L}\\p{M}\\p{N}])" +
+                    "|验证码|驗證碼|校验码|校驗碼|动态码|動態碼|認証コード|確認コード|認証番号|確認番号|인증\\s?(?:번호|코드)",
+                RegexOption.IGNORE_CASE
+            )
+            val NOT_SIGN_IN_CODE = Regex(
+                "(?<![\\p{L}\\p{N}])(?:(?:bar|post(?:al)?|zip|promo|qr|area|dress|country|source|discount|coupon|voucher|gift|pin|" +
+                    "error|status|course|tax|product|tracking)[ -]?|uni|en|de)codes?(?![\\p{L}\\p{N}])",
+                RegexOption.IGNORE_CASE
+            )
+            val PIN_CODE = Regex("(?<![\\p{L}\\p{N}])pin[ -]codes?(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+            val DELIVERY_WORD = Regex("(?<!\\p{L})(?:deliver\\p{L}*|address\\p{L}*|courier|shipping|parcel|postal)(?!\\p{L})", RegexOption.IGNORE_CASE)
+            val POSTAL_PIN = Regex("(?<!\\p{N})[1-9]\\p{Nd}{2} ?\\p{Nd}{3}(?!\\p{N})")
+            val ACCESS_WORD = Regex("(?<!\\p{L})(?:share|locker|agent|pick ?up|collect\\p{L}*|unlock|open)(?!\\p{L})", RegexOption.IGNORE_CASE)
+        }
         /** How far apart a code and its word may be and still be one sign-in code. */
         private const val CODE_WORD_REACH = 40
         /** How far after its word a letters-and-digits code may start: "code: K7P-2Q9", "code is A1B2C3". */
@@ -489,38 +500,40 @@ internal class NotificationExtractor(
 
         /**
          * Whether [text] holds a one-time sign-in code: a code ("482913", "482 913", "G-482913") within
-         * [CODE_WORD_REACH] characters of a word saying so ([CODE_WORD]: code, OTP, verification, código, код, 验证码...),
+         * [CODE_WORD_REACH] characters of a word saying so ([OtpPatterns.CODE_WORD]: code, OTP, verification, código, код, 验证码...),
          * a letters-and-digits code right after one ("code: K7P-2Q9"), or "Enter 482913 to sign in". Kept narrow so
          * "Your order 123456 has shipped", "Your zip code 94103" and a delivery's "pincode 560001" are still found, as
          * are a shop's "Use code FALL2026 at checkout", a "Dropped pin" and an address ("verify 1600 Amphitheatre Pkwy").
          */
         internal fun looksLikeOneTimeCode(text: String): Boolean {
             if (text.none { it.isDigit() }) return false
-            if (GOOGLE_CODE.containsMatchIn(text) || SIGN_IN_PROMPT.containsMatchIn(text)) return true
-            val rawWords = CODE_WORD.findAll(text).toList()
+            if (OtpPatterns.GOOGLE_CODE.containsMatchIn(text) || OtpPatterns.SIGN_IN_PROMPT.containsMatchIn(text)) return true
+            val rawWords = OtpPatterns.CODE_WORD.findAll(text).toList()
             if (rawWords.isEmpty()) return false
             var postalComputed = false
             var postal = false
             fun isPostal(): Boolean {
                 if (!postalComputed) {
                     postalComputed = true
-                    postal = DELIVERY_WORD.containsMatchIn(text) && POSTAL_PIN.containsMatchIn(text) && !ACCESS_WORD.containsMatchIn(text)
+                    postal = OtpPatterns.DELIVERY_WORD.containsMatchIn(text) &&
+                        OtpPatterns.POSTAL_PIN.containsMatchIn(text) &&
+                        !OtpPatterns.ACCESS_WORD.containsMatchIn(text)
                 }
                 return postal
             }
-            val notSignIn = NOT_SIGN_IN_CODE.findAll(text).map { it.range }
-                .filter { range -> !PIN_CODE.matches(text.substring(range)) || isPostal() }.toList()
-            val droppedPins = DROPPED_PIN.findAll(text).map { it.range }.toList()
+            val notSignIn = OtpPatterns.NOT_SIGN_IN_CODE.findAll(text).map { it.range }
+                .filter { range -> !OtpPatterns.PIN_CODE.matches(text.substring(range)) || isPostal() }.toList()
+            val droppedPins = OtpPatterns.DROPPED_PIN.findAll(text).map { it.range }.toList()
             val words = rawWords.filterNot { word ->
                 notSignIn.any { word.range.first in it } || droppedPins.any { word.range.first in it }
             }
             if (words.isEmpty()) return false
             // Beside a shop's offer a plain "code" is a promo code ("FALL2026"); a code of digits alone is still one.
-            val shopping = SHOPPING_WORD.containsMatchIn(text)
-            fun isPromoWord(word: MatchResult) = shopping && PLAIN_CODE_WORD.matches(word.value)
-            val digits = CODE.findAll(text).filterNot { code ->
-                ADDRESS_AFTER.containsMatchIn(text.substring(code.range.last + 1)) ||
-                    PLACE_BEFORE.containsMatchIn(text.substring(0, code.range.first))
+            val shopping = OtpPatterns.SHOPPING_WORD.containsMatchIn(text)
+            fun isPromoWord(word: MatchResult) = shopping && OtpPatterns.PLAIN_CODE_WORD.matches(word.value)
+            val digits = OtpPatterns.CODE.findAll(text).filterNot { code ->
+                OtpPatterns.ADDRESS_AFTER.containsMatchIn(text.substring(code.range.last + 1)) ||
+                    OtpPatterns.PLACE_BEFORE.containsMatchIn(text.substring(0, code.range.first))
             }.any { code ->
                 val runIntoWord = code.range.first > 0 && text[code.range.first - 1].isLetter()
                 words.any { match ->
@@ -531,10 +544,10 @@ internal class NotificationExtractor(
             }
             // A promo code is a word and a number ("FALL2026", "BF2026"); one that mixes them ("A1B2C3") is a sign-in
             // code even beside a shop's offer.
-            return digits || LETTERS_CODE.findAll(text).any { code ->
+            return digits || OtpPatterns.LETTERS_CODE.findAll(text).any { code ->
                 words.any { match ->
                     val word = match.range
-                    !(isPromoWord(match) && PROMO_CODE.matches(code.value)) && word.last < code.range.first &&
+                    !(isPromoWord(match) && OtpPatterns.PROMO_CODE.matches(code.value)) && word.last < code.range.first &&
                         code.range.first - word.last <= LABEL_REACH
                 }
             }

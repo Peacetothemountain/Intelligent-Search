@@ -41,8 +41,6 @@ private class Svg(val canvas: Canvas) {
     private val scratchBox = RectF()
     private val scratchMatrix = Matrix()
 
-    private fun opaque(rgb: Int) = rgb or 0xFF000000.toInt()
-
     private fun withAlpha(rgb: Int, a: Float) = (rgb and 0xFFFFFF) or ((a.coerceIn(0f, 1f) * 255f + 0.5f).toInt() shl 24)
 
     /** An SVG gradient laid over the shape's own box (objectBoundingBox units), as the scenes use them. */
@@ -229,44 +227,6 @@ private fun Scene.svg(scene: Svg.() -> Unit) {
             Svg(this).scene()
         }
     }
-}
-
-/* ── Your Colors ── */
-
-private val tide: Svg.() -> Unit = {
-    val sh = Svg.shadow(-6f, 12f, 0.22f)
-    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0x0B2A33), Svg.st(0.45f, 0x12505C), Svg.st(1f, 0x062028)))
-    fill(Svg.circle(330f, 170f, 150f), Svg.radial(Svg.st(0f, 0x7FE3E6, 0.5f), Svg.st(1f, 0x7FE3E6, 0f)))
-    fill(Svg.circle(330f, 170f, 44f), Svg.c(0xD8FBF6))
-    val rows = arrayOf(
-        floatArrayOf(330f, 34f, 150f, 0.6f) to 0x1B7F8C, floatArrayOf(430f, 30f, 170f, 2.1f) to 0x16697A, floatArrayOf(540f, 26f, 130f, 0.4f) to 0x115668,
-        floatArrayOf(650f, 24f, 190f, 3.3f) to 0x0D4556, floatArrayOf(770f, 20f, 150f, 1.2f) to 0x093646, floatArrayOf(880f, 16f, 210f, 5.0f) to 0x062A38
-    )
-    for ((v, col) in rows) fill(Svg.band(Svg.wave(v[0], v[1], v[2], v[3], 24, v[1] * 0.3f)), Svg.c(col), shadow = sh)
-    stroke(Svg.smooth(Svg.wave(352f, 34f, 150f, 0.6f, 24, 10f)), Svg.c(0xBFF3EE), 2.5f, opacity = 0.5f)
-}
-
-private val clay: Svg.() -> Unit = {
-    val sh = Svg.shadow(10f, 16f, 0.3f, 0x4A1D0C)
-    fun arch(cx: Float, by: Float, w: Float, h: Float, f: Int) {
-        val r = w / 2f
-        fill(Svg.d("M${cx - r} ${by}L${cx - r} ${by - h + r}A$r $r 0 0 1 ${cx + r} ${by - h + r}L${cx + r} ${by}Z"), Svg.c(f), shadow = sh)
-    }
-    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xF6DCC6), Svg.st(1f, 0xE9B998)))
-    val arches = arrayOf(560f to 980f, 460f to 860f, 360f to 730f, 262f to 600f, 168f to 470f, 84f to 350f)
-    val tones = intArrayOf(0xB5562F, 0xC56A3F, 0xD68253, 0xE39C6E, 0xEFB98F, 0xF8D9BB)
-    for (k in arches.indices) arch(224f, 1010f, arches[k].first, arches[k].second, tones[k])
-    fill(Svg.circle(224f, 742f, 24f), Svg.c(0xFFF3E4))
-}
-
-private val meadow: Svg.() -> Unit = {
-    val sh = Svg.shadow(8f, 18f, 0.2f, 0x17350F)
-    fill(Svg.rect(), Svg.lin(Svg.st(0f, 0xF1F7C8), Svg.st(1f, 0xBFE39A)))
-    fill(Svg.circle(120f, 190f, 200f), Svg.lin(Svg.st(0f, 0xFFF6A8), Svg.st(1f, 0xF6DE62)), shadow = sh)
-    fill(Svg.circle(390f, 420f, 230f), Svg.lin(Svg.st(0f, 0xA9DD7C), Svg.st(1f, 0x6FBB52)), shadow = sh)
-    fill(Svg.circle(60f, 720f, 300f), Svg.lin(Svg.st(0f, 0x5FAE4C), Svg.st(1f, 0x2F7D3A)), shadow = sh)
-    fill(Svg.circle(420f, 960f, 280f), Svg.lin(Svg.st(0f, 0x2F7D3A), Svg.st(1f, 0x195A2C)), shadow = sh)
-    fill(Svg.circle(300f, 250f, 34f), Svg.c(0xFFFFFF), shadow = sh)
 }
 
 /* ── Light ── */
@@ -577,11 +537,8 @@ private val shore: Svg.() -> Unit = {
 private fun w(id: String, focus: Float, base: Int, seed: Int, scene: Svg.() -> Unit) =
     Wallpaper(id, focus, base or 0xFF000000.toInt(), seed or 0xFF000000.toInt()) { svg(scene) }
 
-/** The wallpapers of the twenty-four looks that came with the swatch fan, by look id. */
+/** The wallpapers of the swatch-fan looks with custom scenes, by look id. */
 internal val MORE_WALLPAPERS: List<Wallpaper> = listOf(
-    w("tide", 0.56f, 0x12505C, 0x12505C, tide),
-    w("clay", 0.50f, 0xD68253, 0xC56A3F, clay),
-    w("meadow", 0.58f, 0x8FCB6A, 0x5FAE4C, meadow),
     w("linen", 0.50f, 0xF3ECDF, 0xB9A889, linen),
     w("sky", 0.60f, 0xB5D8F6, 0x8FC4F4, sky),
     w("peach", 0.52f, 0xFFC4AE, 0xFF9F92, peach),

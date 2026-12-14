@@ -64,7 +64,7 @@ class PixelHapticEngine @Inject constructor(@param:ApplicationContext private va
         context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    private val vibrator: Vibrator? = run {
+    private val vibrator: Vibrator? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
         vibratorManager?.defaultVibrator
     }
@@ -79,7 +79,8 @@ class PixelHapticEngine @Inject constructor(@param:ApplicationContext private va
     }
 
     private val deactivateEffect: VibrationEffect by lazy {
-        if (vibrator != null && vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
+        val vib = vibrator
+        if (vib != null && vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
             VibrationEffect.startComposition()
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, DEACTIVATE_TICK_SCALE)
                 .compose()
@@ -89,7 +90,8 @@ class PixelHapticEngine @Inject constructor(@param:ApplicationContext private va
     }
 
     private val geminiSqueezeEffect: VibrationEffect by lazy {
-        if (vibrator != null && vibrator.areAllPrimitivesSupported(
+        val vib = vibrator
+        if (vib != null && vib.areAllPrimitivesSupported(
                 VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
                 VibrationEffect.Composition.PRIMITIVE_CLICK
             )

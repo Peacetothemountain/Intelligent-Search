@@ -1,9 +1,14 @@
 package com.pixel.intelligentsearch.feature.widget
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import com.pixel.intelligentsearch.AppJob
 import com.pixel.intelligentsearch.WidgetPaletteWatch
 import com.pixel.intelligentsearch.core.data.SettingsManager
@@ -191,12 +196,21 @@ object WidgetDoodles {
         }
     }
 
+    private val scheduleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /**
      * Re-evaluates [AppJob.DOODLE_CHANGE] after toggling doodles, changing widget design/theme style,
      * or switching app/holiday themes so the wakeup job is scheduled when needed and cancelled when not.
      */
     fun onSettingsChanged(context: Context) {
-        runCatching { scheduleNextChange(context, keepExisting = false) }
+        if (isRobolectricTest) {
+            runCatching { scheduleNextChange(context, keepExisting = false) }
+            return
+        }
+        val appContext = context.applicationContext ?: context
+        scheduleScope.launch {
+            runCatching { scheduleNextChange(appContext, keepExisting = false) }
+        }
     }
 
     /** Redraws the widgets at a doodle day's start, slot swap or end, then arranges the next one. */

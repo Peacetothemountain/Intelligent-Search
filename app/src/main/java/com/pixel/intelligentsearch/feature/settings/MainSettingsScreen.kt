@@ -1,8 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.navigation.Route
-import com.pixel.intelligentsearch.core.theme.pageTrack
-import com.pixel.intelligentsearch.core.ui.expressive.MatteShell
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.ui.TorBrowserInstallDialog
@@ -12,27 +10,20 @@ import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -60,58 +51,62 @@ fun MainSettingsScreen(
     /** True while Settings' main page is the active destination (false during exit transitions or other tabs). */
     isActive: Boolean = true,
     /** Called with a setting title before navigating from Search-in-Settings so the destination pulses it. */
-    onHighlightSetting: (String) -> Unit = {}
+    onHighlightSetting: (String) -> Unit = {},
+    /** Reports whether the halftone bottom search bar is open so the floating tab pill steps aside. */
+    onSearchingChanged: (Boolean) -> Unit = {}
 ) {
     var showInfoDialog by remember { mutableStateOf(false) }
     var isSearching by rememberSaveable { mutableStateOf(false) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchField = rememberTextFieldState()
+    // Derived boolean keeps keystrokes from recomposing the whole Scaffold, TopBar, and BugdroidPlayer;
+    // only [SettingsSearchResultsBody] below observes searchField.text directly.
+    val hasSearchQuery by remember(searchField) { derivedStateOf { searchField.text.isNotBlank() } }
     var resumeTick by remember { mutableIntStateOf(0) }
     var isResumed by remember { mutableStateOf(false) }
     val resumedOnce = remember { booleanArrayOf(false) }
+    val latestOnSearchingChanged = rememberUpdatedState(onSearchingChanged)
+    LaunchedEffect(isSearching) {
+        latestOnSearchingChanged.value(isSearching)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnSearchingChanged.value(false) }
+    }
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         isResumed = true
         if (resumedOnce[0]) resumeTick++ else resumedOnce[0] = true
         onPauseOrDispose { isResumed = false }
     }
 
-    BackHandler(enabled = isSearching) {
+    fun closeSearch() {
         isSearching = false
-        searchQuery = ""
+        searchField.clearText()
+    }
+
+    BackHandler(enabled = isSearching) {
+        closeSearch()
     }
 
     val rawDebugUnlocked by rememberSetting(SettingsManager.DEBUG_UNLOCKED)
     val isDebugUnlocked = rawDebugUnlocked
-    val searchResults = remember(searchQuery, isDebugUnlocked) {
-        SettingsSearchIndex.search(searchQuery, includeDebug = isDebugUnlocked)
-    }
 
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            if (isSearching) {
-                SettingsSearchTopBar(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    onClose = {
-                        isSearching = false
-                        searchQuery = ""
+            SettingsSearchTopBar(
+                title = "Settings",
+                open = isSearching,
+                query = searchField,
+                placeholder = "Search Settings",
+                onOpen = { isSearching = true },
+                onClose = { closeSearch() },
+                onBack = onBack,
+                inputTestTag = "settings_search_input",
+                trailingActions = {
+                    IconButton(onClick = { showInfoDialog = true }) {
+                        Icon(Symbols.Outlined.Info, contentDescription = "Developer Note")
                     }
-                )
-            } else {
-                SettingsTopBar(
-                    "Settings",
-                    onBack = onBack,
-                    actions = {
-                        SearchToggleButton(
-                            open = false,
-                            onToggle = { isSearching = true }
-                        )
-                        IconButton(onClick = { showInfoDialog = true }) {
-                            Icon(Symbols.Outlined.Info, contentDescription = "Developer Note")
-                        }
-                    }
-                )
-            }
+                }
+            )
         }
     ) { padding ->
         val scrollState = rememberScrollState()
@@ -142,9 +137,17 @@ fun MainSettingsScreen(
         }
         val contentTopPadPx = with(density) { ((if (blurOn) topRoom else 0.dp) + 16.dp).toPx() }
 
-        // Defer attaching TextureView and starting the hardware H.264 decoder until the mascot is in the viewport,
-        // releasing the codec and decoder thread whenever scrolled away, covered by the tutorial, or paused.
-        val bugdroidInView by remember(scrollState, contentTopPadPx, bugdroidPlayer) {
+        // Defer attaching TextureView and starting the hardware HEVC decoder until the mascot rises above the
+        // floating pill (not hidden behind it on tall phones) and the Settings slide-in transition has landed.
+        val pillCoverPx = with(density) { (if (isSearching) 0.dp else pillRoom).toPx() }
+        var entranceSettled by remember { mutableStateOf(com.pixel.intelligentsearch.core.util.isRobolectricTest) }
+        LaunchedEffect(Unit) {
+            if (!entranceSettled) {
+                kotlinx.coroutines.delay(220L)
+                entranceSettled = true
+            }
+        }
+        val bugdroidInView by remember(scrollState, contentTopPadPx, pillCoverPx, bugdroidPlayer) {
             derivedStateOf {
                 if (bugdroidPlayer == null) return@derivedStateOf false
                 val vp = scrollState.viewportSize
@@ -153,10 +156,29 @@ fun MainSettingsScreen(
                 if (vp <= 0 || bottom <= top) return@derivedStateOf false
                 val topInViewport = contentTopPadPx + top - scrollState.value
                 val bottomInViewport = contentTopPadPx + bottom - scrollState.value
-                bottomInViewport > 0f && topInViewport < vp.toFloat()
+                bottomInViewport > 0f && topInViewport < vp.toFloat() - pillCoverPx
             }
         }
-        val shouldPlayBugdroid = bugdroidPlayer != null && isResumed && isActive && !showTutorial && bugdroidInView
+        // Keep the mascot unmounted on Frame 0 while it rests behind or below the floating pill so cold start
+        // skips its GraphicsLayers, AGSL shaders, poster decode, and 30fps blurBands collisions; mounts as soon
+        // as the user starts scrolling or when already above the pill on tablets/Robolectric goldens.
+        val bugdroidNearView by remember(scrollState, contentTopPadPx, pillCoverPx, bugdroidPlayer) {
+            derivedStateOf {
+                if (bugdroidPlayer == null) return@derivedStateOf false
+                if (com.pixel.intelligentsearch.core.util.isRobolectricTest) return@derivedStateOf true
+                val vp = scrollState.viewportSize
+                val top = footerTopPx
+                val bottom = footerBottomPx
+                if (vp <= 0 || bottom <= top) return@derivedStateOf false
+                val topInViewport = contentTopPadPx + top - scrollState.value
+                val bottomInViewport = contentTopPadPx + bottom - scrollState.value
+                val visibleBottom = vp.toFloat() - pillCoverPx
+                val abovePill = bottomInViewport > 0f && topInViewport < visibleBottom
+                val approachingWhileScrolling = scrollState.value > 0 && topInViewport < vp * 1.4f && bottomInViewport > -vp * 0.4f
+                abovePill || approachingWhileScrolling
+            }
+        }
+        val shouldPlayBugdroid = bugdroidPlayer != null && isResumed && isActive && !showTutorial && bugdroidInView && entranceSettled
         if (bugdroidPlayer != null) {
             DisposableEffect(bugdroidPlayer, shouldPlayBugdroid) {
                 if (shouldPlayBugdroid) bugdroidPlayer.play() else bugdroidPlayer.pause()
@@ -184,79 +206,49 @@ fun MainSettingsScreen(
                 }
             }
         }
-                Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (!blurOn) Modifier.padding(padding)
-                    else Modifier
-                        .padding(start = padding.calculateStartPadding(layoutDirection), end = padding.calculateEndPadding(layoutDirection))
-                        .topBarTint(topRoom, topRoom + com.pixel.intelligentsearch.feature.tabs.ui.BLUR_SHARP_GAP, topBlur)
-                        .blurBands(
-                            top = topRoom + com.pixel.intelligentsearch.feature.tabs.ui.BLUR_SHARP_GAP,
-                            topStrength = topBlur,
-                            bottom = gatedPillBlur
-                        )
-                )
-                .verticalScroll(scrollState)
-                .then(if (blurOn) Modifier.padding(top = topRoom, bottom = padding.calculateBottomPadding()) else Modifier)
-                .padding(16.dp),
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (!blurOn) Modifier.padding(padding)
+                        else Modifier
+                            .padding(start = padding.calculateStartPadding(layoutDirection), end = padding.calculateEndPadding(layoutDirection))
+                            .topBarTint(topRoom, topRoom + com.pixel.intelligentsearch.feature.tabs.ui.BLUR_SHARP_GAP, topBlur)
+                            .blurBands(
+                                top = topRoom + com.pixel.intelligentsearch.feature.tabs.ui.BLUR_SHARP_GAP,
+                                topStrength = topBlur,
+                                bottom = if (isSearching) null else gatedPillBlur
+                            )
+                    )
+                    // Layout-phase IME inset (above nav bar) avoids recomposing all of MainSettingsScreen on every IME frame.
+                    .then(
+                        if (isSearching) {
+                            Modifier.windowInsetsPadding(
+                                WindowInsets.ime.exclude(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .verticalScroll(scrollState)
+                    .then(if (blurOn) Modifier.padding(top = topRoom, bottom = padding.calculateBottomPadding()) else Modifier)
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-            if (isSearching && searchQuery.isNotBlank()) {
-                if (searchResults.isEmpty()) {
-                    SettingsCard {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 24.dp)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Symbols.Outlined.SearchOff,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Text(
-                                text = "No Settings Match",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Try searching for theme, widget, backup, haptics, or permissions.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
+                if (isSearching && hasSearchQuery) {
+                    SettingsSearchResultsBody(
+                        searchField = searchField,
+                        includeDebug = isDebugUnlocked,
+                        onSelectEntry = { entry ->
+                            onHighlightSetting(entry.highlightKey)
+                            closeSearch()
+                            onNavigate(entry.route)
                         }
-                    }
-                } else {
-                    SegmentedSettingsCard {
-                        searchResults.forEach { entry ->
-                            item {
-                                SettingsRow(
-                                    title = entry.title,
-                                    subtitle = "${entry.section} · ${entry.subtitle}",
-                                    icon = entry.icon,
-                                    onClick = {
-                                        onHighlightSetting(entry.highlightKey)
-                                        isSearching = false
-                                        searchQuery = ""
-                                        onNavigate(entry.route)
-                                    },
-                                    showDivider = false
-                                )
-                            }
-                        }
-                    }
+                    )
+                    Spacer(modifier = Modifier.height(24.dp))
+                    return@Column
                 }
-                Spacer(modifier = Modifier.height(if (pillRoom > 0.dp) pillRoom + 16.dp else 32.dp))
-                return@Column
-            }
 
             // Offered until everything is set up or the user says they're done; resolved off the main thread while
             // keeping the last known value across resumes and sub-page returns so the card doesn't jump.
@@ -284,7 +276,7 @@ fun MainSettingsScreen(
                 item {
                     SettingsRow(
                         title = "Appearance",
-                        subtitle = "Theme, Custom Icons, Visual Effects and Wallpaper.",
+                        subtitle = "Theme, Temperature, Icons, Vibration and Wallpaper.",
                         icon = Symbols.Outlined.Palette,
                         onClick = { onNavigate(Route.Appearance) },
                         showDivider = false,
@@ -302,7 +294,7 @@ fun MainSettingsScreen(
                 item {
                     SettingsRow(
                         title = "Search Behavior",
-                        subtitle = "Layout, Overlay, Discover, Keyboard, Voice and Haptics.",
+                        subtitle = "Layout, Overlay, Discover, Keyboard, Voice and At a Glance.",
                         icon = Symbols.Outlined.Tune,
                         onClick = { onNavigate(Route.SearchBehavior) },
                         showDivider = false,
@@ -359,7 +351,7 @@ fun MainSettingsScreen(
                 }
                 item {
                     SettingsRow(
-                        title = "Device Health & Security",
+                        title = "Device Health and Security",
                         subtitle = "Battery Diagnostics, Memory Pressure and Hardware Security.",
                         icon = Symbols.Outlined.VerifiedUser,
                         onClick = { onNavigate(Route.DeviceHealth()) },
@@ -423,17 +415,8 @@ fun MainSettingsScreen(
                 }
             }
 
-            // Always there: Setup Checklist remains recoverable after dismissal, alongside Play rating and feedback.
+            // Always there, whatever the one-time rating line in At a Glance was answered with.
             SegmentedSettingsCard {
-                item {
-                    SettingsRow(
-                        title = "Setup Checklist & Tutorial",
-                        subtitle = "Permissions, Default Search Engine and App Tour.",
-                        icon = Symbols.Outlined.Checklist,
-                        onClick = { onNavigate(Route.Setup) },
-                        showDivider = false
-                    )
-                }
                 item {
                     SettingsRow(
                         title = "Rate Intelligent Search",
@@ -491,15 +474,23 @@ fun MainSettingsScreen(
                     horizontalArrangement = if (hasBugdroid) Arrangement.Start else Arrangement.Center
                 ) {
                     if (hasBugdroid) {
-                        BugdroidPlayer(
-                            player = bugdroidPlayer,
-                            clip = BugdroidClip.SETTINGS,
-                            modifier = Modifier
-                                .width(playerWidth)
-                                .height(playerHeight),
-                            scaleFactor = 0.69f,
-                            attachVideo = shouldPlayBugdroid
-                        )
+                        if (bugdroidNearView) {
+                            BugdroidPlayer(
+                                player = bugdroidPlayer,
+                                clip = BugdroidClip.SETTINGS,
+                                modifier = Modifier
+                                    .width(playerWidth)
+                                    .height(playerHeight),
+                                scaleFactor = 0.69f,
+                                attachVideo = shouldPlayBugdroid
+                            )
+                        } else {
+                            Spacer(
+                                modifier = Modifier
+                                    .width(playerWidth)
+                                    .height(playerHeight)
+                            )
+                        }
 
                         Spacer(modifier = Modifier.width(12.dp))
                     }
@@ -522,105 +513,67 @@ fun MainSettingsScreen(
                     }
                 }
             }
-            // Under the pill, the thank-you and the mascot rest above it at the end of the list.
-            Spacer(modifier = Modifier.height(if (pillRoom > 0.dp) pillRoom + 16.dp else 32.dp))
+            // Under the floating tab pill, the thank-you and the mascot rest clear at the end of the list.
+            Spacer(modifier = Modifier.height(if (isSearching) 24.dp else if (pillRoom > 0.dp) pillRoom + 16.dp else 32.dp))
+            }
         }
     }
 }
 
+/** Scoped search results list so keystrokes recompose only the matching rows instead of all of [MainSettingsScreen]. */
 @Composable
-private fun SettingsSearchTopBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onClose: () -> Unit
+private fun SettingsSearchResultsBody(
+    searchField: androidx.compose.foundation.text.input.TextFieldState,
+    includeDebug: Boolean,
+    onSelectEntry: (SettingsSearchEntry) -> Unit
 ) {
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+    val searchQuery = searchField.text.toString()
+    val searchResults = remember(searchQuery, includeDebug) {
+        SettingsSearchIndex.search(searchQuery, includeDebug = includeDebug)
     }
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = Color.Transparent,
-            scrolledContainerColor = Color.Transparent
-        ),
-        navigationIcon = {
-            IconButton(onClick = onClose) {
-                Icon(
-                    imageVector = Symbols.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "Close search"
-                )
-            }
-        },
-        title = {
-            MatteShell(
-                shape = RoundedCornerShape(24.dp),
-                containerColor = MaterialTheme.colorScheme.pageTrack(0.65f),
-                border = null,
+    if (searchResults.isEmpty()) {
+        SettingsCard {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = 8.dp)
+                    .padding(horizontal = 20.dp, vertical = 24.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 44.dp)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Symbols.Outlined.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                Icon(
+                    imageVector = Symbols.Outlined.SearchOff,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(32.dp)
+                )
+                Text(
+                    text = "No Settings Match",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Try Searching for Theme, Widget, Backup, Haptics or Permissions.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    } else {
+        SegmentedSettingsCard {
+            searchResults.forEach { entry ->
+                item {
+                    SettingsRow(
+                        title = entry.title,
+                        subtitle = "${entry.section} · ${entry.subtitle}",
+                        icon = entry.icon,
+                        onClick = { onSelectEntry(entry) },
+                        showDivider = false
                     )
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        val fieldState = rememberTextFieldState(query)
-                        LaunchedEffect(query) {
-                            if (fieldState.text.toString() != query) {
-                                fieldState.setTextAndPlaceCursorAtEnd(query)
-                            }
-                        }
-                        LaunchedEffect(fieldState) {
-                            snapshotFlow { fieldState.text.toString() }.collect { current ->
-                                if (current != query) onQueryChange(current)
-                            }
-                        }
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "Search settings",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        BasicTextField(
-                            state = fieldState,
-                            lineLimits = TextFieldLineLimits.SingleLine,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester)
-                                .testTag("settings_search_input")
-                        )
-                    }
-                    if (query.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onQueryChange("") },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Symbols.Outlined.Close,
-                                contentDescription = "Clear search",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
                 }
             }
         }
-    )
+    }
 }

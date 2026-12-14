@@ -47,12 +47,6 @@ internal data class GalleryFilterState(
             surfaceTone != SurfaceToneFilter.Any ||
             design != DesignFilter.Any
 
-    val activeFacetCount: Int
-        get() = (if (category != null) 1 else 0) +
-            (if (colorMode != ColorModeFilter.Any) 1 else 0) +
-            (if (surfaceTone != SurfaceToneFilter.Any) 1 else 0) +
-            (if (design != DesignFilter.Any) 1 else 0)
-
     fun clear(): GalleryFilterState = GalleryFilterState()
 
     fun matches(look: Look): Boolean {

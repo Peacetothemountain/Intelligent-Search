@@ -1,5 +1,8 @@
 package com.pixel.intelligentsearch.feature.search
 
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.get
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.core.system.GoogleApps
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import android.content.ClipData
@@ -108,6 +111,10 @@ internal object ClipboardLens {
      * over the clip. Returns whether Lens opened; says so when it couldn't.
      */
     fun searchClipboardImage(context: Context): Boolean {
+        val prefs = SettingsManager.storedPrefs(context)
+        if (NetworkPolicy.torSelected(prefs) || !prefs[SettingsManager.SEARCH_WEB]) {
+            return false
+        }
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         val description = clipboard?.primaryClipDescription
         val clip = if (isImage(description)) clipboard?.primaryClip else null

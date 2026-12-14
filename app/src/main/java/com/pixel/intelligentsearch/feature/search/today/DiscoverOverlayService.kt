@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.search.today
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -188,7 +189,10 @@ internal interface DiscoverOverlayEntryPoint {
  */
 class DiscoverOverlayService : Service() {
 
+    private data class BindingKey(val comparison: Intent.FilterComparison?)
+
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val activeBindings = mutableSetOf<BindingKey>()
     private var session: OverlaySession? = null
     @Volatile
     private var activeSessionOwnerUid = INVALID_UID
@@ -309,7 +313,10 @@ class DiscoverOverlayService : Service() {
             }
             if (code in TX_START_SCROLL..TX_START_SEARCH) {
                 val callingUid = Binder.getCallingUid()
-                if (!isAuthorizedCallerUid(callingUid)) {
+                // Fast-path 120 Hz scroll frames from the already-authorized session owner without PackageManager IPC.
+                val authorized = (code == TX_ON_SCROLL && callingUid == activeSessionOwnerUid && callingUid != INVALID_UID) ||
+                    isAuthorizedCallerUid(callingUid)
+                if (!authorized) {
                     Log.w(TAG, "Rejecting overlay transaction $code from unauthorized uid $callingUid")
                     return false
                 }
@@ -474,15 +481,30 @@ class DiscoverOverlayService : Service() {
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    override fun onBind(intent: Intent?): IBinder {
+        activeBindings.add(BindingKey(intent?.let(Intent::FilterComparison)))
+        return binder
+    }
+
+    override fun onRebind(intent: Intent?) {
+        activeBindings.add(BindingKey(intent?.let(Intent::FilterComparison)))
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        mainHandler.post { detachWindow(isChangingConfigs = false) }
-        return false
+        activeBindings.remove(BindingKey(intent?.let(Intent::FilterComparison)))
+        if (activeBindings.isEmpty() || session?.isHostAlive() == false) {
+            mainHandler.post {
+                if (activeBindings.isEmpty() || session?.isHostAlive() == false) {
+                    detachWindow(isChangingConfigs = false)
+                }
+            }
+        }
+        return true
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        activeBindings.clear()
         scrollDispatchScheduled.set(false)
         pendingScrollOwnerUid = INVALID_UID
         configChangeState = null
@@ -565,9 +587,10 @@ class DiscoverOverlayService : Service() {
         if (isKeyguardLocked()) return
         val currentSession = session
         if (currentSession != null && currentSession.ownerUid != callingUid) return
+        val cleanQuery = com.pixel.intelligentsearch.feature.search.SelectedTextSearchActivity.sanitize(query)
         val intent = Intent(this, SearchActivity::class.java).apply {
             action = Intent.ACTION_SEARCH
-            if (!query.isNullOrBlank()) putExtra(SearchManager.QUERY, query)
+            if (cleanQuery.isNotEmpty()) putExtra(SearchManager.QUERY, cleanQuery)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         runCatching { startActivity(intent) }
@@ -575,6 +598,7 @@ class DiscoverOverlayService : Service() {
     }
 
     private class CallbackProxy(private val remote: IBinder) {
+        fun isAlive(): Boolean = remote.isBinderAlive
         fun overlayScrollChanged(progress: Float) {
             val data = Parcel.obtain()
             try {
@@ -690,10 +714,15 @@ class DiscoverOverlayService : Service() {
 
         fun currentProgress(): Float = progress
         fun isMounted(): Boolean = mounted
+        fun isHostAlive(): Boolean = token.isBinderAlive && (callback?.isAlive() != false)
 
         fun attach(): Boolean {
             if (windowManager == null) return false
-            callback?.linkToDeath(deathRecipient)
+            if (callback != null) {
+                callback.linkToDeath(deathRecipient)
+            } else {
+                runCatching { token.linkToDeath(deathRecipient, 0) }
+            }
 
             val container = OverlayContainer(
                 context = themedContext,
@@ -766,18 +795,23 @@ class DiscoverOverlayService : Service() {
                                             onBack = { closeOverlay(animated = true) },
                                             onSearch = { query ->
                                                 closeOverlay(animated = false)
-                                                val searchIntent = Intent(service, SearchActivity::class.java).apply {
-                                                    action = Intent.ACTION_SEARCH
-                                                    putExtra(SearchManager.QUERY, query)
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                                }
+                                                val searchIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
+                                                    Intent(service, SearchActivity::class.java).apply {
+                                                        action = Intent.ACTION_SEARCH
+                                                        if (query.isNotBlank()) {
+                                                            putExtra(SearchManager.QUERY, query)
+                                                            putExtra(com.pixel.intelligentsearch.MainActivity.EXTRA_CONFIRMED_QUERY, true)
+                                                        }
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                                    }
+                                                )
                                                 runCatching { service.startActivity(searchIntent) }
                                             },
                                             onOpenSettings = {
                                                 closeOverlay(animated = false)
                                                 val settingsIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
                                                     Intent(service, SettingsActivity::class.java).apply {
-                                                        putExtra("extra_screen", "appearance")
+                                                        putExtra("extra_screen", "search_behavior")
                                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                                     }
                                                 )
@@ -835,7 +869,11 @@ class DiscoverOverlayService : Service() {
             cancelIdleUnmount()
             cancelAnimator()
             setMotionPacing(false)
-            callback?.unlinkToDeath(deathRecipient)
+            if (callback != null) {
+                callback.unlinkToDeath(deathRecipient)
+            } else {
+                runCatching { token.unlinkToDeath(deathRecipient, 0) }
+            }
             val wasMounted = mounted
             if (countedVisible) {
                 countedVisible = false
@@ -902,8 +940,11 @@ class DiscoverOverlayService : Service() {
             applyProgress(restored, notifyLauncher = true)
         }
 
+        private var scrollLocked = false
+
         fun startScroll() {
-            if (isDeviceLocked()) return
+            scrollLocked = isDeviceLocked()
+            if (scrollLocked) return
             cancelAnimator()
             scrolling = true
             lastScrollProgress = progress
@@ -917,7 +958,7 @@ class DiscoverOverlayService : Service() {
         }
 
         fun onScroll(rawProgress: Float) {
-            if (isDeviceLocked()) return
+            if (if (scrolling) scrollLocked else isDeviceLocked()) return
             val clamped = rawProgress.coerceIn(0f, 1f)
             val now = System.nanoTime()
             if (lastScrollTimeNanos == 0L) {
@@ -947,6 +988,7 @@ class DiscoverOverlayService : Service() {
 
         fun endScroll() {
             scrolling = false
+            scrollLocked = false
             val staleVelocity = lastScrollTimeNanos != 0L && (System.nanoTime() - lastScrollTimeNanos) > 120_000_000L
             val releaseVelocity = if (staleVelocity) 0f else launcherScrollVelocityPxPerSec
             val target = if (isDeviceLocked()) {
@@ -1102,9 +1144,14 @@ class DiscoverOverlayService : Service() {
             }
         }
 
-        private fun animationsEnabled(): Boolean = runCatching {
-            Settings.Global.getFloat(service.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
-        }.getOrDefault(true)
+        private fun animationsEnabled(): Boolean {
+            if (isRobolectricTest) {
+                return runCatching {
+                    Settings.Global.getFloat(service.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+                }.getOrDefault(true)
+            }
+            return ValueAnimator.areAnimatorsEnabled()
+        }
     }
 
     /**
@@ -1348,38 +1395,40 @@ class DiscoverOverlayService : Service() {
             context: Context,
             @Suppress("UNUSED_PARAMETER") contract: ActivityResultContract<*, *>?,
             input: Any?
-        ): Intent = Intent(context, DiscoverActivity::class.java).apply {
-            action = DiscoverActivity.ACTION_OPEN_DISCOVER
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            when (input) {
-                is Intent -> when (input.action) {
-                    AppWidgetManager.ACTION_APPWIDGET_BIND -> {
-                        putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_ADD_WIDGET)
-                        val widgetId = input.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
-                        if (widgetId != 0) putExtra(EXTRA_PENDING_WIDGET_ID, widgetId)
-                        val provider = input.getParcelableExtraCompat(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, ComponentName::class.java)
-                        provider?.flattenToString()?.let { putExtra(EXTRA_PENDING_WIDGET_PROVIDER, it) }
+        ): Intent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
+            Intent(context, DiscoverActivity::class.java).apply {
+                action = DiscoverActivity.ACTION_OPEN_DISCOVER
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                when (input) {
+                    is Intent -> when (input.action) {
+                        AppWidgetManager.ACTION_APPWIDGET_BIND -> {
+                            putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_ADD_WIDGET)
+                            val widgetId = input.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
+                            if (widgetId != 0) putExtra(EXTRA_PENDING_WIDGET_ID, widgetId)
+                            val provider = input.getParcelableExtraCompat(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, ComponentName::class.java)
+                            provider?.flattenToString()?.let { putExtra(EXTRA_PENDING_WIDGET_PROVIDER, it) }
+                        }
+                        AppWidgetManager.ACTION_APPWIDGET_CONFIGURE -> {
+                            putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_CONFIGURE_WIDGET)
+                            val widgetId = input.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
+                            if (widgetId != 0) putExtra(EXTRA_PENDING_WIDGET_ID, widgetId)
+                            input.component?.flattenToString()?.let { putExtra(EXTRA_PENDING_WIDGET_CONFIGURE, it) }
+                        }
                     }
-                    AppWidgetManager.ACTION_APPWIDGET_CONFIGURE -> {
-                        putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_CONFIGURE_WIDGET)
-                        val widgetId = input.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
-                        if (widgetId != 0) putExtra(EXTRA_PENDING_WIDGET_ID, widgetId)
-                        input.component?.flattenToString()?.let { putExtra(EXTRA_PENDING_WIDGET_CONFIGURE, it) }
-                    }
-                }
-                is String -> {
-                    putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_PERMISSION)
-                    putExtra(EXTRA_PENDING_PERMISSIONS, arrayOf(input))
-                }
-                is Array<*> -> {
-                    val perms = input.filterIsInstance<String>().toTypedArray()
-                    if (perms.isNotEmpty()) {
+                    is String -> {
                         putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_PERMISSION)
-                        putExtra(EXTRA_PENDING_PERMISSIONS, perms)
+                        putExtra(EXTRA_PENDING_PERMISSIONS, arrayOf(input))
+                    }
+                    is Array<*> -> {
+                        val perms = input.filterIsInstance<String>().toTypedArray()
+                        if (perms.isNotEmpty()) {
+                            putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_PERMISSION)
+                            putExtra(EXTRA_PENDING_PERMISSIONS, perms)
+                        }
                     }
                 }
             }
-        }
+        )
 
         private fun <T> Bundle.getParcelableCompat(key: String, clazz: Class<T>): T? =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -156,7 +156,7 @@ internal fun SheetTitle(text: String, modifier: Modifier = Modifier) {
         text,
         style = MaterialTheme.typography.headlineSmall,
         color = MaterialTheme.colorScheme.onSurface,
-        modifier = modifier.padding(top = 8.dp, bottom = 8.dp).semantics { heading() }
+        modifier = modifier.padding(top = 0.dp, bottom = 8.dp).semantics { heading() }
     )
 }
 
@@ -204,7 +204,8 @@ internal fun SheetButtonGroup(modifier: Modifier = Modifier, gap: Dp = 8.dp, con
             row.map { buttons[it].measure(androidx.compose.ui.unit.Constraints.fixedWidth(each)) }
         }
         val heights = placed.map { row -> row.maxOfOrNull { it.height } ?: 0 }
-        layout(width, heights.sum()) {
+        val totalHeight = heights.sum() + if (heights.size > 1) g * (heights.size - 1) else 0
+        layout(width, totalHeight) {
             var y = 0
             placed.forEachIndexed { r, row ->
                 var x = 0
@@ -212,7 +213,7 @@ internal fun SheetButtonGroup(modifier: Modifier = Modifier, gap: Dp = 8.dp, con
                     it.placeRelative(x, y + (heights[r] - it.height) / 2)
                     x += it.width + g
                 }
-                y += heights[r]
+                y += heights[r] + g
             }
         }
     }

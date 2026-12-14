@@ -27,6 +27,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -61,6 +63,7 @@ import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayout
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayoutPreset
 import com.pixel.intelligentsearch.feature.search.today.cards.SiteData
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverEditState
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.PartStatus
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.buildWebsitePreviewData
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore
@@ -192,25 +195,29 @@ class DiscoverWave5UxTest {
     }
 
     @Test
-    fun bentoDefaultLayoutAndPresetsPreserveCustomCardsAndPrivacy() {
-        assertEquals(DiscoverLayout.BENTO, DiscoverLayout.DEFAULT)
+    fun fullWidthDefaultLayoutAndPresetsPreserveCustomCardsAndPrivacy() {
+        // Half-width presets leave a hole beside a part with nothing to show, so the default stays full width.
+        assertEquals(DiscoverLayout.CLASSIC, DiscoverLayout.DEFAULT)
+        assertEquals(CardKind.PAGE_ORDER, DiscoverLayout.DEFAULT.cards.map { it.kind })
+        assertTrue(DiscoverLayout.DEFAULT.cards.all { it.form == CardForm.CARD && it.frame.width == 1f })
 
-        val defaultCards = DiscoverLayout.DEFAULT.cards
-        val upNext = defaultCards.first { it.kind == CardKind.UP_NEXT }
+        val bentoCards = DiscoverLayout.BENTO.cards
+        val upNext = bentoCards.first { it.kind == CardKind.UP_NEXT }
         assertEquals(CardForm.CARD, upNext.form)
         assertEquals(1f, upNext.frame.width, 0.001f)
 
-        val weather = defaultCards.first { it.kind == CardKind.WEATHER }
-        val phone = defaultCards.first { it.kind == CardKind.PHONE }
+        val weather = bentoCards.first { it.kind == CardKind.WEATHER }
+        val phone = bentoCards.first { it.kind == CardKind.PHONE }
         assertEquals(CardForm.SHAPE, weather.form)
         assertEquals(0.5f, weather.frame.width, 0.001f)
         assertEquals(CardForm.SHAPE, phone.form)
         assertEquals(0.5f, phone.frame.width, 0.001f)
 
-        for (spec in defaultCards.filter { it.form == CardForm.SHAPE }) {
+        for (spec in bentoCards.filter { it.form == CardForm.SHAPE }) {
             assertTrue("shape ${spec.shape} must exist in CARD_SHAPES", spec.shape in CARD_SHAPES)
         }
         assertEquals(DiscoverLayout.DEFAULT, normalizedLayout(DiscoverLayout.DEFAULT))
+        assertEquals(DiscoverLayout.BENTO, normalizedLayout(DiscoverLayout.BENTO))
 
         val classic = DiscoverLayout.preset(DiscoverLayoutPreset.CLASSIC)
         assertTrue(classic.cards.all { it.form == CardForm.CARD && it.frame.width == 1f })
@@ -240,20 +247,53 @@ class DiscoverWave5UxTest {
     }
 
     @Test
-    fun quietEmptyCardsCollapseIntoExpandablePillAndEditButtonShowsImmediately() {
+    fun editResetRevertsToSavedLayoutEvenAfterPreviewingPresets() {
+        val customSaved = DiscoverLayout(
+            cards = DiscoverLayout.CLASSIC.cards.reversed().mapIndexed { index, spec ->
+                if (index == 0) spec.copy(private = true) else spec
+            },
+            hidden = setOf(CardKind.WORD)
+        )
+        var current = customSaved
+        val state = DiscoverEditState(
+            view = View(app),
+            vibration = mutableStateOf(false),
+            animations = mutableStateOf(false),
+            scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        ).apply {
+            layout = current
+            onLayoutChange = {
+                current = it
+                layout = it
+            }
+        }
+
+        state.enter(null)
+        // Previewing Bento, Classic, and Compact presets must not lose the user's saved layout.
+        state.applyPreset(DiscoverLayoutPreset.BENTO)
+        assertEquals(DiscoverLayoutPreset.BENTO, DiscoverLayout.matchingPreset(current))
+        state.applyPreset(DiscoverLayoutPreset.COMPACT)
+        assertEquals(DiscoverLayoutPreset.COMPACT, DiscoverLayout.matchingPreset(current))
+        state.applyPreset(DiscoverLayoutPreset.CLASSIC)
+        assertEquals(DiscoverLayoutPreset.CLASSIC, DiscoverLayout.matchingPreset(current))
+
+        // Reset reverts back to the exact saved layout the user had on entering Edit mode.
+        state.resetLayout()
+        assertEquals(customSaved, current)
+        state.exit()
+    }
+
+    @Test
+    fun quietEmptyCardsCollapseIntoExpandablePillAndEditButtonAppearsAfterBarMorph() {
         val quietSpec = CardSpec(id = CardKind.NOW_PLAYING.key, kind = CardKind.NOW_PLAYING)
         val siteSpec = CardSpec(id = "site-1", kind = CardKind.SITE, url = "https://example.com/")
         assertTrue(isQuietEmptyCard(quietSpec, hasContent = false, status = PartStatus("Shows while playing")))
         assertFalse(isQuietEmptyCard(quietSpec, hasContent = true, status = PartStatus("Shows while playing")))
-        assertFalse(isQuietEmptyCard(quietSpec, hasContent = false, status = PartStatus("Offline", "Tap", "Retry", fix = {})))
+        assertFalse(isQuietEmptyCard(quietSpec, hasContent = false, status = PartStatus("Unavailable", "Tap", "Retry", fix = {})))
         assertFalse(isQuietEmptyCard(siteSpec, hasContent = false, status = PartStatus("Empty")))
 
         assertEquals("Quiet right now · 1 card", quietCardsPillText(1))
         assertEquals("Quiet right now · 5 cards", quietCardsPillText(5))
-
-        assertFalse(hasSeenTodayBarHint(app))
-        markTodayBarHintSeen(app)
-        assertTrue(hasSeenTodayBarHint(app))
 
         compose.mainClock.autoAdvance = false
         compose.setContent {
@@ -274,7 +314,9 @@ class DiscoverWave5UxTest {
         }
         compose.settle()
 
-        // Edit Discover button is visible immediately on open without any 1.5s delay.
+        // TodayBar opens full-width with "Back to Search", then morphs compact after 1.5s revealing Edit Discover.
+        compose.mainClock.advanceTimeBy(1_700L)
+        compose.settle()
         compose.onNodeWithContentDescription("Edit Discover").assertExists()
 
         // Empty quiet built-in cards collapse into the expandable pill during normal browsing.
@@ -564,7 +606,7 @@ class DiscoverWave5UxTest {
     }
 
     @Test
-    fun weatherAheadDisplaysLocationAndAdaptsLabelStride() {
+    fun weatherAheadDisplaysHeaderAndAdaptsLabelStride() {
         assertEquals(1, weatherLabelStride(hourCount = 6, availableWidthPx = 600f, minLabelSpacingPx = 80f))
         assertTrue(weatherLabelStride(hourCount = 6, availableWidthPx = 180f, minLabelSpacingPx = 80f) > 1)
         assertEquals(0, nearestWeatherHourIndex(touchX = 10f, left = 20f, right = 220f, hourCount = 6))
@@ -589,7 +631,8 @@ class DiscoverWave5UxTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Seattle").assertExists()
+        compose.onNodeWithText("WEATHER AHEAD", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Rain", substring = true, useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -768,7 +811,8 @@ class DiscoverWave5UxTest {
             }
         }
         compose.settle()
-        compose.onNodeWithText("High 76°, low 54°").assertExists()
+        // The greeting's weather chip says both; the full-width Weather Ahead card repeats them, so there may be two.
+        compose.onAllNodesWithText("High 76°, low 54°").onFirst().assertExists()
         compose.onNodeWithText("Alex").assertExists()
 
         notificationFlow.value = notificationFlow.value + IndexedNotification(

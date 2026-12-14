@@ -67,7 +67,7 @@ class RandomAnswerCardTest {
 
         compose.onNodeWithText("Heads").assertExists()
         compose.onNodeWithText("Coin flip").assertExists()
-        compose.onNodeWithText("Flip again")
+        compose.onNodeWithText("Flip Again")
             .assertExists()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
@@ -78,7 +78,7 @@ class RandomAnswerCardTest {
 
         compose.onNodeWithText("7").assertExists()
         compose.onNodeWithText("Dice roll · 2d6: 2 + 5").assertExists()
-        compose.onNodeWithText("Roll again")
+        compose.onNodeWithText("Roll Again")
             .assertExists()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
@@ -88,7 +88,7 @@ class RandomAnswerCardTest {
         compose.waitForIdle()
 
         compose.onNodeWithText("42").assertExists()
-        compose.onNodeWithText("Re-roll")
+        compose.onNodeWithText("Re-Roll")
             .assertExists()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
@@ -108,13 +108,13 @@ class RandomAnswerCardTest {
         }
 
         compose.onNodeWithText("Heads").assertExists()
-        compose.onNodeWithText("Flip again").performClick()
+        compose.onNodeWithText("Flip Again").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("Tails").assertExists()
         assertEquals(listOf(HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE), RecordingViewHaptics.played)
 
-        compose.onNodeWithText("Flip again").performClick()
+        compose.onNodeWithText("Flip Again").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("Heads").assertExists()
@@ -143,7 +143,7 @@ class RandomAnswerCardTest {
             }
         }
 
-        compose.onNodeWithText("Flip again").performClick()
+        compose.onNodeWithText("Flip Again").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Tails").assertExists()
 
@@ -154,7 +154,7 @@ class RandomAnswerCardTest {
         compose.onNodeWithText("5").assertExists()
         compose.onNodeWithText("Dice roll · 2d6: 2 + 3").assertExists()
 
-        compose.onNodeWithText("Roll again").performClick()
+        compose.onNodeWithText("Roll Again").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("11").assertExists()

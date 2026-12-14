@@ -36,7 +36,8 @@ import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.theme.MaterialYouPaletteHelper
 
-private val ACTION_ICON_OPTIONS = listOf(
+/** Material Design circle button options selectable in the Widget Action Icon picker. */
+internal val MATERIAL_CIRCLE_ACTION_OPTIONS: List<Triple<String, String, Int?>> = listOf(
     Triple("None", "None", null),
     Triple("Search", "Search", R.drawable.ic_search_lens_expressive),
     Triple("Assistant", "Assistant", R.drawable.ic_lens_action),
@@ -69,7 +70,8 @@ internal fun WidgetAppearanceTab(
     fields: WidgetDraftFields,
     themeStyle: MutableState<String>,
     // The Doodles switch takes effect at once on the widget (the editor decides when it can).
-    onShowDoodlesChanged: (Boolean) -> Unit = {}
+    onShowDoodlesChanged: (Boolean) -> Unit = {},
+    onActionIconTapped: () -> Unit = {}
 ) {
     var localMaterialGIconTheme by fields::materialGIconTheme
     var localShowGIcon by fields::showGIcon
@@ -124,11 +126,12 @@ internal fun WidgetAppearanceTab(
         // Connected Material 3 1.5 expressive group inside the card: 2dp inner gaps, soft outer corners, active pill.
         SettingsCard(lit = false, title = "Widget Action Icon") {
             ShellSelector(
-                options = ACTION_ICON_OPTIONS,
-                selected = ACTION_ICON_OPTIONS.firstOrNull { it.first == currentAction } ?: ACTION_ICON_OPTIONS.first(),
+                options = MATERIAL_CIRCLE_ACTION_OPTIONS,
+                selected = MATERIAL_CIRCLE_ACTION_OPTIONS.firstOrNull { it.first == currentAction } ?: MATERIAL_CIRCLE_ACTION_OPTIONS.first(),
                 onSelect = {
                     localActionIcon = it.first
                     actionTaps[it.first] = (actionTaps[it.first] ?: 0) + 1
+                    onActionIconTapped()
                 },
                 itemHeight = 64.dp,
                 contentPadding = 6.dp,

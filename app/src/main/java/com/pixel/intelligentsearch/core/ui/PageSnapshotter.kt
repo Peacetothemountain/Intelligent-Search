@@ -1,16 +1,16 @@
 package com.pixel.intelligentsearch.core.ui
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.os.Build
 import android.os.Handler
-import android.os.HandlerThread
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.Window
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
+import com.pixel.intelligentsearch.core.util.AsyncHandlerWorker
 
 /**
  * Takes a picture of a page as another page opens over it (the back animation shows it underneath): a copy of the
@@ -26,8 +26,7 @@ internal class PageSnapshotter(private val window: () -> Window?) {
     private class PendingRequest(val window: Window, val bounds: Rect, val onPicture: (ImageBitmap?) -> Unit)
 
     private val threadLock = Any()
-    private var thread: HandlerThread? = null
-    private var worker: Handler? = null
+    private var worker: AsyncHandlerWorker? = null
     private val main = Handler(Looper.getMainLooper())
     // The copy's destination, kept across back-to-back pictures (16 MB at the owner's phone's size) and recycled
     // after a short idle period so native heap isn't pinned after visiting one subpage; the worker's only.
@@ -40,7 +39,7 @@ internal class PageSnapshotter(private val window: () -> Window?) {
     @Volatile private var released = false
     // Robolectric's PixelCopy draws the views itself, on the thread that asks, which Compose can't have off the main
     // thread: no pictures there, as there were none from the renderer before it.
-    private val pictureless = Build.FINGERPRINT == "robolectric"
+    private val pictureless = isRobolectricTest
 
     private val trimScratchRunnable = Runnable {
         if (!inFlight) {
@@ -49,14 +48,10 @@ internal class PageSnapshotter(private val window: () -> Window?) {
         }
     }
 
-    private fun ensureWorker(): Handler? = synchronized(threadLock) {
+    private fun ensureWorker(): AsyncHandlerWorker? = synchronized(threadLock) {
         if (released) return null
         worker?.let { return it }
-        val started = HandlerThread("PagePicture").apply { start() }
-        val handler = Handler(started.looper)
-        thread = started
-        worker = handler
-        handler
+        AsyncHandlerWorker("PagePicture").also { worker = it }
     }
 
     /**
@@ -69,14 +64,17 @@ internal class PageSnapshotter(private val window: () -> Window?) {
         val w = ensureWorker() ?: return onPicture(null)
         val copyOf = Rect(bounds)
         val posted = w.post {
-            w.removeCallbacks(trimScratchRunnable)
-            if (released || releasePending) {
+            val handler = w.readyHandlerOrNull()
+            if (handler == null || released || releasePending) {
                 deliver(null, onPicture)
-            } else if (inFlight) {
+                return@post
+            }
+            handler.removeCallbacks(trimScratchRunnable)
+            if (inFlight) {
                 pending?.let { deliver(null, it.onPicture) }
                 pending = PendingRequest(window, copyOf, onPicture)
             } else {
-                copy(w, window, copyOf, onPicture)
+                copy(handler, window, copyOf, onPicture)
             }
         }
         if (!posted) onPicture(null)
@@ -156,8 +154,7 @@ internal class PageSnapshotter(private val window: () -> Window?) {
         scratch?.recycle()
         scratch = null
         synchronized(threadLock) {
-            thread?.quitSafely()
-            thread = null
+            worker?.quitSafely()
             worker = null
         }
     }
@@ -167,7 +164,7 @@ internal class PageSnapshotter(private val window: () -> Window?) {
     }
 
     fun release() {
-        val w: Handler?
+        val w: AsyncHandlerWorker?
         synchronized(threadLock) {
             released = true
             w = worker

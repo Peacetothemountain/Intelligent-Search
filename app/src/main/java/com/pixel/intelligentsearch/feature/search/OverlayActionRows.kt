@@ -9,10 +9,6 @@ import com.pixel.intelligentsearch.core.ui.copyAnswerText
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -58,8 +54,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -84,6 +80,7 @@ import com.pixel.intelligentsearch.core.ai.AiAnswerState
 import com.pixel.intelligentsearch.core.ai.AiProvider
 import com.pixel.intelligentsearch.core.ai.chosenModel
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+import com.pixel.intelligentsearch.core.theme.raisedContainer
 import com.pixel.intelligentsearch.core.ui.AnimatedCopyChip
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
 import com.pixel.intelligentsearch.feature.settings.bouncyClickable
@@ -227,7 +224,7 @@ internal fun AiAnswerCard(
     val blocks = remember(state) {
         if (state is AiAnswerState.Answer && !reported) parseMarkdownBlocks(state.text) else emptyList()
     }
-    val isLongAnswer = state is AiAnswerState.Answer && !reported && (
+    val isLongAnswer = state is AiAnswerState.Answer && state.done && !reported && (
         state.text.length > AI_COLLAPSE_CHAR_THRESHOLD ||
             blocks.size > AI_COLLAPSE_BLOCK_THRESHOLD ||
             state.text.count { it == '\n' } >= AI_COLLAPSE_NEWLINE_THRESHOLD
@@ -245,7 +242,7 @@ internal fun AiAnswerCard(
         )
         Spacer(modifier = Modifier.height(12.dp))
         when (state) {
-            is AiAnswerState.Asking -> AiThinkingShimmer(providerName = state.provider.displayName, animate = animate)
+            is AiAnswerState.Asking -> AiThinkingRow(providerName = state.provider.displayName)
             is AiAnswerState.Answer -> if (reported) {
                 Text(
                     text = "You reported this answer, so it's hidden.",
@@ -255,10 +252,12 @@ internal fun AiAnswerCard(
                 )
             } else {
                 val colors = MaterialTheme.colorScheme
+                val collapsed = isLongAnswer && !isExpanded
+                val sizeSpec = if (state.done) ExpressiveMotionTokens.Spatial.ExpressiveDefault<androidx.compose.ui.unit.IntSize>() else tween(180)
                 val bodyModifier = Modifier
                     .fillMaxWidth()
-                    .then(if (animate) Modifier.animateContentSize(ExpressiveMotionTokens.Spatial.ExpressiveDefault()) else Modifier)
-                    .then(if (isLongAnswer && !isExpanded) Modifier.heightIn(max = 220.dp).clipToBounds() else Modifier)
+                    .then(if (animate) Modifier.animateContentSize(sizeSpec) else Modifier)
+                    .then(if (collapsed) Modifier.heightIn(max = 220.dp).clipToBounds() else Modifier)
                     .semantics { if (state.done) liveRegion = LiveRegionMode.Polite }
                 Box(modifier = bodyModifier) {
                     SelectionContainer {
@@ -291,10 +290,15 @@ internal fun AiAnswerCard(
                             }
                         }
                     }
-                }
-                if (!state.done) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    AiStreamingCursorRow(animate = animate)
+                    if (collapsed) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(40.dp)
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, colors.raisedContainer)))
+                        )
+                    }
                 }
                 if (state.truncated) {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -320,7 +324,7 @@ internal fun AiAnswerCard(
             }
             if (isLongAnswer && !reported) {
                 AnswerChip(
-                    label = if (isExpanded) "Show less" else "Show more",
+                    label = if (isExpanded) "Show Less" else "Show More",
                     icon = if (isExpanded) Symbols.Filled.ExpandLess else Symbols.Filled.ExpandMore
                 ) { isExpanded = !isExpanded }
             }
@@ -358,69 +362,18 @@ internal fun AiAnswerCard(
 }
 
 @Composable
-private fun AiThinkingShimmer(providerName: String, animate: Boolean) {
-    val pulseAlphaState = if (animate) {
-        val transition = rememberInfiniteTransition(label = "ai_thinking_shimmer")
-        transition.animateFloat(
-            initialValue = 0.28f,
-            targetValue = 0.72f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 850),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "ai_shimmer_alpha"
-        )
-    } else {
-        null
-    }
-    Column(
+private fun AiThinkingRow(providerName: String) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .semantics { liveRegion = LiveRegionMode.Polite },
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ExpressiveLoadingIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text(
-                text = "Asking $providerName…",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        val barColor = MaterialTheme.colorScheme.surfaceContainerHighest
-        val shimmerAlpha = Modifier.graphicsLayer { alpha = pulseAlphaState?.value ?: 0.45f }
-        Box(modifier = Modifier.fillMaxWidth(0.92f).height(12.dp).then(shimmerAlpha).background(barColor, RoundedCornerShape(6.dp)))
-        Box(modifier = Modifier.fillMaxWidth(0.76f).height(12.dp).then(shimmerAlpha).background(barColor, RoundedCornerShape(6.dp)))
-        Box(modifier = Modifier.fillMaxWidth(0.54f).height(12.dp).then(shimmerAlpha).background(barColor, RoundedCornerShape(6.dp)))
-    }
-}
-
-@Composable
-private fun AiStreamingCursorRow(animate: Boolean) {
-    val cursorAlphaState = if (animate) {
-        val transition = rememberInfiniteTransition(label = "ai_streaming_cursor")
-        transition.animateFloat(
-            initialValue = 0.25f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 520),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "ai_cursor_alpha"
-        )
-    } else {
-        null
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .graphicsLayer { alpha = cursorAlphaState?.value ?: 0.85f }
-                .background(MaterialTheme.colorScheme.primary, CircleShape)
-        )
+        ExpressiveLoadingIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         Text(
-            text = "Streaming…",
-            style = MaterialTheme.typography.labelMedium,
+            text = "Asking $providerName…",
+            style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -458,7 +411,7 @@ private fun MarkdownCodeBlockCard(
                 IconButton(onClick = onCopy) {
                     Icon(
                         imageVector = Symbols.Outlined.ContentCopy,
-                        contentDescription = "Copy code",
+                        contentDescription = "Copy Code",
                         tint = scheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
@@ -480,12 +433,14 @@ private fun MarkdownCodeBlockCard(
 }
 
 /** Parsed block-level Markdown unit for AI answers. */
+@androidx.compose.runtime.Immutable
 internal sealed interface MarkdownBlock {
     data class CodeBlock(val language: String?, val code: String) : MarkdownBlock
     data class TextBlock(val lines: List<MarkdownLine>) : MarkdownBlock
 }
 
 /** Parsed line inside a [MarkdownBlock.TextBlock]. */
+@androidx.compose.runtime.Immutable
 internal sealed interface MarkdownLine {
     data class Heading(val level: Int, val text: String) : MarkdownLine
     data class Bullet(val text: String) : MarkdownLine
@@ -724,32 +679,6 @@ private fun findClosingEmphasis(line: String, start: Int, marker: Char): Int {
         idx++
     }
     return -1
-}
-
-/**
- * Compatibility helper rendering [text] to a single [AnnotatedString] using the upgraded block-aware Markdown parser
- * (supporting fenced code blocks in monospace, inline monospace code, **bold**, *italics*, numbered/bullet lists,
- * headings, and safe `[links](url)`).
- */
-internal fun markdownLite(
-    text: String,
-    codeBackground: Color,
-    linkColor: Color = Color.Unspecified
-): AnnotatedString = buildAnnotatedString {
-    val blocks = parseMarkdownBlocks(text)
-    blocks.forEachIndexed { index, block ->
-        when (block) {
-            is MarkdownBlock.CodeBlock -> {
-                pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground))
-                append(block.code)
-                pop()
-            }
-            is MarkdownBlock.TextBlock -> {
-                append(renderMarkdownTextBlock(block, codeBackground, linkColor))
-            }
-        }
-        if (index < blocks.lastIndex) append('\n')
-    }
 }
 
 private fun isBullet(line: String): Boolean = line.trimStart().let { it.startsWith("- ") || it.startsWith("* ") }

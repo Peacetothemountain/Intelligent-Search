@@ -63,6 +63,13 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
+import com.pixel.intelligentsearch.feature.search.today.isInViewport
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -80,10 +87,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
-import androidx.graphics.shapes.toPath
 import com.pixel.intelligentsearch.core.security.SecurityPosture
 import com.pixel.intelligentsearch.core.security.SecurityPosture.Axis
 import com.pixel.intelligentsearch.core.system.openSettingsPage
+import com.pixel.intelligentsearch.core.ui.MorphPathBuilder
 import com.pixel.intelligentsearch.core.ui.geminiPlateIdleFlow
 import com.pixel.intelligentsearch.core.ui.materialYouGeminiPlate
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
@@ -277,6 +284,16 @@ private fun PostureRadar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val animationsEnabled by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val windowInfo = LocalWindowInfo.current
+    var isResumed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        isResumed = true
+        onPauseOrDispose { isResumed = false }
+    }
+    var inViewport by remember { mutableStateOf(true) }
+    val radarAnimated = animationsEnabled && isResumed && inViewport && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val count = checks.size
     val reach = remember(count) { List(count) { Animatable(0f) } }
     checks.forEachIndexed { i, check ->
@@ -321,7 +338,7 @@ private fun PostureRadar(
     val beam: State<Float>?
     val breath: State<Float>?
     val spin: State<Float>?
-    if (animationsEnabled) {
+    if (radarAnimated) {
         val transition = rememberInfiniteTransition(label = "postureRadar")
         val turn = (2 * PI).toFloat()
         beam = transition.animateFloat(0f, turn, infiniteRepeatable(tween(RADAR_SWEEP_MILLIS, easing = LinearEasing)), label = "radarBeam")
@@ -343,11 +360,15 @@ private fun PostureRadar(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                val shows = coords.isInViewport(windowInfo.containerSize)
+                if (shows != inViewport) inViewport = shows
+            }
             .clip(RoundedCornerShape(RADAR_PLATE_RADIUS))
             // The overlay search bar's own plate: deep Material You interior, light pooling along the bottom edge,
             // a soft rim glow, and that bottom light gently flowing.
             .materialYouGeminiPlate(cornerRadius = RADAR_PLATE_RADIUS)
-            .geminiPlateIdleFlow(idle = true)
+            .geminiPlateIdleFlow(idle = radarAnimated)
             .testTag(POSTURE_RADAR_TAG)
             .clearAndSetSemantics { contentDescription = description }
             .pointerInput(count, animationsEnabled) {
@@ -407,6 +428,7 @@ private fun PostureRadar(
                     val badgePath = android.graphics.Path()
                     val composeBadgePath = badgePath.asComposePath()
                     val matrix = android.graphics.Matrix()
+                    val pathBuilder = MorphPathBuilder()
                     val breathePx = 2.5.dp.toPx()
                     val iconSize = 16.dp.toPx()
                     val tints = colors.map { ColorFilter.tint(it) }
@@ -466,7 +488,7 @@ private fun PostureRadar(
                                 drawCircle(colors[i], s * (0.68f + 0.1f * pulse), p, alpha = (0.18f * e).coerceIn(0f, 1f))
                             }
                             val morph = (e + 0.6f * lit).coerceIn(0f, 1f)
-                            shapes[i].toPath(morph, badgePath)
+                            pathBuilder.build(shapes[i], morph, badgePath)
                             matrix.reset()
                             matrix.setScale(s, s)
                             matrix.postTranslate(p.x - s / 2f, p.y - s / 2f)
@@ -577,10 +599,11 @@ private fun PostureTile(check: SecurityPosture.AxisScore, isSelected: Boolean, o
                 .drawWithCache {
                     val path = android.graphics.Path()
                     val composePath = path.asComposePath()
+                    val pathBuilder = MorphPathBuilder()
                     val matrix = android.graphics.Matrix().apply { setScale(size.width, size.height) }
                     onDrawBehind {
                         val m = morph.value
-                        shapes.toPath(m.coerceIn(0f, 1f), path)
+                        pathBuilder.build(shapes, m.coerceIn(0f, 1f), path)
                         path.transform(matrix)
                         rotate(degrees = 45f * m) { drawPath(composePath, badgeFillState.value) }
                     }

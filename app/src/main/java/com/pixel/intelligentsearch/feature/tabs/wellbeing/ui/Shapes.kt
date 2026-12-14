@@ -29,8 +29,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.pixel.intelligentsearch.core.ui.MorphPathBuilder
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.core.graphics.drawable.toBitmap
@@ -56,19 +56,6 @@ internal object RangeShapes {
     fun of(r: Range) = when (r) { Range.Day -> sunny; Range.Week -> cookie7; Range.Month -> cookie12 }
 }
 
-/** Fills [polygon] (or [morph] at [progress]) centered in the draw area, turned by [degrees]. */
-internal fun DrawScope.drawShape(color: Color, polygon: RoundedPolygon? = null, morph: Morph? = null, progress: Float = 0f, degrees: Float = 0f) {
-    val p = android.graphics.Path()
-    if (morph != null) morph.toPath(progress, p) else polygon?.toPath(p)
-    val r = minOf(size.width, size.height) / 2f
-    val m = Matrix()
-    m.postRotate(degrees - 90f)
-    m.postScale(r, r)
-    m.postTranslate(size.width / 2f, size.height / 2f)
-    p.transform(m)
-    drawPath(p.asComposePath(), color)
-}
-
 /** A Material shape of [size] in [color] with [icon] in [iconColor] inside: the day mark, the empty-state mark. */
 @Composable
 internal fun ShapeMark(range: Range, size: Dp, color: Color, icon: ImageVector?, iconColor: Color, iconSize: Dp, modifier: Modifier = Modifier) {
@@ -91,14 +78,14 @@ internal fun ShapeMark(range: Range, size: Dp, color: Color, icon: ImageVector?,
     val morph = remember(from, to) { Morph(RangeShapes.of(from), RangeShapes.of(to)) }
     val androidPath = remember { android.graphics.Path() }
     val composePath = remember(androidPath) { androidPath.asComposePath() }
+    val pathBuilder = remember { MorphPathBuilder() }
     val matrix = remember { Matrix() }
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val p = progress.value
             val clamped = p.coerceIn(0f, 1f)
             val degrees = turn - 45f * (1f - p)
-            androidPath.rewind()
-            morph.toPath(clamped, androidPath)
+            pathBuilder.build(morph, clamped, androidPath)
             val r = minOf(this.size.width, this.size.height) / 2f
             matrix.reset()
             matrix.postRotate(degrees - 90f)

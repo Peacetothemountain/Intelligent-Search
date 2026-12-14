@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,8 +63,6 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 
 @Composable
 fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
@@ -237,7 +234,9 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding)
-                        .padding(horizontal = 16.dp)
+                        // 20dp: the page's 16dp plus the 4dp every settings card sits in, so these cards line up
+                        // with the Appearance cards this page opens from.
+                        .padding(horizontal = 20.dp)
                         .selectableGroup(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
@@ -447,6 +446,19 @@ fun CustomIconsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                     }
                                 }
                             }
+                        }
+                    }
+                    // With no icon pack installed the page is one card: say where the others come from, so it doesn't
+                    // read as a list that failed to load.
+                    if (installedPacks.isEmpty()) {
+                        item(key = "no_icon_packs_hint", contentType = "hint") {
+                            Text(
+                                text = "Install an Icon Pack from Google Play and It Shows Up Here.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp)
+                            )
                         }
                     }
                 }

@@ -150,12 +150,21 @@ internal fun SectionTitle(
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 28.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = scheme.primary, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp), modifier = Modifier.semantics { heading() })
+        Text(
+            title,
+            color = scheme.primary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp),
+            modifier = Modifier.weight(1f, fill = false).semantics { heading() }
+        )
         if (count != null) Box(
             Modifier.padding(start = 8.dp).heightIn(min = 26.dp).widthIn(min = maxOf(32.dp, 18.dp + 8.dp * count.toString().length)).background(scheme.primaryContainer, RoundedCornerShape(13.dp)).padding(horizontal = 6.dp),
             contentAlignment = Alignment.Center
         ) { Text("$count", color = scheme.onPrimaryContainer, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)) }
         badge?.invoke()
+        Spacer(Modifier.width(8.dp))
         Spacer(Modifier.weight(1f))
         trailing?.invoke()
     }
@@ -567,8 +576,8 @@ internal fun GalleryBrowseModeToggle(
         )
         entries.forEachIndexed { index, (choice, label, icon) ->
             val on = mode == choice
-            val inner by animateDpAsState(if (on) 20.dp else 6.dp, Springs.morph(), label = "browseMode")
-            val outer = 20.dp
+            val inner by animateDpAsState(if (on) 24.dp else 6.dp, Springs.morph(), label = "browseMode")
+            val outer = 24.dp
             val shape = if (index == 0) RoundedCornerShape(outer, inner, inner, outer)
             else RoundedCornerShape(inner, outer, outer, inner)
             Row(
@@ -635,6 +644,8 @@ internal fun GallerySearchAndFacets(
                 contentAlignment = Alignment.CenterStart
             ) {
                 val searchState = rememberTextFieldState(filter.query)
+                val latestFilter by androidx.compose.runtime.rememberUpdatedState(filter)
+                val latestOnChange by androidx.compose.runtime.rememberUpdatedState(onChange)
                 LaunchedEffect(filter.query) {
                     if (searchState.text.toString() != filter.query) {
                         searchState.setTextAndPlaceCursorAtEnd(filter.query)
@@ -642,7 +653,8 @@ internal fun GallerySearchAndFacets(
                 }
                 LaunchedEffect(searchState) {
                     snapshotFlow { searchState.text.toString() }.collect { q ->
-                        if (q != filter.query) onChange(filter.copy(query = q.take(48)))
+                        val current = latestFilter
+                        if (q != current.query) latestOnChange(current.copy(query = q.take(48)))
                     }
                 }
                 if (filter.query.isEmpty()) {
@@ -772,20 +784,20 @@ private fun FacetTogglePill(
         accent -> scheme.onTertiaryContainer
         else -> scheme.onSurfaceVariant
     }
+    val pillShape = RoundedCornerShape(corner)
     Box(
         Modifier
             .heightIn(min = 48.dp)
-            .bouncyClickable(RoundedCornerShape(18.dp), role = if (accent) Role.Button else Role.Checkbox, ripple = false, onClick = onClick)
             .semantics { if (!accent) this.selected = selected },
         contentAlignment = Alignment.Center
     ) {
         Row(
             Modifier
                 .heightIn(min = 34.dp)
-                .clip(RoundedCornerShape(corner))
-                .background(bg)
+                .bouncyClickable(pillShape, role = if (accent) Role.Button else Role.Checkbox, onClick = onClick)
+                .background(bg, pillShape)
                 .then(
-                    if (!selected && !accent) Modifier.border(1.dp, scheme.outlineVariant, RoundedCornerShape(corner))
+                    if (!selected && !accent) Modifier.border(1.dp, scheme.outlineVariant, pillShape)
                     else Modifier
                 )
                 .padding(horizontal = 12.dp),

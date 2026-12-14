@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -38,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
@@ -50,6 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,7 +65,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -79,7 +80,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -94,9 +97,13 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
 import com.pixel.intelligentsearch.core.system.SearchRoleManager
 import com.pixel.intelligentsearch.core.system.battery.ChargingStatus
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
@@ -104,6 +111,8 @@ import com.pixel.intelligentsearch.core.ui.IdleFlowMotion
 import com.pixel.intelligentsearch.core.ui.geminiPlateIdleFlow
 import com.pixel.intelligentsearch.core.ui.materialYouGeminiPlate
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
+import com.pixel.intelligentsearch.feature.search.today.isInViewport
 import com.pixel.intelligentsearch.feature.search.SearchOverlayLensIcon
 import com.pixel.intelligentsearch.feature.search.SplashLook
 import com.pixel.intelligentsearch.feature.search.SplashLooks
@@ -263,7 +272,7 @@ internal fun rememberPhoneSetupState(context: Context): PhoneSetupHandle {
     LaunchedEffect(appContext, reader, customDispatcher, refreshTrigger) {
         setupState = when {
             customDispatcher != null -> withContext(customDispatcher) { reader(appContext) }
-            android.os.Build.FINGERPRINT == "robolectric" -> reader(appContext)
+            isRobolectricTest -> reader(appContext)
             else -> withContext(Dispatchers.IO) { reader(appContext) }
         }
     }
@@ -333,35 +342,61 @@ internal fun SetupStatusCard(
     val scope = rememberCoroutineScope()
     val launchForResult = rememberSettingsActivityLauncher(onRefreshState)
     val animations by rememberAnimationsEnabled()
-    val shown by animateFloatAsState(
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val windowInfo = LocalWindowInfo.current
+    var isResumed by remember { mutableStateOf(true) }
+    var inViewport by remember { mutableStateOf(true) }
+    LifecycleResumeEffect(Unit) {
+        isResumed = true
+        onPauseOrDispose { isResumed = false }
+    }
+    val shouldAnimate = animations && isResumed && inViewport && !powerSave &&
+        thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    val shownState = animateFloatAsState(
         targetValue = step.toFloat(),
         animationSpec = if (animations) spring(dampingRatio = 1f, stiffness = 200f) else tween(0),
         label = "setup_path"
     )
-    val infinite = rememberInfiniteTransition(label = "setup_path_motion")
-    val pulse by infinite.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(PULSE_MS, easing = LinearEasing), RepeatMode.Restart), label = "setup_pulse"
-    )
-    val light by infinite.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(LIGHT_MS, easing = LinearEasing), RepeatMode.Restart), label = "setup_light"
-    )
-    val rows = listOf(
-        SetupRowText(
-            "USB debugging",
-            if (developerOptions) "Turn this on" else "Turn on Developer options, then this",
-            if (usbDebugging) "On" else "Done"
-        ),
-        SetupRowText("Search engine list", "Run the commands", "On the list"),
-        SetupRowText("Default search engine", "Choose it in Settings", "Set")
-    )
+    val rows = remember(developerOptions, usbDebugging) {
+        listOf(
+            SetupRowText(
+                "USB debugging",
+                if (developerOptions) "Turn this on" else "Turn on Developer options, then this",
+                if (usbDebugging) "On" else "Done"
+            ),
+            SetupRowText("Search engine list", "Run the commands", "On the list"),
+            SetupRowText("Default search engine", "Choose it in Settings", "Set")
+        )
+    }
+    val pulseState: State<Float> = if (shouldAnimate && step < rows.size) {
+        rememberInfiniteTransition(label = "setup_pulse_motion").animateFloat(
+            0f, 1f, infiniteRepeatable(tween(PULSE_MS, easing = LinearEasing), RepeatMode.Restart), label = "setup_pulse"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+    val lightState: State<Float> = if (shouldAnimate && step == rows.size) {
+        rememberInfiniteTransition(label = "setup_light_motion").animateFloat(
+            0f, 1f, infiniteRepeatable(tween(LIGHT_MS, easing = LinearEasing), RepeatMode.Restart), label = "setup_light"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
     Column(
-        modifier = modifier.noteFrame().padding(vertical = 8.dp),
+        modifier = modifier
+            .onGloballyPositioned { coords ->
+                val shows = coords.isInViewport(windowInfo.containerSize)
+                if (shows != inViewport) inViewport = shows
+            }
+            .noteFrame()
+            .padding(vertical = 8.dp),
         verticalArrangement = Arrangement.Center
     ) {
+        val scheme = MaterialTheme.colorScheme
         rows.forEachIndexed { index, row ->
             val active = index == step
             val done = index < step
-            val scheme = MaterialTheme.colorScheme
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -375,62 +410,68 @@ internal fun SetupStatusCard(
                             Modifier.semantics(mergeDescendants = true) {}
                         }
                     )
-                    .drawBehind {
+                    .drawWithCache {
                         val x = 22.dp.toPx()
                         val cy = size.height / 2f
                         val line = 4.dp.toPx()
                         val top = if (index == 0) cy else 0f
                         val bottom = if (index == rows.lastIndex) cy else size.height
-                        drawLine(scheme.outlineVariant, Offset(x, top), Offset(x, bottom), line, StrokeCap.Round)
-                        val reached = shown.coerceAtMost(rows.lastIndex.toFloat())
-                        val end = (cy + (reached - index) * size.height).coerceAtMost(bottom)
-                        if (end > top) drawLine(scheme.primary, Offset(x, top), Offset(x, end), line, StrokeCap.Round)
-                        if (animations && active) {
-                            drawCircle(
-                                scheme.primary,
-                                radius = (12f + pulse * 8f).dp.toPx(),
-                                center = Offset(x, cy),
-                                alpha = (1f - pulse) * 0.8f,
-                                style = Stroke(2.dp.toPx())
-                            )
+                        val u = 1.dp.toPx()
+                        val baseRadius = 12.dp.toPx()
+                        val lightRadius = 4.5.dp.toPx()
+                        val ringStroke = Stroke(2.dp.toPx())
+                        val checkStroke = Stroke(2.4f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val check = Path().apply {
+                            moveTo(x - 5.5f * u, cy + 0.5f * u)
+                            relativeLineTo(4f * u, 4f * u)
+                            relativeLineTo(7.5f * u, -8.5f * u)
                         }
-                        val on = (shown - index).coerceIn(0f, 1f)
-                        val radius = 12.dp.toPx() * (1f + 0.16f * sin(PI.toFloat() * on))
-                        drawCircle(if (on > 0.5f) scheme.primary else scheme.surfaceContainerHighest, radius, Offset(x, cy))
-                        drawCircle(
-                            if (on > 0.5f || active) scheme.primary else scheme.outlineVariant,
-                            radius,
-                            Offset(x, cy),
-                            style = Stroke(2.dp.toPx())
-                        )
-                        if (on > 0f) {
-                            val u = 1.dp.toPx()
-                            val check = Path().apply {
-                                moveTo(x - 5.5f * u, cy + 0.5f * u)
-                                relativeLineTo(4f * u, 4f * u)
-                                relativeLineTo(7.5f * u, -8.5f * u)
-                            }
-                            val partial = Path()
-                            PathMeasure().run {
-                                setPath(check, false)
-                                getSegment(0f, length * on, partial)
-                            }
-                            drawPath(
-                                partial,
-                                scheme.onPrimary,
-                                style = Stroke(2.4f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                            )
-                        }
-                        if (animations && step == rows.size) {
-                            val run = light * LIGHT_MS / LIGHT_RUN_MS
-                            val at = run * rows.lastIndex - index
-                            if (run < 1f && at in -0.5f..0.5f) {
+                        val checkMeasure = PathMeasure().apply { setPath(check, false) }
+                        val checkLength = checkMeasure.length
+                        val partial = Path()
+                        onDrawBehind {
+                            val shown = shownState.value
+                            drawLine(scheme.outlineVariant, Offset(x, top), Offset(x, bottom), line, StrokeCap.Round)
+                            val reached = shown.coerceAtMost(rows.lastIndex.toFloat())
+                            val end = (cy + (reached - index) * size.height).coerceAtMost(bottom)
+                            if (end > top) drawLine(scheme.primary, Offset(x, top), Offset(x, end), line, StrokeCap.Round)
+                            if (shouldAnimate && active) {
+                                val pulse = pulseState.value
                                 drawCircle(
-                                    scheme.onPrimaryContainer,
-                                    radius = 4.5.dp.toPx(),
-                                    center = Offset(x, cy + at * size.height),
-                                    alpha = sin(PI.toFloat() * run) * 0.9f
+                                    scheme.primary,
+                                    radius = (12f + pulse * 8f) * u,
+                                    center = Offset(x, cy),
+                                    alpha = (1f - pulse) * 0.8f,
+                                    style = ringStroke
                                 )
+                            }
+                            val on = (shown - index).coerceIn(0f, 1f)
+                            val radius = baseRadius * (1f + 0.16f * sin(PI.toFloat() * on))
+                            drawCircle(if (on > 0.5f) scheme.primary else scheme.surfaceContainerHighest, radius, Offset(x, cy))
+                            drawCircle(
+                                if (on > 0.5f || active) scheme.primary else scheme.outlineVariant,
+                                radius,
+                                Offset(x, cy),
+                                style = ringStroke
+                            )
+                            if (on >= 1f) {
+                                drawPath(check, scheme.onPrimary, style = checkStroke)
+                            } else if (on > 0f) {
+                                partial.rewind()
+                                checkMeasure.getSegment(0f, checkLength * on, partial)
+                                drawPath(partial, scheme.onPrimary, style = checkStroke)
+                            }
+                            if (shouldAnimate && step == rows.size) {
+                                val run = lightState.value * LIGHT_MS / LIGHT_RUN_MS
+                                val at = run * rows.lastIndex - index
+                                if (run < 1f && at in -0.5f..0.5f) {
+                                    drawCircle(
+                                        scheme.onPrimaryContainer,
+                                        radius = lightRadius,
+                                        center = Offset(x, cy + at * size.height),
+                                        alpha = sin(PI.toFloat() * run) * 0.9f
+                                    )
+                                }
                             }
                         }
                     }
@@ -542,43 +583,78 @@ private fun openSetupStep(
 internal fun SetupAllSet(modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val animations by rememberAnimationsEnabled()
-    var time by remember { mutableFloatStateOf(if (animations) 0f else ALL_SET_REST) }
-    LaunchedEffect(animations) {
-        if (!animations) {
-            time = ALL_SET_REST
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val windowInfo = LocalWindowInfo.current
+    var inViewport by remember { mutableStateOf(true) }
+    val allowMotion = animations && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    val shouldTick = allowMotion && inViewport
+    val timeState = remember { mutableFloatStateOf(if (allowMotion) 0f else ALL_SET_REST) }
+    LaunchedEffect(allowMotion, shouldTick, lifecycle) {
+        if (!allowMotion) {
+            timeState.floatValue = ALL_SET_REST
             return@LaunchedEffect
         }
-        val start = withInfiniteAnimationFrameNanos { it }
-        while (true) {
-            withInfiniteAnimationFrameNanos { time = (it - start) / 1_000_000_000f }
+        if (!shouldTick) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val baseTime = timeState.floatValue
+            val start = withInfiniteAnimationFrameNanos { it }
+            while (true) {
+                withInfiniteAnimationFrameNanos {
+                    timeState.floatValue = baseTime + (it - start) / 1_000_000_000f
+                }
+            }
         }
     }
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.size(ALL_SET_BADGE)) {
-            val t = time
-            val u = size.minDimension / 110f
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val grown = popIn((t - 0.05f) / 0.65f)
-            val spin = if (animations) t else 0f
-            val breath = if (animations) (sin(spin * 1.2f) + 1f) / 2f else 0.5f
-            drawPath(
-                scallopPath(center, (46f + breath * 5f) * u * grown, -spin * 0.1f),
-                scheme.primaryContainer,
-                alpha = 0.55f + 0.2f * breath
-            )
-            drawPath(scallopPath(center, 38f * u * grown, spin * 0.14f), scheme.primary)
-            val check = Path().apply {
-                moveTo(center.x - 15f * u, center.y + 1f * u)
-                relativeLineTo(11f * u, 11f * u)
-                relativeLineTo(20f * u, -23f * u)
-            }
-            val drawn = Path()
-            PathMeasure().run {
-                setPath(check, false)
-                getSegment(0f, length * easeOut((t - 0.2f) / 0.35f), drawn)
-            }
-            drawPath(drawn, scheme.onPrimary, style = Stroke(5f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        }
+    Column(
+        modifier = modifier.onGloballyPositioned { coords ->
+            val shows = coords.isInViewport(windowInfo.containerSize)
+            if (shows != inViewport) inViewport = shows
+        },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(
+            Modifier
+                .size(ALL_SET_BADGE)
+                .drawWithCache {
+                    val u = size.minDimension / 110f
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val outerPath = Path()
+                    val innerPath = Path()
+                    val check = Path().apply {
+                        moveTo(center.x - 15f * u, center.y + 1f * u)
+                        relativeLineTo(11f * u, 11f * u)
+                        relativeLineTo(20f * u, -23f * u)
+                    }
+                    val checkMeasure = PathMeasure().apply { setPath(check, false) }
+                    val checkLength = checkMeasure.length
+                    val drawn = Path()
+                    val checkStroke = Stroke(5f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    onDrawBehind {
+                        val t = timeState.floatValue
+                        val grown = popIn((t - 0.05f) / 0.65f)
+                        val spin = if (allowMotion) t else 0f
+                        val breath = if (allowMotion) (sin(spin * 1.2f) + 1f) / 2f else 0.5f
+                        fillScallopPath(outerPath, center, (46f + breath * 5f) * u * grown, -spin * 0.1f)
+                        drawPath(
+                            outerPath,
+                            scheme.primaryContainer,
+                            alpha = 0.55f + 0.2f * breath
+                        )
+                        fillScallopPath(innerPath, center, 38f * u * grown, spin * 0.14f)
+                        drawPath(innerPath, scheme.primary)
+                        val checkProgress = easeOut((t - 0.2f) / 0.35f)
+                        if (checkProgress >= 1f) {
+                            drawPath(check, scheme.onPrimary, style = checkStroke)
+                        } else if (checkProgress > 0f) {
+                            drawn.rewind()
+                            checkMeasure.getSegment(0f, checkLength * checkProgress, drawn)
+                            drawPath(drawn, scheme.onPrimary, style = checkStroke)
+                        }
+                    }
+                }
+        )
         Text(
             text = "You're all set",
             style = MaterialTheme.typography.titleSmall,
@@ -586,7 +662,7 @@ internal fun SetupAllSet(modifier: Modifier = Modifier) {
             color = scheme.onSurface,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.graphicsLayer {
-                val shown = easeOut((time - 0.25f) / 0.4f)
+                val shown = easeOut((timeState.floatValue - 0.25f) / 0.4f)
                 alpha = shown
                 translationY = (1f - shown) * 8.dp.toPx()
             }
@@ -594,16 +670,20 @@ internal fun SetupAllSet(modifier: Modifier = Modifier) {
     }
 }
 
-/** A nine-lobed scallop of [radius] around [center], turned by [rotation] radians: Material's cookie shape. */
-private fun scallopPath(center: Offset, radius: Float, rotation: Float): Path = Path().apply {
+private val SCALLOP_ANGLES = FloatArray(SCALLOP_POINTS) { i -> i * 2f * PI.toFloat() / SCALLOP_POINTS }
+private val SCALLOP_COS = FloatArray(SCALLOP_POINTS) { i -> cos(SCALLOP_ANGLES[i]) }
+private val SCALLOP_SIN = FloatArray(SCALLOP_POINTS) { i -> sin(SCALLOP_ANGLES[i]) }
+
+/** Populates [path] with a nine-lobed scallop of [radius] around [center], turned by [rotation] radians: Material's cookie shape. */
+private fun fillScallopPath(path: Path, center: Offset, radius: Float, rotation: Float) {
+    path.rewind()
     for (i in 0 until SCALLOP_POINTS) {
-        val angle = i * 2f * PI.toFloat() / SCALLOP_POINTS
-        val r = radius * (1f + 0.07f * cos(9f * (angle - rotation)))
-        val x = center.x + r * cos(angle)
-        val y = center.y + r * sin(angle)
-        if (i == 0) moveTo(x, y) else lineTo(x, y)
+        val r = radius * (1f + 0.07f * cos(9f * (SCALLOP_ANGLES[i] - rotation)))
+        val x = center.x + r * SCALLOP_COS[i]
+        val y = center.y + r * SCALLOP_SIN[i]
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
-    close()
+    path.close()
 }
 
 private const val PULSE_MS = 1800
@@ -663,15 +743,28 @@ private fun popIn(x: Float): Float {
 @Composable
 private fun SearchLoop(context: Context, width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp) {
     val animations by rememberAnimationsEnabled()
-    var time by remember { mutableFloatStateOf(if (animations) 0f else SearchLoopTimes.STILL) }
-    LaunchedEffect(animations) {
-        if (!animations) {
-            time = SearchLoopTimes.STILL
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val windowInfo = LocalWindowInfo.current
+    var inViewport by remember { mutableStateOf(true) }
+    val allowMotion = animations && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    val shouldTick = allowMotion && inViewport
+    val timeState = remember { mutableFloatStateOf(if (allowMotion) 0f else SearchLoopTimes.STILL) }
+    LaunchedEffect(allowMotion, shouldTick, lifecycle) {
+        if (!allowMotion) {
+            timeState.floatValue = SearchLoopTimes.STILL
             return@LaunchedEffect
         }
-        val start = withInfiniteAnimationFrameNanos { it }
-        while (true) {
-            withInfiniteAnimationFrameNanos { time = ((it - start) / 1_000_000_000f) % SearchLoopTimes.LENGTH }
+        if (!shouldTick) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val baseTime = timeState.floatValue
+            val start = withInfiniteAnimationFrameNanos { it }
+            while (true) {
+                withInfiniteAnimationFrameNanos {
+                    timeState.floatValue = (baseTime + (it - start) / 1_000_000_000f) % SearchLoopTimes.LENGTH
+                }
+            }
         }
     }
     val look by produceState<SplashLook?>(null) {
@@ -693,6 +786,10 @@ private fun SearchLoop(context: Context, width: androidx.compose.ui.unit.Dp, hei
     Box(
         Modifier
             .size(width, height)
+            .onGloballyPositioned { coords ->
+                val shows = coords.isInViewport(windowInfo.containerSize)
+                if (shows != inViewport) inViewport = shows
+            }
             .clip(NOTE_FRAME_SHAPE)
             .background(scheme.surface)
             .clearAndSetSemantics {
@@ -711,17 +808,18 @@ private fun SearchLoop(context: Context, width: androidx.compose.ui.unit.Dp, hei
                         transformOrigin = TransformOrigin(0f, 0f)
                     }
             ) {
-                LoopResult({ time }, icon, Modifier.align(Alignment.BottomStart))
-                LoopBar({ time }, Modifier.align(Alignment.BottomStart))
-                LoopOpening({ time }, look, icon, screenHeight)
+                LoopResult({ timeState.floatValue }, icon, Modifier.align(Alignment.BottomStart))
+                LoopBar({ timeState.floatValue }, shouldTick, Modifier.align(Alignment.BottomStart))
+                LoopOpening({ timeState.floatValue }, look, icon, screenHeight)
                 Box(
                     Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            alpha = if (time > SearchLoopTimes.LEAVES) {
-                                easeOut((time - SearchLoopTimes.LEAVES) / 0.25f)
-                            } else if (animations) {
-                                1f - easeOut(time / 0.2f)
+                            val t = timeState.floatValue
+                            alpha = if (t > SearchLoopTimes.LEAVES) {
+                                easeOut((t - SearchLoopTimes.LEAVES) / 0.25f)
+                            } else if (allowMotion) {
+                                1f - easeOut(t / 0.2f)
                             } else {
                                 0f
                             }
@@ -787,7 +885,7 @@ private fun LoopResult(time: () -> Float, icon: ImageBitmap?, modifier: Modifier
 
 /** The overlay's search bar, without its clear, voice and settings buttons. */
 @Composable
-private fun LoopBar(time: () -> Float, modifier: Modifier) {
+private fun LoopBar(time: () -> Float, animateIdleFlow: Boolean, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val typedCount by remember { derivedStateOf { SearchLoopTimes.typedAt(time()) } }
     val typed = SearchLoopTimes.NAME.take(typedCount)
@@ -807,7 +905,7 @@ private fun LoopBar(time: () -> Float, modifier: Modifier) {
                     clip = true
                 }
                 .materialYouGeminiPlate(cornerRadius = corner)
-                .geminiPlateIdleFlow(idle = typedCount == 0, motion = IdleFlowMotion.SearchBar)
+                .geminiPlateIdleFlow(idle = typedCount == 0 && animateIdleFlow, motion = IdleFlowMotion.SearchBar)
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

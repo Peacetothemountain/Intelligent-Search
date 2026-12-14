@@ -14,7 +14,7 @@ import kotlin.math.sin
  */
 class ActionIconMotionTest {
 
-    private val icons = listOf("None", "Search", "Assistant", "Now Playing")
+    private val icons = listOf("None", "Search", "Assistant", "Now Playing", "Discover Page")
 
     /**
      * Each part's outermost points in the icon's 24-unit space, from its path data (strokes and caps included): the
@@ -34,6 +34,11 @@ class ActionIconMotionTest {
             pose.body to corners(1.6f, 5.4f, 11.6f, 21.5f),
             pose.accentA to corners(12.9f, 7.9f, 16.1f, 17.1f),
             pose.accentB to corners(17.4f, 9.9f, 20.6f, 14.1f)
+        )
+        "Discover Page" -> listOf(
+            pose.body to corners(3.2f, 9.5f, 20.8f, 18.5f),
+            pose.accentA to corners(8.5f, 7.7f, 15.5f, 14.7f),
+            pose.accentB to corners(6.5f, 5.0f, 17.5f, 9.5f)
         )
         else -> listOf(pose.body to corners(5f, 5f, 19f, 19f))
     }

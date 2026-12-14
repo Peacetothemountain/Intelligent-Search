@@ -1,9 +1,11 @@
 package com.pixel.intelligentsearch.core.navigation
 
+import androidx.compose.runtime.Immutable
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+@Immutable
 @Serializable
 sealed class Route : NavKey {
     abstract val key: String

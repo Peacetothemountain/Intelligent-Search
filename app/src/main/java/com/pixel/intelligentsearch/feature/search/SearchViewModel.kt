@@ -234,22 +234,22 @@ private const val RELOAD_GRACE_MS = 1_000L
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
-    private val sources: com.pixel.intelligentsearch.core.data.DeviceSearchSources,
+    private val sources: dagger.Lazy<com.pixel.intelligentsearch.core.data.DeviceSearchSources>,
     private val historyDao: dagger.Lazy<HistoryDao>,
     private val settingsManager: SettingsManager,
     private val bangManager: dagger.Lazy<com.pixel.intelligentsearch.core.bangs.SearchBangManager>,
     private val unifiedSearchCoordinator: dagger.Lazy<com.pixel.intelligentsearch.core.search.UnifiedSearchCoordinator>,
-    private val corpusIndexManager: com.pixel.intelligentsearch.core.search.CorpusIndexManager,
-    private val nativeAppPredictionProvider: com.pixel.intelligentsearch.core.system.NativeAppPredictionProvider,
-    private val multiProfileManager: com.pixel.intelligentsearch.core.profile.MultiProfileManager,
-    private val privateSpaceManager: com.pixel.intelligentsearch.core.data.PrivateSpaceManager,
+    private val corpusIndexManager: dagger.Lazy<com.pixel.intelligentsearch.core.search.CorpusIndexManager>,
+    private val nativeAppPredictionProvider: dagger.Lazy<com.pixel.intelligentsearch.core.system.NativeAppPredictionProvider>,
+    private val multiProfileManager: dagger.Lazy<com.pixel.intelligentsearch.core.profile.MultiProfileManager>,
+    private val privateSpaceManager: dagger.Lazy<com.pixel.intelligentsearch.core.data.PrivateSpaceManager>,
     private val systemToggleManager: dagger.Lazy<com.pixel.intelligentsearch.core.system.SystemToggleManager>,
-    private val directBootManager: com.pixel.intelligentsearch.core.system.DirectBootManager,
+    private val directBootManager: dagger.Lazy<com.pixel.intelligentsearch.core.system.DirectBootManager>,
     private val androidSettingsSearch: dagger.Lazy<com.pixel.intelligentsearch.core.search.AndroidSettingsSearch>,
-    private val resultShortcutStore: com.pixel.intelligentsearch.core.data.ResultShortcutStore,
+    private val resultShortcutStore: dagger.Lazy<com.pixel.intelligentsearch.core.data.ResultShortcutStore>,
     private val instantAnswers: dagger.Lazy<com.pixel.intelligentsearch.core.answers.LiveAnswerEngine>,
     private val aiAnswers: dagger.Lazy<com.pixel.intelligentsearch.core.ai.AiAnswers>,
-    private val selectionMemory: com.pixel.intelligentsearch.core.search.SelectionMemory,
+    private val selectionMemory: dagger.Lazy<com.pixel.intelligentsearch.core.search.SelectionMemory>,
     @param:com.pixel.intelligentsearch.di.IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     @param:com.pixel.intelligentsearch.di.DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher
 ) : ViewModel() {
@@ -312,13 +312,22 @@ class SearchViewModel @Inject constructor(
     private val _remoteSearchQueryFlow = MutableStateFlow("")
     /** Latest raw query eligible for remote web suggestions (empty when remote suggestions are suppressed). */
     @Volatile private var latestQueryForRemote: String = ""
+    @Volatile private var lastObservedCurrencyRates: com.pixel.intelligentsearch.core.currency.CurrencyRates? = null
     private var currencyRatesObserverJob: Job? = null
 
     /** Collects live currency-rate refreshes lazily so an active currency conversion updates in place. */
-    private fun ensureObservingCurrencyRates() {
-        if (currencyRatesObserverJob != null) return
+    private fun ensureObservingCurrencyRates(displayedRates: com.pixel.intelligentsearch.core.currency.CurrencyRates) {
+        val coordinator = unifiedSearchCoordinator.get()
+        val seenAtEval = coordinator.currencyRateUpdates.value ?: displayedRates
+        if (currencyRatesObserverJob != null) {
+            lastObservedCurrencyRates = seenAtEval
+            return
+        }
+        lastObservedCurrencyRates = seenAtEval
         currencyRatesObserverJob = viewModelScope.launch {
-            unifiedSearchCoordinator.get().currencyRateUpdates.drop(1).collect {
+            coordinator.currencyRateUpdates.collect { updatedRates ->
+                if (updatedRates == null || updatedRates == lastObservedCurrencyRates) return@collect
+                lastObservedCurrencyRates = updatedRates
                 val state = _uiState.value
                 if (state.query.isNotBlank() && state.instantAnswer?.iconType == "currency") {
                     executeLocalSearch(state.query)
@@ -412,10 +421,29 @@ class SearchViewModel @Inject constructor(
     @Volatile private var lastReadClipTimestamp: Long = Long.MIN_VALUE
     @Volatile private var lastReadClipEngine: String? = null
     @Volatile private var lastReadClipCustomUrl: String? = null
+    @Volatile private var lastReadClipWeb: Boolean? = null
     @Volatile private var cachedClipboardSuggestions: List<ClipboardSuggestion> = emptyList()
     @Volatile private var clipboardDirty: Boolean = true
+    @Volatile private var clipboardListenerRegistered: Boolean = false
     private val clipboardChangedListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
         clipboardDirty = true
+    }
+
+    private fun setClipboardListenerEnabled(enabled: Boolean) {
+        if (clipboardListenerRegistered == enabled) return
+        val clipboard = runCatching {
+            context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        }.getOrNull() ?: return
+        if (enabled) {
+            runCatching {
+                clipboard.addPrimaryClipChangedListener(clipboardChangedListener)
+                clipboardListenerRegistered = true
+                clipboardDirty = true
+            }
+        } else {
+            clipboardListenerRegistered = false
+            runCatching { clipboard.removePrimaryClipChangedListener(clipboardChangedListener) }
+        }
     }
 
     /** Cached 24-hour clock format, refreshed off-Main on [loadInitialData] so keystrokes skip Settings.System IPC. */
@@ -424,112 +452,41 @@ class SearchViewModel @Inject constructor(
     private fun is24HourFormat(): Boolean =
         cachedIs24Hour ?: android.text.format.DateFormat.is24HourFormat(context).also { cachedIs24Hour = it }
 
+    private val startupBoostSignal = CompletableDeferred<Unit>()
+    @Volatile private var startupBootstrapStarted = false
+
     init {
-        runCatching {
-            (context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
-                ?.addPrimaryClipChangedListener(clipboardChangedListener)
-        }
-        // initialize() already indexes contacts (when permitted); loadInitialData() refreshes them if stale.
-        corpusIndexManager.initialize()
-
-        // Coalesce back-to-back startup pinned-shortcut refreshes into a single off-Main resolution pass.
-        viewModelScope.launch {
-            pinnedRefreshTrigger
-                .debounce(PINNED_REFRESH_COALESCE_MS)
-                .collectLatest {
-                    val shortcuts = resultShortcutStore.current.pinned
-                    val pinned = if (shortcuts.isEmpty()) {
-                        emptyList()
-                    } else {
-                        withContext(defaultDispatcher) {
-                            shortcuts.mapNotNull { resolveShortcut(it.key) }
-                        }
-                    }
-                    _uiState.update { if (it.pinned == pinned) it else it.copy(pinned = pinned) }
+        val immediateStartup = com.pixel.intelligentsearch.core.util.isRobolectricTest
+        if (immediateStartup) {
+            startupBoostSignal.complete(Unit)
+            startupBootstrapStarted = true
+            startEagerObservers()
+        } else {
+            // Defer Hilt singleton construction, Binder IPC (UserManager/Clipboard/LauncherApps), and index scans
+            // past Frame 0 so cold-start composition owns 100% of CPU and Main thread. Wakes immediately on any query.
+            viewModelScope.launch(ioDispatcher) {
+                withTimeoutOrNull(32L) { startupBoostSignal.await() }
+                startupBootstrapStarted = true
+                // Construct heavyweight singletons off the Main thread before wiring Main/lifecycle collectors.
+                val corpus = corpusIndexManager.get()
+                val shortcuts = resultShortcutStore.get()
+                val directBoot = directBootManager.get()
+                val profiles = multiProfileManager.get()
+                corpus.initialize()
+                withContext(Dispatchers.Main.immediate) {
+                    startDeferredCollectors(corpus, shortcuts, directBoot, profiles)
                 }
-        }
-
-        // A query handed in with the launch (another app's search, a widget, the assistant) may arrive before
-        // each domain's index is built; re-run search and pinned resolution as each domain becomes ready so fast
-        // domains (apps, contacts) never wait behind slow SAF file crawling.
-        viewModelScope.launch {
-            if (corpusIndexManager.isIndexReady.value) {
-                val query = _uiState.value.query
-                if (query.isNotBlank()) executeLocalSearch(query)
-                refreshPinned()
-                return@launch
-            }
-            val appsReady = corpusIndexManager.isAppsReady.value
-            val contactsReady = corpusIndexManager.isContactsReady.value
-            val filesReady = corpusIndexManager.isFilesReady.value
-            if (appsReady || contactsReady || filesReady) {
-                val query = _uiState.value.query
-                if (query.isNotBlank()) executeLocalSearch(query)
-                refreshPinned()
-            }
-            if (!appsReady) {
-                launch {
-                    corpusIndexManager.isAppsReady.first { it }
-                    val state = _uiState.value
-                    val scope = state.scoped?.scope
-                    if (state.query.isNotBlank() && (scope == null || scope == com.pixel.intelligentsearch.core.search.SearchScope.SETTINGS)) {
-                        executeLocalSearch(state.query)
-                    }
-                    refreshPinned()
+                delay(80L)
+                withContext(Dispatchers.Main.immediate) {
+                    startClipboardListenerCollector()
                 }
-            }
-            if (!contactsReady) {
-                launch {
-                    corpusIndexManager.isContactsReady.first { it }
-                    val state = _uiState.value
-                    val scope = state.scoped?.scope
-                    if (state.query.isNotBlank() && (scope == null || scope == com.pixel.intelligentsearch.core.search.SearchScope.CONTACTS)) {
-                        executeLocalSearch(state.query)
-                    }
-                    refreshPinned()
+                ensureSessionChanceDrawReset()
+                if (customPrefs[SettingsManager.AI_ANSWERS_ENABLED]) {
+                    aiAnswers.get().unavailableReason()
                 }
+                selectionMemory.get().preload()
+                androidSettingsSearch.get().preload()
             }
-            if (!filesReady) {
-                launch {
-                    corpusIndexManager.isFilesReady.first { it }
-                    val state = _uiState.value
-                    val scope = state.scoped?.scope
-                    if (state.query.isNotBlank() && settingsState.value.searchFiles &&
-                        (scope == null || scope == com.pixel.intelligentsearch.core.search.SearchScope.FILES)
-                    ) {
-                        executeLocalSearch(state.query)
-                    }
-                    refreshPinned()
-                }
-            }
-        }
-
-        // Pins, from the menus here or a restore. A change ranks the
-        // current results again at once, so a result pinned from its menu moves to the top.
-        viewModelScope.launch {
-            var first = true
-            resultShortcutStore.flow.collect { shortcuts ->
-                // A restore can bring pins an older version named by profile number.
-                useCurrentKeys(multiProfileManager.profilesState.value, ranking = false)
-                _uiState.update { it.copy(shortcuts = shortcuts) }
-                if (!first) {
-                    refreshPinned()
-                    val query = _uiState.value.query
-                    if (query.isNotBlank()) executeLocalSearch(query)
-                }
-                first = false
-            }
-        }
-
-        // Preload small preference stores and settings catalog once off the main thread so the first keystroke never blocks.
-        viewModelScope.launch(ioDispatcher) {
-            // A new overlay is a new session: the last one's coin or die doesn't carry over.
-            ensureSessionChanceDrawReset()
-            if (customPrefs[SettingsManager.AI_ANSWERS_ENABLED]) {
-                aiAnswers.get().unavailableReason()
-            }
-            selectionMemory.preload()
-            androidSettingsSearch.get().preload()
         }
 
         // Tier 2: remote web suggestions, deduplicated by normalized query so trailing whitespace never cancels
@@ -582,8 +539,132 @@ class SearchViewModel @Inject constructor(
                 }
         }
 
+        // Live Hardware State Synchronization with System Toggles (Flashlight, Bluetooth, Wi-Fi, DND, Location, etc.)
+        observeLiveSystemToggles()
+    }
+
+    private fun startClipboardListenerCollector() {
         viewModelScope.launch {
-            directBootManager.isUserUnlocked.collectLatest { isUnlocked ->
+            settingsState
+                .map { it.smartClipboardSuggestions }
+                .distinctUntilChanged()
+                .collect { enabled -> setClipboardListenerEnabled(enabled) }
+        }
+    }
+
+    private fun startEagerObservers() {
+        startClipboardListenerCollector()
+        val corpus = corpusIndexManager.get()
+        corpus.initialize()
+        startDeferredCollectors(corpus, resultShortcutStore.get(), directBootManager.get(), multiProfileManager.get())
+        // Preload small preference stores and settings catalog once off the main thread so the first keystroke never blocks.
+        viewModelScope.launch(ioDispatcher) {
+            ensureSessionChanceDrawReset()
+            if (customPrefs[SettingsManager.AI_ANSWERS_ENABLED]) {
+                aiAnswers.get().unavailableReason()
+            }
+            selectionMemory.get().preload()
+            androidSettingsSearch.get().preload()
+        }
+    }
+
+    private fun startDeferredCollectors(
+        corpus: com.pixel.intelligentsearch.core.search.CorpusIndexManager,
+        shortcutStore: com.pixel.intelligentsearch.core.data.ResultShortcutStore,
+        directBoot: com.pixel.intelligentsearch.core.system.DirectBootManager,
+        profilesMgr: com.pixel.intelligentsearch.core.profile.MultiProfileManager
+    ) {
+        // Coalesce back-to-back startup pinned-shortcut refreshes into a single off-Main resolution pass.
+        viewModelScope.launch {
+            pinnedRefreshTrigger
+                .debounce(PINNED_REFRESH_COALESCE_MS)
+                .collectLatest {
+                    val shortcuts = shortcutStore.current.pinned
+                    val pinned = if (shortcuts.isEmpty()) {
+                        emptyList()
+                    } else {
+                        withContext(defaultDispatcher) {
+                            shortcuts.mapNotNull { resolveShortcut(it.key) }
+                        }
+                    }
+                    _uiState.update { if (it.pinned == pinned) it else it.copy(pinned = pinned) }
+                }
+        }
+
+        // A query handed in with the launch (another app's search, a widget, the assistant) may arrive before
+        // each domain's index is built; re-run search and pinned resolution as each domain becomes ready so fast
+        // domains (apps, contacts) never wait behind slow SAF file crawling.
+        viewModelScope.launch {
+            if (corpus.isIndexReady.value) {
+                val query = _uiState.value.query
+                if (query.isNotBlank()) executeLocalSearch(query)
+                refreshPinned()
+                return@launch
+            }
+            val appsReady = corpus.isAppsReady.value
+            val contactsReady = corpus.isContactsReady.value
+            val filesReady = corpus.isFilesReady.value
+            if (appsReady || contactsReady || filesReady) {
+                val query = _uiState.value.query
+                if (query.isNotBlank()) executeLocalSearch(query)
+                refreshPinned()
+            }
+            if (!appsReady) {
+                launch {
+                    corpus.isAppsReady.first { it }
+                    val state = _uiState.value
+                    val scope = state.scoped?.scope
+                    if (state.query.isNotBlank() && (scope == null || scope == com.pixel.intelligentsearch.core.search.SearchScope.SETTINGS)) {
+                        executeLocalSearch(state.query)
+                    }
+                    refreshPinned()
+                }
+            }
+            if (!contactsReady) {
+                launch {
+                    corpus.isContactsReady.first { it }
+                    val state = _uiState.value
+                    val scope = state.scoped?.scope
+                    if (state.query.isNotBlank() && (scope == null || scope == com.pixel.intelligentsearch.core.search.SearchScope.CONTACTS)) {
+                        executeLocalSearch(state.query)
+                    }
+                    refreshPinned()
+                }
+            }
+            if (!filesReady) {
+                launch {
+                    corpus.isFilesReady.first { it }
+                    val state = _uiState.value
+                    val scope = state.scoped?.scope
+                    if (state.query.isNotBlank() && settingsState.value.searchFiles &&
+                        (scope == null || scope == com.pixel.intelligentsearch.core.search.SearchScope.FILES)
+                    ) {
+                        executeLocalSearch(state.query)
+                    }
+                    refreshPinned()
+                }
+            }
+        }
+
+        // Pins, from the menus here or a restore. A change ranks the
+        // current results again at once, so a result pinned from its menu moves to the top.
+        viewModelScope.launch {
+            var first = true
+            shortcutStore.flow.collect { shortcuts ->
+                // A restore can bring pins an older version named by profile number.
+                useCurrentKeys(profilesMgr.profilesState.value, ranking = false)
+                _uiState.update { it.copy(shortcuts = shortcuts) }
+                if (!first) {
+                    refreshPinned()
+                    val query = _uiState.value.query
+                    if (query.isNotBlank()) executeLocalSearch(query)
+                }
+                first = false
+            }
+        }
+
+        viewModelScope.launch {
+            directBoot.isUserUnlocked.collectLatest { isUnlocked ->
                 if (isUnlocked) {
                     loadInitialData()
                     settingsState
@@ -612,13 +693,13 @@ class SearchViewModel @Inject constructor(
             // Track lock state once profiles have loaded: emptyList() means MultiProfileManager's initial async
             // refresh is still in flight, so the first non-empty emission seeds the baseline without triggering
             // a redundant cache-wiping full app re-scan.
-            val initialProfiles = multiProfileManager.profilesState.value
+            val initialProfiles = profilesMgr.profilesState.value
             var previousLocked: Boolean? = if (initialProfiles.isEmpty()) {
                 null
             } else {
                 initialProfiles.any { it.profileType == ProfileType.PRIVATE && it.isLocked }
             }
-            multiProfileManager.profilesState.collect { profiles ->
+            profilesMgr.profilesState.collect { profiles ->
                 if (profiles.isEmpty()) return@collect
                 useCurrentKeys(profiles, ranking = true)
                 val hasLocked = profiles.any { it.profileType == ProfileType.PRIVATE && it.isLocked }
@@ -627,20 +708,17 @@ class SearchViewModel @Inject constructor(
                     unifiedSearchCoordinator.get().purgePrivateProfileItems()
                     _uiState.update { it.withoutPrivateProfile().copy(hasLockedPrivateSpace = true) }
                     if (transitioned) {
-                        corpusIndexManager.reindexApps()
+                        corpus.reindexApps()
                     }
                 } else {
                     _uiState.update { if (!it.hasLockedPrivateSpace) it else it.copy(hasLockedPrivateSpace = false) }
                     if (transitioned) {
-                        corpusIndexManager.reindexApps()
+                        corpus.reindexApps()
                     }
                 }
                 previousLocked = hasLocked
             }
         }
-
-        // Live Hardware State Synchronization with System Toggles (Flashlight, Bluetooth, Wi-Fi, DND, Location, etc.)
-        observeLiveSystemToggles()
     }
 
     private fun observeLiveSystemToggles() {
@@ -734,17 +812,21 @@ class SearchViewModel @Inject constructor(
 
     fun refreshContacts() {
         if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            corpusIndexManager.reindexContactsIfStale()
+            corpusIndexManager.get().reindexContactsIfStale()
         }
     }
 
     /** On each overlay open with file search on: picks up new files in the chosen folders; throttled. */
     fun refreshStaleIndexes() {
-        corpusIndexManager.reindexFilesIfStale()
+        if (!startupBootstrapStarted) return
+        corpusIndexManager.get().reindexFilesIfStale()
     }
 
     /** On each overlay open: re-reads app usage for ranking apps, whatever sources are on; throttled. */
-    fun refreshAppUsage() = corpusIndexManager.refreshAppUsageIfStale()
+    fun refreshAppUsage() {
+        if (!startupBootstrapStarted) return
+        corpusIndexManager.get().refreshAppUsageIfStale()
+    }
 
     /** When the last [loadInitialData] started ([android.os.SystemClock.elapsedRealtime]); null before the first. */
     private var lastInitialLoadAtMs: Long? = null
@@ -757,7 +839,8 @@ class SearchViewModel @Inject constructor(
     fun reloadOnResume() {
         refreshAiOfferOnResume()
         searchAgainAfterSourceTurnedOn()
-        if (!directBootManager.isUserUnlocked.value) return
+        if (!startupBootstrapStarted) return
+        if (!directBootManager.get().isUserUnlocked.value) return
         val last = lastInitialLoadAtMs
         if (last != null && android.os.SystemClock.elapsedRealtime() - last < RELOAD_GRACE_MS) return
         loadInitialData()
@@ -813,8 +896,8 @@ class SearchViewModel @Inject constructor(
             try {
                 cachedIs24Hour = android.text.format.DateFormat.is24HourFormat(context)
                 // Indexing belongs to CorpusIndexManager (serialized there); sync if the cached list advanced.
-                val allApps = sources.allApps()
-                corpusIndexManager.syncAppsIfChanged(allApps)
+                val allApps = sources.get().allApps()
+                corpusIndexManager.get().syncAppsIfChanged(allApps)
 
                 val settings = settingsState.value
                 val hiddenApps = settings.hiddenApps
@@ -822,7 +905,7 @@ class SearchViewModel @Inject constructor(
                 // Reuses the already-loaded app list and CorpusIndexManager's shared UsageStats snapshot
                 // across Pixel Launcher predictions, 24h recents, local launch history, and installed fallback
                 // without issuing a second UsageStatsManager query.
-                val recentApps = nativeAppPredictionProvider.getPredictedApps(
+                val recentApps = nativeAppPredictionProvider.get().getPredictedApps(
                     allApps = allApps,
                     hiddenApps = hiddenApps,
                     limit = maxOf(8, needed)
@@ -858,6 +941,7 @@ class SearchViewModel @Inject constructor(
             lastReadClipTimestamp = Long.MIN_VALUE
             lastReadClipEngine = null
             lastReadClipCustomUrl = null
+            lastReadClipWeb = null
             cachedClipboardSuggestions = emptyList()
             clipboardDirty = true
             emptyList()
@@ -901,6 +985,7 @@ class SearchViewModel @Inject constructor(
                 lastReadClipTimestamp = Long.MIN_VALUE
                 lastReadClipEngine = settings.searchEngine
                 lastReadClipCustomUrl = settings.customSearchEngineUrl
+                lastReadClipWeb = settings.searchWeb
                 cachedClipboardSuggestions = emptyList()
                 clipboardDirty = false
                 return clipboardActions
@@ -908,7 +993,8 @@ class SearchViewModel @Inject constructor(
             val clipTimestamp = desc.timestamp
             val engine = settings.searchEngine
             val customUrl = settings.customSearchEngineUrl
-            val engineChanged = lastReadClipEngine != engine || lastReadClipCustomUrl != customUrl
+            val webEnabled = settings.searchWeb
+            val engineChanged = lastReadClipEngine != engine || lastReadClipCustomUrl != customUrl || lastReadClipWeb != webEnabled
             // Compare ClipDescription.timestamp before calling primaryClip so Android 12+ doesn't fire
             // repeated "pasted from your clipboard" toasts on every overlay reopen or dismissed clip.
             if (!shouldReadPrimaryClip(clipTimestamp, lastReadClipTimestamp, clipboardDirty, engineChanged)) {
@@ -920,21 +1006,24 @@ class SearchViewModel @Inject constructor(
                 lastReadClipTimestamp = clipTimestamp
                 lastReadClipEngine = engine
                 lastReadClipCustomUrl = customUrl
+                lastReadClipWeb = webEnabled
                 cachedClipboardSuggestions = emptyList()
                 clipboardDirty = false
                 return clipboardActions
             }
             if (ClipboardLens.isImage(desc)) {
-                // An image is offered to Lens from its description alone; the clip itself is read only when the
-                // suggestion is tapped (or as a fallback key when description.timestamp <= 0L). Lens is an app
-                // hand-off, not a request of ours, so it is offered under Tor as well, like the search bar's Lens button.
-                val key = clipboardImageKey(clipboard, desc)
-                ClipboardLens.suggestionFor(context, desc)?.let {
-                    clipboardActions.add(ClipboardSuggestion(it, key))
+                // Google Lens uploads the shared image to Google's servers over clearnet; suppress while Tor is
+                // selected or Web search is off so clipboard images never bypass network isolation.
+                if (webEnabled && !com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(engine)) {
+                    val key = clipboardImageKey(clipboard, desc)
+                    ClipboardLens.suggestionFor(context, desc)?.let {
+                        clipboardActions.add(ClipboardSuggestion(it, key))
+                    }
                 }
                 lastReadClipTimestamp = clipTimestamp
                 lastReadClipEngine = engine
                 lastReadClipCustomUrl = customUrl
+                lastReadClipWeb = webEnabled
                 cachedClipboardSuggestions = clipboardActions
                 clipboardDirty = false
                 return clipboardActions
@@ -952,14 +1041,16 @@ class SearchViewModel @Inject constructor(
                 val subtitle = if (remoteDevice != null) "From $remoteDevice · $trimmed" else trimmed
                 // A link cut short would open some other page.
                 if (end == clip.length && looksLikeWebAddress(trimmed)) {
-                    // Same rules as a typed address: http(s) only, browsable apps only, Tor Browser under Tor.
-                    val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, trimmed, engine)
-                    if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
-                        clipboardActions.add(ClipboardSuggestion(DirectAction("Open Link", subtitle, "link", launch.intent), key))
+                    if (webEnabled) {
+                        // Same rules as a typed address: http(s) only, browsable apps only, Tor Browser under Tor.
+                        val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, trimmed, engine)
+                        if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
+                            clipboardActions.add(ClipboardSuggestion(DirectAction("Open Link", subtitle, "link", launch.intent), key))
+                        }
                     }
                 } else if (android.util.Patterns.PHONE.matcher(trimmed).matches() && trimmed.length >= 7) {
                     clipboardActions.add(ClipboardSuggestion(DirectAction("Call Number", subtitle, "phone", ContactActions.callIntent(trimmed)), key))
-                } else {
+                } else if (webEnabled) {
                     // The chosen engine, as for a typed search: the system web search would hand the copied text
                     // to Google, and under Tor this opens Tor Browser or nothing.
                     val launch = webSearchLaunch(context, engine, customUrl, trimmed)
@@ -971,6 +1062,7 @@ class SearchViewModel @Inject constructor(
             lastReadClipTimestamp = clipTimestamp
             lastReadClipEngine = engine
             lastReadClipCustomUrl = customUrl
+            lastReadClipWeb = webEnabled
             cachedClipboardSuggestions = clipboardActions
             clipboardDirty = false
         } catch (e: Exception) { android.util.Log.w("IntelligentSearch", "Unexpected error", e) }
@@ -1017,10 +1109,12 @@ class SearchViewModel @Inject constructor(
      */
     private fun suggestsFor(
         query: String,
-        parsedBang: com.pixel.intelligentsearch.core.bangs.ParsedBangQuery? = bangManager.get().parseBangQuery(query)
+        parsedBang: com.pixel.intelligentsearch.core.bangs.ParsedBangQuery? = bangManager.get().parseBangQuery(query),
+        allowDiskRead: Boolean = true
     ): Boolean =
         parsedBang == null &&
-            (!query.contains("ans", ignoreCase = true) || !unifiedSearchCoordinator.get().calculatorMemory.usesAns(query))
+            (!query.contains("ans", ignoreCase = true) ||
+                !unifiedSearchCoordinator.get().calculatorMemory.usesAns(query, allowDiskRead = allowDiskRead))
 
     /**
      * [query]'s instant-answer question; one that asks a server only once the query is the user's own. A query limited
@@ -1129,6 +1223,8 @@ class SearchViewModel @Inject constructor(
 
         // "@jo", "#tax", ">wifi": one kind of result and nothing else. No answer, switch, action or shortcut is worked
         // out for it, and nothing about it is asked of the web.
+        // Wake deferred startup bootstrap immediately if a launch or fast user query arrives before Frame 0 settles.
+        startupBoostSignal.complete(Unit)
         // parseBangQuery fast-paths alphanumeric queries without building/reading all bangs.
         val bangs = bangManager.get()
         val parsedBang = bangs.parseBangQuery(newQuery)
@@ -1169,14 +1265,16 @@ class SearchViewModel @Inject constructor(
 
         // TIER 0: Synchronous calculator evaluation on Main when enabled; app/contact/file search and
         // system toggles/sliders run once off Main in 0ms-debounce Tier 1 without double scoring or reshuffling.
-        val tier0MathResult = if (settings.searchCalculator) {
+        val tier0 = if (settings.searchCalculator) {
             unifiedSearchCoordinator.get().executeTier0Search(
                 rawQuery = newQuery,
                 includeSystemActions = false,
                 includeApps = false,
                 includeMath = true
-            ).mathResult
+            )
         } else null
+        val tier0MathResult = tier0?.mathResult
+        val tier0MathComplete = tier0?.mathComplete ?: true
         val tier0Math = tier0MathResult?.let(::formatMathResult)
         noteComputation(tier0MathResult.takeIf { tier0Math != null })
 
@@ -1197,7 +1295,7 @@ class SearchViewModel @Inject constructor(
             else -> if (newQuery.startsWith("!")) 0 else newQuery.lastIndexOf("!")
         }
 
-        val fetchRemoteWeb = settings.searchWeb && _queryConfirmed.value && suggestsFor(newQuery, parsedBang)
+        val fetchRemoteWeb = settings.searchWeb && _queryConfirmed.value && suggestsFor(newQuery, parsedBang, allowDiskRead = false)
         val remoteTarget = if (fetchRemoteWeb) newQuery else ""
         // Publish latestQueryForRemote before _uiState so any racing in-flight remote response sees the latest raw query.
         latestQueryForRemote = remoteTarget
@@ -1231,8 +1329,8 @@ class SearchViewModel @Inject constructor(
                 detectedBangQuery = parsedBang,
                 filteredApps = if (settings.searchApps) current.filteredApps else emptyList(),
                 mathResult = tier0Math,
-                mathAns = mathAnsFor(newQuery, tier0Math),
-                earlierResults = earlierFor(tier0Math),
+                mathAns = mathAnsFor(newQuery, tier0Math, allowDiskRead = false),
+                earlierResults = earlierFor(tier0Math, allowDiskRead = false),
                 webSuggestions = if (fetchRemoteWeb) current.webSuggestions else emptyList()
             )
         }
@@ -1245,7 +1343,7 @@ class SearchViewModel @Inject constructor(
             newQuery = newQuery,
             previousQuery = previousQuery,
             precomputedMath = tier0MathResult,
-            hasPrecomputedMath = true,
+            hasPrecomputedMath = tier0MathComplete,
             parsedBang = parsedBang,
             hasParsedBang = true,
             precomputedLiveAnswerQuery = parsedLiveAnswer,
@@ -1301,7 +1399,7 @@ class SearchViewModel @Inject constructor(
                         isActiveCheck = { this@launch.isActive }
                     ).contacts
                     // Until the contacts are indexed they are looked up where they are kept, as in an ordinary search.
-                    contacts = (if (indexed.isNotEmpty() || corpusIndexManager.isContactsReady.value) indexed else sources.contacts(words))
+                    contacts = (if (indexed.isNotEmpty() || corpusIndexManager.get().isContactsReady.value) indexed else sources.get().contacts(words))
                         .take(settings.contactResultsCount)
                 }
                 com.pixel.intelligentsearch.core.search.SearchScope.FILES ->
@@ -1318,7 +1416,7 @@ class SearchViewModel @Inject constructor(
                     val asksForAppInfo = com.pixel.intelligentsearch.core.search.AndroidSettingsSearch.appInfoTarget(
                         com.pixel.intelligentsearch.core.search.QueryNormalizer.normalize(words)
                     ) != null
-                    val shortcuts = resultShortcutStore.current
+                    val shortcuts = resultShortcutStore.get().current
                     pages = androidSettingsSearch.get().search(words, emptyList()) { name ->
                         if (asksForAppInfo && settings.searchApps) {
                             unifiedSearchCoordinator.get().searchApps(name, limit = 3).filter { it.packageName !in settings.hiddenApps }
@@ -1326,7 +1424,7 @@ class SearchViewModel @Inject constructor(
                     }.sortedByDescending { shortcuts.isPinned(com.pixel.intelligentsearch.core.search.ResultKeys.setting(it)) }
                 }
             }
-            val learnedPick = if (words.isEmpty()) null else selectionMemory.topPick(words)
+            val learnedPick = if (words.isEmpty()) null else selectionMemory.get().topPick(words)
 
             currentCoroutineContext().ensureActive()
             var foundNothing = false
@@ -1385,6 +1483,7 @@ class SearchViewModel @Inject constructor(
 
             val settings = settingsState.value
             val typed = newQuery.trim()
+            val normalizedQuery = com.pixel.intelligentsearch.core.search.QueryNormalizer.normalize(typed)
             val is24Hour = is24HourFormat()
             currentCoroutineContext().ensureActive()
             ensureSessionChanceDrawReset()
@@ -1392,7 +1491,7 @@ class SearchViewModel @Inject constructor(
             val fileTypeQuery = activeFileTypeQuery(newQuery).takeIf { settings.searchFiles }
             val coordinator = unifiedSearchCoordinator.get()
 
-            // 1. In-Memory Unified Search (< 2ms), reusing Tier 0 math when valid and skipping disabled domains.
+            // 1. In-Memory Unified Search (< 2ms), reusing Tier 0 math and pre-normalized query while skipping disabled domains.
             val unifiedResults = coordinator.executeSearch(
                 rawQuery = newQuery,
                 is24Hour = is24Hour,
@@ -1401,9 +1500,10 @@ class SearchViewModel @Inject constructor(
                 includeApps = settings.searchApps,
                 includeContacts = settings.searchContacts,
                 includeFiles = settings.searchFiles && fileTypeQuery == null,
+                normalizedQuery = normalizedQuery,
                 isActiveCheck = { this@launch.isActive }
             )
-            val learnedPick = selectionMemory.topPick(newQuery)
+            val learnedPick = selectionMemory.get().topPick(newQuery)
 
             // 2. Direct Actions (parsedIntent + clipboard/quick templates)
             val directActions = mutableListOf<DirectAction>()
@@ -1448,11 +1548,11 @@ class SearchViewModel @Inject constructor(
                         // The coordinator resolves names from the in-memory index; this provider lookup only
                         // covers the window before the contacts index has loaded, and only if contact search is on.
                         if (intent.resolvedPhoneNumber == null && settings.searchContacts &&
-                            !corpusIndexManager.isContactsReady.value &&
+                            !corpusIndexManager.get().isContactsReady.value &&
                             !intent.contactNameOrNumber.all { it.isDigit() || it in "+- ()" }
                         ) {
                             try {
-                                val contacts = sources.contacts(intent.contactNameOrNumber)
+                                val contacts = sources.get().contacts(intent.contactNameOrNumber)
                                 val matched = contacts.firstOrNull { it.phoneNumber.isNotBlank() }
                                 if (matched != null) {
                                     displayName = matched.name
@@ -1526,10 +1626,10 @@ class SearchViewModel @Inject constructor(
             noteComputation(mathResult.takeIf { mathStr != null })
 
             val localContacts = if (settings.searchContacts) {
-                if (unifiedResults.contacts.isNotEmpty() || corpusIndexManager.isContactsReady.value) {
+                if (unifiedResults.contacts.isNotEmpty() || corpusIndexManager.get().isContactsReady.value) {
                     unifiedResults.contacts.take(settings.contactResultsCount)
                 } else if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    sources.contacts(newQuery).take(settings.contactResultsCount)
+                    sources.get().contacts(newQuery).take(settings.contactResultsCount)
                 } else {
                     emptyList()
                 }
@@ -1550,10 +1650,11 @@ class SearchViewModel @Inject constructor(
             // Settings pages complement the quick toggles above ("wifi" offers both). App Info looks apps up
             // through the same app index, leaving out hidden apps; it is an app result too, so it also needs the
             // Apps source. The contacts shown keep a name ("carrie") from turning into a setting ("carrier").
-            val normalizedQuery = com.pixel.intelligentsearch.core.search.QueryNormalizer.normalize(newQuery)
             val androidSettings = run {
-                androidSettingsSearch.get().search(
-                    newQuery,
+                androidSettingsSearch.get().searchNormalized(
+                    rawQuery = newQuery,
+                    normalizedQuery = normalizedQuery,
+                    peopleNames = localContacts.map { it.name },
                     findApps = { name ->
                         if (!settings.searchApps) {
                             emptyList()
@@ -1562,22 +1663,24 @@ class SearchViewModel @Inject constructor(
                         } else {
                             coordinator.searchApps(name, limit = 3).filter { it.packageName !in settings.hiddenApps }
                         }
-                    },
-                    peopleNames = localContacts.map { it.name }
+                    }
                 ).let { pages ->
                     // Pinned pages first, the rest in their own order (the sort is stable).
-                    val shortcuts = resultShortcutStore.current
+                    val shortcuts = resultShortcutStore.get().current
                     pages.sortedByDescending { shortcuts.isPinned(com.pixel.intelligentsearch.core.search.ResultKeys.setting(it)) }
                 }
             }
 
             currentCoroutineContext().ensureActive()
             val resolvedParsedBang = if (hasParsedBang) parsedBang else bangManager.get().parseBangQuery(newQuery)
-            val suggestionsEnabled = com.pixel.intelligentsearch.core.security.NetworkPolicy.webSuggestionsAllowed(customPrefs) &&
-                suggestsFor(newQuery, resolvedParsedBang)
+            val webSuggestionsAllowed = com.pixel.intelligentsearch.core.security.NetworkPolicy.webSuggestionsAllowed(customPrefs)
+            val suggestionsEnabled = webSuggestionsAllowed && suggestsFor(newQuery, resolvedParsedBang)
+            if (!suggestionsEnabled && webSuggestionsAllowed && latestQueryForRemote == newQuery) {
+                submitRemoteSearchQuery("")
+            }
             val engine = settings.searchEngine
             val cachedWebSuggestions = if (suggestionsEnabled) {
-                sources.cachedWebSuggestions(newQuery, engine)?.take(settings.webResultsCount.coerceAtLeast(1))
+                sources.get().cachedWebSuggestions(newQuery, engine)?.take(settings.webResultsCount.coerceAtLeast(1))
             } else null
 
             val q = typed.lowercase(java.util.Locale.ROOT)
@@ -1589,7 +1692,7 @@ class SearchViewModel @Inject constructor(
                 // A currency answer says where its rates come from: "Rates from Oct 19, 2026" or "Built-in rates".
                 val rates = unitConv.currencyRates
                 if (rates != null) {
-                    ensureObservingCurrencyRates()
+                    ensureObservingCurrencyRates(rates)
                     InstantAnswer(unitConv.formatted, rates.sourceLabel(), "currency")
                 } else {
                     InstantAnswer(unitConv.formatted, "Unit Conversion", "conversion")
@@ -1747,7 +1850,7 @@ class SearchViewModel @Inject constructor(
             try {
                 val started = System.currentTimeMillis()
                 if (debugSwitch(SettingsManager.DEBUG_SIMULATE_LATENCY)) delay(SIMULATED_LATENCY_MS)
-                val suggestions = sources.webSuggestions(query, engine).take(maxResults)
+                val suggestions = sources.get().webSuggestions(query, engine).take(maxResults)
                 if (debugSwitch(SettingsManager.DEBUG_VERBOSE_LOGGING)) {
                     debugLog("Web suggestions: ${suggestions.size} in ${System.currentTimeMillis() - started} ms")
                 }
@@ -1804,7 +1907,7 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch(ioDispatcher) {
             // A write can fail (storage full, say); the search still shows in the list for now, and nothing crashes.
             try {
-                if (directBootManager.isUserUnlocked.value) {
+                if (directBootManager.get().isUserUnlocked.value) {
                     historyDao.get().recordAndPrune(trimmed, System.currentTimeMillis(), 25)
                 }
             } catch (e: Exception) {
@@ -1822,9 +1925,9 @@ class SearchViewModel @Inject constructor(
         }
         viewModelScope.launch(ioDispatcher) {
             try {
-                if (directBootManager.isUserUnlocked.value) {
+                if (directBootManager.get().isUserUnlocked.value) {
                     historyDao.get().deleteByQuery(trimmed)
-                    selectionMemory.forgetQuery(trimmed)
+                    selectionMemory.get().forgetQuery(trimmed)
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -1864,20 +1967,23 @@ class SearchViewModel @Inject constructor(
         keepComputation()
     }
 
-    private fun mathAnsFor(query: String, math: String?): String? {
+    private fun mathAnsFor(query: String, math: String?, allowDiskRead: Boolean = true): String? {
         if (math == null) return null
         val coordinator = unifiedSearchCoordinator.get()
         if (!coordinator.calculatorMemoryInUse()) return null
         return coordinator.calculatorMemory
-            .takeIf { it.usesAns(query) }
-            ?.ans?.let { "ans = ${it.shown}" }
+            .takeIf { it.usesAns(query, allowDiskRead = allowDiskRead) }
+            ?.ans(allowDiskRead)?.let { "ans = ${it.shown}" }
     }
 
-    private fun earlierFor(math: String?): List<com.pixel.intelligentsearch.core.search.CalculatorMemory.Entry> {
+    private fun earlierFor(
+        math: String?,
+        allowDiskRead: Boolean = true
+    ): List<com.pixel.intelligentsearch.core.search.CalculatorMemory.Entry> {
         if (math == null) return emptyList()
         val coordinator = unifiedSearchCoordinator.get()
         return if (!coordinator.calculatorMemoryInUse()) emptyList()
-        else coordinator.calculatorMemory.earlier
+        else coordinator.calculatorMemory.earlier(allowDiskRead)
     }
 
     fun clearSearchHistory() {
@@ -1899,7 +2005,7 @@ class SearchViewModel @Inject constructor(
         historyMutationJob = viewModelScope.launch(ioDispatcher) {
             previous?.join()
             try {
-                if (directBootManager.isUserUnlocked.value) {
+                if (directBootManager.get().isUserUnlocked.value) {
                     val dao = historyDao.get()
                     val dbHistory = dao.getSearchHistory()
                     if (dbHistory.isNotEmpty() && historyMutationGen.get() == gen) {
@@ -1907,7 +2013,7 @@ class SearchViewModel @Inject constructor(
                     }
                     dao.clearHistory()
                     // What was typed before each pick is search history too; how often results were opened stays.
-                    val clearedPicks = selectionMemory.clearPicks()
+                    val clearedPicks = selectionMemory.get().clearPicks()
                     if (clearedPicks.isNotEmpty()) lastClearedPicks = clearedPicks
                 }
             } catch (e: Exception) {
@@ -1927,11 +2033,11 @@ class SearchViewModel @Inject constructor(
         historyMutationJob = viewModelScope.launch(ioDispatcher) {
             previous?.join()
             try {
-                if (directBootManager.isUserUnlocked.value) {
+                if (directBootManager.get().isUserUnlocked.value) {
                     historyDao.get().insertSearches(toRestore)
                     val picks = lastClearedPicks
                     if (picks.isNotEmpty()) {
-                        selectionMemory.restore(picks)
+                        selectionMemory.get().restore(picks)
                         lastClearedPicks = emptyMap()
                     }
                 }
@@ -1963,7 +2069,7 @@ class SearchViewModel @Inject constructor(
 
     /** Finds the pinned results that can be shown now (indexed, their source on, not hidden) for the empty overlay. */
     private fun refreshPinned() {
-        if (resultShortcutStore.current.pinned.isEmpty()) {
+        if (resultShortcutStore.get().current.pinned.isEmpty()) {
             _uiState.update { if (it.pinned.isEmpty()) it else it.copy(pinned = emptyList()) }
             return
         }
@@ -1982,10 +2088,11 @@ class SearchViewModel @Inject constructor(
     private fun useCurrentKeys(profiles: List<com.pixel.intelligentsearch.core.profile.ProfileDescriptor>, ranking: Boolean) {
         if (profiles.none { it.profileType == ProfileType.PERSONAL }) return
         val byUser = profiles.associate { it.userHandle.hashCode() to it.profileType }
-        if (resultShortcutStore.current.entries.any { com.pixel.intelligentsearch.core.search.ResultKeys.isOlderAppKey(it.key) }) {
-            resultShortcutStore.update { it.withCurrentKeys(byUser) }
+        val store = resultShortcutStore.get()
+        if (store.current.entries.any { com.pixel.intelligentsearch.core.search.ResultKeys.isOlderAppKey(it.key) }) {
+            store.update { it.withCurrentKeys(byUser) }
         }
-        if (ranking) viewModelScope.launch(ioDispatcher) { selectionMemory.useCurrentKeys(byUser) }
+        if (ranking) viewModelScope.launch(ioDispatcher) { selectionMemory.get().useCurrentKeys(byUser) }
     }
 
     /**
@@ -2053,25 +2160,13 @@ class SearchViewModel @Inject constructor(
         aiTriedProviders = emptySet()
         _fallbackAiProvider.value = null
         val engine = aiAnswers.get()
-        val originalProviderId = customPrefs[SettingsManager.AI_PROVIDER]
         startAiAnswerStream(
             query = query,
             provider = { engine.provider },
             stream = { engine.ask(query) },
             hasKey = ::hasAiKeyFor,
             networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null },
-            streamForFallback = { altProvider ->
-                flow {
-                    settingsManager.set(SettingsManager.AI_PROVIDER, altProvider.id)
-                    try {
-                        engine.ask(query).collect { emit(it) }
-                    } finally {
-                        if (customPrefs[SettingsManager.AI_PROVIDER] == altProvider.id) {
-                            settingsManager.set(SettingsManager.AI_PROVIDER, originalProviderId)
-                        }
-                    }
-                }
-            }
+            streamForFallback = { altProvider -> engine.ask(query, providerOverride = altProvider) }
         )
     }
 
@@ -2082,22 +2177,10 @@ class SearchViewModel @Inject constructor(
         if (com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) != null) return
         _fallbackAiProvider.value = null
         val engine = aiAnswers.get()
-        val originalProviderId = customPrefs[SettingsManager.AI_PROVIDER]
         startAiAnswerStream(
             query = query,
             provider = { targetProvider },
-            stream = {
-                flow {
-                    settingsManager.set(SettingsManager.AI_PROVIDER, targetProvider.id)
-                    try {
-                        engine.ask(query).collect { emit(it) }
-                    } finally {
-                        if (customPrefs[SettingsManager.AI_PROVIDER] == targetProvider.id) {
-                            settingsManager.set(SettingsManager.AI_PROVIDER, originalProviderId)
-                        }
-                    }
-                }
-            },
+            stream = { engine.ask(query, providerOverride = targetProvider) },
             hasKey = ::hasAiKeyFor,
             networkAllowed = { com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(customPrefs) == null }
         )
@@ -2178,7 +2261,7 @@ class SearchViewModel @Inject constructor(
     }
 
     fun setPinned(key: String, title: String, pinned: Boolean) =
-        resultShortcutStore.update { it.withPinned(key, title, pinned) }
+        resultShortcutStore.get().update { it.withPinned(key, title, pinned) }
 
     /** Hide from Results: the app joins the hidden apps (Manage Hidden Apps lists it) and leaves the results now. */
     fun hideApp(packageName: String) {
@@ -2227,22 +2310,19 @@ class SearchViewModel @Inject constructor(
             !com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(settings.searchEngine)
         // What was typed for it is the words searched for: "jo", whether typed as "jo" or as "@jo".
         val query = _uiState.value.let { it.scoped?.rest ?: it.query }.takeIf { keepsSearches }
-        viewModelScope.launch(ioDispatcher) { selectionMemory.record(key, query) }
+        viewModelScope.launch(ioDispatcher) { selectionMemory.get().record(key, query) }
     }
 
     fun notifyAppLaunch(packageName: String) {
-        nativeAppPredictionProvider.notifyAppLaunch(packageName)
+        nativeAppPredictionProvider.get().notifyAppLaunch(packageName)
     }
 
     fun unlockPrivateSpace(activity: android.app.Activity) {
-        privateSpaceManager.requestUnlockPrivateSpace(activity)
+        privateSpaceManager.get().requestUnlockPrivateSpace(activity)
     }
 
     override fun onCleared() {
-        runCatching {
-            (context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
-                ?.removePrimaryClipChangedListener(clipboardChangedListener)
-        }
+        setClipboardListenerEnabled(false)
         aiJob?.cancel()
         aiJob = null
         spellingSuggester?.close()

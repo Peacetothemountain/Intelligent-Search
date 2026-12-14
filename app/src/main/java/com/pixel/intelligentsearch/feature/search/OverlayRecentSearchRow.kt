@@ -3,17 +3,25 @@ package com.pixel.intelligentsearch.feature.search
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.data.WebSuggestion
 import com.pixel.intelligentsearch.core.haptics.rememberTactileSonicEngine
 
 /** One recent search: tap to search again, swipe to remove, or fill it into the search bar. */
 @Composable
-internal fun LazyItemScope.OverlayRecentSearchRow(s: OverlayScope, recentQuery: String) {
+internal fun LazyItemScope.OverlayRecentSearchRow(
+    s: OverlayScope,
+    recentQuery: String,
+    shape: Shape = RoundedCornerShape(24.dp),
+    verticalPadding: Dp = 1.dp
+) {
     val viewModel = s.viewModel
     val launchWebSearch = s.launchWebSearch
     var hasStartedTyping by s.ui::hasStartedTyping
@@ -33,12 +41,14 @@ internal fun LazyItemScope.OverlayRecentSearchRow(s: OverlayScope, recentQuery: 
         val itemKey = ResultListKeys.recent(recentQuery)
         val isHighlighted = remember(s.ui, itemKey) { derivedStateOf { s.ui.highlightedKey == itemKey } }
         ResultMenuBox(s, ResultMenuTarget.History(recentQuery)) { openMenu ->
-            // Drawn with the same pill as past searches in web suggestions so items never change style as you type.
+            // Drawn with the same segmented card pill as web suggestions so items stay cohesive across states.
             OverlayWebSuggestionRow(
                 suggestion = WebSuggestion(recentQuery),
                 typed = "",
                 isRecent = true,
                 showThumbnail = false,
+                shape = shape,
+                verticalPadding = verticalPadding,
                 onLongClick = openMenu,
                 highlighted = { isHighlighted.value },
                 onSearch = { launchWebSearch(recentQuery) },

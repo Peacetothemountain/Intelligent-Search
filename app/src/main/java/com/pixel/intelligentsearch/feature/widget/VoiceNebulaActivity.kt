@@ -17,12 +17,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +37,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -59,17 +65,17 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -97,6 +103,7 @@ import com.pixel.intelligentsearch.feature.search.today.hueOf
 import com.pixel.intelligentsearch.feature.search.today.rememberLoop
 import com.pixel.intelligentsearch.feature.search.webSearchLaunch
 import com.pixel.intelligentsearch.feature.search.webSearchTarget
+import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import com.pixel.intelligentsearch.feature.voice.MicFeed
 import com.pixel.intelligentsearch.feature.voice.QuietEarcons
 import com.pixel.intelligentsearch.feature.voice.VoiceAudioFocus
@@ -487,10 +494,9 @@ class VoiceNebulaActivity : ComponentActivity() {
     private fun Listening(isDarkTheme: Boolean) {
         if (phase == Phase.AwaitingPermission) return
         val animations by rememberAnimationsEnabled()
-        val context = LocalContext.current
-        val thermal = remember(context) { ADPFThermalManager.getInstance(context) }
-        val throttle by thermal.thermalThrottleLevel.collectAsStateWithLifecycle()
-        val animateNebula = animations && throttle < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+        val powerSave by com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode()
+        val throttle by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+        val animateNebula = animations && !powerSave && throttle < ADPFThermalManager.ThermalThrottleLevel.SEVERE
         SharedLoops(active = animateNebula) {
             ListeningNebula(animations = animations, moving = animateNebula, isDarkTheme = isDarkTheme)
         }
@@ -513,11 +519,11 @@ class VoiceNebulaActivity : ComponentActivity() {
         val transcriptState = remember(heard, phase) {
             voiceNebulaTranscriptState(heard = heard, isListening = phase == Phase.Listening)
         }
-        val shadeCenterColor = remember(isDarkTheme, scheme.surface) {
-            if (isDarkTheme) Color.Black.copy(alpha = 0.55f) else scheme.surface.copy(alpha = 0.72f)
+        val shadeCenterColor = remember(isDarkTheme) {
+            Color.Black.copy(alpha = if (isDarkTheme) 0.55f else 0.44f)
         }
-        val shadeMidColor = remember(isDarkTheme, scheme.surface) {
-            if (isDarkTheme) Color.Black.copy(alpha = 0.25f) else scheme.surface.copy(alpha = 0.32f)
+        val shadeMidColor = remember(isDarkTheme) {
+            Color.Black.copy(alpha = if (isDarkTheme) 0.25f else 0.18f)
         }
         BoxWithConstraints(
             Modifier
@@ -540,10 +546,7 @@ class VoiceNebulaActivity : ComponentActivity() {
             val settleDropPx = with(density) { SETTLE_DROP.toPx() }
             val pillGapPx = with(density) { TRANSCRIPT_PILL_GAP.toPx() }
             val minPillTopPx = statusBarTopPx + with(density) { TRANSCRIPT_PILL_TOP_MARGIN.toPx() }
-            var pillHeightPx by remember { mutableIntStateOf(0) }
-            val desiredPillTop = centerY - nebulaPx * 0.56f - pillGapPx - pillHeightPx
-            val maxPillTop = (heightPx - pillHeightPx - with(density) { 24.dp.toPx() }).coerceAtLeast(minPillTopPx)
-            val pillTopPx = desiredPillTop.coerceIn(minPillTopPx, maxPillTop).roundToInt()
+            val bottomMarginPx = with(density) { 24.dp.toPx() }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -584,21 +587,42 @@ class VoiceNebulaActivity : ComponentActivity() {
                         }
                     }
             )
-            VoiceNebulaTranscriptPill(
-                state = transcriptState,
-                isDarkTheme = isDarkTheme,
-                onSubmit = { submitPartialTranscript() },
+            AnimatedVisibility(
+                visible = transcriptState.isPartialTranscript,
+                enter = if (animations) {
+                    fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.92f) + slideInVertically(tween(220)) { it / 4 }
+                } else {
+                    fadeIn(tween(0))
+                },
+                exit = if (animations) {
+                    fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f) + slideOutVertically(tween(140)) { it / 4 }
+                } else {
+                    fadeOut(tween(0))
+                },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(horizontal = 24.dp)
-                    .offset { IntOffset(0, pillTopPx) }
-                    .onSizeChanged { pillHeightPx = it.height }
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val desiredTop = centerY - nebulaPx * 0.56f - pillGapPx - placeable.height
+                        val maxTop = (heightPx - placeable.height - bottomMarginPx).coerceAtLeast(minPillTopPx)
+                        val topPx = desiredTop.coerceIn(minPillTopPx, maxTop).roundToInt()
+                        layout(placeable.width, placeable.height) {
+                            placeable.placeRelative(0, topPx)
+                        }
+                    }
                     .graphicsLayer {
                         val a = shown.value
                         alpha = a
                         translationY = if (phase == Phase.Listening) 0f else (1f - a) * settleDropPx
                     }
-            )
+            ) {
+                VoiceNebulaTranscriptPill(
+                    state = transcriptState,
+                    isDarkTheme = isDarkTheme,
+                    onSubmit = { submitPartialTranscript() }
+                )
+            }
         }
     }
 
@@ -622,7 +646,6 @@ class VoiceNebulaActivity : ComponentActivity() {
     }
 }
 
-internal const val VOICE_NEBULA_LISTENING_LABEL = "Listening…"
 internal const val VOICE_NEBULA_TRANSCRIPT_PILL_TAG = "voice_nebula_transcript_pill"
 
 /** Resolved theme mode and light/dark flag for [VoiceNebulaActivity]. */
@@ -667,18 +690,18 @@ internal fun voiceNebulaTranscriptState(
     val trimmed = heard.trim()
     val hasWords = trimmed.isNotEmpty()
     return VoiceNebulaTranscriptState(
-        displayText = if (hasWords) trimmed else VOICE_NEBULA_LISTENING_LABEL,
+        displayText = trimmed,
         isPartialTranscript = hasWords,
         canTapToSubmit = hasWords && isListening
     )
 }
 
 /**
- * Subtle floating live-transcript / "Listening…" pill anchored above the nebula.
+ * Floating live-transcript pill anchored above the nebula once partial words are recognized.
  *
  * Intentionally omits `liveRegion` so TalkBack never reads partial speech recognition
- * updates out loud into the active microphone. When partial words are ready, tapping the
- * pill submits them immediately instead of waiting for the silence timeout.
+ * updates out loud into the active microphone. Tapping the pill submits the recognized
+ * words immediately instead of waiting for the silence timeout.
  */
 @Composable
 internal fun VoiceNebulaTranscriptPill(
@@ -687,12 +710,13 @@ internal fun VoiceNebulaTranscriptPill(
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (!state.isPartialTranscript) return
     val scheme = MaterialTheme.colorScheme
     val pillShape = RoundedCornerShape(24.dp)
     val containerColor = scheme.surfaceContainerHigh.copy(alpha = if (isDarkTheme) 0.90f else 0.95f)
     val borderColor = scheme.outlineVariant.copy(alpha = if (isDarkTheme) 0.35f else 0.50f)
-    val textColor = if (state.isPartialTranscript) scheme.onSurface else scheme.onSurfaceVariant
-    val iconTint = if (state.isPartialTranscript) scheme.primary else scheme.onSurfaceVariant
+    val textColor = scheme.onSurface
+    val iconTint = scheme.primary
 
     Surface(
         modifier = modifier.widthIn(max = 312.dp),
@@ -705,13 +729,13 @@ internal fun VoiceNebulaTranscriptPill(
     ) {
         Row(
             modifier = Modifier
-                .clip(pillShape)
+                .heightIn(min = 48.dp)
                 .testTag(VOICE_NEBULA_TRANSCRIPT_PILL_TAG)
                 .then(
                     if (state.canTapToSubmit) {
-                        Modifier.clickable(onClickLabel = "Search now", onClick = onSubmit)
+                        Modifier.bouncyClickable(shape = pillShape, role = Role.Button, onClickLabel = "Search now", onClick = onSubmit)
                     } else {
-                        Modifier
+                        Modifier.clip(pillShape)
                     }
                 )
                 .semantics(mergeDescendants = true) {
@@ -734,7 +758,7 @@ internal fun VoiceNebulaTranscriptPill(
             Text(
                 text = state.displayText,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (state.isPartialTranscript) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 color = textColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -754,13 +778,16 @@ internal fun VoiceNebulaTranscriptPill(
 
 /** Seamless zero-animation handoff into the app's own [SearchActivity] overlay with an optional [query]. */
 internal fun localSearchOverlayIntent(context: Context, query: String? = null): Intent =
-    Intent(context, SearchActivity::class.java).apply {
-        if (!query.isNullOrBlank()) {
-            action = Intent.ACTION_SEARCH
-            putExtra(SearchManager.QUERY, query)
+    com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
+        Intent(context, SearchActivity::class.java).apply {
+            if (!query.isNullOrBlank()) {
+                action = Intent.ACTION_SEARCH
+                putExtra(SearchManager.QUERY, query)
+                putExtra(com.pixel.intelligentsearch.MainActivity.EXTRA_CONFIRMED_QUERY, true)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-    }
+    )
 
 /**
  * Resolves where a completed Voice Nebula query [words] should open, respecting [SettingsManager.SEARCH_WEB],

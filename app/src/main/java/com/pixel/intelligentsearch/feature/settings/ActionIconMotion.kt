@@ -81,9 +81,10 @@ internal object ActionIconMotion {
 
     /** How long [iconType]'s animation runs. */
     fun durationMillis(iconType: String): Int = when (iconType) {
-        "Search" -> 900
+        "Search" -> 950
         "Assistant", "Gemini", "Voice" -> 850
         "Now Playing" -> 900
+        "Discover Page" -> 850
         else -> 650
     }
 
@@ -96,17 +97,45 @@ internal object ActionIconMotion {
         val t = progress
         when (iconType) {
             "Search" -> {
-                // The lens (rim, top and handle) about its centre; the sparkle about its own.
+                // Magnifying lens: brief anticipation crouch, curved 2D inspect sweep with natural wrist tilt and
+                // focus zoom-in, settling cleanly while the sparkle bursts outward with a crisp half-turn spin.
                 pose.body.pivot(10.5f, 10.5f)
-                val sweep = segment(t, 0f, 0.8f)
-                pose.body.dx = 1.8f * sin(2f * PI.toFloat() * sweep) * (1f - sweep)
-                val tilt = segment(t, 0.08f, 0.95f)
-                pose.body.rotation = -8f * sin(2f * PI.toFloat() * tilt) * (1f - tilt)
+                val crouch = bell(segment(t, 0f, 0.22f))
+                val focus = bell(fastOut(segment(t, 0.16f, 0.88f)))
+                val bodyScale = 1f - 0.07f * crouch + 0.13f * focus
+                pose.body.scaleX = bodyScale
+                pose.body.scaleY = bodyScale
+                val arc = segment(t, 0.04f, 0.90f)
+                val arcEnv = bell(arc)
+                pose.body.dx = 1.65f * sin(2f * PI.toFloat() * arc) * arcEnv
+                pose.body.dy = -1.15f * bell(segment(t, 0.06f, 0.84f)) + 0.55f * sin(2f * PI.toFloat() * arc) * arcEnv
+                val tilt = segment(t, 0.04f, 0.94f)
+                pose.body.rotation = -13f * sin(2f * PI.toFloat() * tilt) * bell(tilt)
+
                 pose.accentA.pivot(18f, 6.5f)
-                val twinkle = 1f - 0.4f * bell(segment(t, 0.15f, 0.4f)) + 0.15f * bell(segment(t, 0.4f, 0.9f))
-                pose.accentA.scaleX = twinkle
-                pose.accentA.scaleY = twinkle
-                pose.accentA.rotation = 90f * springStep(segment(t, 0.35f, 1f))
+                val tuck = bell(segment(t, 0.20f, 0.42f))
+                val pop = bell(fastOut(segment(t, 0.36f, 0.94f)))
+                val sparkleScale = 1f - 0.48f * tuck + 0.15f * pop
+                pose.accentA.scaleX = sparkleScale
+                pose.accentA.scaleY = sparkleScale
+                pose.accentA.dx = 0.7f * pop
+                pose.accentA.dy = -0.8f * pop
+                pose.accentA.rotation = 180f * springStep(segment(t, 0.28f, 0.96f))
+            }
+            "Discover Page" -> {
+                val rise = bell(t)
+                pose.body.pivot(12f, 15.5f)
+                pose.body.dy = -0.5f * rise
+                pose.accentA.pivot(12f, 11.2f)
+                pose.accentA.dy = -1.2f * rise
+                val sunScale = 1f + 0.14f * rise
+                pose.accentA.scaleX = sunScale
+                pose.accentA.scaleY = sunScale
+                val dotPulse = bell(segment(t, 0.2f, 0.9f))
+                pose.accentB.pivot(12f, 7.2f)
+                val dotScale = 1f + 0.12f * dotPulse
+                pose.accentB.scaleX = dotScale
+                pose.accentB.scaleY = dotScale
             }
             "Assistant", "Gemini", "Voice" -> {
                 pose.body.pivot(9f, 12f)

@@ -48,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** An app offered under Open Files With, its icon ready to draw. */
+@androidx.compose.runtime.Immutable
 internal class OpenerOption(val packageName: String, val label: String, val icon: ImageBitmap?)
 
 internal const val ASK_EVERY_TIME_LABEL = "Ask Every Time"

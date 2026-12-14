@@ -99,7 +99,7 @@ internal fun CompactProfileSelectorPill(
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
-                .heightIn(min = 36.dp)
+                .heightIn(min = 44.dp)
                 .clip(shape)
                 .background(scheme.secondaryContainer.copy(alpha = 0.85f))
                 .border(1.dp, scheme.outlineVariant.copy(alpha = 0.45f), shape)

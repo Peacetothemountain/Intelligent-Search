@@ -168,15 +168,21 @@ class ClipboardLensTest {
         assertEquals(emptyList<DirectAction>(), viewModel.uiState.value.directActions)
     }
 
-    /** Lens is an app hand-off, not a request of this app's, so Tor keeps it like the search bar's Lens button. */
+    /** Google Lens uploads clipboard images over clearnet, so Tor and Web-off both suppress and block it. */
     @Test
-    fun torKeepsTheLensSuggestion() {
+    fun torAndWebOffSuppressTheLensSuggestion() {
         installGoogleLens()
         copyImage()
         val viewModel = viewModel()
         prefs.edit().put(SettingsManager.SMART_CLIPBOARD_SUGGESTIONS, true).put(SettingsManager.SEARCH_ENGINE, "Tor Project").commit()
         runBlocking { viewModel.refreshClipboardActions() }
-        assertEquals(listOf(ClipboardLens.ICON_TYPE), viewModel.uiState.value.directActions.map { it.iconType })
+        assertEquals(emptyList<DirectAction>(), viewModel.uiState.value.directActions)
+        assertEquals(false, ClipboardLens.searchClipboardImage(context))
+
+        prefs.edit().put(SettingsManager.SEARCH_ENGINE, "Google").put(SettingsManager.SEARCH_WEB, false).commit()
+        runBlocking { viewModel.refreshClipboardActions() }
+        assertEquals(emptyList<DirectAction>(), viewModel.uiState.value.directActions)
+        assertEquals(false, ClipboardLens.searchClipboardImage(context))
     }
 
     @Test

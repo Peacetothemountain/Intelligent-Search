@@ -4,9 +4,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.ContentObserver
 import android.graphics.RenderEffect
-import android.graphics.RuntimeShader
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.WindowManager
@@ -22,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.TileMode
@@ -29,6 +32,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.blur.BlurRadiusSpec
 import androidx.compose.ui.graphics.blur.BlurStop
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -47,11 +51,9 @@ import java.util.WeakHashMap
 /**
  * Android 18 Progressive Blur Direction.
  */
-enum class ProgressiveBlurDirection(val id: Int) {
-    TopToBottom(0),
-    BottomToTop(1),
-    /** The same strength everywhere (a swiped-away row dissolving as a whole). */
-    Uniform(3)
+enum class ProgressiveBlurDirection {
+    TopToBottom,
+    BottomToTop
 }
 
 /**
@@ -131,14 +133,6 @@ object AGSLBackdropShader {
     """
 
     /**
-     * Factory function to compile and instantiate an [AGSL_PROGRESSIVE_BLUR_SHADER] [RuntimeShader].
-     */
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    fun createProgressiveShader(): RuntimeShader? {
-        return runCatching { RuntimeShader(AGSL_PROGRESSIVE_BLUR_SHADER) }.getOrNull()
-    }
-
-    /**
      * Pure runtime guard deciding whether heavy AGSL backdrop/progressive-blur effects should run:
      * disabled under Battery Saver, when reduced transparency / cross-window blur is turned off,
      * when global window blurs are disabled, or under SEVERE/CRITICAL thermal throttling.
@@ -198,8 +192,6 @@ private object SharedPowerSaveObserver {
 
         fun attach(appContext: Context) {
             if (refCount++ > 0) return
-            val current = AGSLBackdropShader.isPowerSaveMode(appContext)
-            if (state.value != current) state.value = current
             val powerReceiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     state.value = AGSLBackdropShader.isPowerSaveMode(context ?: appContext)
@@ -216,6 +208,9 @@ private object SharedPowerSaveObserver {
             }.onFailure {
                 receiver = null
             }
+            // One post-register read closes the race window between initial state creation and receiver registration.
+            val current = AGSLBackdropShader.isPowerSaveMode(appContext)
+            if (state.value != current) state.value = current
         }
 
         fun detach(appContext: Context) {
@@ -232,12 +227,17 @@ private object SharedPowerSaveObserver {
     private val entries = WeakHashMap<Context, Entry>()
 
     fun stateFor(appContext: Context): State<Boolean> = synchronized(entries) {
-        val entry = entries.getOrPut(appContext) { Entry(AGSLBackdropShader.isPowerSaveMode(appContext)) }
-        if (entry.refCount == 0) {
-            val current = AGSLBackdropShader.isPowerSaveMode(appContext)
-            if (entry.state.value != current) entry.state.value = current
+        val existing = entries[appContext]
+        if (existing != null) {
+            if (existing.refCount == 0) {
+                val current = AGSLBackdropShader.isPowerSaveMode(appContext)
+                if (existing.state.value != current) existing.state.value = current
+            }
+            return@synchronized existing.state
         }
-        entry.state
+        val created = Entry(AGSLBackdropShader.isPowerSaveMode(appContext))
+        entries[appContext] = created
+        created.state
     }
 
     fun acquire(appContext: Context) {
@@ -253,6 +253,88 @@ private object SharedPowerSaveObserver {
             entry.detach(appContext)
         }
     }
+}
+
+/**
+ * Shared ref-counted [ContentObserver] for `Settings.Global.disable_window_blurs` per application [Context],
+ * preventing synchronous Settings IPC inside Compose `derivedStateOf` evaluations.
+ */
+private object SharedDisableWindowBlursObserver {
+    private class Entry(initialDisabled: Boolean) {
+        val state = mutableStateOf(initialDisabled)
+        var refCount = 0
+        var observer: ContentObserver? = null
+
+        fun attach(appContext: Context) {
+            if (refCount++ > 0) return
+            val uri = Settings.Global.getUriFor("disable_window_blurs") ?: return
+            val obs = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    state.value = AGSLBackdropShader.areWindowBlursGloballyDisabled(appContext)
+                }
+            }
+            observer = obs
+            runCatching {
+                appContext.contentResolver.registerContentObserver(uri, false, obs)
+            }.onFailure {
+                observer = null
+            }
+            val current = AGSLBackdropShader.areWindowBlursGloballyDisabled(appContext)
+            if (state.value != current) state.value = current
+        }
+
+        fun detach(appContext: Context) {
+            if (--refCount > 0) return
+            refCount = 0
+            val obs = observer
+            observer = null
+            if (obs != null) {
+                runCatching { appContext.contentResolver.unregisterContentObserver(obs) }
+            }
+        }
+    }
+
+    private val entries = WeakHashMap<Context, Entry>()
+
+    fun stateFor(appContext: Context): State<Boolean> = synchronized(entries) {
+        val existing = entries[appContext]
+        if (existing != null) {
+            if (existing.refCount == 0) {
+                val current = AGSLBackdropShader.areWindowBlursGloballyDisabled(appContext)
+                if (existing.state.value != current) existing.state.value = current
+            }
+            return@synchronized existing.state
+        }
+        val created = Entry(AGSLBackdropShader.areWindowBlursGloballyDisabled(appContext))
+        entries[appContext] = created
+        created.state
+    }
+
+    fun acquire(appContext: Context) {
+        synchronized(entries) {
+            val entry = entries.getOrPut(appContext) { Entry(AGSLBackdropShader.areWindowBlursGloballyDisabled(appContext)) }
+            entry.attach(appContext)
+        }
+    }
+
+    fun release(appContext: Context) {
+        synchronized(entries) {
+            val entry = entries[appContext] ?: return
+            entry.detach(appContext)
+        }
+    }
+}
+
+@Composable
+private fun rememberWindowBlursGloballyDisabled(): State<Boolean> {
+    val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val state = remember(appContext) { SharedDisableWindowBlursObserver.stateFor(appContext) }
+    DisposableEffect(appContext) {
+        SharedDisableWindowBlursObserver.acquire(appContext)
+        onDispose { SharedDisableWindowBlursObserver.release(appContext) }
+    }
+    return state
 }
 
 /** Observes [PowerManager.isPowerSaveMode] live with a single shared ref-counted receiver. */
@@ -275,16 +357,16 @@ fun rememberPowerSaveMode(): State<Boolean> {
  */
 @Composable
 fun rememberBackdropBlurAllowed(): State<Boolean> {
-    val context = LocalContext.current
     val powerSaveState = rememberPowerSaveMode()
     val crossWindowBlurState = rememberCrossWindowBlurEnabled()
+    val disableWindowBlursState = rememberWindowBlursGloballyDisabled()
     val thermalLevelState = ADPFThermalManager.sharedThermalThrottleLevel.collectAsState()
-    return remember(context, powerSaveState, crossWindowBlurState, thermalLevelState) {
+    return remember(powerSaveState, crossWindowBlurState, disableWindowBlursState, thermalLevelState) {
         derivedStateOf {
             AGSLBackdropShader.shouldRenderBackdropBlur(
                 isPowerSaveMode = powerSaveState.value,
                 crossWindowBlurEnabled = crossWindowBlurState.value,
-                disableWindowBlurs = AGSLBackdropShader.areWindowBlursGloballyDisabled(context),
+                disableWindowBlurs = disableWindowBlursState.value,
                 severeThermal = thermalLevelState.value >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
             )
         }
@@ -509,14 +591,18 @@ fun Modifier.progressiveEdgeBlur(
     if (!blurAllowed) return this
 
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val downscale = if (com.pixel.intelligentsearch.core.util.isRobolectricTest || density.density < 2f) 1f else 2f
+    val effectDensity = remember(density, downscale) {
+        if (downscale == 1f) density else Density(density.density / downscale, density.fontScale)
+    }
     val blurPx = with(density) { maxBlur.toPx().coerceAtLeast(1f) }
     val edgePx = with(density) { edgeHeight.toPx().coerceAtLeast(1f) }
 
-    val topEffectCache = remember(maxBlur, density) {
-        EdgeBlurEffectCache(maxBlur, ProgressiveBlurDirection.TopToBottom, density)
+    val topEffectCache = remember(maxBlur, effectDensity) {
+        EdgeBlurEffectCache(maxBlur, ProgressiveBlurDirection.TopToBottom, effectDensity)
     }
-    val bottomEffectCache = remember(maxBlur, density) {
-        EdgeBlurEffectCache(maxBlur, ProgressiveBlurDirection.BottomToTop, density)
+    val bottomEffectCache = remember(maxBlur, effectDensity) {
+        EdgeBlurEffectCache(maxBlur, ProgressiveBlurDirection.BottomToTop, effectDensity)
     }
     val graphicsContext = LocalGraphicsContext.current
     val contentLayer = remember(graphicsContext) { LazyGraphicsLayer(graphicsContext) }
@@ -538,7 +624,8 @@ fun Modifier.progressiveEdgeBlur(
         val layerHeight = (edgePx + blurPx).coerceAtMost(height)
         val intWidth = kotlin.math.ceil(width).toInt()
         val intHeight = kotlin.math.ceil(height).toInt()
-        val intLayerHeight = kotlin.math.ceil(layerHeight).toInt()
+        val lowWidth = kotlin.math.ceil(width / downscale).toInt().coerceAtLeast(1)
+        val lowLayerHeight = kotlin.math.ceil(layerHeight / downscale).toInt().coerceAtLeast(1)
 
         // Record scrolling content once into a cached GraphicsLayer and replay it into the sharp interior
         // and enabled edge-blur bands, cutting CPU draw traversal from up to 3x down to 1x per frame.
@@ -557,12 +644,24 @@ fun Modifier.progressiveEdgeBlur(
 
         if (drawTop) {
             val layer = topBand.get()
-            layer.renderEffect = topEffectCache.effectFor(width, layerHeight, blurred)
-            layer.record(IntSize(intWidth, intLayerHeight)) {
-                drawLayer(recorded)
+            layer.renderEffect = topEffectCache.effectFor(width / downscale, layerHeight / downscale, blurred / downscale)
+            layer.record(IntSize(lowWidth, lowLayerHeight)) {
+                if (downscale == 1f) {
+                    drawLayer(recorded)
+                } else {
+                    scale(1f / downscale, 1f / downscale, pivot = Offset.Zero) {
+                        drawLayer(recorded)
+                    }
+                }
             }
             clipRect(0f, 0f, width, blurred) {
-                drawLayer(layer)
+                if (downscale == 1f) {
+                    drawLayer(layer)
+                } else {
+                    scale(downscale, downscale, pivot = Offset.Zero) {
+                        drawLayer(layer)
+                    }
+                }
             }
         }
 
@@ -570,12 +669,26 @@ fun Modifier.progressiveEdgeBlur(
             val layerTop = height - layerHeight
             val bandTop = height - blurred
             val layer = bottomBand.get()
-            layer.renderEffect = bottomEffectCache.effectFor(width, layerHeight, blurred)
-            layer.record(IntSize(intWidth, intLayerHeight)) {
-                translate(top = -layerTop) { drawLayer(recorded) }
+            layer.renderEffect = bottomEffectCache.effectFor(width / downscale, layerHeight / downscale, blurred / downscale)
+            layer.record(IntSize(lowWidth, lowLayerHeight)) {
+                if (downscale == 1f) {
+                    translate(top = -layerTop) { drawLayer(recorded) }
+                } else {
+                    scale(1f / downscale, 1f / downscale, pivot = Offset.Zero) {
+                        translate(top = -layerTop) { drawLayer(recorded) }
+                    }
+                }
             }
             clipRect(0f, bandTop, width, bandTop + blurred) {
-                translate(top = layerTop) { drawLayer(layer) }
+                translate(top = layerTop) {
+                    if (downscale == 1f) {
+                        drawLayer(layer)
+                    } else {
+                        scale(downscale, downscale, pivot = Offset.Zero) {
+                            drawLayer(layer)
+                        }
+                    }
+                }
             }
         }
     }

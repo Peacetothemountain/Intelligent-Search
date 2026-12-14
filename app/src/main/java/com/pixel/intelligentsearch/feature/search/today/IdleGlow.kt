@@ -297,17 +297,26 @@ private fun IdleLight(time: LoopReader, seed: Float, outline: (() -> CardOutline
     )
 }
 
-/** Streamlined 2-pass rim constants for the API 31–32 fallback (down from 10 concentric stroke passes). */
-private const val RIM_OUTER_ALPHA = 0.28f
-private const val RIM_INNER_ALPHA = 0.72f
-private val RIM_OUTER_WIDTH = 14.dp
-private val RIM_INNER_WIDTH = 4.dp
+/** How many strokes make the API 31–32 rim fallback falloff, and how much each adds (~e^(-d/3)). */
+private const val RIM_LAYERS = 10
+private val RIM_ALPHAS = FloatArray(RIM_LAYERS) { k ->
+    fun light(k: Int) = if (k >= RIM_LAYERS) 0f else kotlin.math.exp(-k / 3f)
+    1f - (1f - light(k)) / (1f - light(k + 1))
+}
 
 /** Pooled AGSL shaders so multiple mounted empty cards never alias uniforms while reusing compiled SkSL. */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private object IdleShaders {
     val rectPool = RuntimeShaderPool(IDLE_LIGHT_AGSL, maxSize = 6)
     val shapedPool = RuntimeShaderPool(IDLE_SHAPED_LIGHT_AGSL, maxSize = 6)
+}
+
+/** Pre-compiles Discover idle-card AGSL shaders off the main thread. */
+internal fun prewarmIdleGlowShaders() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        IdleShaders.rectPool.prewarm(count = 3)
+        IdleShaders.shapedPool.prewarm(count = 2)
+    }
 }
 
 /** Draws the idle light. Made once per card; a frame updates only the time uniform (API 33+) and allocates nothing. */
@@ -326,8 +335,7 @@ private class IdlePainter(
     private var rimBrush: ShaderBrush? = null
     private var rimFor: IdleColors? = null
     private var rimCenter = Offset.Unspecified
-    private var rimOuterStroke = Stroke(1f)
-    private var rimInnerStroke = Stroke(1f)
+    private var rimStrokes: Array<Stroke> = emptyArray()
     private var glows: List<Brush> = emptyList()
     private var glowFor: IdleColors? = null
     private val strand = Path()
@@ -352,8 +360,10 @@ private class IdlePainter(
             activeShader.setFloatUniform("hi2", colors.light2.red, colors.light2.green, colors.light2.blue, colors.light2.alpha)
             return@with
         }
-        rimOuterStroke = Stroke(RIM_OUTER_WIDTH.toPx())
-        rimInnerStroke = Stroke(RIM_INNER_WIDTH.toPx())
+        val step = 1.dp.toPx()
+        if (rimStrokes.size != RIM_LAYERS || rimStrokes[0].width != 2f * step) {
+            rimStrokes = Array(RIM_LAYERS) { Stroke(2f * step * (it + 1)) }
+        }
         strandWide = Stroke(6.dp.toPx())
         strandThin = Stroke(1.2.dp.toPx())
         val center = Offset(size.width / 2f, size.height / 2f)
@@ -416,8 +426,7 @@ private class IdlePainter(
                 if (rim != null && rimBrush != null) {
                     rimMatrix.setRotate((t * 0.3f + seed) * (180f / PI.toFloat()), size.width / 2f, size.height / 2f)
                     rim.setLocalMatrix(rimMatrix)
-                    drawPath(path, rimBrush, alpha = RIM_OUTER_ALPHA, style = rimOuterStroke)
-                    drawPath(path, rimBrush, alpha = RIM_INNER_ALPHA, style = rimInnerStroke)
+                    for (i in rimStrokes.indices) drawPath(path, rimBrush, alpha = RIM_ALPHAS[i], style = rimStrokes[i])
                 }
             }
         }

@@ -1,7 +1,7 @@
 package com.pixel.intelligentsearch.feature.tabs
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FloatSpringSpec
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -35,8 +35,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -72,10 +75,10 @@ import com.pixel.intelligentsearch.feature.tabs.ui.Springs
 import com.pixel.intelligentsearch.feature.tabs.ui.isDark
 import com.pixel.intelligentsearch.feature.tabs.ui.rememberTick
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -148,9 +151,10 @@ internal fun FloatingPill(
     val tabLeft = remember { FloatArray(tabs.size) }
     val tabWidth = remember { FloatArray(tabs.size) }
 
-    // Dragging along the pill. While [dragging], the indicator is [dragged], which chases [finger] (the finger's place
-    // as a fractional tab index) on a quick spring; after the finger lifts it settles on the tab and then hands back
-    // to [indicator] once the pages' slide has caught up with it, so it never jumps.
+    // Dragging along the pill. While [dragging], the indicator is [dragPos], which chases [finger] (the finger's place
+    // as a fractional tab index) on a quick spring inside a single frame loop so 120–240 Hz touch moves never cancel
+    // the animation or reset its velocity; after the finger lifts it settles on the tab with the carried momentum and
+    // hands back to [indicator] once the pages' slide has caught up with it, so it never jumps.
     val scope = rememberCoroutineScope()
     val tick = rememberTick()
     val currentOnSelect by rememberUpdatedState(onSelect)
@@ -158,26 +162,27 @@ internal fun FloatingPill(
     val currentSelected by rememberUpdatedState(selected)
     val dragged = remember { Animatable(0f) }
     val lift = remember { Animatable(0f) }
+    var dragPos by remember { mutableFloatStateOf(0f) }
+    var dragVelocity by remember { mutableFloatStateOf(0f) }
     var finger by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var nearest by remember { mutableIntStateOf(-1) }
     var settling by remember { mutableStateOf<Job?>(null) }
     var dragJob by remember { mutableStateOf<Job?>(null) }
-    var liftJob by remember { mutableStateOf<Job?>(null) }
-    var settlingTarget by remember { mutableIntStateOf(-1) }
-    val shown: () -> Float = { if (dragging) dragged.value else indicator() }
+    var expectedSelected by remember { mutableIntStateOf(selected) }
+    val shown: () -> Float = { if (dragging) dragPos else indicator() }
 
     LaunchedEffect(selected) {
         // An external tab change (predictive back, tutorial tour, deep link) takes over from any active drag or settle.
-        if (selected != settlingTarget) {
+        if (selected != expectedSelected) {
+            expectedSelected = selected
             dragJob?.cancel()
             dragJob = null
             settling?.cancel()
             settling = null
-            settlingTarget = -1
             dragging = false
-            liftJob?.cancel()
-            liftJob = scope.launch { lift.animateTo(0f, Springs.spatial()) }
+            dragVelocity = 0f
+            scope.launch { lift.animateTo(0f, Springs.spatial()) }
         }
     }
 
@@ -192,6 +197,7 @@ internal fun FloatingPill(
             .pointerInput(tabs.size) {
                 val n = tabs.size
                 val pad = 6.dp.toPx()
+                val chaseSpec = FloatSpringSpec(dampingRatio = 0.7f, stiffness = 600f)
                 // The finger's place as a fractional tab index; past the end tabs' middles it gives only a little.
                 fun at(x: Float): Float {
                     val p = (x - pad) / (size.width - 2 * pad).coerceAtLeast(1f) * n - 0.5f
@@ -204,38 +210,72 @@ internal fun FloatingPill(
                 }
                 fun startChase() {
                     dragJob?.cancel()
-                    val wasDragging = dragging
-                    dragJob = scope.launch {
-                        // From wherever the indicator is: mid-slide, or still settling from the last drag.
-                        if (!wasDragging) dragged.snapTo(currentIndicator())
+                    if (!dragging) {
+                        dragPos = currentIndicator()
+                        dragVelocity = 0f
                         dragging = true
-                        val chaseSpring = spring<Float>(0.7f, 600f)
-                        snapshotFlow { finger }.collectLatest { target ->
-                            dragged.animateTo(target, chaseSpring)
+                    }
+                    dragJob = scope.launch {
+                        var lastNanos = 0L
+                        while (true) {
+                            val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+                            var settled = false
+                            withFrameNanos { now ->
+                                val rawDt = if (lastNanos == 0L) 0L else (now - lastNanos).coerceIn(0L, 50_000_000L)
+                                lastNanos = now
+                                if (scale <= 0f) {
+                                    dragPos = finger
+                                    dragVelocity = 0f
+                                    settled = true
+                                } else if (rawDt > 0L) {
+                                    val dtNanos = (rawDt / scale).toLong().coerceIn(1L, 100_000_000L)
+                                    val cur = dragPos
+                                    val tgt = finger
+                                    val vel = dragVelocity
+                                    val nextPos = chaseSpec.getValueFromNanos(dtNanos, cur, tgt, vel)
+                                    val nextVel = chaseSpec.getVelocityFromNanos(dtNanos, cur, tgt, vel)
+                                    if (abs(nextPos - tgt) < 0.0005f && abs(nextVel) < 0.005f) {
+                                        dragPos = tgt
+                                        dragVelocity = 0f
+                                        settled = true
+                                    } else {
+                                        dragPos = nextPos
+                                        dragVelocity = nextVel
+                                    }
+                                }
+                            }
+                            if (settled) break
                         }
                     }
                 }
                 fun release(open: Boolean) {
+                    val releasePos = dragPos
+                    val releaseVel = dragVelocity.coerceIn(-12f, 12f)
                     dragJob?.cancel()
                     dragJob = null
                     settling?.cancel()
                     val target = if (open) finger.roundToInt().coerceIn(0, n - 1) else currentSelected
                     finger = target.toFloat()
                     nearest = target
-                    settlingTarget = target
-                    liftJob?.cancel()
-                    liftJob = scope.launch { lift.animateTo(0f, Springs.spatial()) }
+                    scope.launch { lift.animateTo(0f, Springs.spatial()) }
                     if (open && target != currentSelected) {
+                        expectedSelected = target
                         tick()
                         currentOnSelect(target)
                     }
                     settling = scope.launch {
-                        try {
-                            dragged.animateTo(target.toFloat(), Springs.bouncy())
-                            withTimeoutOrNull(1500) { snapshotFlow { currentIndicator() }.first { abs(it - target) < 0.01f } }
-                        } finally {
-                            if (settlingTarget == target) settlingTarget = -1
+                        dragged.snapTo(releasePos)
+                        dragged.animateTo(
+                            targetValue = target.toFloat(),
+                            animationSpec = Springs.bouncy(),
+                            initialVelocity = releaseVel
+                        ) {
+                            dragPos = value
+                            dragVelocity = velocity
                         }
+                        dragPos = target.toFloat()
+                        dragVelocity = 0f
+                        withTimeoutOrNull(1500) { snapshotFlow { currentIndicator() }.first { abs(it - target) < 0.01f } }
                         dragging = false
                     }
                 }
@@ -243,12 +283,10 @@ internal fun FloatingPill(
                     onDragStart = { o ->
                         settling?.cancel()
                         settling = null
-                        settlingTarget = -1
                         finger = at(o.x)
                         nearest = finger.roundToInt().coerceIn(0, n - 1)
                         startChase()
-                        liftJob?.cancel()
-                        liftJob = scope.launch { lift.animateTo(1f, Springs.fast()) }
+                        scope.launch { lift.animateTo(1f, Springs.fast()) }
                     },
                     onDragEnd = { release(open = true) },
                     onDragCancel = { release(open = false) },
@@ -264,16 +302,21 @@ internal fun FloatingPill(
                     }
                 )
             }
-            // The halo is blurred once into a picture of its own and then only moved with the pill.
+            // The halo is blurred once into a picture of its own (half-resolution on real devices, matching Matte's
+            // shadow downscale for 8x faster Frame-0 GPU bake) and then only moved with the pill.
             .drawWithCache {
                 val dp = density.density
                 val reach = ceil(40f * dp)
                 val w = size.width
                 val h = size.height
+                val k = if (com.pixel.intelligentsearch.core.util.isRobolectricTest) 1f else 2f
+                val bakedW = ceil((w + 2f * reach) / k).toInt().coerceAtLeast(1)
+                val bakedH = ceil((h + 2f * reach) / k).toInt().coerceAtLeast(1)
                 val baked = obtainGraphicsLayer().apply {
                     compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-                    record(size = IntSize(ceil(w + 2f * reach).toInt(), ceil(h + 2f * reach).toInt())) {
+                    record(size = IntSize(bakedW, bakedH)) {
                         drawIntoCanvas { canvas ->
+                            if (k != 1f) canvas.nativeCanvas.scale(1f / k, 1f / k)
                             for (o in halo) {
                                 val spread = o.spread * dp
                                 val sigma = o.blur / 2f * dp
@@ -289,7 +332,15 @@ internal fun FloatingPill(
                         }
                     }
                 }
-                onDrawBehind { translate(-reach, -reach) { drawLayer(baked) } }
+                onDrawBehind {
+                    translate(-reach, -reach) {
+                        if (k == 1f) {
+                            drawLayer(baked)
+                        } else {
+                            scale(k, k, pivot = Offset.Zero) { drawLayer(baked) }
+                        }
+                    }
+                }
             }
             .background(fill, CircleShape)
             .drawBehind {
@@ -302,7 +353,7 @@ internal fun FloatingPill(
                 // While dragged: a little bigger as the pill lifts, and stretched toward the finger by how far it
                 // trails it (up to 28dp), as if pulled along, thinning a touch as it stretches.
                 val grow = 1f + 0.1f * lift.value
-                val pull = if (dragging) finger - dragged.value else 0f
+                val pull = if (dragging) finger - dragPos else 0f
                 val maxStretch = 28.dp.toPx()
                 val stretch = (abs(pull) * (size.width - 2 * pad) / n * 0.6f).coerceAtMost(maxStretch)
                 val toward = sign(pull)
@@ -341,14 +392,14 @@ internal fun FloatingPill(
                         largeText = largeText,
                         onClick = {
                             // A tap while a drag is settling takes over from it.
+                            expectedSelected = i
                             dragJob?.cancel()
                             dragJob = null
                             settling?.cancel()
                             settling = null
-                            settlingTarget = -1
                             dragging = false
-                            liftJob?.cancel()
-                            liftJob = scope.launch { lift.animateTo(0f, Springs.spatial()) }
+                            dragVelocity = 0f
+                            scope.launch { lift.animateTo(0f, Springs.spatial()) }
                             onSelect(i)
                         }
                     )

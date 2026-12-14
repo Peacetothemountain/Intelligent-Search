@@ -227,21 +227,18 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
         if (App.isFullWarmupStarted()) {
             val indexedHits = runCatching {
                 val coordinator = applicationContext.appEntryPoint.unifiedSearchCoordinator()
+                if (!coordinator.hasIndexedFiles()) return@runCatching null
                 val files = coordinator.searchResultsOnly(
                     rawQuery = needle,
                     includeApps = false,
                     includeContacts = false,
                     includeFiles = true
                 ).files
-                if (files.isNotEmpty()) {
-                    files.asSequence()
-                        .distinctBy { it.uri.ifBlank { "${it.path}:${it.name}" } }
-                        .take(safeLimit)
-                        .map(::toFileSearchResult)
-                        .toList()
-                } else {
-                    null
-                }
+                files.asSequence()
+                    .distinctBy { it.uri.ifBlank { "${it.path}:${it.name}" } }
+                    .take(safeLimit)
+                    .map(::toFileSearchResult)
+                    .toList()
             }.getOrNull()
             if (indexedHits != null) return@withContext indexedHits
         }
@@ -263,9 +260,13 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
      * @param limit The maximum number of settings screens to return, between 1 and 10.
      * @return The matching Android system settings screens, best matches first.
      */
+    private val cachedSettingsSearch: AndroidSettingsSearch by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        AndroidSettingsSearch(applicationContext)
+    }
+
     @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun searchAndroidSettings(query: String, limit: Int): List<AndroidSettingSearchResult> = withContext(Dispatchers.IO) {
-        androidSettingsSearchResults(applicationContext, query, limit)
+        androidSettingsSearchResults(applicationContext, query, limit, cachedSettingsSearch)
     }
 
     /**

@@ -20,8 +20,6 @@ import androidx.compose.ui.unit.IntSize
  * All springs specify explicit damping ratio and stiffness values.
  */
 object ExpressiveMotionTokens {
-    const val PRESS_SCALE_CARD = 0.96f
-
     // Explicit physics constants for Spatial motion (layout bounds, translation, size)
     const val SPATIAL_DEFAULT_DAMPING = 0.8f
     const val SPATIAL_DEFAULT_STIFFNESS = 380f
@@ -29,18 +27,12 @@ object ExpressiveMotionTokens {
     const val SPATIAL_FAST_DAMPING = 0.6f
     const val SPATIAL_FAST_STIFFNESS = 800f
 
-    const val SPATIAL_SLOW_DAMPING = 0.8f
-    const val SPATIAL_SLOW_STIFFNESS = 200f
-
     // Explicit physics constants for Effects motion (opacity, color, elevation, scale)
     const val EFFECTS_FAST_DAMPING = 1.0f
     const val EFFECTS_FAST_STIFFNESS = 3800f
 
     const val EFFECTS_DEFAULT_DAMPING = 1.0f
     const val EFFECTS_DEFAULT_STIFFNESS = 1600f
-
-    const val EFFECTS_SLOW_DAMPING = 1.0f
-    const val EFFECTS_SLOW_STIFFNESS = 800f
 
     // Explicit physics constants for Specialized springs
     const val CRITICALLY_DAMPED_DAMPING = 1.0f
@@ -59,10 +51,8 @@ object ExpressiveMotionTokens {
     // because SpringSpec.vectorize only inspects visibilityThreshold when non-null.
     private val SPATIAL_DEFAULT_SPEC: SpringSpec<Any> = spring(SPATIAL_DEFAULT_DAMPING, SPATIAL_DEFAULT_STIFFNESS)
     private val SPATIAL_FAST_SPEC: SpringSpec<Any> = spring(SPATIAL_FAST_DAMPING, SPATIAL_FAST_STIFFNESS)
-    private val SPATIAL_SLOW_SPEC: SpringSpec<Any> = spring(SPATIAL_SLOW_DAMPING, SPATIAL_SLOW_STIFFNESS)
     private val EFFECTS_FAST_SPEC: SpringSpec<Any> = spring(EFFECTS_FAST_DAMPING, EFFECTS_FAST_STIFFNESS)
     private val EFFECTS_DEFAULT_SPEC: SpringSpec<Any> = spring(EFFECTS_DEFAULT_DAMPING, EFFECTS_DEFAULT_STIFFNESS)
-    private val EFFECTS_SLOW_SPEC: SpringSpec<Any> = spring(EFFECTS_SLOW_DAMPING, EFFECTS_SLOW_STIFFNESS)
     private val CRITICALLY_DAMPED_SPEC: SpringSpec<Any> = spring(CRITICALLY_DAMPED_DAMPING, CRITICALLY_DAMPED_STIFFNESS)
     private val MORPH_SPEC: SpringSpec<Any> = spring(MORPH_DAMPING, MORPH_STIFFNESS)
     private val BOUNCY_SPEC: SpringSpec<Any> = spring(BOUNCY_DAMPING, BOUNCY_STIFFNESS)
@@ -100,20 +90,6 @@ object ExpressiveMotionTokens {
                 stiffness = SPATIAL_FAST_STIFFNESS,
                 visibilityThreshold = visibilityThreshold
             )
-
-        /**
-         * Material 3 Expressive Slow Spatial spring (matching MotionScheme.expressive().slowSpatialSpec()).
-         * Damping: 0.8f, Stiffness: 200f.
-         */
-        @Suppress("UNCHECKED_CAST")
-        fun <T> SlowSpatial(visibilityThreshold: T? = null): SpringSpec<T> =
-            if (visibilityThreshold == null) SPATIAL_SLOW_SPEC as SpringSpec<T>
-            else spring(
-                dampingRatio = SPATIAL_SLOW_DAMPING,
-                stiffness = SPATIAL_SLOW_STIFFNESS,
-                visibilityThreshold = visibilityThreshold
-            )
-
     }
 
     /**
@@ -148,20 +124,6 @@ object ExpressiveMotionTokens {
                 stiffness = EFFECTS_DEFAULT_STIFFNESS,
                 visibilityThreshold = visibilityThreshold
             )
-
-        /**
-         * Material 3 Expressive Slow Effects spring (matching MotionScheme.expressive().slowEffectsSpec()).
-         * Damping: 1.0f (critically damped), Stiffness: 800f.
-         */
-        @Suppress("UNCHECKED_CAST")
-        fun <T> SlowEffects(visibilityThreshold: T? = null): SpringSpec<T> =
-            if (visibilityThreshold == null) EFFECTS_SLOW_SPEC as SpringSpec<T>
-            else spring(
-                dampingRatio = EFFECTS_SLOW_DAMPING,
-                stiffness = EFFECTS_SLOW_STIFFNESS,
-                visibilityThreshold = visibilityThreshold
-            )
-
     }
 
     /**

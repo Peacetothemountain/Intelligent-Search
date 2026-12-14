@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.gemini
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.Manifest
 import android.animation.ValueAnimator
 import android.app.ActivityManager
@@ -62,8 +63,8 @@ import javax.inject.Inject
 /**
  * Translucent bottom-of-screen Material You Gemini overlay opened by the "Search" widget action icon.
  *
- * - Opens in the compact 5-control pill with a synchronized `1.25s` conformal bezel aurora wave and
- *   bubble sparkle field (which fade cleanly to zero once opening finishes), staying in
+ * - Opens in the compact 5-control pill with a synchronized `1.20s` conformal bezel aurora wave and
+ *   orb starlight crown (which fade cleanly to zero once opening finishes), staying in
  *   [GeminiOverlayMode.Pill] until the user interacts (tap orb / swipe up -> `AskBar`, tap mic ->
  *   `VoiceBar`, tap `+` -> `AttachSheet`).
  * - Mouth icon (`AskBar` & `VoiceBar`), Pill `[↑]`, `"Share screen with Live"` chip, and `+ → Screen`
@@ -89,12 +90,60 @@ class GeminiOverlayActivity : ComponentActivity() {
     }
     private var heldForScreen = false
     private var heldInUseSince = 0L
+    private var screenWakeReceiverRegistered = false
+    private val screenWakeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            if (!heldForScreen || isFinishing || isDestroyed) {
+                unregisterScreenWakeReceiver()
+                return
+            }
+            if (!isScreenLockedOrOff()) {
+                unregisterScreenWakeReceiver()
+                heldInUseSince = SystemClock.uptimeMillis()
+                mainHandler.removeCallbacks(heldOutOfSight)
+                mainHandler.postDelayed(heldOutOfSight, HOLD_CHECK_MS)
+            }
+        }
+    }
+
+    private fun registerScreenWakeReceiver(): Boolean {
+        if (screenWakeReceiverRegistered) return true
+        val filter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        val registered = runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                screenWakeReceiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+            )
+            screenWakeReceiverRegistered = true
+        }.isSuccess
+        if (registered && !isScreenLockedOrOff()) {
+            unregisterScreenWakeReceiver()
+            heldInUseSince = SystemClock.uptimeMillis()
+            mainHandler.removeCallbacks(heldOutOfSight)
+            mainHandler.postDelayed(heldOutOfSight, HOLD_CHECK_MS)
+        }
+        return registered
+    }
+
+    private fun unregisterScreenWakeReceiver() {
+        if (!screenWakeReceiverRegistered) return
+        screenWakeReceiverRegistered = false
+        runCatching { unregisterReceiver(screenWakeReceiver) }
+    }
+
     private val heldOutOfSight = object : Runnable {
         override fun run() {
             if (isFinishing || isDestroyed || !heldForScreen) return
             if (isScreenLockedOrOff()) {
                 heldInUseSince = 0L
-                mainHandler.postDelayed(this, HOLD_CHECK_MS)
+                if (!registerScreenWakeReceiver()) {
+                    mainHandler.postDelayed(this, HOLD_CHECK_MS)
+                }
                 return
             }
             val now = SystemClock.uptimeMillis()
@@ -111,6 +160,7 @@ class GeminiOverlayActivity : ComponentActivity() {
             }
             if (leftOverlay) {
                 heldForScreen = false
+                unregisterScreenWakeReceiver()
                 finishQuietly()
             } else {
                 mainHandler.postDelayed(this, HOLD_CHECK_MS)
@@ -208,6 +258,23 @@ class GeminiOverlayActivity : ComponentActivity() {
     private var reopening = false
     private var answerJob: Job? = null
     private var attachmentJob: Job? = null
+    private var floatingLiveCheckJob: Job? = null
+
+    private fun refreshFloatingLiveAvailable() {
+        if (isRobolectricTest) {
+            floatingLiveAvailable = GeminiOverlayHandoff.canLaunchFloatingLive(this)
+            return
+        }
+        floatingLiveCheckJob?.cancel()
+        floatingLiveCheckJob = lifecycleScope.launch {
+            val available = withContext(Dispatchers.IO) {
+                GeminiOverlayHandoff.canLaunchFloatingLive(applicationContext)
+            }
+            if (!isDestroyed && !isFinishing) {
+                floatingLiveAvailable = available
+            }
+        }
+    }
 
     private val requestMicPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -260,10 +327,15 @@ class GeminiOverlayActivity : ComponentActivity() {
             window.isStatusBarContrastEnforced = false
         }
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isRobolectricTest) {
+            lifecycleScope.launch(Dispatchers.Default) {
+                GeminiShaderCache.prewarm()
+            }
+        }
         boostRefreshRateFor(OPENING_ANIMATION_BOOST_MS)
         applyZeroTransitions()
         themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
-        floatingLiveAvailable = GeminiOverlayHandoff.canLaunchFloatingLive(this)
+        refreshFloatingLiveAvailable()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -460,6 +532,7 @@ class GeminiOverlayActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         heldForScreen = false
+        unregisterScreenWakeReceiver()
         mainHandler.removeCallbacks(heldOutOfSight)
         mainHandler.removeCallbacks(pickerWaitWatchdog)
     }
@@ -473,6 +546,7 @@ class GeminiOverlayActivity : ComponentActivity() {
         setIntent(intent)
         applyZeroTransitions()
         heldForScreen = false
+        unregisterScreenWakeReceiver()
         mainHandler.removeCallbacks(heldOutOfSight)
         mainHandler.removeCallbacks(pickerWaitWatchdog)
         mainHandler.removeCallbacks(finishDismissRunnable)
@@ -482,7 +556,7 @@ class GeminiOverlayActivity : ComponentActivity() {
         submittingAttachment = false
         cancelDictationIfInitialized()
         themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
-        floatingLiveAvailable = GeminiOverlayHandoff.canLaunchFloatingLive(this)
+        refreshFloatingLiveAvailable()
         closing = false
         handedOff = false
         isAskBarExpanded = false
@@ -502,7 +576,7 @@ class GeminiOverlayActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        floatingLiveAvailable = GeminiOverlayHandoff.canLaunchFloatingLive(this)
+        refreshFloatingLiveAvailable()
         if (handedOff) {
             finishQuietly()
             return
@@ -568,13 +642,16 @@ class GeminiOverlayActivity : ComponentActivity() {
                 heldForScreen = true
                 heldInUseSince = 0L
                 mainHandler.removeCallbacks(heldOutOfSight)
-                mainHandler.postDelayed(heldOutOfSight, HOLD_CHECK_MS)
+                if (!isScreenLockedOrOff() || !registerScreenWakeReceiver()) {
+                    mainHandler.postDelayed(heldOutOfSight, HOLD_CHECK_MS)
+                }
             }
         }
     }
 
     override fun onDestroy() {
         heldForScreen = false
+        unregisterScreenWakeReceiver()
         submittingAttachment = false
         restoreRefreshRateNow()
         answerJob?.cancel()
@@ -718,7 +795,15 @@ class GeminiOverlayActivity : ComponentActivity() {
         answerState = null
         attachmentJob?.cancel()
         submittingAttachment = false
-        val initialMime = runCatching { contentResolver.getType(uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+        val initialMime = if (isRobolectricTest) {
+            runCatching { contentResolver.getType(uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+        } else {
+            // Avoid synchronous ContentProvider Binder IPC on Main; infer from URI path if possible and resolve on IO.
+            uri.lastPathSegment?.substringAfterLast('.', "")
+                ?.takeIf { it.isNotBlank() }
+                ?.lowercase(Locale.ROOT)
+                ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        }
         val initialLabel = when {
             initialMime?.startsWith("image/") == true -> "Photo"
             initialMime?.startsWith("video/") == true -> "Video"
@@ -732,8 +817,8 @@ class GeminiOverlayActivity : ComponentActivity() {
         attachmentJob = lifecycleScope.launch {
             val (label, mime) = withContext(Dispatchers.IO) {
                 val displayName = resolveDisplayName(uri)
-                val resolvedMime = initialMime
-                    ?: runCatching { contentResolver.getType(uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+                val resolvedMime = runCatching { contentResolver.getType(uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: initialMime
                     ?: displayName?.substringAfterLast('.', "")
                         ?.takeIf { it.isNotBlank() }
                         ?.lowercase(Locale.ROOT)
@@ -783,14 +868,36 @@ class GeminiOverlayActivity : ComponentActivity() {
                     if (closing || handedOff || isFinishing) return@launch
                     val resolved = attachment?.takeIf { it.uri == staged.uri } ?: staged
                     val resolvedMime = resolved.mimeType
-                        ?: runCatching { contentResolver.getType(resolved.uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: withContext(Dispatchers.IO) {
+                            runCatching { contentResolver.getType(resolved.uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+                        }
+                    if (closing || handedOff || isFinishing) return@launch
                     handOffAndClose("Couldn't share attachment with Gemini.") {
                         GeminiOverlayHandoff.openAttachment(this@GeminiOverlayActivity, resolved.uri, resolvedMime, text)
                     }
                 }
                 return
             }
-            val resolvedMime = staged.mimeType
+            val directMime = staged.mimeType
+            if (directMime == null && !isRobolectricTest) {
+                if (submittingAttachment) return
+                submittingAttachment = true
+                lifecycleScope.launch {
+                    val resolvedMime = try {
+                        withContext(Dispatchers.IO) {
+                            runCatching { contentResolver.getType(staged.uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+                        }
+                    } finally {
+                        submittingAttachment = false
+                    }
+                    if (closing || handedOff || isFinishing) return@launch
+                    handOffAndClose("Couldn't share attachment with Gemini.") {
+                        GeminiOverlayHandoff.openAttachment(this@GeminiOverlayActivity, staged.uri, resolvedMime, text)
+                    }
+                }
+                return
+            }
+            val resolvedMime = directMime
                 ?: runCatching { contentResolver.getType(staged.uri) }.getOrNull()?.takeIf { it.isNotBlank() }
             handOffAndClose("Couldn't share attachment with Gemini.") {
                 GeminiOverlayHandoff.openAttachment(this, staged.uri, resolvedMime, text)
@@ -987,6 +1094,7 @@ class GeminiOverlayActivity : ComponentActivity() {
     }.getOrDefault(false)
 
     private fun finishQuietly() {
+        unregisterScreenWakeReceiver()
         if (isFinishing) return
         finishAndRemoveTask()
         applyZeroTransitions()
@@ -1012,8 +1120,8 @@ class GeminiOverlayActivity : ComponentActivity() {
     internal companion object {
         const val EXTRA_START_VOICE = "com.pixel.intelligentsearch.extra.GEMINI_START_VOICE"
         const val DISMISS_MS = 210L
-        const val OPENING_ANIMATION_BOOST_MS = 1_450L
-        const val MODE_MORPH_BOOST_MS = 420L
+        const val OPENING_ANIMATION_BOOST_MS = 1_320L
+        const val MODE_MORPH_BOOST_MS = 380L
         const val HOLD_CHECK_MS = 500L
         const val HOLD_GRACE_MS = 1_000L
         const val HOLD_GIVE_UP_MS = 3_000L

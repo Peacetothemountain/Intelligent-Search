@@ -54,12 +54,21 @@ private fun MacrobenchmarkScope.flingVertical() {
     }
 }
 
+/** Opens Settings directly without triggering the launcher-icon first-run tutorial redirect. */
+fun MacrobenchmarkScope.openSettings() {
+    startActivityAndWait(
+        Intent()
+            .setComponent(ComponentName(TARGET_PACKAGE, "$TARGET_PACKAGE.feature.settings.SettingsActivity"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    )
+}
+
 /**
  * Opens settings and visits each main page: open, fling down and up, go back. Settings ran the slowest first frames
  * (each page lays out for the first time as its transition starts), so this is what the profile should cover.
  */
 fun MacrobenchmarkScope.browseSettings() {
-    startActivityAndWait()
+    openSettings()
     for (title in SETTINGS_PAGES) {
         val row = device.wait(Until.findObject(By.text(title)), 5_000) ?: continue
         row.click()
@@ -86,7 +95,7 @@ fun MacrobenchmarkScope.browseDiscover() {
  * and Wellbeing (LazyColumn fling) tabs from the floating pill.
  */
 fun MacrobenchmarkScope.browseSettingsTabs() {
-    startActivityAndWait()
+    openSettings()
     device.wait(Until.hasObject(By.text(SETTINGS_PAGES.first())), 5_000)
     flingVertical()
 

@@ -241,13 +241,14 @@ class GeminiOverlayWave6Test {
         assertEquals(1, cameraOpened)
         assertEquals(0, screenShared)
 
-        // AttachSheet replaces dead Screen tile with Lens.
+        // AttachSheet omits unavailable Screen tile without creating a duplicate Lens tile; Camera still works.
         ShadowSystemClock.advanceBy(Duration.ofMillis(250))
         compose.onNodeWithTag(GEMINI_OVERLAY_ADD_TAG).performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Screen").assertDoesNotExist()
+        compose.onNodeWithText("Lens").assertDoesNotExist()
         ShadowSystemClock.advanceBy(Duration.ofMillis(250))
-        compose.onNodeWithText("Lens").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Camera").assertIsDisplayed().performClick()
         assertEquals(2, cameraOpened)
 
         // AskBar hides "Share screen with Live" chip and re-labels end-cap to "Open Gemini".

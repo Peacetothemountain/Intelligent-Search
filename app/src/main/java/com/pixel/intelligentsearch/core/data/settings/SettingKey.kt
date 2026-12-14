@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.core.data.settings
 
 import android.content.SharedPreferences
+import androidx.compose.runtime.Immutable
 import java.util.Collections
 
 /**
@@ -8,6 +9,7 @@ import java.util.Collections
  * versions wrote it under. Reads fall back to the legacy spellings until the one-time migration folds them
  * into [name]; writes only ever use [name].
  */
+@Immutable
 sealed class SettingKey<T : Any>(
     val name: String,
     val default: T,
@@ -32,6 +34,7 @@ sealed class SettingKey<T : Any>(
     override fun toString(): String = name
 }
 
+@Immutable
 class BooleanSetting(name: String, default: Boolean, vararg legacyNames: String) :
     SettingKey<Boolean>(name, default, legacyNames.toList()) {
     override val defaultNeedsNoContainsCheck: Boolean get() = true
@@ -42,6 +45,7 @@ class BooleanSetting(name: String, default: Boolean, vararg legacyNames: String)
     }
 }
 
+@Immutable
 class IntSetting(
     name: String,
     default: Int,
@@ -57,6 +61,7 @@ class IntSetting(
     override fun sanitize(value: Int): Int = range?.let { value.coerceIn(it) } ?: value
 }
 
+@Immutable
 class StringSetting(name: String, default: String, vararg legacyNames: String) :
     SettingKey<String>(name, default, legacyNames.toList()) {
     override val missingReturnsNull: Boolean get() = true
@@ -67,6 +72,7 @@ class StringSetting(name: String, default: String, vararg legacyNames: String) :
     }
 }
 
+@Immutable
 class StringSetSetting(name: String, default: Set<String>, vararg legacyNames: String) :
     SettingKey<Set<String>>(name, default, legacyNames.toList()) {
     override val missingReturnsNull: Boolean get() = true

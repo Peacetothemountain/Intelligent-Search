@@ -313,9 +313,6 @@ class WellbeingModel(val h: History) {
         return result
     }
 
-    /** The days your usual day before [day] is worked out from. */
-    fun usualDays(day: LocalDate): List<LocalDate>? = usual(day)?.days
-
     private fun beforeWords(d: LocalDate) = if (d == today) "today" else Fmt.shortDate(d)
 
     /**
@@ -923,16 +920,36 @@ class WellbeingModel(val h: History) {
         // Rounded as it is: a share under half a percent is 0, which the page says as "under 1%".
         val pct = (ai * 100.0 / max(1, total)).roundToInt().coerceIn(0, 100)
         val top = rows.take(4)
-        val visits = ids.sumOf { day -> d(day).apps.filterKeys { it in aiKeys }.values.sumOf { it.opens } }
-        val long = ids.sumOf { day -> d(day).apps.filterKeys { it in aiKeys }.values.sumOf { it.over15 } }
-        val hrs = IntArray(24) { x -> ids.sumOf { day -> d(day).apps.filterKeys { it in aiKeys }.values.sumOf { it.hours[x] } } }
+        var visits = 0
+        var long = 0
+        val hrs = IntArray(24)
+        for (day in ids) {
+            for ((k, app) in d(day).apps) {
+                if (k !in aiKeys) continue
+                visits += app.opens
+                long += app.over15
+                val appHours = app.hours
+                for (x in 0 until 24) hrs[x] += appHours[x]
+            }
+        }
         val facts = ArrayList<String>()
         if (visits > 0) facts += "${Fmt.pl(visits, "visit")}, about ${max(1, (ai / 60.0 / visits).roundToInt())} min each${if (long > 0) " · ${Fmt.num(long)} over 15 min" else ""}"
         var strip: IntArray? = null
         var described = ""
         when (p.range) {
             Range.Day -> { strip = hrs; described = "AI apps by hour. Mostly ${Fmt.spanWords(busiest2(hrs), 2, h.is24)}." }
-            Range.Week -> { strip = weekDays(p.day).map { day -> h.days[day]?.apps?.filterKeys { it in aiKeys }?.values?.sumOf { it.totalSec } ?: 0 }.toIntArray(); described = "AI apps by day." }
+            Range.Week -> {
+                val week = weekDays(p.day)
+                strip = IntArray(week.size) { idx ->
+                    var sum = 0
+                    val dayApps = h.days[week[idx]]?.apps
+                    if (dayApps != null) {
+                        for ((k, app) in dayApps) if (k in aiKeys) sum += app.totalSec
+                    }
+                    sum
+                }
+                described = "AI apps by day."
+            }
             Range.Month -> {}
         }
         if (p.range != Range.Day) {
@@ -1102,8 +1119,16 @@ class WellbeingModel(val h: History) {
         val aiRows = time.filterKeys { AiApps.isAi(it) }.map { AppRow(it.key, it.value) }.filter { it.sec >= 60 }.sortedByDescending { it.sec }
         val ai = aiRows.sumOf { it.sec }
         val aiKeys = aiRows.mapTo(HashSet()) { it.key }
-        val visits = w.sumOf { day -> d(day).apps.filterKeys { it in aiKeys }.values.sumOf { it.opens } }
-        val hrs = IntArray(24) { x -> w.sumOf { day -> d(day).apps.filterKeys { it in aiKeys }.values.sumOf { it.hours[x] } } }
+        var visits = 0
+        val hrs = IntArray(24)
+        for (day in w) {
+            for ((k, app) in d(day).apps) {
+                if (k !in aiKeys) continue
+                visits += app.opens
+                val appHours = app.hours
+                for (x in 0 until 24) hrs[x] += appHours[x]
+            }
+        }
         val b = busiest2(hrs)
         val mostly = if (ai >= 1800 && hrs[b] + hrs[b + 1] >= 0.35 * ai) "Mostly ${Fmt.spanWords(b, 2, h.is24)}." else ""
         val prev = (1..4).map { n -> weekDays(w[0].minusWeeks(n.toLong())) }.filter { wk -> wk.all { h.days[it]?.complete == true } }

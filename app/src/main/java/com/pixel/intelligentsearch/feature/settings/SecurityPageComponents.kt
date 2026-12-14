@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -25,8 +29,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import com.pixel.intelligentsearch.feature.search.today.isInViewport
 
 /** Test tag on the banner's secure chip. */
 internal const val SECURE_CHIP_TAG = "secure_chip"
@@ -41,7 +48,10 @@ internal const val SECURE_CHIP_TAG = "secure_chip"
  */
 @Composable
 internal fun SecureChipEmblem(verified: Boolean, verifying: Boolean, animate: Boolean, color: Color, modifier: Modifier = Modifier) {
-    val phase: State<Float>? = if (animate) {
+    val windowInfo = LocalWindowInfo.current
+    var inViewport by remember { mutableStateOf(true) }
+    val active = animate && inViewport
+    val phase: State<Float>? = if (active) {
         val millis = if (verifying) CHIP_ROUND_VERIFYING_MILLIS else CHIP_ROUND_RESTING_MILLIS
         rememberInfiniteTransition(label = "secureChip").animateFloat(
             initialValue = 0f,
@@ -53,7 +63,13 @@ internal fun SecureChipEmblem(verified: Boolean, verifying: Boolean, animate: Bo
         null
     }
     val travel = if (verifying) 1f else CHIP_LIGHT_TRAVEL
-    Spacer(modifier = modifier.drawWithCache {
+    Spacer(
+        modifier = modifier
+            .onGloballyPositioned { coords ->
+                val shows = coords.isInViewport(windowInfo.containerSize)
+                if (shows != inViewport) inViewport = shows
+            }
+            .drawWithCache {
         val s = size.minDimension / 24f
         val ox = (size.width - 24f * s) / 2f
         val oy = (size.height - 24f * s) / 2f
@@ -83,6 +99,8 @@ internal fun SecureChipEmblem(verified: Boolean, verifying: Boolean, animate: Bo
             for (v in listOf(15f, 12f, 9f)) add(Offset(x(2.6f), y(v)) to Offset(x(6.5f), y(v)))
         }
         val stroke = Stroke(width = 1.6f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val shieldStroke = Stroke(width = 1.3f * s, join = StrokeJoin.Round)
+        val checkStroke = Stroke(width = 1.3f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
         val thin = 1.4f * s
         val fill = color.copy(alpha = 0.14f)
         val glow = Brush.radialGradient(
@@ -103,8 +121,8 @@ internal fun SecureChipEmblem(verified: Boolean, verifying: Boolean, animate: Bo
             drawPath(bodyPath, fill)
             drawPath(bodyPath, color, style = stroke)
             drawPath(shield, color.copy(alpha = 0.22f + 0.25f * arrived))
-            drawPath(shield, color, style = Stroke(width = 1.3f * s, join = StrokeJoin.Round))
-            if (verified) drawPath(check, color, style = Stroke(width = 1.3f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(shield, color, style = shieldStroke)
+            if (verified) drawPath(check, color, style = checkStroke)
             if (p != null) {
                 for (i in pins.indices) {
                     val along = chipLightPosition(p, i, pins.size, travel) ?: continue
@@ -157,7 +175,10 @@ internal fun CertificateChainLinks(
     val primary = scheme.primary
     val locked = rooted && !verifying
     val pulseColor = if (locked) primary else scheme.onSurfaceVariant
-    val (pulse, sway) = if (animate) {
+    val windowInfo = LocalWindowInfo.current
+    var inViewport by remember { mutableStateOf(true) }
+    val active = animate && inViewport
+    val (pulse, sway) = if (active) {
         val transition = rememberInfiniteTransition(label = "chain")
         val pulseMillis = if (verifying) CHAIN_PULSE_VERIFYING_MILLIS else CHAIN_PULSE_RESTING_MILLIS
         transition.animateFloat(
@@ -177,7 +198,15 @@ internal fun CertificateChainLinks(
     val natural = LinkWidth + LinkStep * (count - 1) + if (rooted) KeyGap + KeyWidth else 0.dp
     // Grows a little with larger text so it stays in proportion to the line beside it.
     val grow = LocalDensity.current.fontScale.coerceIn(1f, MAX_CHAIN_GROW)
-    Spacer(modifier = modifier.width(natural * grow).height((LinkHeight + 4.dp + SwayHeight * 2) * grow).drawWithCache {
+    Spacer(
+        modifier = modifier
+            .onGloballyPositioned { coords ->
+                val shows = coords.isInViewport(windowInfo.containerSize)
+                if (shows != inViewport) inViewport = shows
+            }
+            .width(natural * grow)
+            .height((LinkHeight + 4.dp + SwayHeight * 2) * grow)
+            .drawWithCache {
         val naturalPx = natural.toPx()
         val fit = if (naturalPx > 0f) minOf(grow, size.width / naturalPx) else grow
         val cy = size.height / 2f

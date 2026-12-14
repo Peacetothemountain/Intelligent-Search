@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.theme
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.core.util.findActivity
 import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -43,7 +44,13 @@ fun IntelligentSearchTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         LaunchedEffect(context) {
-            DynamicThemeDetector.ensureObserverRegistered(context)
+            if (isRobolectricTest) {
+                DynamicThemeDetector.ensureObserverRegistered(context)
+            } else {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    DynamicThemeDetector.ensureObserverRegistered(context)
+                }
+            }
         }
         LaunchedEffect(view, darkTheme) {
             val activity = view.context.findActivity() ?: return@LaunchedEffect

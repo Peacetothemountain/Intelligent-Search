@@ -106,9 +106,9 @@ internal class CardLayoutStore(context: Context) {
         edit { DiscoverLayout.applyPreset(it, preset) }
     }
 
-    /** Resets Discover back to the curated default Bento layout while keeping custom cards intact. */
+    /** Resets Discover back to the default layout while keeping custom cards intact. */
     fun resetLayout() {
-        applyPreset(DiscoverLayoutPreset.BENTO)
+        applyPreset(DiscoverLayoutPreset.CLASSIC)
     }
 
     /** Writes run one at a time, in order, each saving the newest layout. */

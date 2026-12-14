@@ -60,12 +60,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
 import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -255,34 +262,11 @@ fun TutorialSpotlightOverlay(
         )
     }
 
-    // Draw-phase infinite transitions: state reads are scoped strictly to onDraw/graphicsLayer. With animations
-    // off the arrow rests still at the loops' start.
-    val slitherPhase: State<Float>
-    val colorPhase: State<Float>
-    if (animate) {
-        val infiniteTransition = rememberInfiniteTransition(label = "tutorial_transition")
-        slitherPhase = infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = (Math.PI * 2).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(1200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "slither"
-        )
-        colorPhase = infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(2400, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "color"
-        )
-    } else {
-        slitherPhase = remember { mutableFloatStateOf(0f) }
-        colorPhase = slitherPhase
-    }
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isResumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    val powerSave by rememberPowerSaveMode()
+    val thermalThrottle by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val severeThermal = thermalThrottle >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
 
     val rawTargetRect = TutorialManager.targetStates[currentStep]?.rect
     val localTargetRect = remember(rawTargetRect, overlayRootOffset) {
@@ -352,6 +336,7 @@ fun TutorialSpotlightOverlay(
         val arrowShown = stepInfo.showArrow && maxHeight >= SHORT_WINDOW_HEIGHT
 
         // Modern Fluid Pulse Ring with GraphicsLayer isolation
+        val runSpotlightLoops = animate && isResumed && !powerSave && !severeThermal
         if (stepInfo.showCircle && localTargetRect != null) {
             val targetCenter = localTargetRect.center
             val density = LocalDensity.current
@@ -360,18 +345,65 @@ fun TutorialSpotlightOverlay(
                 targetCenter = targetCenter,
                 targetRadius = targetRadius,
                 primaryColor = primaryColor,
-                tertiaryColor = tertiaryColor
+                tertiaryColor = tertiaryColor,
+                shouldAnimate = runSpotlightLoops
             )
         }
 
         // Hardware-optimized Squiggle Arrow connecting Card to Target
         if (arrowShown && localTargetRect != null && cardBounds != Rect.Zero) {
+            val runArrowLoop = runSpotlightLoops
+            val slitherPhase: State<Float>
+            val colorPhase: State<Float>
+            if (runArrowLoop) {
+                val infiniteTransition = rememberInfiniteTransition(label = "tutorial_transition")
+                slitherPhase = infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = (Math.PI * 2).toFloat(),
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(1200, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "slither"
+                )
+                colorPhase = infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(2400, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "color"
+                )
+            } else {
+                slitherPhase = remember { mutableFloatStateOf(0f) }
+                colorPhase = slitherPhase
+            }
             val squigglePath = remember { Path() }
             val animatedSquigglePath = remember { Path() }
             val arrowHeadPath = remember { Path() }
             val pathMeasure = remember { PathMeasure() }
-            val gradientColors = remember(primaryColor, tertiaryColor) {
-                listOf(primaryColor, tertiaryColor, primaryColor, tertiaryColor, primaryColor)
+            val arrowStrokePx = with(density) { 4.dp.toPx() }
+            val arrowPaint = remember(arrowStrokePx) {
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = arrowStrokePx
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    strokeJoin = android.graphics.Paint.Join.ROUND
+                }
+            }
+            val gradMatrix = remember { android.graphics.Matrix() }
+            val gradColorInts = remember(primaryColor, tertiaryColor) {
+                val pArgb = primaryColor.toArgb()
+                val tArgb = tertiaryColor.toArgb()
+                intArrayOf(pArgb, tArgb, pArgb, tArgb, pArgb)
+            }
+            val gradCache = remember {
+                object {
+                    var sx = Float.NaN; var sy = Float.NaN; var ex = Float.NaN; var ey = Float.NaN
+                    var colorsRef: IntArray? = null
+                    var shader: android.graphics.LinearGradient? = null
+                }
             }
 
             Canvas(
@@ -440,31 +472,43 @@ fun TutorialSpotlightOverlay(
                         squigglePath.lineTo(startPoint.x + rx, startPoint.y + ry)
                     }
 
-                    pathMeasure.setPath(squigglePath, false)
-                    animatedSquigglePath.reset()
-                    pathMeasure.getSegment(0f, pathMeasure.length * animationProgress.value, animatedSquigglePath, true)
+                    val progress = animationProgress.value
+                    val drawnPath = if (progress >= 0.999f) {
+                        squigglePath
+                    } else {
+                        pathMeasure.setPath(squigglePath, false)
+                        animatedSquigglePath.reset()
+                        pathMeasure.getSegment(0f, pathMeasure.length * progress, animatedSquigglePath, true)
+                        animatedSquigglePath
+                    }
 
-                    val currentColorPhase = colorPhase.value
-                    val gradientBrush = Brush.linearGradient(
-                        colors = gradientColors,
-                        start = Offset(
-                            startPoint.x + pdx * (currentColorPhase - 1f),
-                            startPoint.y + pdy * (currentColorPhase - 1f)
-                        ),
-                        end = Offset(
-                            startPoint.x + pdx * (currentColorPhase + 1f),
-                            startPoint.y + pdy * (currentColorPhase + 1f)
+                    if (gradCache.shader == null ||
+                        gradCache.sx != startPoint.x || gradCache.sy != startPoint.y ||
+                        gradCache.ex != endPoint.x || gradCache.ey != endPoint.y ||
+                        gradCache.colorsRef !== gradColorInts
+                    ) {
+                        gradCache.sx = startPoint.x; gradCache.sy = startPoint.y
+                        gradCache.ex = endPoint.x; gradCache.ey = endPoint.y
+                        gradCache.colorsRef = gradColorInts
+                        gradCache.shader = android.graphics.LinearGradient(
+                            startPoint.x - pdx, startPoint.y - pdy,
+                            startPoint.x + pdx, startPoint.y + pdy,
+                            gradColorInts, null, android.graphics.Shader.TileMode.CLAMP
                         )
-                    )
+                    }
+                    val shader = gradCache.shader!!
+                    val currentColorPhase = colorPhase.value
+                    gradMatrix.setTranslate(pdx * currentColorPhase, pdy * currentColorPhase)
+                    shader.setLocalMatrix(gradMatrix)
+                    arrowPaint.shader = shader
+                    arrowPaint.alpha = 255
 
-                    drawPath(
-                        path = animatedSquigglePath,
-                        brush = gradientBrush,
-                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawPath(drawnPath.asAndroidPath(), arrowPaint)
+                    }
 
-                    if (animationProgress.value > 0.85f) {
-                        val alpha = ((animationProgress.value - 0.85f) * 6.6f).coerceIn(0f, 1f)
+                    if (progress > 0.85f) {
+                        val alpha = ((progress - 0.85f) * 6.6f).coerceIn(0f, 1f)
                         val arrowHeadLen = 30f
                         arrowHeadPath.reset()
                         arrowHeadPath.moveTo(endPoint.x, endPoint.y)
@@ -478,12 +522,10 @@ fun TutorialSpotlightOverlay(
                             endPoint.y - arrowHeadLen * sin(angle + Math.PI / 6).toFloat()
                         )
 
-                        drawPath(
-                            path = arrowHeadPath,
-                            brush = gradientBrush,
-                            alpha = alpha,
-                            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
+                        arrowPaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawPath(arrowHeadPath.asAndroidPath(), arrowPaint)
+                        }
                     }
                 }
             }
@@ -888,14 +930,17 @@ private fun TutorialSpotlightDim(target: Rect?, cardTop: Float?, shown: () -> Fl
         last[0] = if (bottom > t.top) t.copy(bottom = bottom) else null
     }
     val hole = last[0]
-    val window by androidx.compose.animation.core.animateRectAsState(
+    val windowState = androidx.compose.animation.core.animateRectAsState(
         hole ?: Rect.Zero,
         androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
         label = "spotlight"
     )
-    val open by androidx.compose.animation.core.animateFloatAsState(if (hole != null) 1f else 0f, label = "spotlightOpen")
+    val openState = androidx.compose.animation.core.animateFloatAsState(if (hole != null) 1f else 0f, label = "spotlightOpen")
     val path = remember { Path() }
+    val ringStroke = remember(density) { Stroke(width = with(density) { 2.dp.toPx() }) }
     Canvas(Modifier.fillMaxSize()) {
+        val window = windowState.value
+        val open = openState.value
         val alphaScale = shown()
         val radius = SPOTLIGHT_RADIUS.toPx()
         path.reset()
@@ -913,7 +958,7 @@ private fun TutorialSpotlightDim(target: Rect?, cardTop: Float?, shown: () -> Fl
             drawPath(path, Color.Black.copy(alpha = 0.55f * alphaScale))
             drawRoundRect(
                 ring.copy(alpha = 0.9f * alphaScale * open), w.topLeft, w.size, androidx.compose.ui.geometry.CornerRadius(radius),
-                style = Stroke(width = 2.dp.toPx())
+                style = ringStroke
             )
         } else {
             drawPath(path, Color.Black.copy(alpha = 0.55f * alphaScale))

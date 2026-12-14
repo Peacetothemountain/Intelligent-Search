@@ -105,20 +105,20 @@ internal fun detailStop(
             ?.firstOrNull()?.takeIf { query.isNotEmpty() }
 
 /**
- * Whether [stop] is omitted from the detail pane: At a Glance items render directly in zero-state, and calculations
- * without alternate number forms keep their compact card in the list. Rich answers (AI, Weather, Definitions,
- * Conversions, Wikipedia, Translations) are promoted into the spacious detail pane on expanded screens.
+ * Whether [stop] is already shown in full inside the results list: At a Glance items, AI answers, live answers,
+ * instant answers, and calculations without alternate number forms all render completely in the list so the detail
+ * pane never duplicates them side-by-side.
  */
 private fun shownInFullInList(stop: NavStop, mathHasOtherForms: Boolean): Boolean = when (stop.target) {
-    is NavTarget.Answer -> stop.listKey == ResultListKeys.MATH && !mathHasOtherForms
+    is NavTarget.Answer -> !(stop.listKey == ResultListKeys.MATH && mathHasOtherForms)
     is NavTarget.Glance -> true
     else -> false
 }
 
 /**
  * The detail pane beside the results on an expanded screen: in zero-state it hosts full-width At a Glance + Pinned;
- * during search it promotes rich answers (AI, Weather, Definitions, Conversions), rich rectangular File previews with
- * metadata, full App actions (shortcuts, Pin, Hide, Uninstall), and touch-previewed or keyboard-highlighted items.
+ * during search it shows alternate number forms for calculations, rectangular File previews with metadata, and full
+ * actions for the top or keyboard-highlighted result.
  */
 @Composable
 internal fun OverlayDetailPane(s: OverlayScope, modifier: Modifier = Modifier) {
@@ -127,10 +127,7 @@ internal fun OverlayDetailPane(s: OverlayScope, modifier: Modifier = Modifier) {
     val query = resultsState.query
     val forms = remember(mathResult, query) { if (mathResult.isEmpty()) emptyList() else numberForms(mathResult, value = mathValue(query, mathResult)) }
     val activeKey = s.ui.highlightedKey ?: s.ui.previewedKey
-    val stop = detailStop(s.navRows, activeKey, query) { shownInFullInList(it, forms.isNotEmpty()) }
-    val context = LocalContext.current
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val stop = if (query.isEmpty()) null else detailStop(s.navRows, activeKey, query) { shownInFullInList(it, forms.isNotEmpty()) }
     val scroll = rememberScrollState()
     BoxWithConstraints(
         modifier = modifier
@@ -149,34 +146,7 @@ internal fun OverlayDetailPane(s: OverlayScope, modifier: Modifier = Modifier) {
         ) {
             when {
                 stop == null -> if (query.isEmpty()) DetailZeroState(s)
-                stop.target is NavTarget.Answer -> when (stop.listKey) {
-                    ResultListKeys.MATH -> NumberFormsCard(forms)
-                    ResultListKeys.AI_ANSWER -> AiAnswerSlot(
-                        s = s,
-                        expandedByDefault = true,
-                        onOpenSettings = { page ->
-                            s.ui.hasStartedTyping = false
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
-                            s.onOpenSettings(page)
-                        },
-                        onOpenAssistant = { answer ->
-                            s.ui.hasStartedTyping = false
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
-                            launchSafeIntent(context, com.pixel.intelligentsearch.core.bangs.AiAssistants.launchIntent(context, answer.provider.assistant, answer.question))
-                        }
-                    )
-                    ResultListKeys.LIVE_ANSWER -> {
-                        val live = resultsState.liveAnswer?.takeIf { it.query == query }
-                        if (live != null) OverlayLiveAnswer(s, live)
-                    }
-                    ResultListKeys.INSTANT_ANSWER -> {
-                        val instant = resultsState.instantAnswer
-                        if (instant != null) OverlayInstantAnswer(s, instant)
-                    }
-                    else -> NumberFormsCard(forms)
-                }
+                stop.target is NavTarget.Answer -> NumberFormsCard(forms)
                 else -> DetailCard(s, stop.target)
             }
         }
@@ -200,6 +170,7 @@ private fun DetailZeroState(s: OverlayScope) {
             GlanceCard(
                 items = glanceItems,
                 onOpened = { s.ui.hasStartedTyping = false },
+                fullWidth = true,
                 horizontalPadding = 8.dp,
                 highlight = { key -> Modifier.keyboardHighlight(s, key, GlanceRowShape) }
             )
@@ -287,9 +258,6 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                 val splitScreen = splitScreenOffered(isInMultiWindow(context), configuration.smallestScreenWidthDp, otherProfile)
                 val pinKey = if (item.inPrivateSpace) null else ResultKeys.app(item)
                 val isPinned = pinKey != null && s.resultsUiState.shortcuts.isPinned(pinKey)
-                val uninstallable by produceState(false, item) {
-                    value = withContext(Dispatchers.IO) { canUninstall(context, item) }
-                }
                 DetailActions {
                     // A tap, so the app grows out of the big icon above it.
                     DetailAction("Open", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
@@ -337,15 +305,8 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                         openAppInfo(context, item)
                     }
                     if (!item.inPrivateSpace) {
-                        DetailAction("Hide", Symbols.Outlined.VisibilityOff) {
+                        DetailAction("Hide from Results", Symbols.Outlined.VisibilityOff) {
                             s.ui.takeRowAway { s.viewModel.hideApp(item.packageName) }
-                        }
-                    }
-                    if (uninstallable) {
-                        DetailAction("Uninstall", Symbols.Outlined.Delete) {
-                            s.ui.hasStartedTyping = false
-                            hideKeyboard()
-                            openAppInfo(context, item)
                         }
                     }
                 }

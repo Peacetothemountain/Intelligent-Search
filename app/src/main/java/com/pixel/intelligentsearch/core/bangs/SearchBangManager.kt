@@ -35,6 +35,7 @@ class SearchBangManager @Inject constructor(
         private val BUILT_IN_APP_URI_SCHEMES = setOf("vnd.youtube", "geo", "market", "spotify")
 
         private val WHITESPACE = Regex("\\s+")
+        private const val MAX_CUSTOM_BANGS = 200
 
         val BUILT_IN_BANGS = listOf(
             SearchBang(
@@ -526,15 +527,19 @@ class SearchBangManager @Inject constructor(
         val list = mutableListOf<SearchBang>()
         try {
             val jsonArray = JSONArray(jsonString)
-            for (i in 0 until jsonArray.length()) {
+            val limit = minOf(jsonArray.length(), MAX_CUSTOM_BANGS)
+            for (i in 0 until limit) {
                 try {
                     val obj = jsonArray.getJSONObject(i)
+                    val targetPkg = obj.optString("targetPackage").trim().takeIf {
+                        com.pixel.intelligentsearch.core.security.CustomSearchUrl.PACKAGE_NAME_REGEX.matches(it)
+                    }
                     list.add(
                         SearchBang(
                             prefix = obj.getString("prefix"),
                             name = obj.getString("name"),
                             urlTemplate = obj.getString("urlTemplate"),
-                            targetPackage = obj.optString("targetPackage").ifBlank { null },
+                            targetPackage = targetPkg,
                             // Custom bangs never carry an app link: one restored from a crafted backup could
                             // otherwise open sms:, tel: or another app scheme. Only built-in bangs have them.
                             appIntentUriTemplate = null,

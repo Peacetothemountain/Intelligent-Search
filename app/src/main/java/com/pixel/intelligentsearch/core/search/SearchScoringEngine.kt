@@ -331,34 +331,6 @@ object SearchScoringEngine {
     }
 
     /**
-     * Zero-reparse overload using precomputed fields cached once on [UnifiedSearchCoordinator.SearchItem].
-     */
-    internal fun evaluateScore(
-        preparedQuery: PreparedQuery,
-        item: UnifiedSearchCoordinator.SearchItem,
-        metadata: ScoringMetadata,
-        currentTimeMs: Long = System.currentTimeMillis()
-    ): ScoreBreakdown {
-        val signedScore = computeItemMatchScore(preparedQuery, item)
-        if (signedScore == 0.0f) {
-            return ScoreBreakdown.ZERO
-        }
-        val subtitleOnly = signedScore < 0.0f
-        val matchScore = if (subtitleOnly) -signedScore else signedScore
-        return finalizeScore(
-            matchScore = matchScore,
-            launchCount = metadata.launchCount,
-            lastUsedTimestampMs = metadata.lastUsedTimestampMs,
-            isPinned = metadata.isPinned,
-            domain = metadata.domain,
-            learnedWeight = metadata.learnedWeight,
-            isFavorite = metadata.isFavorite,
-            currentTimeMs = currentTimeMs,
-            recencyScale = if (subtitleOnly) SUBTITLE_ONLY_RECENCY_SCALE else 1.0f
-        )
-    }
-
-    /**
      * Computes only the text/subtitle match score for a precomputed [UnifiedSearchCoordinator.SearchItem].
      * Returns a positive score when the title matched, a negative score (`-subtitleScore`) when only the
      * subtitle matched, or `0f` on miss. Callers can short-circuit metadata/memory lookups without allocations.
@@ -458,6 +430,37 @@ object SearchScoringEngine {
             learnedScore = learnedScore,
             favoriteScore = favoriteScore
         )
+    }
+
+    /**
+     * Zero-allocation scalar equivalent of [finalizeScore] for hot-path candidate ranking loops.
+     */
+    internal fun finalizeTotalScore(
+        matchScore: Float,
+        launchCount: Int,
+        lastUsedTimestampMs: Long,
+        isPinned: Boolean,
+        domain: EntityDomain,
+        learnedWeight: Float,
+        isFavorite: Boolean,
+        currentTimeMs: Long,
+        recencyScale: Float = 1.0f
+    ): Float {
+        if (matchScore <= 0.0f) return 0.0f
+        val frequencyScore = if (launchCount > 0) {
+            (FREQUENCY_WEIGHT * ln(1.0 + launchCount.toDouble())).toFloat()
+        } else {
+            0.0f
+        }
+        val recencyScore = computeRecencyScore(lastUsedTimestampMs, currentTimeMs, domain) * recencyScale
+        val learnedScore = if (learnedWeight > 0f) {
+            (LEARNED_WEIGHT * ln(1.0 + learnedWeight.toDouble())).toFloat().coerceAtMost(LEARNED_MAX)
+        } else {
+            0.0f
+        }
+        val favoriteScore = if (isFavorite) FAVORITE_BONUS else 0.0f
+        val pinScore = if (isPinned) PIN_BONUS else 0.0f
+        return (matchScore + frequencyScore + recencyScore + learnedScore + favoriteScore + pinScore) * domain.weight
     }
 
     /**

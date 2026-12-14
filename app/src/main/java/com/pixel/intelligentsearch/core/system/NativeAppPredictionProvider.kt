@@ -1,7 +1,7 @@
 package com.pixel.intelligentsearch.core.system
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.content.Context
-import android.os.Build
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.VisibleForTesting
@@ -188,7 +188,7 @@ class NativeAppPredictionProvider @Inject constructor(
     }
 
     fun notifyAppLaunch(packageName: String) {
-        if (Build.FINGERPRINT == "robolectric" || Looper.myLooper() != Looper.getMainLooper()) {
+        if (isRobolectricTest || Looper.myLooper() != Looper.getMainLooper()) {
             recordAppLaunch(packageName)
         } else {
             appScope.launch(Dispatchers.IO) {

@@ -73,11 +73,7 @@
         <item name="android:enforceStatusBarContrast">false</item>
     </style>
 
-    <style name="Theme.IntelligentSearch.Overlay.Widget" parent="Theme.IntelligentSearch.Overlay">
-        <item name="android:windowElevation">0dp</item>
-        <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/transparent_splash</item>
-    </style>
+    <style name="Theme.IntelligentSearch.Overlay.Widget" parent="Theme.IntelligentSearch.Overlay" />
 
     <!-- The home screen's search bar opens the overlay see-through (no wallpaper yet): its blur fades in over the home
          screen instead of the home screen vanishing in one frame. MainActivity brings the wallpaper in once the blur
@@ -86,11 +82,7 @@
         <item name="android:windowShowWallpaper">false</item>
     </style>
 
-    <style name="Theme.IntelligentSearch.Overlay.Launcher" parent="Theme.IntelligentSearch.Overlay">
-        <item name="android:windowElevation">0dp</item>
-        <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/transparent_splash</item>
-    </style>
+    <style name="Theme.IntelligentSearch.Overlay.Launcher" parent="Theme.IntelligentSearch.Overlay" />
 
     <!-- Dedicated opaque theme for DiscoverActivity so it uses standard Android open and predictive-back
          transitions without wallpaper bleed or permanent translucent overdraw behind an opaque surface. -->

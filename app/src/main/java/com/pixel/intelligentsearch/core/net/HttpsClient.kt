@@ -471,9 +471,5 @@ class HttpsClient internal constructor(
             }
             return ErrorPrefixResult(out.toByteArray(), reachedEof)
         }
-
-        /** Up to the first [maxBytes] bytes of [input], stopping early once [maxBytes] is reached or [stop] returns true. */
-        internal fun readPrefix(input: InputStream, maxBytes: Int, stop: () -> Boolean = { false }): ByteArray =
-            readPrefixAndDrain(input, maxCaptureBytes = maxBytes, maxDrainBytes = maxBytes, stop = stop).bytes
     }
 }

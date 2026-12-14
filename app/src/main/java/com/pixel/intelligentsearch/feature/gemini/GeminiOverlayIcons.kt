@@ -163,41 +163,9 @@ internal val GeminiMicIcon: ImageVector by lazy {
     }
 }
 
-/** Gemini Live speaking profile (smooth S-curve + horizontal left tail) + 2 mouth-centered concentric arcs (`1929.png`). */
-internal val GeminiLiveIcon: ImageVector by lazy {
-    icon24("GeminiLive") {
-        path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.80f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round
-        ) {
-            moveTo(10.3f, 4.4f)
-            curveTo(11.0f, 6.2f, 13.4f, 7.2f, 13.4f, 8.6f)
-            curveTo(13.4f, 9.8f, 11.6f, 10.0f, 11.2f, 11.1f)
-            curveTo(10.9f, 11.9f, 11.0f, 12.3f, 10.1f, 12.8f)
-            curveTo(8.9f, 13.4f, 9.1f, 14.4f, 10.0f, 15.1f)
-            curveTo(10.7f, 15.6f, 10.6f, 17.0f, 9.7f, 17.9f)
-            curveTo(8.8f, 18.7f, 7.1f, 18.6f, 5.2f, 18.5f)
-        }
-        path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.80f,
-            strokeLineCap = StrokeCap.Round
-        ) {
-            moveTo(14.95f, 11.45f)
-            curveTo(16.25f, 13.05f, 16.25f, 15.35f, 14.95f, 16.95f)
-        }
-        path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.80f,
-            strokeLineCap = StrokeCap.Round
-        ) {
-            moveTo(16.70f, 10.10f)
-            curveTo(19.15f, 12.20f, 19.15f, 16.20f, 16.70f, 18.30f)
-        }
-    }
-}
+/** Official Google Material Symbols Rounded `voice_selection` glyph matching Google's Gemini Live talking-mouth icon. */
+internal val GeminiLiveIcon: ImageVector
+    get() = com.pixel.intelligentsearch.core.ui.symbols.Symbols.Outlined.VoiceSelection
 
 /**
  * Outlined rounded landscape screen with an open top-right corner cradling a solid 4-point Gemini

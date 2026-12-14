@@ -192,7 +192,9 @@ internal class OverlayScope(
     /** Whether the current query was typed or confirmed by the user (false for unconfirmed external text). */
     queryConfirmed: Boolean = true,
     /** Whether the overlay is currently laid out in expanded two-pane list-detail mode. */
-    isListDetail: Boolean = false
+    isListDetail: Boolean = false,
+    /** Whether the overlay's entrance spring has settled (idle shaders wait until then on real devices). */
+    hasEntered: Boolean = true
 ) {
     var uiState: SearchUiState by mutableStateOf(uiState)
         private set
@@ -250,6 +252,8 @@ internal class OverlayScope(
         private set
     var isListDetail: Boolean by mutableStateOf(isListDetail)
         private set
+    var hasEntered: Boolean by mutableStateOf(hasEntered)
+        private set
 
     private var onOpenSettingsImpl = onOpenSettings
     private var performLaunchImpl = performLaunch
@@ -303,7 +307,8 @@ internal class OverlayScope(
         glanceItems: List<com.pixel.intelligentsearch.core.glance.GlanceItem>,
         notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification>,
         queryConfirmed: Boolean = true,
-        isListDetail: Boolean = false
+        isListDetail: Boolean = false,
+        hasEntered: Boolean = true
     ) {
         onOpenSettingsImpl = onOpenSettings
         performLaunchImpl = performLaunch
@@ -341,16 +346,19 @@ internal class OverlayScope(
         this.notificationHits = notificationHits
         this.queryConfirmed = queryConfirmed
         this.isListDetail = isListDetail
+        this.hasEntered = hasEntered
     }
 
+    @androidx.compose.runtime.Immutable
     internal data class SearchBarSlice(
-        val query: String,
+        val hasQuery: Boolean,
         val scopeMarker: Char?,
         val bangSuggestions: List<com.pixel.intelligentsearch.core.bangs.SearchBang>,
         val bangWordStart: Int,
-        val mathResult: String? = null
+        val hasMathResult: Boolean = false
     )
 
+    @androidx.compose.runtime.Immutable
     internal data class QuickAppsSlice(
         val isScoped: Boolean,
         val recentApps: List<AppItem>,
@@ -374,11 +382,11 @@ internal class OverlayScope(
             }
 
         fun toSearchBarSlice(state: SearchUiState): SearchBarSlice = SearchBarSlice(
-            query = state.query,
+            hasQuery = state.query.isNotEmpty(),
             scopeMarker = state.scoped?.scope?.marker,
             bangSuggestions = state.bangSuggestions,
             bangWordStart = state.bangWordStart,
-            mathResult = state.mathResult
+            hasMathResult = state.mathResult != null
         )
 
         fun toQuickAppsSlice(state: SearchUiState): QuickAppsSlice = QuickAppsSlice(

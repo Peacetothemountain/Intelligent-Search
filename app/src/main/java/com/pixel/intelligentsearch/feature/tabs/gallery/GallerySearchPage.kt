@@ -3,7 +3,17 @@ package com.pixel.intelligentsearch.feature.tabs.gallery
 import android.content.Context
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.RuntimeShaderPool
+import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.rememberPooledRuntimeShader
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,7 +32,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols as AppSymbols
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -576,24 +585,41 @@ private fun Modifier.revealed(reveal: () -> Float, start: Float): Modifier =
 
 /* ── The drifting star matrix (AnimatedMatrixBackground), its GPU path ── */
 
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object GalleryStarShaders {
+    val pool = RuntimeShaderPool(AGSL_MATRIX_SPARKLE_SHADER, maxSize = 2)
+}
+
 /** The Matrix Animation's stars, twinkling as the real search page's do; still with animations off. */
 @Composable
 internal fun StarMatrix(modifier: Modifier = Modifier, animate: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.dark
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-    val shader = remember { runCatching { RuntimeShader(AGSL_MATRIX_SPARKLE_SHADER) }.getOrNull() } ?: return
-    val brush = remember(shader) { ShaderBrush(shader) }
+    val pooled = rememberPooledRuntimeShader(GalleryStarShaders.pool) ?: return
+    val shader = pooled.shader
+    val brush = pooled.brush
+    val animationsEnabled by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
+    val throttle by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val shouldAnimate = animate &&
+        StarMotion.enabled &&
+        animationsEnabled &&
+        !powerSave &&
+        throttle < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    val lifecycleOwner = LocalLifecycleOwner.current
     val phase = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(animate, isDark) {
-        if (!animate || !StarMotion.enabled) return@LaunchedEffect
-        val period = if (isDark) 8.2f else 7.2f
-        var last = 0L
-        while (true) {
-            kotlinx.coroutines.delay(30)
-            withFrameNanos { t ->
-                if (last != 0L) phase.floatValue = (phase.floatValue + (t - last) / 1e9f / period * 2f * PI.toFloat()) % (2f * PI.toFloat())
-                last = t
+    LaunchedEffect(lifecycleOwner, shouldAnimate, isDark) {
+        if (!shouldAnimate) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val period = if (isDark) 8.2f else 7.2f
+            var last = 0L
+            while (true) {
+                kotlinx.coroutines.delay(30)
+                withFrameNanos { t ->
+                    if (last != 0L) phase.floatValue = (phase.floatValue + (t - last) / 1e9f / period * 2f * PI.toFloat()) % (2f * PI.toFloat())
+                    last = t
+                }
             }
         }
     }

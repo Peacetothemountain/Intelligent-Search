@@ -5,23 +5,17 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -33,69 +27,44 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asAndroidPath
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.R
-import com.pixel.intelligentsearch.core.ui.expressive.MatteGrain
 import com.pixel.intelligentsearch.feature.tabs.ui.Springs
 import com.pixel.intelligentsearch.feature.tabs.ui.Symbols
 import com.pixel.intelligentsearch.feature.tabs.ui.bouncyClickable
@@ -103,7 +72,6 @@ import com.pixel.intelligentsearch.feature.tabs.ui.rememberTick
 import java.time.LocalDate
 import kotlin.math.ceil
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -137,7 +105,6 @@ internal class PolarShape(private val n: Int, private val amp: Float) : Shape {
         val Cookie12 = PolarShape(12, 0.06f)
         val Sunny = PolarShape(8, 0.1f)
         val Burst = PolarShape(10, 0.13f)
-        val Clover = PolarShape(4, 0.2f)
     }
 }
 
@@ -308,9 +275,11 @@ internal class GroupButton(
  */
 @Composable
 internal fun ConnectedButtons(modifier: Modifier, height: Dp, outer: Dp, left: GroupButton, right: GroupButton, inner: Dp = 8.dp, fontSize: Float = 15f) {
+    val leftRest = remember(outer, inner) { listOf(outer, inner, inner, outer) }
+    val rightRest = remember(outer, inner) { listOf(inner, outer, outer, inner) }
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        MorphButton(left, height, listOf(outer, inner, inner, outer), Modifier.weight(1f), fontSize)
-        MorphButton(right, height, listOf(inner, outer, outer, inner), Modifier.weight(1.45f), fontSize)
+        MorphButton(left, height, leftRest, Modifier.weight(1f), fontSize)
+        MorphButton(right, height, rightRest, Modifier.weight(1.45f), fontSize)
     }
 }
 
@@ -321,6 +290,8 @@ internal fun MorphButton(b: GroupButton, height: Dp, rest: List<Dp>, modifier: M
     val isPressed by src.collectIsPressedAsState()
     val p = remember { Animatable(0f) }
     val tick = rememberTick()
+    val restShape = remember(rest) { RoundedCornerShape(rest[0], rest[1], rest[2], rest[3]) }
+    val pressedShape = remember(pressed) { RoundedCornerShape(pressed) }
     LaunchedEffect(isPressed) {
         if (isPressed) tick()
         p.animateTo(if (isPressed) 1f else 0f, Springs.fast())
@@ -330,8 +301,16 @@ internal fun MorphButton(b: GroupButton, height: Dp, rest: List<Dp>, modifier: M
             .height(height)
             .graphicsLayer {
                 val u = p.value
-                fun r(k: Int) = (rest[k] + (pressed - rest[k]) * u).coerceAtLeast(0.dp)
-                shape = RoundedCornerShape(r(0), r(1), r(2), r(3))
+                shape = when {
+                    u <= 0.001f -> restShape
+                    u >= 0.999f -> pressedShape
+                    else -> RoundedCornerShape(
+                        (rest[0] + (pressed - rest[0]) * u).coerceAtLeast(0.dp),
+                        (rest[1] + (pressed - rest[1]) * u).coerceAtLeast(0.dp),
+                        (rest[2] + (pressed - rest[2]) * u).coerceAtLeast(0.dp),
+                        (rest[3] + (pressed - rest[3]) * u).coerceAtLeast(0.dp)
+                    )
+                }
                 clip = true
             }
             .background(b.bg)

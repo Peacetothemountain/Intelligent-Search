@@ -1,11 +1,10 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.content.Intent
 import android.content.SharedPreferences
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -428,7 +427,7 @@ internal fun WidgetEditorDialogs(
             // so only an installed launchable app is accepted. Apps and validation run off the main thread.
             val context = LocalContext.current
             val packageManager = context.packageManager
-            val ioDispatcher = remember { if (Build.FINGERPRINT == "robolectric") Dispatchers.Unconfined else Dispatchers.IO }
+            val ioDispatcher = remember { if (isRobolectricTest) Dispatchers.Unconfined else Dispatchers.IO }
             val appState = rememberTextFieldState(initialText = customInputValue)
             val appValue = appState.text.toString()
             LaunchedEffect(appState) {
@@ -515,31 +514,42 @@ internal fun WidgetEditorDialogs(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
                             ) {
-                                items(
+                                itemsIndexed(
                                     items = filteredApps,
-                                    key = { it.packageName }
-                                ) { app ->
+                                    key = { _, app -> app.packageName }
+                                ) { index, app ->
                                     val isSelected = app.packageName == query
+                                    val appIcon = com.pixel.intelligentsearch.core.ui.rememberAppIcon(
+                                        packageName = app.packageName,
+                                        iconPack = null,
+                                        otherProfile = false,
+                                        sizePx = with(androidx.compose.ui.platform.LocalDensity.current) { 28.dp.roundToPx() }
+                                    )
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { selectApp(app.packageName) }
                                             .background(
                                                 if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                                                 else MaterialTheme.colorScheme.surfaceContainerLow
                                             )
+                                            .bouncyClickable { selectApp(app.packageName) }
                                             .padding(horizontal = 12.dp, vertical = 10.dp)
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Symbols.Outlined.Apps,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            com.pixel.intelligentsearch.core.ui.AppIconImage(
+                                                icon = appIcon,
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Symbols.Outlined.Apps,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = app.label,
@@ -567,7 +577,9 @@ internal fun WidgetEditorDialogs(
                                             }
                                         }
                                     }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                                    if (index < filteredApps.lastIndex) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                                    }
                                 }
                             }
                         }

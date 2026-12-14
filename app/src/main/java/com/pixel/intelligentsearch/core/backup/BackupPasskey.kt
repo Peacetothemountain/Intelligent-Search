@@ -56,13 +56,6 @@ class BackupPasskey internal constructor(
     val isSetUp: Boolean get() = state.contains(KEY_CREDENTIAL) && state.contains(KEY_WRAPPED)
 
     /**
-     * Whether this phone can still read the passkey's kept key, which a new backup's passkey slot needs. False for a
-     * passkey that is set up but whose Keystore key was lost or replaced: only setting the passkey up again mends that.
-     */
-    val canWrap: Boolean get() = isSetUp && runCatching { backupKey() }.getOrNull() != null
-    val createdMs: Long get() = state.getLong(KEY_CREATED, 0L)
-
-    /**
      * Creates the backup passkey (the system's passkey sheet, then the screen lock) and keeps its backup key. Throws
      * [PasskeyException] with a message for the user when it can't.
      */

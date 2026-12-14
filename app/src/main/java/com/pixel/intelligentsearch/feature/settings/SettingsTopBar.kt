@@ -48,13 +48,16 @@ fun SettingsTopBar(
     backDescription: String = "Back",
     smallTitle: Boolean = false,
     onTitleFitsInBar: ((Boolean) -> Unit)? = null,
+    titleContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
     TopAppBar(
         colors = settingsTopBarColors(),
         title = {
-            if (title != null) {
+            if (titleContent != null) {
+                titleContent()
+            } else if (title != null) {
                 SettingsPageTitle(
                     title,
                     style = if (smallTitle) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
@@ -146,8 +149,10 @@ fun SettingsPageTitleBelowBar(
 
 /**
  * The title above a group of settings, in the one style every settings page uses: primary-coloured, bold
- * titleMedium text in Title Case, inset to line up with the rows in the [SettingsCard] below it. It is a heading, so
- * TalkBack can jump from section to section. Titles inside a card are the card's own and don't use this.
+ * titleMedium text in Title Case, inset 20dp so it starts on the same line as the row icons in the [SettingsCard]
+ * below it (the page's 16dp plus the card's 4dp side inset puts the card edge 4dp in; rows start 16dp inside it). It
+ * is a heading, so TalkBack can jump from section to section. Titles inside a card are the card's own and don't use
+ * this.
  */
 @Composable
 fun SettingsSectionHeader(text: String, modifier: Modifier = Modifier) {
@@ -157,7 +162,7 @@ fun SettingsSectionHeader(text: String, modifier: Modifier = Modifier) {
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier
-            .padding(start = 16.dp, top = 8.dp, bottom = 4.dp)
+            .padding(start = 20.dp, top = 8.dp, bottom = 4.dp)
             .semantics { heading() }
     )
 }

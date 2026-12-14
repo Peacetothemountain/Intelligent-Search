@@ -20,6 +20,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -65,12 +66,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -97,36 +96,6 @@ private val WIDGET_EDITOR_TABS = listOf(
     Triple("Colors", Symbols.Outlined.Tune, Symbols.Filled.Tune),
     Triple("Shortcuts", Symbols.Outlined.Widgets, Symbols.Filled.Widgets)
 )
-
-/** Material Symbols vertical overflow menu icon (3 dots) used by the Widget Editor TopAppBar. */
-private val MoreVertSymbol: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "MoreVert",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        val fill = SolidColor(Color.Black)
-        path(fill = fill) {
-            // Top dot (12, 6, r = 2)
-            moveTo(12f, 4f)
-            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 8f)
-            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 4f)
-            close()
-            // Middle dot (12, 12, r = 2)
-            moveTo(12f, 10f)
-            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 14f)
-            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 10f)
-            close()
-            // Bottom dot (12, 18, r = 2)
-            moveTo(12f, 16f)
-            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 20f)
-            arcTo(2f, 2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 16f)
-            close()
-        }
-    }.build()
-}
 
 /**
  * The live preview's pill: its fill, and whether that fill is light, which picks the colors of the icons on it. The
@@ -628,7 +597,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                             onClick = { showOverflowMenu = true },
                             modifier = Modifier.testTag("widget_overflow_button")
                         ) {
-                            Icon(MoreVertSymbol, contentDescription = "More options")
+                            Icon(Symbols.Outlined.MoreVert, contentDescription = "More options")
                         }
                         DropdownMenuPopup(
                             expanded = showOverflowMenu,
@@ -669,11 +638,11 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                         profiles.saveState(activeProfile, editorDesign())
                                         android.widget.Toast.makeText(
                                             context,
-                                            "Profile $activeProfile's reset checkpoint saved.",
+                                            "Profile $activeProfile saved.",
                                             android.widget.Toast.LENGTH_SHORT
                                         ).show()
                                     },
-                                    text = { Text("Save Reset Checkpoint") },
+                                    text = { Text("Save Profile State") },
                                     leadingIcon = { Icon(Symbols.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     shape = MenuDefaults.itemShape(itemIndex++, itemCount).shape
                                 )
@@ -685,11 +654,11 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                         loadDesign(profiles.savedState(activeProfile, widgetDesign()))
                                         android.widget.Toast.makeText(
                                             context,
-                                            "Profile $activeProfile reset to its checkpoint.",
+                                            "Profile $activeProfile reset to its saved state.",
                                             android.widget.Toast.LENGTH_SHORT
                                         ).show()
                                     },
-                                    text = { Text("Reset to Checkpoint") },
+                                    text = { Text("Reset to Saved State") },
                                     leadingIcon = { Icon(Symbols.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     shape = MenuDefaults.itemShape(itemIndex, itemCount).shape
                                 )
@@ -714,43 +683,16 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             if (ui.selectedTabName != activeTabName) ui.selectedTabName = activeTabName
         }
 
-        Column(
+        var actionIconPulse by remember { mutableIntStateOf(0) }
+        val scrollState = rememberScrollState()
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // ONLY the compact Live Preview Card (with integrated Profile pill + System/Material toggle) stays pinned,
-            // so the live preview never scrolls off-screen while dragging sliders.
-            WidgetLivePreviewCard(
-                activeDraft = activeDraft,
-                isMaterialDesign = isMaterialDesign,
-                isDynamicActive = isDynamicActive,
-                activeProfile = activeProfile,
-                dirtyProfiles = dirtyProfiles,
-                onSelectProfile = ::switchProfile,
-                themeStyle = localThemeStyle,
-                onSelectThemeStyle = { localThemeStyle = it }
-            )
-
-            // Subtheme strip, 3 always-visible tabs (Appearance, Colors, Shortcuts), and active tab content scroll
-            // smoothly together beneath the pinned live preview.
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState(), enabled = ui.draggingSlotKey == null)
-                    .padding(top = 8.dp, bottom = 16.dp)
-                    .testTag("widget_editor_scroll"),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (!titleFitsInBar) {
-                    SettingsPageTitleBelowBar(
-                        "Widget Customization",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Normal
-                    )
-                }
-
+            // Only scroll the live preview with the body in ultra-short split-screen viewports where pinning would crush controls.
+            val scrollsAsOne = maxHeight < 280.dp
+            val editorControls: @Composable () -> Unit = {
                 WidgetSubthemeBar(
                     fields = fields,
                     activeDraft = activeDraft,
@@ -806,8 +748,72 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                     density = density,
                     shortcutOptions = shortcutOptions,
                     onShowDoodlesChanged = applyDoodlesNow,
+                    onActionIconTapped = { actionIconPulse++ },
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+
+            if (scrollsAsOne) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState, enabled = ui.draggingSlotKey == null)
+                        .padding(bottom = 16.dp)
+                        .testTag("widget_editor_scroll"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (!titleFitsInBar) {
+                        SettingsPageTitleBelowBar(
+                            "Widget Customization",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Normal
+                        )
+                    }
+                    WidgetLivePreviewCard(
+                        activeDraft = activeDraft,
+                        isMaterialDesign = isMaterialDesign,
+                        isDynamicActive = isDynamicActive,
+                        activeProfile = activeProfile,
+                        dirtyProfiles = dirtyProfiles,
+                        onSelectProfile = ::switchProfile,
+                        themeStyle = localThemeStyle,
+                        onSelectThemeStyle = { localThemeStyle = it },
+                        actionIconPulse = actionIconPulse
+                    )
+                    editorControls()
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (!titleFitsInBar) {
+                        SettingsPageTitleBelowBar(
+                            "Widget Customization",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Normal
+                        )
+                    }
+                    WidgetLivePreviewCard(
+                        activeDraft = activeDraft,
+                        isMaterialDesign = isMaterialDesign,
+                        isDynamicActive = isDynamicActive,
+                        activeProfile = activeProfile,
+                        dirtyProfiles = dirtyProfiles,
+                        onSelectProfile = ::switchProfile,
+                        themeStyle = localThemeStyle,
+                        onSelectThemeStyle = { localThemeStyle = it },
+                        actionIconPulse = actionIconPulse
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState, enabled = ui.draggingSlotKey == null)
+                            .padding(top = 8.dp, bottom = 16.dp)
+                            .testTag("widget_editor_scroll"),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        editorControls()
+                    }
+                }
             }
 
             WidgetEditorDialogs(fields = fields, ui = ui, colors = colors, shortcutOptions = shortcutOptions, prefs = prefs)
@@ -824,7 +830,8 @@ private fun WidgetLivePreviewCard(
     dirtyProfiles: Set<Int>,
     onSelectProfile: (Int) -> Unit,
     themeStyle: String,
-    onSelectThemeStyle: (String) -> Unit
+    onSelectThemeStyle: (String) -> Unit,
+    actionIconPulse: Int = 0
 ) {
     val context = LocalContext.current
     // Live Preview Card (Pinned at the top for real-time visual feedback), on the preview stage (the page's own
@@ -894,33 +901,7 @@ private fun WidgetLivePreviewCard(
                 onSelect = onSelectProfile,
                 dirtyProfiles = dirtyProfiles
             )
-            if (previewDraft.showGIcon && previewDraft.showDoodles) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(percent = 50))
-                        .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f))
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                        .testTag("widget_preview_doodles_badge"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = DoodleBrushIcon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Doodles On",
-                        style = MaterialTheme.typography.labelSmall,
-                        autoSize = oneLineAutoSize(MaterialTheme.typography.labelSmall),
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            // No "Doodles On" badge here: the Doodles switch just below already says so, and the preview shows them.
         }
 
         Box(
@@ -1144,15 +1125,21 @@ private fun WidgetLivePreviewCard(
                                 actQuaternary = sysActionTint
                             }
                         }
+                        val previewActionMotion = rememberSelectionMotion(
+                            isSelected = true,
+                            durationMillis = ActionIconMotion.durationMillis(previewDraft.actionIcon),
+                            taps = actionIconPulse
+                        )
                         ComposeActionIcon(
                             iconType = previewDraft.actionIcon,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(24.dp).clipAround(4.dp),
                             primaryColor = actPrimary,
                             secondaryColor = actSecondary,
                             tertiaryColor = actTertiary,
                             quaternaryColor = actQuaternary,
                             isMaterialTheme = (effectiveGIconTheme == "Material G Icon"),
-                            isPillLight = isPreviewPillLight
+                            isPillLight = isPreviewPillLight,
+                            motion = previewActionMotion
                         )
                     }
                 }
@@ -1174,10 +1161,10 @@ private fun WidgetLivePreviewCard(
             options = DESIGN_STYLE_OPTIONS,
             selected = if (isSystemStyle) "System Default" else "Material You (Minimal)",
             onSelect = onSelectThemeStyle,
-            itemHeight = 36.dp,
+            itemHeight = 44.dp,
             containerColor = MaterialTheme.colorScheme.pageTrack(0.55f),
-            shape = RoundedCornerShape(20.dp),
-            indicatorShape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
+            indicatorShape = RoundedCornerShape(20.dp),
             modifier = Modifier.fillMaxWidth()
         ) { option, isSel ->
             OneLineLabel(
@@ -1223,6 +1210,7 @@ private fun WidgetTabBody(
     density: androidx.compose.ui.unit.Density,
     shortcutOptions: List<Pair<String, ImageVector>>,
     onShowDoodlesChanged: (Boolean) -> Unit,
+    onActionIconTapped: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -1233,7 +1221,8 @@ private fun WidgetTabBody(
             "Appearance" -> WidgetAppearanceTab(
                 fields = fields,
                 themeStyle = themeStyleState,
-                onShowDoodlesChanged = onShowDoodlesChanged
+                onShowDoodlesChanged = onShowDoodlesChanged,
+                onActionIconTapped = onActionIconTapped
             )
 
             "Colors" -> WidgetColorStudioTabHost(

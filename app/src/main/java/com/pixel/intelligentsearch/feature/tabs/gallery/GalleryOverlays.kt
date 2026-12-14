@@ -6,10 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,7 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,7 +34,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -66,7 +60,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -79,7 +72,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -100,7 +92,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.LinearEasing
@@ -113,18 +104,25 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.core.content.edit
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.put
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
 import kotlin.math.roundToInt
 
 /* ── Popups: menus, dialogs, the share sheet. Separate windows on Android, so solid surface container high. ── */
 
 /** A menu row; one of a set of choices (the backdrop) says whether it is the [selected] one. */
+@androidx.compose.runtime.Immutable
 internal class MenuItem(val icon: ImageVector, val label: String, val selected: Boolean? = null, val onClick: () -> Unit)
 
+@androidx.compose.runtime.Immutable
 internal class DialogAction(val label: String, val kind: ButtonKind = ButtonKind.Text, val onClick: () -> Boolean = { true })
 
+@androidx.compose.runtime.Immutable
 internal sealed interface Pop {
     class Menu(val anchor: Rect, val items: List<MenuItem>, val title: String? = null) : Pop
     class Dialog(
@@ -392,9 +390,17 @@ private fun ColumnScope.InfoSheet(info: Pop.Info, onClose: () -> Unit) {
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             // The badge: the cookie turns slowly while the sheet is up, once in 24 s, and the i stays upright. With
-            // animations off it stands still.
+            // animations off, backgrounded, or power-saving it stands still.
             val animate by rememberAnimationsEnabled()
-            val turn = if (!animate) null
+            var isResumed by remember { mutableStateOf(true) }
+            LifecycleResumeEffect(Unit) {
+                isResumed = true
+                onPauseOrDispose { isResumed = false }
+            }
+            val powerSave by rememberPowerSaveMode()
+            val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+            val shouldSpin = animate && isResumed && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+            val turn = if (!shouldSpin) null
             else rememberInfiniteTransition(label = "badge").animateFloat(0f, 360f, infiniteRepeatable(tween(24_000, easing = LinearEasing)), label = "turn")
             Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.matchParentSize().graphicsLayer { rotationZ = turn?.value ?: 0f }.background(scheme.tertiary, ScallopShape))

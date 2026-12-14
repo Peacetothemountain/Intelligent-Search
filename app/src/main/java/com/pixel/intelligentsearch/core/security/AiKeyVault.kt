@@ -65,6 +65,8 @@ class AiKeyVault internal constructor(
 
     private val prefs get() = context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
 
+    // Separate from @Synchronized crypto methods so presence reads never stall behind StrongBox/Keystore IPCs.
+    private val presenceLock = Any()
     @Volatile
     private var presenceMask: Int = UNINITIALIZED_MASK
     private var listenerRegistered = false
@@ -87,7 +89,7 @@ class AiKeyVault internal constructor(
     private fun loadPresenceMask(): Int {
         val cached = presenceMask
         if (cached != UNINITIALIZED_MASK) return cached
-        return synchronized(this) {
+        return synchronized(presenceLock) {
             val again = presenceMask
             if (again != UNINITIALIZED_MASK) return@synchronized again
             // Do not latch before first unlock if credential-encrypted storage is unavailable.

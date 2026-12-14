@@ -61,11 +61,18 @@ internal fun openWithChooser(view: Intent): Intent =
  * The intent to open [file] with the app chosen for its type under Open Files With ([SettingsManager.FILES_OPEN_WITH]
  * in [prefs]). A chosen app that was uninstalled or doesn't open this file's type gives way to the "Open with" sheet.
  */
-internal fun openFileIntent(pm: android.content.pm.PackageManager, prefs: android.content.SharedPreferences, file: FileItem): Intent {
+internal fun openFileIntent(
+    pm: android.content.pm.PackageManager,
+    prefs: android.content.SharedPreferences,
+    file: FileItem,
+    ownPackage: String? = null
+): Intent {
     val group = FileTypes.groupOf(file)
     val choice = OpenWithChoice.parse(prefs[SettingsManager.FILES_OPEN_WITH.getValue(group)])
     val intent = buildOpenFileIntent(file.uri, FileTypes.mimeForOpening(file.name, file.mimeType), choice)
-    if (choice is OpenWithChoice.App && pm.queryIntentActivities(intent, 0).isEmpty()) {
+    if (choice is OpenWithChoice.App &&
+        ((ownPackage != null && choice.packageName == ownPackage) || pm.queryIntentActivities(intent, 0).isEmpty())
+    ) {
         return openWithChooser(intent)
     }
     return intent
@@ -73,7 +80,7 @@ internal fun openFileIntent(pm: android.content.pm.PackageManager, prefs: androi
 
 /** Opens a file result (see [openFileIntent]); if that can't start, offers the "Open with" sheet instead. */
 internal fun openFileResult(context: Context, prefs: android.content.SharedPreferences, file: FileItem) {
-    val intent = openFileIntent(context.packageManager, prefs, file)
+    val intent = openFileIntent(context.packageManager, prefs, file, ownPackage = context.packageName)
     if (!launchSafeIntent(context, intent) && intent.action != Intent.ACTION_CHOOSER) {
         launchSafeIntent(context, openWithChooser(intent))
     }
@@ -141,6 +148,8 @@ internal fun webSearchTarget(context: Context, intent: Intent, query: String): I
     if (!isAnyAppWebSearch(intent)) {
         val target = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
         if (target != null && target != context.packageName) return intent
+        // A search meant for Tor Browser goes nowhere else: never fall back to a clearnet web search app.
+        if (intent.`package` in com.pixel.intelligentsearch.core.security.SafeWebLaunch.TOR_BROWSER_PACKAGES) return null
     }
     return externalWebSearchIntent(context, query)
 }

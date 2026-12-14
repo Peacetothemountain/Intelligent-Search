@@ -12,9 +12,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,10 +35,19 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
+import com.pixel.intelligentsearch.feature.search.today.isInViewport
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -69,8 +81,15 @@ internal fun BatterySeaTank(level: Int, charging: Boolean, watts: Float?, animat
     // Read only where the tank draws, so a frame redraws the tank and recomposes nothing.
     val frame = remember { mutableLongStateOf(0L) }
     val reading = rememberUpdatedState(SeaReading(level, charging, watts ?: SeaScene.UNKNOWN_WATTS))
-    if (animate) {
-        LaunchedEffect(scene) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val windowInfo = LocalWindowInfo.current
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    var inViewport by remember { mutableStateOf(true) }
+    val shouldTick = animate && inViewport && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    LaunchedEffect(scene, lifecycle, shouldTick) {
+        if (!shouldTick) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) withInfiniteAnimationFrameNanos { now ->
                 val r = reading.value
                 scene.frame(now, r.level, r.charging, r.watts)
@@ -80,6 +99,10 @@ internal fun BatterySeaTank(level: Int, charging: Boolean, watts: Float?, animat
     }
     Box(
         modifier = modifier
+            .onGloballyPositioned { coords ->
+                val shows = coords.isInViewport(windowInfo.containerSize)
+                if (shows != inViewport) inViewport = shows
+            }
             .clip(RoundedCornerShape(12.dp))
             .background(scheme.surfaceVariant.copy(alpha = 0.45f))
             .then(

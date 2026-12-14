@@ -6,7 +6,6 @@ import com.pixel.intelligentsearch.core.theme.mcu.DynamicColor
 import com.pixel.intelligentsearch.core.theme.mcu.DynamicScheme
 import com.pixel.intelligentsearch.core.theme.mcu.Hct
 import com.pixel.intelligentsearch.core.theme.mcu.MathUtils
-import com.pixel.intelligentsearch.core.theme.mcu.SchemeTonalSpot
 import com.pixel.intelligentsearch.core.theme.mcu.TonalPalette
 import com.pixel.intelligentsearch.core.theme.mcu.Variant
 import kotlin.math.max
@@ -22,10 +21,6 @@ import kotlin.math.pow
  * Material Components dependency graph.
  */
 object MaterialYouPaletteHelper {
-
-    enum class PaletteStyle {
-        TONAL_SPOT
-    }
 
     data class MaterialTonalRoleColors(
         @get:ColorInt val primary: Int,
@@ -59,7 +54,6 @@ object MaterialYouPaletteHelper {
         val hue10: Int,
         val sat10: Int,
         val isDark: Boolean,
-        val style: PaletteStyle,
         val contrast100: Int
     )
 
@@ -116,25 +110,10 @@ object MaterialYouPaletteHelper {
     }
 
     /**
-     * Instantiates the Google Material Color Utilities [DynamicScheme] for the requested [PaletteStyle].
-     */
-    fun createDynamicScheme(
-        hct: Hct,
-        isDark: Boolean,
-        style: PaletteStyle = PaletteStyle.TONAL_SPOT,
-        contrastLevel: Double = 0.0
-    ): DynamicScheme {
-        val clampedContrast = contrastLevel.coerceIn(-1.0, 1.0)
-        return when (style) {
-            PaletteStyle.TONAL_SPOT -> SchemeTonalSpot(hct, isDark, clampedContrast)
-        }
-    }
-
-    /**
      * Generates authentic Material 3 / Material You tonal colors from a custom Hue and Saturation,
      * memoized via a thread-safe LRU cache to eliminate CAM16 computation overhead at 120 FPS.
      *
-     * Unlike [SchemeTonalSpot]'s fixed chromas, [saturation] scales all five tonal palette chromas
+     * Unlike SchemeTonalSpot's fixed chromas, [saturation] scales all five tonal palette chromas
      * proportionally (`share = (saturation / 100.0).coerceIn(0.0, 1.5)`), so `0%` yields true
      * monochrome/grayscale icons while `100%` matches canonical Tonal Spot chromas.
      *
@@ -152,7 +131,6 @@ object MaterialYouPaletteHelper {
             hue10 = (hue * 10f).toInt(),
             sat10 = (saturation * 10f).toInt(),
             isDark = isDarkSurface,
-            style = PaletteStyle.TONAL_SPOT,
             contrast100 = 0
         )
 

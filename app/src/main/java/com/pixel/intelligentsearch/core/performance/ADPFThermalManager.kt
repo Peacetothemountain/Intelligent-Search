@@ -685,10 +685,6 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         setPreferPowerEfficiency(effectiveLevel >= ThermalThrottleLevel.MODERATE)
     }
 
-    /** Returns the blur radius to use in pixels, scaled down during thermal events. */
-    fun getRecommendedBlurRadius(requestedRadius: Float): Float =
-        recommendedBlurRadius(requestedRadius, _thermalThrottleLevel.value)
-
     companion object {
         private const val TAG = "ADPFThermalManager"
         private const val HEADROOM_POLL_INTERVAL_MS = 10_500L

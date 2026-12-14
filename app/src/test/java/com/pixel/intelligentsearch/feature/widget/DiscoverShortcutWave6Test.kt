@@ -21,7 +21,6 @@ import com.pixel.intelligentsearch.feature.search.DiscoverActivity
 import com.pixel.intelligentsearch.feature.settings.ActionIconMotion
 import com.pixel.intelligentsearch.feature.settings.ActionIconPose
 import com.pixel.intelligentsearch.feature.settings.MATERIAL_CIRCLE_ACTION_OPTIONS
-import com.pixel.intelligentsearch.feature.settings.applyDiscoverIconPose
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -113,10 +112,10 @@ class DiscoverShortcutWave6Test {
     @Test
     fun discoverIconPickerPoseAnimatesSmoothlyAndResetsAtRest() {
         val pose = ActionIconPose()
-        applyDiscoverIconPose(0f, pose)
+        ActionIconMotion.pose("Discover Page", 0f, pose)
         assertTrue("Pose at 0f should be identity", pose.isIdentity)
 
-        applyDiscoverIconPose(0.5f, pose)
+        ActionIconMotion.pose("Discover Page", 0.5f, pose)
         assertEquals("Discover horizon must never spin like None's X", 0f, pose.body.rotation, 0.001f)
         assertTrue("Discover sun should lift upward mid-motion", pose.accentA.dy < 0f)
         assertTrue(
@@ -124,7 +123,7 @@ class DiscoverShortcutWave6Test {
             pose.accentA.scaleX in 1.01f..ActionIconMotion.MAX_SCALE
         )
 
-        applyDiscoverIconPose(1f, pose)
+        ActionIconMotion.pose("Discover Page", 1f, pose)
         assertTrue("Pose at 1f should return to identity", pose.isIdentity)
     }
 

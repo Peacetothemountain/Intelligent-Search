@@ -1893,7 +1893,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
          * off, with [query] typed in when there is one.
          */
         internal fun mainSearchIntent(context: Context, prefs: SharedPreferences, appWidgetId: Int, query: String? = null): Intent {
-            val intent = if (prefs[SettingsManager.SEARCH_OVERLAY_ENABLED]) {
+            val intent = if (prefs[SettingsManager.SEARCH_OVERLAY_ENABLED] || (query != null && !prefs[SettingsManager.SEARCH_WEB])) {
                 Intent(context, WidgetActivity::class.java).apply {
                     identifier = "widget_${appWidgetId}_slot_${if (query == null) "pill" else "doodle"}"
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
@@ -1928,6 +1928,9 @@ open class SearchWidgetProvider : AppWidgetProvider() {
          */
         internal fun doodleSearchIntent(context: Context, prefs: SharedPreferences, appWidgetId: Int, doodle: Occasion): Intent {
             val day = context.getString(doodle.title)
+            if (!prefs[SettingsManager.SEARCH_WEB]) {
+                return mainSearchIntent(context, prefs, appWidgetId, day)
+            }
             val launch = webSearchLaunch(context, prefs[SettingsManager.SEARCH_ENGINE], prefs[SettingsManager.CUSTOM_SEARCH_ENGINE_URL], day)
             val intent = (launch as? SafeWebLaunch.Launch.Open)?.intent ?: return mainSearchIntent(context, prefs, appWidgetId, day)
             return webSearchTarget(context, intent, day) ?: webSearchFromWidgetIntent(context, day)

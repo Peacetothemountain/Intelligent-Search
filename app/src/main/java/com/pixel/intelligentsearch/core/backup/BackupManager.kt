@@ -12,7 +12,6 @@ import com.pixel.intelligentsearch.core.currency.CurrencyRateRepository
 import com.pixel.intelligentsearch.core.data.HistoryDao
 import com.pixel.intelligentsearch.core.data.HistoryEntity
 import com.pixel.intelligentsearch.core.data.SettingsManager
-import com.pixel.intelligentsearch.core.data.UserGrantedFiles
 import com.pixel.intelligentsearch.core.data.widget.WidgetDesign
 import com.pixel.intelligentsearch.core.data.widget.WidgetSettingsStore
 import com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager
@@ -196,7 +195,9 @@ class BackupManager @Inject constructor(
             // Launch Portal's notification and floating button need permissions this phone may not have granted, and
             // the button draws over other apps; like the opt-ins above, only the user switches them on.
             SettingsManager.NOTIFICATION_SHORTCUT.name,
-            SettingsManager.FLOATING_SEARCH_BUTTON.name
+            SettingsManager.FLOATING_SEARCH_BUTTON.name,
+            // Auto-starting voice listening on assistant invocation opens the microphone immediately; require user opt-in.
+            SettingsManager.ASSISTANT_STARTS_WITH_VOICE.name
         )
 
         private fun isPrivacyOptInKey(key: String): Boolean =
@@ -204,16 +205,56 @@ class BackupManager @Inject constructor(
 
         /**
          * Whether restoring [value] into [target] would move a phone searching through Tor off it: another engine, a
-         * custom search address, or overriding customizable shortcuts away from Tor. Only the user leaves Tor.
+         * custom search address, custom search bangs, or overriding customizable shortcuts away from Tor. Only the user leaves Tor.
          */
         private fun leavesTor(torHere: Boolean, target: String, value: String): Boolean = torHere && when {
             target == SettingsManager.SEARCH_ENGINE.name -> !com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(value)
             target == SettingsManager.CUSTOM_SEARCH_ENGINE_URL.name -> true
+            target == SettingsManager.CUSTOM_BANGS_JSON.name -> value.isNotBlank() && value.trim() != "[]"
             target.endsWith("_custom_type") && target.removeSuffix("_custom_type") in BackupPreferenceSchema.CUSTOMIZABLE_SHORTCUTS ->
                 value != "default"
             target.endsWith("_custom_value") && target.removeSuffix("_custom_value") in BackupPreferenceSchema.CUSTOMIZABLE_SHORTCUTS ->
                 value.isNotBlank()
             else -> false
+        }
+
+        private const val MAX_CUSTOM_BANGS = 200
+
+        /**
+         * Validates restored [SettingsManager.CUSTOM_BANGS_JSON] without re-serializing valid JSON: every entry must be
+         * a JSON object with non-blank prefix/name (no control chars), an HTTPS [CustomSearchUrl]-validated `urlTemplate`,
+         * and an optional valid Android `targetPackage`, bounded to [MAX_CUSTOM_BANGS] items.
+         */
+        private fun isValidRestoredCustomBangsJson(json: String): Boolean {
+            if (json.isBlank()) return true
+            return try {
+                val array = org.json.JSONArray(json)
+                if (array.length() > MAX_CUSTOM_BANGS) return false
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: return false
+                    val prefix = obj.optString("prefix", "")
+                    val name = obj.optString("name", "")
+                    val urlTemplate = obj.optString("urlTemplate", "")
+                    val targetPackage = if (obj.isNull("targetPackage")) "" else obj.optString("targetPackage", "").trim()
+                    if (prefix.isBlank() || prefix.length > 32 || prefix.any { it.isISOControl() }) return false
+                    if (name.isBlank() || name.length > 128 || name.any { it.isISOControl() }) return false
+                    if (com.pixel.intelligentsearch.core.security.CustomSearchUrl.validate(urlTemplate) !is
+                        com.pixel.intelligentsearch.core.security.CustomSearchUrl.Validation.Valid
+                    ) {
+                        return false
+                    }
+                    if (targetPackage.isNotEmpty() &&
+                        !com.pixel.intelligentsearch.core.security.CustomSearchUrl.PACKAGE_NAME_REGEX.matches(targetPackage)
+                    ) {
+                        return false
+                    }
+                }
+                true
+            } catch (_: Exception) {
+                false
+            } catch (_: StackOverflowError) {
+                false
+            }
         }
 
         private fun validCustomValueForType(type: String, value: String): Boolean = when (type) {
@@ -1077,6 +1118,9 @@ class BackupManager @Inject constructor(
                             if (target == SettingsManager.CUSTOM_SEARCH_ENGINE_URL.name && !isValidCustomSearchUrl(strVal)) {
                                 return@runCatching
                             }
+                            if (target == SettingsManager.CUSTOM_BANGS_JSON.name && !isValidRestoredCustomBangsJson(strVal)) {
+                                return@runCatching
+                            }
                             if (!isValidRestoredCustomShortcut(target, strVal, spObj, localValues)) return@runCatching
                             if (leavesTor(torHere, target, strVal)) return@runCatching
                             // Gallery's looks from a newer version's format would read as nothing here and be
@@ -1144,6 +1188,8 @@ class BackupManager @Inject constructor(
             } ?: STRING_SETTING_KEYS[k]?.takeUnless { hasKeyInParsedPrefs(it) }?.let { key ->
                 if (key == SettingsManager.CUSTOM_SEARCH_ENGINE_URL && !isValidCustomSearchUrl(v)) {
                     null
+                } else if (key == SettingsManager.CUSTOM_BANGS_JSON && !isValidRestoredCustomBangsJson(v)) {
+                    null
                 } else if (leavesTor(torHere, key.name, v)) {
                     null
                 } else {
@@ -1158,13 +1204,24 @@ class BackupManager @Inject constructor(
         // Restore Custom Bangs & Hidden Apps when absent from parsedPrefsJson (including empty "[]" or emptyList()
         // so clean backups clear prior items).
         if (!hasKeyInParsedPrefs(SettingsManager.CUSTOM_BANGS_JSON) && payload.customBangsJson.isNotBlank()) {
-            editor.put(SettingsManager.CUSTOM_BANGS_JSON, payload.customBangsJson)
-            stagedRestored++
+            val rawBangs = payload.customBangsJson
+            if (rawBangs.length <= BackupPreferenceSchema.MAX_STRING_LENGTH &&
+                !leavesTor(torHere, SettingsManager.CUSTOM_BANGS_JSON.name, rawBangs) &&
+                isValidRestoredCustomBangsJson(rawBangs)
+            ) {
+                editor.put(SettingsManager.CUSTOM_BANGS_JSON, rawBangs)
+                stagedRestored++
+            }
         }
 
         if (!hasKeyInParsedPrefs(SettingsManager.HIDDEN_APPS)) {
-            editor.put(SettingsManager.HIDDEN_APPS, payload.hiddenApps.toSet())
-            stagedRestored += payload.hiddenApps.size
+            val sanitizedHidden = payload.hiddenApps
+                .asSequence()
+                .filter { it.length <= BackupPreferenceSchema.MAX_STRING_LENGTH }
+                .take(BackupPreferenceSchema.MAX_STRING_SET_SIZE)
+                .toSet()
+            editor.put(SettingsManager.HIDDEN_APPS, sanitizedHidden)
+            stagedRestored += sanitizedHidden.size
         }
 
         if (!quickPanelCapsChosenApps && !effectiveContextAware) {

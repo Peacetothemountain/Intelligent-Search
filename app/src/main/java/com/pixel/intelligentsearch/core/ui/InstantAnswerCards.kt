@@ -33,7 +33,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -304,7 +303,7 @@ internal fun AnswerCard(modifier: Modifier, content: @Composable () -> Unit) {
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         cornerRadius = ExpressiveCornerTokens.ExtraLarge,
         containerColor = MaterialTheme.colorScheme.raisedContainer,
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f),
         idleElevation = 2.dp,
         contentPadding = DefaultOneBoxPadding
     ) {
@@ -408,10 +407,7 @@ internal fun weatherIcon(code: Int, isDay: Boolean): ImageVector = when (Weather
 private fun degrees(value: Double): String = "${value.roundToInt()}°"
 
 @Composable
-private fun rememberIs24HourFormat(): Boolean {
-    val context = LocalContext.current
-    return remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
-}
+private fun rememberIs24HourFormat(): Boolean = rememberShared24HourFormat()
 
 /**
  * The weather for a place: conditions now (or tomorrow's), the high and low, and the next hours. [is24Hour] follows
@@ -578,7 +574,7 @@ fun WikipediaOneBox(
 ) {
     AnswerCard(modifier) {
         AnswerHeader(
-            icon = Symbols.AutoMirrored.Filled.MenuBook,
+            icon = Symbols.AutoMirrored.Filled.Article,
             label = "WIKIPEDIA",
             title = summary.title,
             subtitle = summary.description,
@@ -588,11 +584,14 @@ fun WikipediaOneBox(
         Text(
             text = summary.extract,
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 6,
+            overflow = TextOverflow.Ellipsis
         )
         AnswerChips {
+            AnimatedCopyChip(textToCopy = summary.extract, clipLabel = summary.title)
             AnswerChip(
-                label = "Read on Wikipedia",
+                label = "Open Wikipedia",
                 icon = Symbols.AutoMirrored.Filled.OpenInNew,
                 emphasized = true,
                 onClick = onOpenWikipedia

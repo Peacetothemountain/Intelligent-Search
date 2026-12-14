@@ -83,14 +83,12 @@ class ContactActionsOverlayTest {
     }
 
     private fun assertButtonsShown() {
-        // Robin Sample (shorter name -> higher prefix-ratio score) is the Best Match (full multi-app chips);
-        // Robin Example is a compact contact row (trailing Call + Message icon buttons only).
+        // Both Best Match (chips) and contact rows (round action buttons) expose every available contact action.
         for (who in listOf("Robin Example", "Robin Sample")) {
             compose.onAllNodesWithContentDescription("Call $who").assertCountEquals(1)
             compose.onAllNodesWithContentDescription("Message $who").assertCountEquals(1)
+            compose.onAllNodesWithContentDescription("Message $who on WhatsApp").assertCountEquals(1)
         }
-        compose.onAllNodesWithContentDescription("Message Robin Sample on WhatsApp").assertCountEquals(1)
-        compose.onAllNodesWithContentDescription("Message Robin Example on WhatsApp").assertCountEquals(0)
     }
 
     private fun showOverlay(expectContacts: Boolean = true) {

@@ -51,6 +51,7 @@ import com.pixel.intelligentsearch.feature.settings.derivedFocusRing
  */
 
 /** What a highlighted result opens. */
+@androidx.compose.runtime.Immutable
 internal sealed interface NavTarget {
     /**
      * An app, contact, file or Android Settings page ([AppItem], [ContactItem], [FileItem], [AndroidSettingResult]),
@@ -93,6 +94,7 @@ internal sealed interface NavTarget {
 }
 
 /** The main action of an instant answer's card. */
+@androidx.compose.runtime.Immutable
 internal sealed interface AnswerAction {
     data class WebSearch(val query: String) : AnswerAction
     data class OpenAddress(val address: String) : AnswerAction
@@ -122,6 +124,7 @@ internal sealed interface AnswerAction {
  * One place the highlight can stop: [key] is unique among the stops, [listKey] is the results list item it sits in
  * (several stops share the app row's, and At a Glance's items its card's), and [target] is what Enter opens.
  */
+@androidx.compose.runtime.Immutable
 internal data class NavStop(val key: String, val listKey: String, val target: NavTarget)
 
 /** The keys that move the highlight; anything else (and any key with Ctrl, Alt or Meta) is the search field's. */
@@ -255,10 +258,6 @@ internal object ResultListKeys {
     const val FALLBACK_WEB_SEARCH = "fallback_web_search"
     /** Privacy-respecting confirmation banner for externally seeded queries. */
     const val UNCONFIRMED_QUERY_BANNER = "unconfirmed_query_banner"
-    /** Zero-state 1-tap scope & quick mode pill bar. */
-    const val SCOPE_QUICK_BAR = "scope_quick_bar"
-    /** Zero-state predicted apps row when Quick App Panel is off or recents are empty. */
-    const val PREDICTED_APPS_ROW = "predicted_apps_row"
     /** Clean zero-results empty state card. */
     const val EMPTY_STATE = "empty_search_state"
 
@@ -496,71 +495,6 @@ internal fun navSources(s: OverlayScope): NavSources {
     )
 }
 
-/**
- * O(1) lookup for the first reachable results-list item key (`s.navRows.firstOrNull()?.firstOrNull()?.listKey`),
- * inspecting sections in the exact same order as [NavSources.rows] without allocating [NavSources] or [NavStop] lists
- * during Composition on every keystroke.
- */
-internal fun firstResultListKey(
-    s: OverlayScope,
-    sectionOrder: List<String>? = null,
-    displaySuggestions: List<WebSuggestion>? = null
-): String? {
-    val uiState = s.resultsUiState
-    val settings = s.settingsState
-    val query = uiState.query
-    if (uiState.scoped != null) return ResultListKeys.SCOPE_CHIP
-    if (uiState.spellingSuggestion != null) return ResultListKeys.DID_YOU_MEAN
-    uiState.directActions.firstOrNull()?.let { return ResultListKeys.directAction(it) }
-    if (s.hasAiAnswer) return ResultListKeys.AI_ANSWER
-    if (uiState.askAi != null && AiAnswers.questionIn(query) != null) return ResultListKeys.ASK_AI
-    if (query.isEmpty() && s.glanceItems.isNotEmpty()) return ResultListKeys.GLANCE
-    if (s.bestMatch != null) return ResultListKeys.BEST_MATCH
-    if (query.isEmpty() && uiState.pinned.isNotEmpty()) return ResultListKeys.PINNED
-    if (settings.searchPreviousSearches && query.isEmpty()) {
-        s.distinctRecents.firstOrNull()?.let { return ResultListKeys.recent(it) }
-    }
-    if (uiState.mathResult != null) return ResultListKeys.MATH
-    val live = uiState.liveAnswer?.takeIf { it.query == query }
-    if (live != null) {
-        return ResultListKeys.LIVE_ANSWER
-    } else {
-        val instant = uiState.instantAnswer
-        if (instant != null && instantAnswerAction(instant, query) != null) return ResultListKeys.INSTANT_ANSWER
-    }
-    val sections = sectionOrder ?: resultSectionOrder(
-        s.appWeight, s.webWeight, s.contactWeight, s.fileWeight, uiState.androidSettings.any { it.isStrongMatch }
-    )
-    for (section in sections) {
-        when (section) {
-            "apps" -> if (settings.searchApps && s.filteredApps.isNotEmpty()) return ResultListKeys.APPS_ROW
-            "android_settings" -> if (query.isNotEmpty()) {
-                uiState.androidSettings.firstOrNull()?.let { return ResultListKeys.setting(it) }
-            }
-            "web" -> if (settings.searchWeb && query.isNotEmpty()) {
-                val suggestions = displaySuggestions ?: displayedSuggestions(
-                    query, uiState.recentSearches, settings.searchPreviousSearches, uiState.webSuggestions, settings.webResultsCount
-                )
-                if (fallbackWebQuery(query, settings.searchWeb, false, suggestions) != null) {
-                    return ResultListKeys.FALLBACK_WEB_SEARCH
-                }
-                suggestions.firstOrNull()?.let { return ResultListKeys.suggestion(it.query) }
-            }
-            "contacts" -> if (settings.searchContacts) {
-                s.filteredContacts.firstOrNull()?.let { return ResultListKeys.contact(it) }
-            }
-            "files" -> if (settings.searchFiles) {
-                if (uiState.fileTypeFilter != null) return ResultListKeys.FILE_TYPE_FILTER
-                s.filteredFiles.firstOrNull()?.let { return ResultListKeys.file(it) }
-            }
-        }
-    }
-    if (query.isNotEmpty()) {
-        s.notificationHits.firstOrNull()?.let { return ResultListKeys.notification(it) }
-    }
-    return null
-}
-
 /** Runs a suggested action as its row does: unlocks the Private Space, searches the clipboard's image, or opens its intent. */
 internal fun runDirectAction(context: Context, viewModel: SearchViewModel, action: DirectAction) {
     when (action.iconType) {
@@ -695,9 +629,6 @@ internal suspend fun LazyListState.scrollIntoView(key: Any, towardEnd: Boolean, 
 
 /** How far [scrollIntoView] steps before giving up on an item that never appears. */
 private const val MAX_SCROLL_STEPS = 40
-
-/** The highlight's outline on a full-width result row (contacts, files, settings pages). */
-internal val ResultHighlightRowShape: Shape get() = ExpressiveCornerTokens.ShapeLarge
 
 /** The highlight's outline on an app (or pinned) tile. */
 internal val ResultHighlightTileShape: Shape get() = ExpressiveCornerTokens.ShapeLarge

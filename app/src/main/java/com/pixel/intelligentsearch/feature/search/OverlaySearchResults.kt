@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.data.*
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+import com.pixel.intelligentsearch.core.theme.raisedContainer
 import com.pixel.intelligentsearch.core.ui.MathResultOneBox
 import com.pixel.intelligentsearch.core.ui.ConversionOneBox
 import com.pixel.intelligentsearch.core.ui.DictionaryOneBox
@@ -56,9 +56,6 @@ internal const val FALLBACK_WEB_ROW_TAG = "fallback_web_search_row"
 
 /** Test tag on the privacy confirmation banner for externally seeded queries. */
 internal const val UNCONFIRMED_QUERY_BANNER_TAG = "unconfirmed_query_banner"
-
-/** Test tag on the zero-state 1-tap scope & quick mode pill bar. */
-internal const val SCOPE_QUICK_BAR_TAG = "scope_quick_bar"
 
 /** Test tag on the zero-results empty state card. */
 internal const val EMPTY_RESULTS_TAG = "empty_search_results_card"
@@ -74,16 +71,6 @@ internal fun segmentedCardShape(index: Int, count: Int): RoundedCornerShape = wh
     index == 0 -> GROUP_TOP_SHAPE
     index == count - 1 -> GROUP_BOTTOM_SHAPE
     else -> GROUP_MIDDLE_SHAPE
-}
-
-/**
- * Picks up to two inline trailing actions for compact contact list rows (Call + Message, or Email if no phone),
- * reserving multi-app chat chips for Best Match, Detail Pane, and Long-Press Menu.
- */
-internal fun compactContactRowActions(actions: List<ContactAction>): List<ContactAction> {
-    val primary = actions.filter { it.kind == ContactActionKind.CALL || it.kind == ContactActionKind.MESSAGE }
-    if (primary.isNotEmpty()) return primary.take(2)
-    return actions.filter { it.kind == ContactActionKind.EMAIL }.take(1)
 }
 
 /** Whether an active unscoped search produced zero displayable results of any kind. */
@@ -242,6 +229,30 @@ private fun ResultRows(s: OverlayScope) {
             for (r in uiState.recentSearches) add(r.lowercase(java.util.Locale.ROOT))
         }
     }
+    val earlierResults = remember(uiState.earlierResults, uiState.mathResult) {
+        val math = uiState.mathResult
+        if (math == null || uiState.earlierResults.isEmpty()) emptyList()
+        else uiState.earlierResults.filter { it.shown != math }
+    }
+    val earlierResultLabels = remember(earlierResults) {
+        if (earlierResults.isEmpty()) emptyList() else earlierResults.map { it.shown }
+    }
+    val distinctSettings = remember(uiState.androidSettings) {
+        if (uiState.androidSettings.size <= 1) uiState.androidSettings
+        else uiState.androidSettings.distinctBy(ResultListKeys::setting)
+    }
+    val distinctSuggestions = remember(allDisplaySuggestions) {
+        if (allDisplaySuggestions.size <= 1) allDisplaySuggestions
+        else allDisplaySuggestions.distinctBy { it.query }
+    }
+    val displayContacts = remember(filteredContacts) {
+        if (filteredContacts.size <= 1) filteredContacts
+        else filteredContacts.distinctBy(ResultListKeys::contact)
+    }
+    val displayFiles = remember(filteredFiles) {
+        if (filteredFiles.size <= 1) filteredFiles
+        else filteredFiles.distinctBy(ResultListKeys::file)
+    }
 
     val isBottomResults = settingsState.bottomSearch && settingsState.bottomSearchResult
     // Snap back to the top of the list whenever the query changes so new top results are never scrolled offscreen.
@@ -285,13 +296,6 @@ private fun ResultRows(s: OverlayScope) {
     val notificationHits = s.notificationHits
     val queryConfirmed = s.queryConfirmed
     val isListDetail = s.isListDetail
-    val selfPackage = context.packageName
-    val predictedApps = remember(uiState.recentApps, uiState.allApps, settingsState.hiddenApps, selfPackage) {
-        (uiState.recentApps.ifEmpty { uiState.allApps })
-            .filter { it.packageName != selfPackage && it.packageName !in settingsState.hiddenApps }
-            .distinctBy { Triple(it.packageName, it.activityName, it.userHandle) }
-            .take(8)
-    }
 
     LazyColumn(
         state = searchResultsListState,
@@ -306,7 +310,7 @@ private fun ResultRows(s: OverlayScope) {
         verticalArrangement = if (isBottomResults) Arrangement.Bottom else Arrangement.Top
     ) {
         // Selected / shared text from another app stays on-device until the user explicitly confirms online lookup.
-        if (!queryConfirmed && uiState.query.isNotBlank()) {
+        if (!queryConfirmed && uiState.query.isNotBlank() && settingsState.searchWeb) {
             resultRow(key = ResultListKeys.UNCONFIRMED_QUERY_BANNER, contentType = "unconfirmed_query_banner") {
                 UnconfirmedQueryBanner(
                     query = uiState.query,
@@ -496,75 +500,6 @@ private fun ResultRows(s: OverlayScope) {
             resultRow(key = ResultListKeys.PINNED, contentType = "pinned_results") { OverlayPinnedRow(s) }
         }
 
-        // Zero-state 1-tap scope & quick mode pill bar so @Contacts, #Files, >Settings, !Bangs, and =Calc are discoverable.
-        if (uiState.query.isEmpty()) {
-            resultRow(key = ResultListKeys.SCOPE_QUICK_BAR, contentType = "scope_quick_bar") {
-                ZeroStateScopeQuickBar(
-                    searchContacts = settingsState.searchContacts,
-                    searchFiles = settingsState.searchFiles,
-                    searchWeb = settingsState.searchWeb,
-                    searchCalculator = settingsState.searchCalculator,
-                    onPickPrefix = { prefix ->
-                        sensoryEngine.tick(view)
-                        viewModel.setCalculatorKeyboard(false)
-                        textFieldValue = androidx.compose.ui.text.input.TextFieldValue(
-                            text = prefix,
-                            selection = androidx.compose.ui.text.TextRange(prefix.length)
-                        )
-                        hasStartedTyping = true
-                        s.ui.isKeyboardDismissedByUser = false
-                        viewModel.onQueryChanged(prefix)
-                        try {
-                            s.focusRequester.requestFocus()
-                        } catch (_: Exception) {}
-                        keyboardController?.show()
-                    },
-                    onOpenCalculator = {
-                        sensoryEngine.tick(view)
-                        s.ui.isKeyboardDismissedByUser = true
-                        keyboardController?.hide()
-                        viewModel.setCalculatorKeyboard(true)
-                    }
-                )
-            }
-        }
-
-        // Zero-state predicted apps row when Quick App Panel is disabled or recents are empty, eliminating blank voids.
-        if (uiState.query.isEmpty() && settingsState.searchApps &&
-            (!settingsState.quickSearchHorizontal || distinctRecents.isEmpty()) &&
-            predictedApps.isNotEmpty()
-        ) {
-            resultRow(key = "header_predicted_apps", contentType = "recent_label") {
-                OverlaySectionLabel("Suggested Apps")
-            }
-            resultRow(key = ResultListKeys.PREDICTED_APPS_ROW, contentType = "apps_row") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f), GROUP_SINGLE_SHAPE)
-                        .clip(GROUP_SINGLE_SHAPE)
-                ) {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Start
-                    ) {
-                        uniqueItems(predictedApps, key = { app -> "pred_${ResultListKeys.app(app)}" }, contentType = { "app_item" }) { app ->
-                            val iconKey = LaunchIconKeys.app(app)
-                            ResultMenuBox(s, ResultMenuTarget.App(app)) { openMenu ->
-                                AppGridItem(
-                                    app,
-                                    settingsState.activeIconPack,
-                                    launchIcon = LaunchIconTarget(launchIcons, iconKey),
-                                    onLongClick = openMenu
-                                ) { performAppLaunch(app, LaunchSource.tap(iconKey)) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // Debug menu: Mock Trending Queries fills the empty search state with stand-in topics.
         if (mockTrendingOn && uiState.query.isEmpty()) {
             resultRow(key = "header_trending", contentType = "recent_label") {
@@ -608,39 +543,40 @@ private fun ResultRows(s: OverlayScope) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 6.dp),
+                        .padding(horizontal = 24.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OverlaySectionLabel("Recent", inset = false)
                     if (distinctRecents.size >= 2) {
                         val clearAllDebounceKey = remember { Any() }
-                        Surface(
-                            onClick = {
-                                if (ClickDebouncer.canClick(key = clearAllDebounceKey)) {
-                                    sensoryEngine.deleteThud(view)
-                                    s.ui.takeRowAway { viewModel.clearSearchHistory() }
-                                    showHistoryClearedSnackbar = true
-                                }
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier.heightIn(min = 48.dp)
+                        // Compact visual pill inside a 48dp touch height so the header stays airy and balanced.
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .bouncyClickable(shape = RoundedCornerShape(16.dp)) {
+                                    if (ClickDebouncer.canClick(key = clearAllDebounceKey)) {
+                                        sensoryEngine.deleteThud(view)
+                                        s.ui.takeRowAway { viewModel.clearSearchHistory() }
+                                        showHistoryClearedSnackbar = true
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 Icon(
                                     imageVector = Symbols.Outlined.DeleteSweep,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = "Clear All",
@@ -654,21 +590,27 @@ private fun ResultRows(s: OverlayScope) {
                     }
                 }
             }
-            resultRows(distinctRecents, key = ResultListKeys::recent, contentType = { "recent_query" }) { recentQuery ->
-                OverlayRecentSearchRow(s, recentQuery)
+            val recentCount = distinctRecents.size
+            distinctRecents.forEachIndexed { index, recentQuery ->
+                resultRow(key = ResultListKeys.recent(recentQuery), contentType = "recent_query") {
+                    OverlayRecentSearchRow(
+                        s = s,
+                        recentQuery = recentQuery,
+                        shape = segmentedCardShape(index, recentCount),
+                        verticalPadding = 1.dp
+                    )
+                }
             }
         }
 
         if (uiState.mathResult != null) {
-            // The result on show is not offered back to itself.
-            val earlierResults = uiState.earlierResults.filter { it.shown != uiState.mathResult }
             resultRow(key = ResultListKeys.MATH, contentType = "math_result") {
                 HighlightedCard(s, ResultListKeys.MATH) {
                     MathResultOneBox(
                         expression = uiState.query,
                         result = uiState.mathResult,
                         ansLine = uiState.mathAns,
-                        earlier = earlierResults.map { it.shown },
+                        earlier = earlierResultLabels,
                         onEarlier = { index ->
                             earlierResults.getOrNull(index)?.let { kept ->
                                 // As a calculator's memory recall: the number the sum ends with gives way to it.
@@ -733,25 +675,17 @@ private fun ResultRows(s: OverlayScope) {
                                         appRowState.scrollIntoView(appKey, isTowardEnd(appRowState, order, appKey), animationsOnState.value)
                                     }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f), GROUP_SINGLE_SHAPE)
-                                    .clip(GROUP_SINGLE_SHAPE)
-                            ) {
-                                LazyRow(state = appRowState, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
-                                    uniqueItems(displayApps, key = ResultListKeys::app, contentType = { "app_item" }) { app ->
-                                        val iconKey = LaunchIconKeys.app(app)
-                                        ResultMenuBox(s, ResultMenuTarget.App(app)) { openMenu ->
-                                            AppGridItem(
-                                                app,
-                                                settingsState.activeIconPack,
-                                                launchIcon = LaunchIconTarget(launchIcons, iconKey),
-                                                onLongClick = openMenu,
-                                                modifier = Modifier.keyboardHighlight(s, ResultListKeys.inRow(ResultListKeys.APPS_ROW, ResultListKeys.app(app)), ResultHighlightTileShape)
-                                            ) { performAppLaunch(app, LaunchSource.tap(iconKey)) }
-                                        }
+                            LazyRow(state = appRowState, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                uniqueItems(displayApps, key = ResultListKeys::app, contentType = { "app_item" }) { app ->
+                                    val iconKey = LaunchIconKeys.app(app)
+                                    ResultMenuBox(s, ResultMenuTarget.App(app)) { openMenu ->
+                                        AppGridItem(
+                                            app,
+                                            settingsState.activeIconPack,
+                                            launchIcon = LaunchIconTarget(launchIcons, iconKey),
+                                            onLongClick = openMenu,
+                                            modifier = Modifier.keyboardHighlight(s, ResultListKeys.inRow(ResultListKeys.APPS_ROW, ResultListKeys.app(app)), ResultHighlightTileShape)
+                                        ) { performAppLaunch(app, LaunchSource.tap(iconKey)) }
                                     }
                                 }
                             }
@@ -759,8 +693,7 @@ private fun ResultRows(s: OverlayScope) {
                     }
                 }
                 "android_settings" -> {
-                    if (uiState.query.isNotEmpty() && uiState.androidSettings.isNotEmpty()) {
-                        val distinctSettings = uiState.androidSettings.distinctBy(ResultListKeys::setting)
+                    if (uiState.query.isNotEmpty() && distinctSettings.isNotEmpty()) {
                         val count = distinctSettings.size
                         resultRow(key = "android_settings_header", contentType = "section_label") { OverlaySectionLabel("Settings") }
                         distinctSettings.forEachIndexed { index, setting ->
@@ -774,13 +707,10 @@ private fun ResultRows(s: OverlayScope) {
                                         result = setting,
                                         iconPack = settingsState.activeIconPack,
                                         onLongClick = openMenu,
-                                        trailingContent = if (isListDetail) {
-                                            { DetailPreviewButton(setting.title, selected = s.ui.previewedKey == itemKey) { s.ui.previewedKey = itemKey } }
-                                        } else null,
                                         modifier = Modifier
                                             .padding(horizontal = 16.dp)
                                             .padding(top = if (index == 0) 2.dp else 1.dp, bottom = if (index == count - 1) 6.dp else 1.dp)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f), shape)
+                                            .background(MaterialTheme.colorScheme.raisedContainer, shape)
                                             .clip(shape)
                                             .keyboardHighlight(s, itemKey, shape)
                                     ) {
@@ -799,7 +729,6 @@ private fun ResultRows(s: OverlayScope) {
                     // A search limited to one kind of result lists no past searches either, unless it found nothing:
                     // then what was typed ("@nasa") gets the web's suggestions like any other search.
                     if (webSectionVisible) {
-                        val distinctSuggestions = allDisplaySuggestions.distinctBy { it.query }
                         val totalWebRows = (if (fallbackWeb != null) 1 else 0) + distinctSuggestions.size
                         resultRow(key = "web_header", contentType = "section_label") { OverlaySectionLabel("Web") }
                         if (fallbackWeb != null) {
@@ -810,14 +739,7 @@ private fun ResultRows(s: OverlayScope) {
                                     providerName = s.searchProviderName,
                                     shape = shape,
                                     bottomGap = if (totalWebRows == 1) 6.dp else 1.dp,
-                                    modifier = Modifier.keyboardHighlight(s, ResultListKeys.FALLBACK_WEB_SEARCH, shape),
-                                    trailingContent = if (isListDetail) {
-                                        {
-                                            DetailPreviewButton(fallbackWeb, selected = s.ui.previewedKey == ResultListKeys.FALLBACK_WEB_SEARCH) {
-                                                s.ui.previewedKey = ResultListKeys.FALLBACK_WEB_SEARCH
-                                            }
-                                        }
-                                    } else null
+                                    modifier = Modifier.keyboardHighlight(s, ResultListKeys.FALLBACK_WEB_SEARCH, shape)
                                 ) {
                                     viewModel.confirmQuery()
                                     launchWebSearch(fallbackWeb)
@@ -858,10 +780,7 @@ private fun ResultRows(s: OverlayScope) {
                                                 selection = androidx.compose.ui.text.TextRange(query.length)
                                             )
                                             viewModel.onQueryChanged(query)
-                                        },
-                                        trailingContent = if (isListDetail) {
-                                            { DetailPreviewButton(query, selected = s.ui.previewedKey == itemKey) { s.ui.previewedKey = itemKey } }
-                                        } else null
+                                        }
                                     )
                                 }
                             }
@@ -870,7 +789,6 @@ private fun ResultRows(s: OverlayScope) {
                 }
                 "contacts" -> {
                     val isContactsEnabled = settingsState.searchContacts
-                    val displayContacts = filteredContacts.distinctBy(ResultListKeys::contact)
                     if (isContactsEnabled && displayContacts.isNotEmpty()) {
                         val count = displayContacts.size
                         resultRow(key = "contacts_header", contentType = "section_label") { OverlaySectionLabel("Contacts") }
@@ -886,7 +804,7 @@ private fun ResultRows(s: OverlayScope) {
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp)
                                             .padding(top = if (index == 0) 2.dp else 1.dp, bottom = if (index == count - 1) 6.dp else 1.dp)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f), shape)
+                                            .background(MaterialTheme.colorScheme.raisedContainer, shape)
                                             .clip(shape)
                                             .keyboardHighlight(s, itemKey, shape)
                                             .moreOptions(openMenu)
@@ -897,7 +815,7 @@ private fun ResultRows(s: OverlayScope) {
                                                 viewModel.recordOpened(contact)
                                                 ContactActions.open(context, contact, isDirectCall)
                                             }
-                                            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         ContactAvatar(contact, 40.dp) {
@@ -906,31 +824,22 @@ private fun ResultRows(s: OverlayScope) {
                                             }
                                         }
                                         Spacer(modifier = Modifier.width(14.dp))
-                                        val compactActions = remember(contact, s.contactActionTargets) {
-                                            compactContactRowActions(ContactActions.forContact(contact, s.contactActionTargets))
+                                        val contactActions = remember(contact, s.contactActionTargets) {
+                                            ContactActions.forContact(contact, s.contactActionTargets)
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(contact.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(contact.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        // Compact trailing Call + Message icon buttons (~60dp row height); multi-app chat
-                                        // chips remain on Best Match, Detail Pane, and Long-Press Menu.
-                                        if (compactActions.isNotEmpty()) {
-                                            compactActions.forEach { action ->
-                                                IconButton(
-                                                    onClick = {
-                                                        hasStartedTyping = false
-                                                        focusManager.clearFocus(force = true)
-                                                        keyboardController?.hide()
-                                                        viewModel.recordOpened(contact)
-                                                        launchSafeIntent(context, Intent(action.intent))
-                                                    },
-                                                    modifier = Modifier.semantics { contentDescription = action.contentDescription }
-                                                ) {
-                                                    ContactActionIcon(action, settingsState.activeIconPack, MaterialTheme.colorScheme.onSurfaceVariant, 20.dp)
+                                            if (contactActions.isNotEmpty()) {
+                                                ContactActionButtons(contactActions, settingsState.activeIconPack, Modifier.offset(x = (-4).dp)) {
+                                                    hasStartedTyping = false
+                                                    focusManager.clearFocus(force = true)
+                                                    keyboardController?.hide()
+                                                    viewModel.recordOpened(contact)
                                                 }
                                             }
-                                        } else if (contact.phoneNumber.isNotBlank()) {
+                                        }
+                                        if (contactActions.isEmpty() && contact.phoneNumber.isNotBlank()) {
                                             IconButton(
                                                 onClick = {
                                                     hasStartedTyping = false
@@ -943,9 +852,6 @@ private fun ResultRows(s: OverlayScope) {
                                                 Icon(imageVector = Symbols.Filled.Call, contentDescription = "Call ${contact.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                                             }
                                         }
-                                        if (isListDetail) {
-                                            DetailPreviewButton(contact.name, selected = s.ui.previewedKey == itemKey) { s.ui.previewedKey = itemKey }
-                                        }
                                     }
                                 }
                             }
@@ -954,7 +860,6 @@ private fun ResultRows(s: OverlayScope) {
                 }
                 "files" -> {
                     val isFilesEnabled = settingsState.searchFiles
-                    val displayFiles = filteredFiles.distinctBy(ResultListKeys::file)
                     val fileTypeFilter = uiState.fileTypeFilter
                     // A type named in the query shows its chip even before (or without) any file of that type.
                     if (isFilesEnabled && (displayFiles.isNotEmpty() || fileTypeFilter != null)) {
@@ -979,7 +884,7 @@ private fun ResultRows(s: OverlayScope) {
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp)
                                             .padding(top = if (index == 0) 2.dp else 1.dp, bottom = if (index == count - 1) 6.dp else 1.dp)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f), shape)
+                                            .background(MaterialTheme.colorScheme.raisedContainer, shape)
                                             .clip(shape)
                                             .keyboardHighlight(s, itemKey, shape)
                                             .moreOptions(openMenu)
@@ -990,7 +895,7 @@ private fun ResultRows(s: OverlayScope) {
                                                 viewModel.recordOpened(file)
                                                 openFileResult(context, s.prefs, file)
                                             }
-                                            .padding(start = 16.dp, end = if (isListDetail) 6.dp else 16.dp, top = 12.dp, bottom = 12.dp),
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         FileResultPicture(s, file) {
@@ -1002,9 +907,6 @@ private fun ResultRows(s: OverlayScope) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(file.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(fileLocationLabel(file), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        if (isListDetail) {
-                                            DetailPreviewButton(file.name, selected = s.ui.previewedKey == itemKey) { s.ui.previewedKey = itemKey }
                                         }
                                     }
                                 }
@@ -1019,15 +921,7 @@ private fun ResultRows(s: OverlayScope) {
         if (uiState.query.isNotEmpty()) notificationResultItems(
             hits = notificationHits,
             iconPack = settingsState.activeIconPack,
-            highlight = { entry, shape -> Modifier.keyboardHighlight(s, ResultListKeys.notification(entry), shape) },
-            trailingContent = if (isListDetail) {
-                { entry ->
-                    val itemKey = ResultListKeys.notification(entry)
-                    DetailPreviewButton(entry.title.ifBlank { entry.appLabel }, selected = s.ui.previewedKey == itemKey) {
-                        s.ui.previewedKey = itemKey
-                    }
-                }
-            } else null
+            highlight = { entry, shape -> Modifier.keyboardHighlight(s, ResultListKeys.notification(entry), shape) }
         ) { hasStartedTyping = false }
 
         // Clean zero-results empty state when nothing matches locally or online.
@@ -1088,7 +982,7 @@ internal fun AiAnswerSlot(
             onRetry = { s.viewModel.askAi() },
             onCancel = s.viewModel::cancelAi,
             onTryFallback = s.viewModel::askAiWithProvider,
-            onOpenUrl = { url -> s.openWebAddress(url) },
+            onOpenUrl = s.openWebAddress,
             onContinue = { onOpenAssistant(currentAnswer) }
         )
     }
@@ -1122,7 +1016,7 @@ private fun UnconfirmedQueryBanner(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "On-device results only",
+                    text = "On-Device Results Only",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onSecondaryContainer
@@ -1130,7 +1024,7 @@ private fun UnconfirmedQueryBanner(
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Confirm to search online or look up “${query.trim()}”.",
+                text = "Confirm to search online or fetch live answers for “${query.trim()}”.",
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSecondaryContainer.copy(alpha = 0.85f),
                 maxLines = 2,
@@ -1159,7 +1053,7 @@ private fun UnconfirmedQueryBanner(
                     if (canLookUpOnline) {
                         AssistChip(
                             onClick = onConfirmOnline,
-                            label = { Text("Look up online", fontFamily = GoogleSansFlex, fontWeight = FontWeight.Medium) },
+                            label = { Text("Look Up Online", fontFamily = GoogleSansFlex, fontWeight = FontWeight.Medium) },
                             leadingIcon = { Icon(Symbols.Outlined.TravelExplore, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             colors = AssistChipDefaults.assistChipColors(
                                 containerColor = scheme.surfaceContainerHighest,
@@ -1177,89 +1071,12 @@ private fun UnconfirmedQueryBanner(
 }
 
 @Composable
-private fun ZeroStateScopeQuickBar(
-    searchContacts: Boolean,
-    searchFiles: Boolean,
-    searchWeb: Boolean,
-    searchCalculator: Boolean,
-    onPickPrefix: (String) -> Unit,
-    onOpenCalculator: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    LazyRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(SCOPE_QUICK_BAR_TAG)
-            .padding(vertical = 4.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        if (searchContacts) {
-            item(key = "quick_scope_contacts") {
-                ScopeModePill("@ Contacts", Symbols.Outlined.Person) { onPickPrefix("@") }
-            }
-        }
-        if (searchFiles) {
-            item(key = "quick_scope_files") {
-                ScopeModePill("# Files", Symbols.Outlined.FolderOpen) { onPickPrefix("#") }
-            }
-        }
-        item(key = "quick_scope_settings") {
-            ScopeModePill("> Settings", Symbols.Outlined.Settings) { onPickPrefix(">") }
-        }
-        if (searchWeb) {
-            item(key = "quick_scope_bangs") {
-                ScopeModePill("! Bangs", Symbols.Outlined.TravelExplore) { onPickPrefix("!") }
-            }
-        }
-        if (searchCalculator) {
-            item(key = "quick_scope_calc") {
-                AssistChip(
-                    onClick = onOpenCalculator,
-                    label = { Text("= Calc", fontFamily = GoogleSansFlex, fontWeight = FontWeight.Medium, fontSize = 13.sp) },
-                    leadingIcon = { Icon(Symbols.Filled.Calculate, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = scheme.primaryContainer.copy(alpha = 0.85f),
-                        labelColor = scheme.onPrimaryContainer,
-                        leadingIconContentColor = scheme.onPrimaryContainer
-                    ),
-                    border = null,
-                    shape = RoundedCornerShape(16.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScopeModePill(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    AssistChip(
-        onClick = onClick,
-        label = { Text(label, fontFamily = GoogleSansFlex, fontWeight = FontWeight.Medium, fontSize = 13.sp) },
-        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-        colors = AssistChipDefaults.assistChipColors(
-            containerColor = scheme.surfaceContainerHigh.copy(alpha = 0.88f),
-            labelColor = scheme.onSurface,
-            leadingIconContentColor = scheme.primary
-        ),
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
-        shape = RoundedCornerShape(16.dp)
-    )
-}
-
-@Composable
 private fun FallbackWebSearchRow(
     query: String,
     providerName: String,
     shape: androidx.compose.ui.graphics.Shape,
     bottomGap: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
-    trailingContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1268,12 +1085,12 @@ private fun FallbackWebSearchRow(
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .padding(top = 2.dp, bottom = bottomGap)
-            .background(scheme.surfaceContainerHigh.copy(alpha = 0.88f), shape)
+            .background(scheme.raisedContainer, shape)
             .clip(shape)
             .then(modifier)
             .testTag(FALLBACK_WEB_ROW_TAG)
             .expressiveRowClickable(onClick = onClick)
-            .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -1307,7 +1124,6 @@ private fun FallbackWebSearchRow(
             tint = scheme.primary,
             modifier = Modifier.size(18.dp)
         )
-        trailingContent?.invoke()
     }
 }
 
@@ -1324,8 +1140,8 @@ private fun OverlayEmptyResultsCard(
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag(EMPTY_RESULTS_TAG),
         shape = RoundedCornerShape(24.dp),
-        color = scheme.surfaceContainerHigh.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f))
+        color = scheme.raisedContainer,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.20f))
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -1373,25 +1189,12 @@ private fun OverlayEmptyResultsCard(
     }
 }
 
-@Composable
-private fun DetailPreviewButton(name: String, selected: Boolean, onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
-        Icon(
-            imageVector = Symbols.Outlined.ChevronRight,
-            contentDescription = "Preview $name in detail pane",
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
 /** The tap-through answer card for [instantAnswer] (a conversion, a word, an address, the date, time or weather). */
 @Composable
 internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer) {
     val context = LocalContext.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val query = s.searchBarSlice.query
     when (instantAnswer.iconType) {
         "conversion" -> {
             ConversionOneBox(conversionText = instantAnswer.title)
@@ -1427,7 +1230,7 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                 title = instantAnswer.title,
                 subtitle = instantAnswer.subtitle,
                 iconType = instantAnswer.iconType,
-                onClick = { s.launchWebSearch(query) }
+                onClick = { s.launchWebSearch(s.resultsUiState.query) }
             )
         }
         "weather", "time" -> {
@@ -1442,7 +1245,7 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                         keyboardController?.hide()
                         launchSafeIntent(context, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
                     } else {
-                        s.launchWebSearch(query)
+                        s.launchWebSearch(s.resultsUiState.query)
                     }
                 }
             )
@@ -1474,7 +1277,7 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
         }
         "random" -> {
             OverlayRandomInstantAnswer(
-                query = query,
+                query = s.resultsUiState.query,
                 initialAnswer = instantAnswer
             )
         }
@@ -1483,7 +1286,7 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                 title = instantAnswer.title,
                 subtitle = instantAnswer.subtitle,
                 iconType = "info",
-                onClick = { s.launchWebSearch(query) }
+                onClick = { s.launchWebSearch(s.resultsUiState.query) }
             )
         }
     }

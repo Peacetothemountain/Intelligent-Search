@@ -1,8 +1,12 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +43,7 @@ import com.pixel.intelligentsearch.core.security.HardwareSecurityLevel
 import com.pixel.intelligentsearch.core.security.KeyAttestationVerifier
 import com.pixel.intelligentsearch.core.security.SecurityPosture
 import com.pixel.intelligentsearch.core.theme.pageTrack
+import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.di.appEntryPoint
 import java.time.LocalDate
@@ -59,11 +65,13 @@ fun DeviceHealthScreen(
     initialTab: Int = DEVICE_HEALTH_TAB_DIAGNOSTICS
 ) {
     val context = LocalContext.current
-    val ioDispatcher = remember { if (Build.FINGERPRINT == "robolectric") Dispatchers.Unconfined else Dispatchers.IO }
+    val ioDispatcher = remember { if (isRobolectricTest) Dispatchers.Unconfined else Dispatchers.IO }
     var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
-
-    val keystore = remember(context) { context.appEntryPoint.strongBoxSecurityManager() }
-    val attestationVerifier = remember(context) { KeyAttestationVerifier(context) }
+    // Defer StrongBox/Titan M keypair attestation and RoleManager IPC until the Hardware Security tab is visited.
+    var securityVisited by rememberSaveable(initialTab) { mutableStateOf(selectedTab == DEVICE_HEALTH_TAB_SECURITY) }
+    if (selectedTab == DEVICE_HEALTH_TAB_SECURITY && !securityVisited) {
+        securityVisited = true
+    }
 
     val initialHardwareLevel = remember(context) {
         if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
@@ -72,9 +80,10 @@ fun DeviceHealthScreen(
             HardwareSecurityLevel.TEE
         }
     }
-    val hardwareLevel by produceState(initialValue = initialHardwareLevel, keystore) {
+    val hardwareLevel by produceState(initialValue = initialHardwareLevel, context, securityVisited) {
+        if (!securityVisited) return@produceState
         value = try {
-            withContext(ioDispatcher) { keystore.deviceKeySecurityLevel() }
+            withContext(ioDispatcher) { context.appEntryPoint.strongBoxSecurityManager().deviceKeySecurityLevel() }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.w("DeviceHealthScreen", "Could not read hardware security level", e)
@@ -84,25 +93,29 @@ fun DeviceHealthScreen(
     val hardwareInfo = remember(context, hardwareLevel) {
         HardwareSecurityDetector.detectSecurityHardware(context, hardwareLevel)
     }
-    val attestationResult by produceState<AttestationResult?>(initialValue = null, attestationVerifier) {
+    val attestationResult by produceState<AttestationResult?>(initialValue = null, context, securityVisited) {
+        if (!securityVisited) return@produceState
         value = try {
-            withContext(ioDispatcher) { attestationVerifier.generateAndVerifyAttestation() }
+            withContext(ioDispatcher) { KeyAttestationVerifier(context).generateAndVerifyAttestation() }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.w("DeviceHealthScreen", "Could not verify hardware attestation", e)
             null
         }
     }
-    val setupHandle = rememberPhoneSetupState(context)
-    val setupState = setupHandle.state
-    val posture = remember(hardwareLevel, attestationResult, setupState.deviceSecure) {
-        SecurityPosture.score(
-            keyLevel = hardwareLevel,
-            attestation = attestationResult,
-            securityPatch = Build.VERSION.SECURITY_PATCH,
-            today = LocalDate.now(),
-            deviceSecure = setupState.deviceSecure
-        )
+    val setupState = if (securityVisited) rememberPhoneSetupState(context).state else null
+    val posture = remember(hardwareLevel, attestationResult, setupState?.deviceSecure, securityVisited) {
+        if (!securityVisited) {
+            emptyList()
+        } else {
+            SecurityPosture.score(
+                keyLevel = hardwareLevel,
+                attestation = attestationResult,
+                securityPatch = Build.VERSION.SECURITY_PATCH,
+                today = LocalDate.now(),
+                deviceSecure = setupState?.deviceSecure == true
+            )
+        }
     }
 
     Scaffold(
@@ -110,7 +123,7 @@ fun DeviceHealthScreen(
         containerColor = Color.Transparent,
         topBar = {
             SettingsTopBar(
-                title = "Device Health & Security",
+                title = "Device Health and Security",
                 onBack = onBack
             )
         }
@@ -128,8 +141,8 @@ fun DeviceHealthScreen(
                 onSelect = { selectedTab = it },
                 role = Role.Tab,
                 containerColor = MaterialTheme.colorScheme.pageTrack(0.55f),
-                shape = RoundedCornerShape(18.dp),
-                indicatorShape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(24.dp),
+                indicatorShape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("device_health_tabs")
@@ -154,21 +167,27 @@ fun DeviceHealthScreen(
                 }
             }
 
+            val animationsEnabled by rememberAnimationsEnabled()
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp)
             ) {
-                if (selectedTab == DEVICE_HEALTH_TAB_DIAGNOSTICS) {
-                    BatteryAndMemoryDiagnosticsPage(context = context)
-                } else {
-                    HardwareSecurityPage(
-                        hardwareInfo = hardwareInfo,
-                        attestationResult = attestationResult,
-                        posture = posture,
-                        advancedProtectionEnabled = setupState.advancedProtectionEnabled
-                    )
+                Crossfade(
+                    targetState = selectedTab,
+                    animationSpec = if (animationsEnabled) tween(200) else snap(),
+                    label = "device_health_tab"
+                ) { tab ->
+                    if (tab == DEVICE_HEALTH_TAB_DIAGNOSTICS) {
+                        BatteryAndMemoryDiagnosticsPage(context = context)
+                    } else {
+                        HardwareSecurityPage(
+                            hardwareInfo = hardwareInfo,
+                            attestationResult = attestationResult,
+                            posture = posture,
+                            advancedProtectionEnabled = setupState?.advancedProtectionEnabled
+                        )
+                    }
                 }
             }
         }

@@ -49,7 +49,7 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            SettingsSectionHeader("Tutorial & Cache")
+            SettingsSectionHeader("Tutorial and Cache")
             SegmentedSettingsCard {
                 item {
                     SettingsRowToggle(
@@ -78,7 +78,8 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
                             }
                             android.widget.Toast.makeText(context, "Tutorial progress reset.", android.widget.Toast.LENGTH_SHORT).show()
                         },
-                        showDivider = false
+                        showDivider = false,
+                        showChevron = false
                     )
                 }
                 item {
@@ -90,12 +91,13 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
                             settingsViewModel?.clearSearchHistory()
                             android.widget.Toast.makeText(context, "Search history cleared.", android.widget.Toast.LENGTH_SHORT).show()
                         },
-                        showDivider = false
+                        showDivider = false,
+                        showChevron = false
                     )
                 }
             }
 
-            SettingsSectionHeader("Seasonal Themes & Doodle Previews")
+            SettingsSectionHeader("Seasonal Themes and Doodle Previews")
             SegmentedSettingsCard {
                 item {
                     DoodlePreviewRow()
@@ -120,7 +122,7 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
                 }
             }
 
-            SettingsSectionHeader("Search Fault Injection & HUD")
+            SettingsSectionHeader("Search Fault Injection and HUD")
             SegmentedSettingsCard {
                 item {
                     SettingsRowToggle(
@@ -192,9 +194,7 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
                         icon = Symbols.Outlined.Close,
                         onClick = onDisableDebug,
                         showDivider = false,
-                        showChevron = false,
-                        trailingIcon = Symbols.Outlined.Close,
-                        trailingIconDescription = "Disable Debug Mode"
+                        showChevron = false
                     )
                 }
             }

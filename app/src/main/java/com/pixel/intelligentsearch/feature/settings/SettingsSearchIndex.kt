@@ -23,7 +23,7 @@ internal data class SettingsSearchEntry(
 )
 
 /**
- * In-app index of setting titles, subtitles, and user-facing synonyms across all settings routes.
+ * In-app index of setting titles, subtitles and user-facing synonyms across all settings routes.
  */
 internal object SettingsSearchIndex {
 
@@ -32,7 +32,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "appearance_root",
             title = "Appearance",
-            subtitle = "Theme, Custom Icons, Visual Effects and Wallpaper.",
+            subtitle = "Theme, Temperature, Icons, Vibration and Wallpaper.",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.Palette,
@@ -57,6 +57,24 @@ internal object SettingsSearchIndex {
             synonyms = listOf("icon pack", "themed icons", "launcher icons", "app icons")
         ),
         SettingsSearchEntry(
+            id = "temperature_unit",
+            title = "Temperature",
+            subtitle = "Switch Weather Display Between Fahrenheit and Celsius.",
+            section = "Appearance",
+            route = Route.Appearance,
+            icon = Symbols.Outlined.Thermostat,
+            synonyms = listOf("celsius", "fahrenheit", "weather", "degrees", "units")
+        ),
+        SettingsSearchEntry(
+            id = "system_vibration",
+            title = "System Vibration",
+            subtitle = "Enable Haptic Feedback Across Taps, Sliders and Searches.",
+            section = "Appearance",
+            route = Route.Appearance,
+            icon = Symbols.Outlined.Vibration,
+            synonyms = listOf("haptics", "vibrate", "tactile", "feedback", "buzz")
+        ),
+        SettingsSearchEntry(
             id = "show_mic",
             title = "Show Microphone in Search Bar",
             subtitle = "Display the Voice Search Microphone Inside the Overlay Bar.",
@@ -78,11 +96,11 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "material_morph",
             title = "Material Morph",
-            subtitle = "Expressive Shape Morphing Transitions in the Search Overlay.",
+            subtitle = "Choose the Background Shape Morphing Animation Behind the Overlay.",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.Animation,
-            synonyms = listOf("morph", "motion", "animation", "halftone", "shader"),
+            synonyms = listOf("morph", "motion", "animation", "halftone", "shader", "shapes"),
             highlightKey = "Enable Material Morph Animation"
         ),
         SettingsSearchEntry(
@@ -96,12 +114,12 @@ internal object SettingsSearchIndex {
         ),
         SettingsSearchEntry(
             id = "background_blur",
-            title = "Background Blur & Opacity",
-            subtitle = "Adjust Wallpaper Blur Strength and Overlay Opacity.",
+            title = "Background Blur and Opacity",
+            subtitle = "Adjust Wallpaper Blur Strength, Overlay Dim and Pill Opacity.",
             section = "Appearance",
             route = Route.Appearance,
             icon = Symbols.Outlined.BlurOn,
-            synonyms = listOf("blur", "opacity", "dim", "frosted", "glass", "transparency"),
+            synonyms = listOf("blur", "opacity", "dim", "frosted", "glass", "transparency", "pill opacity"),
             highlightKey = "Background Blur"
         ),
 
@@ -117,8 +135,8 @@ internal object SettingsSearchIndex {
         ),
         SettingsSearchEntry(
             id = "calculator",
-            title = "Calculator & Unit Conversions",
-            subtitle = "Evaluate Math Expressions and Currency/Unit Conversions Inline.",
+            title = "Calculator and Unit Conversions",
+            subtitle = "Evaluate Math Expressions, Currency and Unit Conversions Inline.",
             section = "Search Sources",
             route = Route.SearchSources,
             icon = Symbols.Outlined.Calculate,
@@ -131,16 +149,16 @@ internal object SettingsSearchIndex {
             id = "app_search",
             title = "App Search",
             subtitle = "Quick App Panel, Search Pills, Hidden Apps and Priority.",
-            section = "Search Sources • Apps",
+            section = "Search Sources › Apps",
             route = Route.AppSearch,
             icon = Symbols.Outlined.Apps,
-            synonyms = listOf("applications", "installed apps", "launcher", "drawer")
+            synonyms = listOf("applications", "installed apps", "launcher", "drawer", "priority")
         ),
         SettingsSearchEntry(
             id = "quick_app_panel",
             title = "Quick App Panel",
-            subtitle = "Pinned and Frequently Used Apps Shown Before You Type.",
-            section = "Search Sources • Apps",
+            subtitle = "Your Chosen Apps Shown Before You Type.",
+            section = "Search Sources › Apps",
             route = Route.AppSearch,
             icon = Symbols.Outlined.Apps,
             synonyms = listOf("favorites", "dock", "pinned apps", "recent apps", "quick apps")
@@ -148,17 +166,17 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "context_aware_quick_apps",
             title = "Context-Aware Quick Apps",
-            subtitle = "Adapt Quick App Panel Suggestions to Time of Day and Usage.",
-            section = "Search Sources • Apps",
+            subtitle = "Fill the Quick App Panel with Your Most Recently Used Apps.",
+            section = "Search Sources › Apps",
             route = Route.AppSearch,
-            icon = Symbols.Outlined.Psychology,
-            synonyms = listOf("smart apps", "predictions", "context", "routine", "quick panel")
+            icon = Symbols.Outlined.Insights,
+            synonyms = listOf("smart apps", "predictions", "context", "routine", "recent", "quick panel")
         ),
         SettingsSearchEntry(
             id = "max_quick_panel_apps",
             title = "Max Quick Panel Apps",
             subtitle = "Choose How Many Apps Appear in the Quick App Panel.",
-            section = "Search Sources • Apps",
+            section = "Search Sources › Apps",
             route = Route.AppSearch,
             icon = Symbols.Outlined.Tune,
             synonyms = listOf("count", "limit", "columns", "rows", "quick panel")
@@ -167,7 +185,7 @@ internal object SettingsSearchIndex {
             id = "hidden_apps",
             title = "Manage Hidden Apps",
             subtitle = "Hide Selected Apps from Search Results Behind Screen Lock.",
-            section = "Search Sources • Apps",
+            section = "Search Sources › Apps",
             route = Route.ManageHiddenApps,
             icon = Symbols.Outlined.VisibilityOff,
             synonyms = listOf("hide", "private", "biometric", "lock", "exclude apps")
@@ -175,71 +193,89 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry(
             id = "search_pills",
             title = "Search Pills",
-            subtitle = "Customize Quick Action Chips and Profiles on the Search Page.",
-            section = "Search Sources • Apps",
+            subtitle = "Choose Apps and Profiles Shown in Your Quick App Panel.",
+            section = "Search Sources › Apps",
             route = Route.SearchPills,
             icon = Symbols.Outlined.AppShortcut,
-            synonyms = listOf("chips", "shortcuts", "pills", "quick actions")
+            synonyms = listOf("chips", "shortcuts", "pills", "quick actions", "profiles")
         ),
 
-        // Web Search & AI
+        // Web Search and AI
         SettingsSearchEntry(
             id = "web_search",
             title = "Web Search",
-            subtitle = "Search Engine, Suggestions, Trending Queries and Quick Shortcuts.",
-            section = "Search Sources • Web",
+            subtitle = "Search Engine, Suggestions, History and Quick Shortcuts.",
+            section = "Search Sources › Web",
             route = Route.WebSearch,
             icon = Symbols.Outlined.TravelExplore,
-            synonyms = listOf("google", "duckduckgo", "bing", "tor", "browser", "search engine", "url")
+            synonyms = listOf("google", "duckduckgo", "bing", "tor", "browser", "search engine", "url", "priority")
         ),
         SettingsSearchEntry(
             id = "search_engine",
             title = "Search Engine",
             subtitle = "Pick Google, DuckDuckGo, Bing, Tor or a Custom Search URL.",
-            section = "Search Sources • Web",
+            section = "Search Sources › Web",
             route = Route.WebSearch,
             icon = Symbols.Outlined.TravelExplore,
             synonyms = listOf("google", "duckduckgo", "ddg", "bing", "brave", "kagi", "custom url", "provider")
         ),
         SettingsSearchEntry(
+            id = "web_suggestions",
+            title = "Web Suggestions and History",
+            subtitle = "Show Live Web Suggestions, Recent Searches and Browser History.",
+            section = "Search Sources › Web",
+            route = Route.WebSearch,
+            icon = Symbols.Outlined.History,
+            synonyms = listOf("history", "recent searches", "autocomplete", "suggestions", "browser history", "google activity")
+        ),
+        SettingsSearchEntry(
+            id = "quick_web_shortcuts",
+            title = "Quick Web Shortcuts",
+            subtitle = "Type Bang Prefixes Like !w or !yt to Search Sites Directly.",
+            section = "Search Sources › Web",
+            route = Route.WebSearch,
+            icon = Symbols.Filled.Bolt,
+            synonyms = listOf("bangs", "shortcuts", "custom bangs", "prefixes", "youtube", "wikipedia")
+        ),
+        SettingsSearchEntry(
             id = "ai_answers",
             title = "AI Answers",
-            subtitle = "Configure Gemini or Custom OpenAI-Compatible API Keys and Models.",
-            section = "Search Sources • Web",
+            subtitle = "Use Your Own Gemini, Claude, OpenAI or Grok API Key for Inline Answers.",
+            section = "Search Sources › Web",
             route = Route.AiAnswers,
             icon = Symbols.Outlined.AutoAwesome,
-            synonyms = listOf("gemini", "openai", "claude", "llm", "api key", "ai", "assistant", "chat")
+            synonyms = listOf("gemini", "openai", "claude", "grok", "llm", "api key", "ai", "assistant", "chat")
         ),
 
-        // Contacts & Files
+        // Contacts and Files
         SettingsSearchEntry(
             id = "contact_search",
             title = "Contact Search",
-            subtitle = "Search Phone Contacts, Quick Call/Message Actions and Priority.",
-            section = "Search Sources • Contacts",
+            subtitle = "Search Phone Contacts, Direct Call and Priority.",
+            section = "Search Sources › Contacts",
             route = Route.ContactSearch,
             icon = Symbols.Outlined.Contacts,
-            synonyms = listOf("people", "phonebook", "call", "sms", "whatsapp", "contacts permission")
+            synonyms = listOf("people", "phonebook", "call", "direct call", "sms", "whatsapp", "contacts permission")
         ),
         SettingsSearchEntry(
             id = "file_search",
             title = "File Search",
             subtitle = "Search Folders, Documents, Photos, Videos and Excluded Subfolders.",
-            section = "Search Sources • Files",
+            section = "Search Sources › Files",
             route = Route.FileSearch,
             icon = Symbols.Outlined.Folder,
-            synonyms = listOf("documents", "pdf", "downloads", "photos", "videos", "storage", "folders", "exclude")
+            synonyms = listOf("documents", "pdf", "downloads", "photos", "videos", "storage", "folders", "exclude", "open files with", "thumbnails")
         ),
 
-        // Search Behavior (including re-homed Overlay, Discover, Temperature, Vibration)
+        // Search Behavior
         SettingsSearchEntry(
             id = "search_behavior_root",
             title = "Search Behavior",
-            subtitle = "Layout, Keyboard, Voice, Overlay Navigation, Discover and Haptics.",
+            subtitle = "Layout, Overlay, Discover, Keyboard, Voice and At a Glance.",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Tune,
-            synonyms = listOf("behavior", "layout", "keyboard", "voice", "at a glance", "overlay")
+            synonyms = listOf("behavior", "layout", "keyboard", "voice", "at a glance", "overlay", "fuzzy", "clipboard")
         ),
         SettingsSearchEntry(
             id = "bottom_search_bar",
@@ -261,27 +297,37 @@ internal object SettingsSearchIndex {
         ),
         SettingsSearchEntry(
             id = "keyboard_settings",
-            title = "Open Keyboard Automatically",
+            title = "Show Keyboard When Search Opens",
             subtitle = "Raise the Keyboard Immediately When Opening Search.",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Keyboard,
-            synonyms = listOf("ime", "typing", "autofocus", "keyboard", "gboard")
+            synonyms = listOf("ime", "typing", "autofocus", "keyboard", "gboard", "open keyboard automatically"),
+            highlightKey = "Show Keyboard When Search Opens"
+        ),
+        SettingsSearchEntry(
+            id = "smart_clipboard",
+            title = "Smart Clipboard and Fuzzy Search",
+            subtitle = "Suggest Copied Links or Numbers and Match Close Typo Spellings.",
+            section = "Search Behavior",
+            route = Route.SearchBehavior,
+            icon = Symbols.Outlined.ContentPaste,
+            synonyms = listOf("clipboard", "paste", "fuzzy", "typos", "spelling", "smart clipboard")
         ),
         SettingsSearchEntry(
             id = "at_a_glance",
             title = "At a Glance",
-            subtitle = "Calendar, Weather, Alarms, Timer and Media Cards on the Search Page.",
+            subtitle = "Calendar, Alarms, Timer, Media and Clock on the Search Page.",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Today,
-            synonyms = listOf("weather", "calendar", "events", "clock", "media", "smartspace")
+            synonyms = listOf("weather", "calendar", "events", "clock", "media", "smartspace", "timer", "alarm")
         ),
         SettingsSearchEntry(
             id = "enable_search_overlay",
             title = "Enable Search Overlay Page",
             subtitle = "Open the In-App Search Page When Launching Search.",
-            section = "Search Behavior • Overlay",
+            section = "Search Behavior › Overlay",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Layers,
             synonyms = listOf("overlay", "search page", "redirect", "launcher search")
@@ -290,34 +336,16 @@ internal object SettingsSearchIndex {
             id = "back_swipe_overlay",
             title = "Back Swipe to Enter Search Overlay Page",
             subtitle = "Return to the Search Overlay When Swiping Back from Settings.",
-            section = "Search Behavior • Overlay",
+            section = "Search Behavior › Overlay",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Layers,
             synonyms = listOf("back gesture", "back swipe", "navigation", "overlay")
         ),
         SettingsSearchEntry(
-            id = "temperature_unit",
-            title = "Temperature",
-            subtitle = "Switch Weather Display Between Fahrenheit and Celsius.",
-            section = "Search Behavior • Overlay",
-            route = Route.SearchBehavior,
-            icon = Symbols.Outlined.Thermostat,
-            synonyms = listOf("celsius", "fahrenheit", "weather", "degrees", "units")
-        ),
-        SettingsSearchEntry(
-            id = "system_vibration",
-            title = "System Vibration",
-            subtitle = "Enable Haptic Feedback Across Taps, Sliders and Searches.",
-            section = "Search Behavior • Overlay",
-            route = Route.SearchBehavior,
-            icon = Symbols.Outlined.Vibration,
-            synonyms = listOf("haptics", "vibrate", "tactile", "feedback", "buzz")
-        ),
-        SettingsSearchEntry(
             id = "discover_overlay",
             title = "Discover Overlay",
-            subtitle = "Swipe Right for Today's Weather, Calendar, Quick Controls and Cards.",
-            section = "Search Behavior • Discover",
+            subtitle = "Open Discover for Weather, Calendar, Quick Controls and Custom Cards.",
+            section = "Search Behavior › Discover",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Today,
             synonyms = listOf("today", "cards", "weather", "calendar", "quick controls", "widgets", "minus one", "discover")
@@ -333,6 +361,15 @@ internal object SettingsSearchIndex {
             icon = Symbols.Outlined.Widgets,
             synonyms = listOf("search bar widget", "home screen widget", "doodles", "transparency", "profiles", "setup code", "shortcuts")
         ),
+        SettingsSearchEntry(
+            id = "widget_doodles",
+            title = "Widget Doodles and Action Icon",
+            subtitle = "Show Seasonal Doodles and Pick the Circle Action Icon on Your Widget.",
+            section = "Widget",
+            route = Route.WidgetCustomization,
+            icon = Symbols.Outlined.AutoAwesome,
+            synonyms = listOf("doodles", "action icon", "circle icon", "search icon", "bar shape", "corner radius", "outline", "transparency")
+        ),
 
         // Launch Portal
         SettingsSearchEntry(
@@ -342,47 +379,47 @@ internal object SettingsSearchIndex {
             section = "Launch Portal",
             route = Route.LaunchPortal,
             icon = Symbols.Outlined.RocketLaunch,
-            synonyms = listOf("tile", "floating button", "bubble", "notification shortcut", "assist", "corner swipe", "gemini")
+            synonyms = listOf("tile", "floating button", "bubble", "notification shortcut", "assist", "corner swipe", "gemini", "share with assistants")
         ),
 
-        // Backup & Security
+        // Backup and Security
         SettingsSearchEntry(
             id = "encrypted_backup",
             title = "Encrypted Backup",
             subtitle = "Export, Restore, Passkey Protection and Weekly Automatic Backups.",
-            section = "Backup & Security",
+            section = "Backup and Security",
             route = Route.BackupRestore,
             icon = Symbols.Outlined.Security,
-            synonyms = listOf("backup", "restore", "export", "import", "passkey", "passphrase", "auto backup", "encryption", "zip")
+            synonyms = listOf("backup", "restore", "export", "import", "passkey", "passphrase", "auto backup", "automatic backups", "encryption", "zip")
         ),
         SettingsSearchEntry(
             id = "device_health_diagnostics",
-            title = "Device Health & Diagnostics",
-            subtitle = "Live Battery Telemetry, Charging Rate, Memory Pressure and RAM Usage.",
-            section = "Device Health & Security",
+            title = "Device Health and Diagnostics",
+            subtitle = "Battery Telemetry, Charging Rate, RAM Usage and Internal Storage.",
+            section = "Device Health and Security",
             route = Route.DeviceHealth(initialTab = 0),
             icon = Symbols.Outlined.Memory,
-            synonyms = listOf("battery", "ram", "memory", "diagnostics", "watts", "temperature", "cycles", "health", "zram")
+            synonyms = listOf("battery", "ram", "memory", "storage", "diagnostics", "watts", "temperature", "cycles", "health", "zram")
         ),
         SettingsSearchEntry(
             id = "hardware_security",
-            title = "Hardware Security & Attestation",
+            title = "Hardware Security and Attestation",
             subtitle = "StrongBox / Titan M Key Attestation, Security Posture and Patch Level.",
-            section = "Device Health & Security",
+            section = "Device Health and Security",
             route = Route.DeviceHealth(initialTab = 1),
             icon = Symbols.Outlined.VerifiedUser,
             synonyms = listOf("strongbox", "titan", "tee", "keystore", "attestation", "posture", "advanced protection", "security patch")
         ),
 
-        // Setup & Tutorial
+        // Setup
         SettingsSearchEntry(
             id = "setup_checklist",
-            title = "Setup Checklist & Tutorial",
-            subtitle = "Permissions, Default Search Engine Setup and App Tour Replay.",
-            section = "Setup & Help",
+            title = "Finish Setting Up",
+            subtitle = "Search Bar Widget, Contacts, Notifications, Files and Home Screen Search Bar.",
+            section = "Setup",
             route = Route.Setup,
             icon = Symbols.Outlined.Checklist,
-            synonyms = listOf("onboarding", "tutorial", "tour", "permissions", "default search", "adb", "checklist", "guide")
+            synonyms = listOf("setup", "set up", "onboarding", "permissions", "default search", "checklist")
         ),
 
         // Debug (only shown when Debug Mode is unlocked)
@@ -398,6 +435,28 @@ internal object SettingsSearchIndex {
         )
     )
 
+    private class IndexedEntry(
+        val entry: SettingsSearchEntry,
+        val titleLower: String,
+        val subtitleLower: String,
+        val sectionLower: String,
+        val synonymsLower: List<String>
+    )
+
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
+    private val indexedEntries: List<IndexedEntry> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        allEntries.map { entry ->
+            IndexedEntry(
+                entry = entry,
+                titleLower = entry.title.lowercase(java.util.Locale.ROOT),
+                subtitleLower = entry.subtitle.lowercase(java.util.Locale.ROOT),
+                sectionLower = entry.section.lowercase(java.util.Locale.ROOT),
+                synonymsLower = entry.synonyms.map { it.lowercase(java.util.Locale.ROOT) }
+            )
+        }
+    }
+
     /**
      * Filters and ranks settings entries matching every whitespace-separated token in [query].
      * Returns an empty list for blank queries.
@@ -405,40 +464,46 @@ internal object SettingsSearchIndex {
     fun search(query: String, includeDebug: Boolean = false): List<SettingsSearchEntry> {
         val trimmed = query.trim().lowercase(java.util.Locale.ROOT)
         if (trimmed.isEmpty()) return emptyList()
-        val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val tokens = trimmed.split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
         if (tokens.isEmpty()) return emptyList()
 
-        return allEntries
-            .asSequence()
-            .filter { !it.requiresDebug || includeDebug }
-            .mapNotNull { entry ->
-                val titleLower = entry.title.lowercase(java.util.Locale.ROOT)
-                val subtitleLower = entry.subtitle.lowercase(java.util.Locale.ROOT)
-                val sectionLower = entry.section.lowercase(java.util.Locale.ROOT)
-                val synonymsLower = entry.synonyms.map { it.lowercase(java.util.Locale.ROOT) }
+        val matches = ArrayList<Pair<SettingsSearchEntry, Int>>(indexedEntries.size)
+        for (item in indexedEntries) {
+            val entry = item.entry
+            if (entry.requiresDebug && !includeDebug) continue
+            val titleLower = item.titleLower
+            val subtitleLower = item.subtitleLower
+            val sectionLower = item.sectionLower
+            val synonymsLower = item.synonymsLower
 
-                var totalScore = 0
-                for (token in tokens) {
-                    val tokenScore = when {
-                        titleLower == token -> 120
-                        titleLower.startsWith(token) -> 90
-                        titleLower.contains(token) -> 70
-                        synonymsLower.any { it == token } -> 65
-                        synonymsLower.any { it.startsWith(token) } -> 55
-                        synonymsLower.any { it.contains(token) } -> 45
-                        sectionLower.contains(token) -> 35
-                        subtitleLower.contains(token) -> 25
-                        else -> 0
-                    }
-                    if (tokenScore == 0) return@mapNotNull null
-                    totalScore += tokenScore
+            var totalScore = 0
+            var matchedAll = true
+            for (token in tokens) {
+                val tokenScore = when {
+                    titleLower == token -> 120
+                    titleLower.startsWith(token) -> 90
+                    titleLower.contains(token) -> 70
+                    synonymsLower.any { it == token } -> 65
+                    synonymsLower.any { it.startsWith(token) } -> 55
+                    synonymsLower.any { it.contains(token) } -> 45
+                    sectionLower.contains(token) -> 35
+                    subtitleLower.contains(token) -> 25
+                    else -> 0
                 }
-                if (titleLower.startsWith(trimmed)) totalScore += 60
-                else if (titleLower.contains(trimmed)) totalScore += 30
-                entry to totalScore
+                if (tokenScore == 0) {
+                    matchedAll = false
+                    break
+                }
+                totalScore += tokenScore
             }
-            .sortedWith(compareByDescending<Pair<SettingsSearchEntry, Int>> { it.second }.thenBy { it.first.title })
-            .map { it.first }
-            .toList()
+            if (!matchedAll) continue
+            if (titleLower.startsWith(trimmed)) totalScore += 60
+            else if (titleLower.contains(trimmed)) totalScore += 30
+            matches.add(entry to totalScore)
+        }
+        if (matches.size > 1) {
+            matches.sortWith(compareByDescending<Pair<SettingsSearchEntry, Int>> { it.second }.thenBy { it.first.title })
+        }
+        return matches.map { it.first }
     }
 }

@@ -13,6 +13,16 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -27,6 +37,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +46,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
@@ -119,6 +132,189 @@ internal val PILL_BLUR_MAX = 16.dp
 /** Room a list needs at its bottom so its last row can scroll clear of the pill. */
 internal val PILL_CLEARANCE = PILL_HEIGHT + PILL_MARGIN + 8.dp
 
+/** Height of the in-bar halftone search pill on MainSettingsScreen (fits 64dp TopAppBar with 8dp glow bleed room). */
+private val TOP_SEARCH_PILL_HEIGHT = 48.dp
+
+/**
+ * Top bar for Settings with an in-place halftone expanding search pill (NG Designs).
+ *
+ * At rest it renders the exact [SettingsTopBar] layout. Tapping Search manifests a pill directly out of the Search
+ * icon using [BOTTOM_SEARCH_SHADER]'s diamond-halftone morph right-to-left across the title slot, temporarily
+ * replacing the title text and Search icon while keeping the left Back arrow (now closing search) and right actions
+ * anchored in place. Closing plays the halftone dissolution smoothly in reverse.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SettingsSearchTopBar(
+    title: String,
+    open: Boolean,
+    query: TextFieldState,
+    placeholder: String,
+    onOpen: () -> Unit,
+    onClose: () -> Unit,
+    onBack: () -> Unit,
+    inputTestTag: String? = null,
+    trailingActions: @Composable RowScope.() -> Unit = {}
+) {
+    val reveal = remember { Animatable(if (open) 1f else 0f) }
+    val fade = remember { Animatable(if (open) 1f else 0f) }
+    val flash = remember { Animatable(0f) }
+    val shown by remember { derivedStateOf { reveal.value > 0f || fade.value > 0f } }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val animationsOn = com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
+    var wasOpen by remember { mutableStateOf(open) }
+
+    LaunchedEffect(open) {
+        val closing = !open && wasOpen
+        wasOpen = open
+        if (closing) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+        if (open) {
+            launch { fade.animateTo(1f, tween(SEARCH_FADE_MILLIS, easing = LinearEasing)) }
+            reveal.animateTo(1f, tween(SEARCH_MILLIS, easing = SearchEasing))
+            if (animationsOn.value) {
+                flash.snapTo(1f)
+                flash.animateTo(0f, tween(FLASH_MILLIS, easing = FlashDecay))
+            }
+        } else if (closing) {
+            flash.snapTo(0f)
+            launch { fade.animateTo(0f, tween(SEARCH_FADE_MILLIS, delayMillis = SEARCH_MILLIS - SEARCH_FADE_MILLIS, easing = LinearEasing)) }
+            reveal.animateTo(0f, tween(SEARCH_MILLIS, easing = SearchEasing))
+        }
+    }
+
+    val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
+    Box(modifier = Modifier.fillMaxWidth()) {
+        SettingsTopBar(
+            title = null,
+            onBack = { if (open) onClose() else onBack() },
+            backDescription = if (open) "Close search" else "Back",
+            titleContent = {
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            val p = reveal.value
+                            alpha = (1f - p * 2.4f).coerceIn(0f, 1f)
+                            translationX = -8.dp.toPx() * p
+                        }
+                        .then(if (open) Modifier.clearAndSetSemantics {} else Modifier)
+                ) {
+                    SettingsPageTitle(title)
+                }
+            },
+            actions = {
+                IconButton(
+                    onClick = { if (!open) onOpen() },
+                    enabled = !open,
+                    modifier = Modifier
+                        .graphicsLayer { alpha = (1f - fade.value).coerceIn(0f, 1f) }
+                        .then(if (open) Modifier.clearAndSetSemantics {} else Modifier)
+                ) {
+                    Icon(Symbols.Outlined.Search, contentDescription = "Search")
+                }
+                trailingActions()
+            }
+        )
+
+        if (open || shown) {
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(open) {
+                if (open) {
+                    focus.requestFocus()
+                    keyboardController?.show()
+                }
+            }
+            val body = MaterialTheme.colorScheme.surfaceVariant
+            val light = MaterialTheme.colorScheme.primary
+            val pillInteraction = remember { MutableInteractionSource() }
+            val endInset = if (themeMode.isFestive) 94.dp else 52.dp
+
+            Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                    .height(64.dp)
+                    .padding(start = 52.dp, end = endInset)
+            ) {
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(TOP_SEARCH_PILL_HEIGHT)
+                        .clickable(
+                            enabled = open,
+                            interactionSource = pillInteraction,
+                            indication = null
+                        ) {
+                            focus.requestFocus()
+                            keyboardController?.show()
+                        }
+                        .manifestingPill({ reveal.value }, { fade.value }, { flash.value }, body, light)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 18.dp, end = 4.dp)
+                            .graphicsLayer { alpha = fade.value * smoothStep(0.74f, 1f, reveal.value) }
+                    ) {
+                        val onPill = MaterialTheme.colorScheme.onSurfaceVariant
+                        val pillText = MaterialTheme.colorScheme.onSurface
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (query.text.isEmpty()) {
+                                Text(
+                                    text = placeholder,
+                                    color = onPill,
+                                    fontSize = 16.sp,
+                                    fontFamily = GoogleSansFlex,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                state = query,
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                textStyle = TextStyle(color = pillText, fontSize = 16.sp, fontFamily = GoogleSansFlex),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focus)
+                                    .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
+                                    .semantics { contentDescription = placeholder }
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (query.text.isNotEmpty()) {
+                                    query.clearText()
+                                } else {
+                                    onClose()
+                                }
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Symbols.Outlined.Close,
+                                contentDescription = if (query.text.isNotEmpty()) "Clear search" else "Close search",
+                                tint = onPill,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** The magnifier that opens search, turning into the X that closes it as the pill opens, and back as it closes. */
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
@@ -151,7 +347,8 @@ internal fun BottomSearchPill(
     open: Boolean,
     query: TextFieldState,
     placeholder: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    inputTestTag: String? = null
 ) {
     val reveal = remember { Animatable(if (open) 1f else 0f) }
     val fade = remember { Animatable(if (open) 1f else 0f) }
@@ -259,6 +456,7 @@ internal fun BottomSearchPill(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focus)
+                    .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
                     .semantics { contentDescription = placeholder }
             )
         }
@@ -273,10 +471,9 @@ internal fun BottomSearchPill(
 @Composable
 internal fun Modifier.underBottomSearch(open: Boolean): Modifier {
     if (!open) return this
-    val density = LocalDensity.current
-    val aboveNav = max(WindowInsets.ime.getBottom(density) - WindowInsets.navigationBars.getBottom(density), 0)
+    // Layout-phase IME inset avoids recomposing long app lists on every frame of the keyboard animation.
     return this
-        .padding(bottom = with(density) { aboveNav.toDp() })
+        .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
         .progressiveEdgeBlur(edge = ProgressiveBlurDirection.BottomToTop, edgeHeight = PILL_BLUR_EDGE, maxBlur = PILL_BLUR_MAX)
 }
 

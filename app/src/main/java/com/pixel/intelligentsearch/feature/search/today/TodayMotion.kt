@@ -1,10 +1,5 @@
 package com.pixel.intelligentsearch.feature.search.today
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.PowerManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
@@ -56,7 +51,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -68,11 +62,12 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
-import java.util.WeakHashMap
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -120,91 +115,10 @@ private const val LOOP_FRAME_DELAY_MS = 15L
  * and boxed several values on every frame while it sat open. Each [Loop] keeps its own start, from the first frame
  * after it joins, as an infinite transition does, so the motion is the same.
  */
-/**
- * Shared ref-counted observer for Battery Saver ([PowerManager.isPowerSaveMode]) per application [Context], so
- * Discover's loops, idle glow, and ambient cards share a single broadcast receiver and stop ticking immediately when
- * Battery Saver is active.
- */
-private object SharedPowerSaveObserver {
-    private class Entry(initialPowerSave: Boolean) {
-        val state = mutableStateOf(initialPowerSave)
-        var refCount = 0
-        var receiver: BroadcastReceiver? = null
-
-        fun attach(context: Context) {
-            if (refCount++ > 0) return
-            val current = readPowerSaveNow(context)
-            if (state.value != current) state.value = current
-            val br = object : BroadcastReceiver() {
-                override fun onReceive(c: Context, intent: Intent) {
-                    state.value = readPowerSaveNow(context)
-                }
-            }
-            receiver = br
-            runCatching {
-                ContextCompat.registerReceiver(
-                    context,
-                    br,
-                    IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
-                    ContextCompat.RECEIVER_NOT_EXPORTED
-                )
-            }
-            val after = readPowerSaveNow(context)
-            if (state.value != after) state.value = after
-        }
-
-        fun detach(context: Context) {
-            if (--refCount > 0) return
-            refCount = 0
-            val br = receiver
-            receiver = null
-            if (br != null) {
-                runCatching { context.unregisterReceiver(br) }
-            }
-        }
-    }
-
-    private val entries = WeakHashMap<Context, Entry>()
-
-    private fun readPowerSaveNow(context: Context): Boolean =
-        runCatching { context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true }.getOrDefault(false)
-
-    fun stateFor(context: Context): State<Boolean> = synchronized(entries) {
-        val entry = entries.getOrPut(context) { Entry(readPowerSaveNow(context)) }
-        if (entry.refCount == 0) {
-            val current = readPowerSaveNow(context)
-            if (entry.state.value != current) entry.state.value = current
-        }
-        entry.state
-    }
-
-    fun acquire(context: Context) {
-        synchronized(entries) {
-            val entry = entries.getOrPut(context) { Entry(readPowerSaveNow(context)) }
-            entry.attach(context)
-        }
-    }
-
-    fun release(context: Context) {
-        synchronized(entries) {
-            val entry = entries[context] ?: return
-            entry.detach(context)
-        }
-    }
-}
-
-/** True while Android Battery Saver ([PowerManager.isPowerSaveMode]) is enabled, updating cleanly via broadcast. */
+/** True while Android Battery Saver is enabled, sharing the single app-wide observer in `core/ui`. */
 @Composable
-internal fun rememberPowerSaveMode(): State<Boolean> {
-    val context = LocalContext.current
-    val appContext = remember(context) { context.applicationContext ?: context }
-    val state = remember(appContext) { SharedPowerSaveObserver.stateFor(appContext) }
-    DisposableEffect(appContext) {
-        SharedPowerSaveObserver.acquire(appContext)
-        onDispose { SharedPowerSaveObserver.release(appContext) }
-    }
-    return state
-}
+internal fun rememberPowerSaveMode(): State<Boolean> =
+    com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode()
 
 internal class LoopClock {
     private val loops = ArrayList<Loop>()
@@ -317,9 +231,14 @@ internal fun SharedLoops(active: Boolean = true, content: @Composable () -> Unit
     val throttle by com.pixel.intelligentsearch.core.performance.ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
     val hot = throttle >= com.pixel.intelligentsearch.core.performance.ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val running = active && animate && !hot && !powerSave
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val clock = remember { LoopClock() }
-    LaunchedEffect(clock, running) {
-        if (running) clock.run()
+    LaunchedEffect(clock, running, lifecycle) {
+        if (running) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                clock.run()
+            }
+        }
     }
     CompositionLocalProvider(LocalLoopClock provides clock, content = content)
 }
@@ -327,17 +246,29 @@ internal fun SharedLoops(active: Boolean = true, content: @Composable () -> Unit
 /**
  * An endless loop from 0 to 1 over [durationMs], eased by [easing], back and forth when [reverse], as
  * `infiniteRepeatable(tween(durationMs, easing = easing))` would run it. Returns a reader: read it in drawing or layout,
- * so the loop redraws and never recomposes. Detaches cleanly when animations are disabled or Battery Saver is active.
+ * so the loop redraws and never recomposes. Detaches cleanly when animations are disabled, Battery Saver is active,
+ * thermal throttling is SEVERE, or the lifecycle leaves RESUMED.
  */
 @Composable
 internal fun rememberLoop(durationMs: Int, easing: Easing = FastOutSlowInEasing, reverse: Boolean = false): LoopReader {
     val animate by rememberAnimationsEnabled()
     val powerSave by rememberPowerSaveMode()
-    val enabled = animate && !powerSave
-    val clock = LocalLoopClock.current ?: run {
+    val shared = LocalLoopClock.current
+    val enabled = if (shared != null) {
+        animate && !powerSave
+    } else {
+        val throttle by com.pixel.intelligentsearch.core.performance.ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+        animate && !powerSave && throttle < com.pixel.intelligentsearch.core.performance.ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    }
+    val clock = shared ?: run {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
         val own = remember { LoopClock() }
-        LaunchedEffect(own, enabled) {
-            if (enabled) own.run()
+        LaunchedEffect(own, enabled, lifecycle) {
+            if (enabled) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    own.run()
+                }
+            }
         }
         own
     }

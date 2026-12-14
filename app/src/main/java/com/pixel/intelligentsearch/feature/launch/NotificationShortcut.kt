@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.launch
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.core.system.GoogleApps
 import android.Manifest
 import android.app.Notification
@@ -169,7 +170,7 @@ object NotificationShortcut {
     /** Shows it (again) when [on] and allowed, and removes it otherwise. Runs off-Main on real devices, serialized. */
     fun sync(context: Context, on: Boolean) {
         val app = context.applicationContext ?: context
-        if (Build.FINGERPRINT == "robolectric") {
+        if (isRobolectricTest) {
             syncNow(app, on, useProcessCache = false)
             return
         }

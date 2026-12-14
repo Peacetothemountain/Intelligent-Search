@@ -48,6 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -227,7 +228,8 @@ private fun AddSheet(
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var selectedTab by rememberSaveable { mutableStateOf(AddSheetTab.BUILT_IN) }
-    val searchState = rememberTextFieldState()
+    val builtInSearchState = rememberTextFieldState()
+    val widgetSearchState = rememberTextFieldState()
     val siteUrlState = rememberTextFieldState()
     var siteForm by rememberSaveable { mutableStateOf(CardForm.SHAPE) }
     var siteShape by rememberSaveable { mutableStateOf("flower") }
@@ -314,7 +316,7 @@ private fun AddSheet(
 
         when (selectedTab) {
             AddSheetTab.BUILT_IN -> {
-                val words = searchState.text.toString().trim()
+                val words = builtInSearchState.text.toString().trim()
                 val tiles = CardKind.PAGE_ORDER
                     .filter { words.isEmpty() || it.label.contains(words, ignoreCase = true) }
                     .map(::tileFor)
@@ -322,10 +324,10 @@ private fun AddSheet(
                 val rows = tiles.chunked(2)
 
                 SearchField(
-                    state = searchState,
+                    state = builtInSearchState,
                     placeholder = "Filter Discover cards",
                     onChanged = {},
-                    onClear = { searchState.clearText() },
+                    onClear = { builtInSearchState.clearText() },
                     onGo = {},
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
@@ -344,7 +346,11 @@ private fun AddSheet(
                             )
                         }
                     } else {
-                        itemsIndexed(rows, key = { _, pair -> pair.joinToString(",") { it.kind.key } }) { _, pair ->
+                        itemsIndexed(
+                            rows,
+                            key = { _, pair -> pair.joinToString(",") { it.kind.key } },
+                            contentType = { _, _ -> "builtin_row" }
+                        ) { _, pair ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -360,22 +366,28 @@ private fun AddSheet(
             }
 
             AddSheetTab.WIDGETS -> {
-                val words = searchState.text.toString().trim()
-                val siteHint = words.takeIf(::looksLikeSite)
-                val groups = choices.orEmpty()
-                    .filter { words.isEmpty() || it.appLabel.contains(words, ignoreCase = true) || it.widgetLabel.contains(words, ignoreCase = true) }
-                    .groupBy { it.packageName }
-                    .values
-                    .toList()
+                val words by remember(widgetSearchState) { derivedStateOf { widgetSearchState.text.toString().trim() } }
+                val siteHint by remember(widgetSearchState) { derivedStateOf { words.takeIf(::looksLikeSite) } }
+                val groups by remember(choices, widgetSearchState) {
+                    derivedStateOf {
+                        val query = words
+                        choices.orEmpty()
+                            .filter { query.isEmpty() || it.appLabel.contains(query, ignoreCase = true) || it.widgetLabel.contains(query, ignoreCase = true) }
+                            .groupBy { it.packageName }
+                            .values
+                            .toList()
+                    }
+                }
 
                 SearchField(
-                    state = searchState,
+                    state = widgetSearchState,
                     placeholder = "Search apps or widgets",
                     onChanged = {},
-                    onClear = { searchState.clearText() },
+                    onClear = { widgetSearchState.clearText() },
                     onGo = {
-                        if (siteHint != null) {
-                            siteUrlState.setTextAndPlaceCursorAtEnd(siteHint)
+                        val hint = siteHint
+                        if (hint != null) {
+                            siteUrlState.setTextAndPlaceCursorAtEnd(hint)
                             selectedTab = AddSheetTab.WEBSITE
                         }
                     },
@@ -386,17 +398,18 @@ private fun AddSheet(
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    if (siteHint != null) {
-                        item(key = "site_shortcut") {
+                    val hint = siteHint
+                    if (hint != null) {
+                        item(key = "site_shortcut", contentType = "site_shortcut") {
                             AddRow(
                                 leading = { RoundIcon(Symbols.Outlined.Language, scheme.tertiaryContainer, scheme.onTertiaryContainer) },
-                                title = siteHint,
+                                title = hint,
                                 detail = "Customize and add in the Website tab",
                                 detailColor = scheme.onSurfaceVariant,
                                 busy = false,
                                 modifier = Modifier.padding(bottom = 10.dp),
                                 onClick = {
-                                    siteUrlState.setTextAndPlaceCursorAtEnd(siteHint)
+                                    siteUrlState.setTextAndPlaceCursorAtEnd(hint)
                                     selectedTab = AddSheetTab.WEBSITE
                                 }
                             )
@@ -421,7 +434,11 @@ private fun AddSheet(
                             )
                         }
                     } else {
-                        itemsIndexed(groups, key = { _, widgets -> widgets.first().packageName }) { i, widgets ->
+                        itemsIndexed(
+                            groups,
+                            key = { _, widgets -> widgets.first().packageName },
+                            contentType = { _, _ -> "widget_app_group" }
+                        ) { i, widgets ->
                             val app = widgets.first()
                             val expanded = openGroup == app.packageName || (words.isNotEmpty() && groups.size == 1)
                             AppGroup(
@@ -527,7 +544,7 @@ private fun WebsiteTabContent(
             SiteRefusal.NOT_PUBLIC -> "Only public websites can be added."
             SiteRefusal.NOT_AN_ADDRESS -> "Type a website address, like weekend.recipes."
         }
-        else -> "Preview updates live — card reads title & cover when added."
+        else -> "The card shows the site's title and cover once added."
     }
     val previewData = remember(validAddress) { buildWebsitePreviewData(validAddress?.host, validAddress?.url) }
 
@@ -574,7 +591,7 @@ private fun WebsiteTabContent(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        "LIVE PREVIEW",
+                        "Preview",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurfaceVariant
@@ -601,7 +618,7 @@ private fun WebsiteTabContent(
                         modifier = Modifier.fillMaxWidth().selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(CARD_SHAPES, key = { it }) { candidate ->
+                        items(CARD_SHAPES, key = { it }, contentType = { "shape_swatch" }) { candidate ->
                             val isSelected = candidate == shape
                             Box(
                                 Modifier
@@ -882,7 +899,7 @@ private fun AppGroup(
         topStart = if (first) big else small, topEnd = if (first) big else small,
         bottomStart = if (last) big else small, bottomEnd = if (last) big else small
     )
-    val turn by animateFloatAsState(if (expanded) 180f else 0f, label = "chevron")
+    val turnState = animateFloatAsState(if (expanded) 180f else 0f, label = "chevron")
     Column(
         Modifier
             .fillMaxWidth()
@@ -910,7 +927,7 @@ private fun AppGroup(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(Symbols.Filled.ExpandMore, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.graphicsLayer { rotationZ = turn })
+            Icon(Symbols.Filled.ExpandMore, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.graphicsLayer { rotationZ = turnState.value })
         }
         if (expanded) {
             LazyRow(
@@ -918,7 +935,7 @@ private fun AppGroup(
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(widgets, key = { it.provider.flattenToString() }) { choice ->
+                items(widgets, key = { it.provider.flattenToString() }, contentType = { "widget_tile" }) { choice ->
                     WidgetTile(choice, choice.providerInfo) { onAdd(choice) }
                 }
             }

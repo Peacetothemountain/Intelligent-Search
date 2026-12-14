@@ -59,8 +59,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** "3hr 42min" with small units, in [size]. */
-internal fun bigNumber(sec: Int, unitScale: Float, gap: Float = 10f) = buildAnnotatedString {
+/** "3hr 42min" with small units. */
+internal fun bigNumber(sec: Int, unitScale: Float) = buildAnnotatedString {
     val m = (sec / 60).coerceAtLeast(0)
     val h = m / 60
     val r = m % 60
@@ -170,13 +170,12 @@ internal fun HeroCard(
             Gap(14.dp)
             val goalSec = m.dailyGoalSec
             val goalLabel = if (goalSec != null) "Daily Goal · ${Fmt.dur(goalSec)}" else "Set Daily Goal"
-            val chipShape = RoundedCornerShape(24.dp)
+            val chipShape = CircleShape
             Row(
                 Modifier
                     .heightIn(min = 48.dp)
-                    .clip(chipShape)
-                    .background(c.onPrimaryContainer.copy(alpha = 0.12f))
                     .bouncyClickable(chipShape, role = Role.Button, onClickLabel = if (goalSec != null) "Edit daily screen time goal" else "Set daily screen time goal", onClick = onEditGoal)
+                    .background(c.onPrimaryContainer.copy(alpha = 0.12f), chipShape)
                     .semantics(mergeDescendants = true) {
                         contentDescription = Fmt.say(if (goalSec != null) "Daily screen time goal: ${Fmt.dur(goalSec)}. Edit goal." else "Set a daily screen time goal.")
                     }
@@ -233,26 +232,6 @@ private fun FittedNumber(sec: Int, reserve: androidx.compose.ui.unit.Dp) {
  * The pace gauge, drawn like M3's thick wavy linear indicator: a thick line for the time so far (wavy while the period
  * is still running), a flat track to the end of the scale, a pill at the usual mark and a dot at the usual full day.
  */
-@Composable
-internal fun Gauge(
-    modifier: Modifier, value: Double, max: Double, mark: Double?, stop: Double?, wavy: Boolean, waveScale: Float = 1f,
-    line: Color, track: Color, cut: Color, stopOn: Color, goal: Double? = null, goalColor: Color = track
-) = Gauge(
-    modifier = modifier,
-    value = { value },
-    max = { max },
-    mark = mark,
-    stop = stop,
-    wavy = wavy,
-    waveScale = { waveScale },
-    line = line,
-    track = track,
-    cut = cut,
-    stopOn = stopOn,
-    goal = goal,
-    goalColor = goalColor
-)
-
 @Composable
 internal fun Gauge(
     modifier: Modifier, value: () -> Double, max: () -> Double, mark: Double?, stop: Double?, wavy: Boolean, waveScale: () -> Float = { 1f },

@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.data.WebSuggestion
 import com.pixel.intelligentsearch.core.data.highlightFor
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
+import com.pixel.intelligentsearch.core.theme.raisedContainer
 import com.pixel.intelligentsearch.feature.settings.focusRing
 import com.pixel.intelligentsearch.feature.settings.expressiveRowClickable
 
@@ -88,7 +89,7 @@ internal fun OverlayWebSuggestionRow(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = verticalPadding)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f), shape)
+            .background(MaterialTheme.colorScheme.raisedContainer, shape)
             .clip(shape)
             .focusRing(shape, highlighted)
             .moreOptions(onLongClick)

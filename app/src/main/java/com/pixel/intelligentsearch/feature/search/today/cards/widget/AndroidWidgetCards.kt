@@ -15,9 +15,9 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.os.Bundle
 import android.os.Handler
-import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import com.pixel.intelligentsearch.core.util.AsyncHandlerWorker
 import android.os.Message
 import android.os.Messenger
 import android.os.Process
@@ -151,8 +151,11 @@ internal class AndroidWidgetCards(
 ) : WidgetCards {
     private enum class ReaderMode { NONE, HOST, VIEWS }
 
-    private val thread = HandlerThread("discover-widgets", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
-    private val worker = Handler(thread.looper)
+    // Replies Messenger is initialized in onPrepared on the worker looper before any queued task runs.
+    private var replies: Messenger? = null
+    private val worker = AsyncHandlerWorker("discover-widgets", Process.THREAD_PRIORITY_BACKGROUND) { looper ->
+        replies = Messenger(Handler(looper) { msg -> onReply(msg); true })
+    }
     private val workerExecutor = Executor { worker.post(it) }
     private val cacheFile by lazy { File(app.noBackupFilesDir, "discover_app_cards.json") }
 
@@ -277,7 +280,6 @@ internal class AndroidWidgetCards(
     private val awaiting = LinkedHashSet<Int>()
     private val liveCapturing = LinkedHashSet<Int>()
     private val pendingRemoteViews = LinkedHashMap<Int, RemoteViews?>()
-    private val replies = Messenger(Handler(thread.looper) { msg -> onReply(msg); true })
     private val cap = Runnable { unbind(deferAwaiting = false) }
     private val grace = Runnable { unbind(deferAwaiting = false) }
     private val save = Runnable { writeCache() }
@@ -732,7 +734,7 @@ internal class AndroidWidgetCards(
         activeCaptures.values.forEach { it.cancel() }
         activeCaptures.clear()
         liveWidgetCounts.clear()
-        thread.quitSafely()
+        worker.quitSafely()
     }
 
     // ---------------------------------------------------------------------------------------------------------------

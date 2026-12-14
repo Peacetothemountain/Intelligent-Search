@@ -330,8 +330,8 @@ class DiscoverBlindSpotsCoverageTest {
         assertEquals(0.35f, v3App.frame.width, 0.001f)
         assertEquals("gem", v3App.shape)
 
-        // Corrupt, empty, and future-version JSON fall back cleanly to DiscoverLayout.DEFAULT (Bento).
-        assertEquals(DiscoverLayout.BENTO, DiscoverLayout.DEFAULT)
+        // Corrupt, empty, and future-version JSON fall back cleanly to DiscoverLayout.DEFAULT (full width).
+        assertEquals(DiscoverLayout.CLASSIC, DiscoverLayout.DEFAULT)
         assertEquals(DiscoverLayout.DEFAULT, decodeLayout(null))
         assertEquals(DiscoverLayout.DEFAULT, decodeLayout(""))
         assertEquals(DiscoverLayout.DEFAULT, decodeLayout("{not valid json"))
@@ -387,7 +387,7 @@ class DiscoverBlindSpotsCoverageTest {
         assertTrue(store.layout.value.cards.any { it.id == "site-keep" })
 
         store.resetLayout()
-        assertEquals(DiscoverLayoutPreset.BENTO, DiscoverLayout.matchingPreset(store.layout.value))
+        assertEquals(DiscoverLayoutPreset.CLASSIC, DiscoverLayout.matchingPreset(store.layout.value))
         assertTrue(store.layout.value.cards.any { it.id == "site-keep" })
         assertTrue(store.layout.value.cards.first { it.kind == CardKind.CATCH_UP }.private)
     }

@@ -102,7 +102,7 @@ internal data class CardSpec(
 
 /** One-tap layout presets offered in Edit Mode. */
 internal enum class DiscoverLayoutPreset(val key: String, val label: String, val description: String) {
-    BENTO("bento", "Bento", "Expressive shapes & 2-column grid"),
+    BENTO("bento", "Bento", "Expressive shapes and 2-column grid"),
     CLASSIC("classic", "Classic", "Full-width stacked cards"),
     COMPACT("compact", "Compact", "Shaped tiles for fast scanning")
 }
@@ -153,8 +153,12 @@ internal data class DiscoverLayout(val cards: List<CardSpec>, val hidden: Set<Ca
             )
         )
 
-        /** Discover's default layout: the curated Bento + Expressive Shape arrangement. */
-        val DEFAULT: DiscoverLayout = BENTO
+        /**
+         * Discover's default layout: every built-in part, full width, in the page's order. Bento and Compact pin half-width
+         * cards to a column, so a part with nothing to show (no weather yet, no timer) leaves a hole beside its partner;
+         * they stay one tap away in Edit.
+         */
+        val DEFAULT: DiscoverLayout = CLASSIC
 
         /** Returns the built-in layout for [preset]. */
         fun preset(preset: DiscoverLayoutPreset): DiscoverLayout = when (preset) {

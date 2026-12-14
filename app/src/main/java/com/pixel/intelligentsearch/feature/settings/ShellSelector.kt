@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
@@ -133,13 +134,16 @@ fun <T> ShellSelector(
 
     fun unselectedShapeFor(index: Int, count: Int): Shape {
         if (!connected || count <= 1) return indicatorShape
-        val outer = 20.dp
-        val inner = 8.dp
         return when (index) {
-            0 -> RoundedCornerShape(topStart = outer, bottomStart = outer, topEnd = inner, bottomEnd = inner)
-            count - 1 -> RoundedCornerShape(topStart = inner, bottomStart = inner, topEnd = outer, bottomEnd = outer)
-            else -> RoundedCornerShape(inner)
+            0 -> CONNECTED_START_SHAPE
+            count - 1 -> CONNECTED_END_SHAPE
+            else -> CONNECTED_MIDDLE_SHAPE
         }
+    }
+
+    val density = LocalDensity.current
+    val borderStroke = remember(unselectedBorder, density) {
+        unselectedBorder?.let { Stroke(with(density) { it.width.toPx() }) }
     }
 
     val row: @Composable ColumnScope.() -> Unit = {
@@ -150,12 +154,20 @@ fun <T> ShellSelector(
                 .drawBehind {
                     val count = currentOptions.size
                     if (count == 0) return@drawBehind
-                    val layout = SelectorLayout(contentPadding.toPx(), gap.toPx(), count)
+                    val padPx = contentPadding.toPx()
+                    val gapPx = gap.toPx()
+                    val itemW = (size.width - 2f * padPx - (count - 1) * gapPx) / count
+                    val itemH = size.height - 2f * padPx
+                    if (itemW <= 0f || itemH <= 0f) return@drawBehind
                     val mix = enabledIndicatorMix.value
                     // The options that aren't chosen, each in its own fill and outline where it has them.
                     for (index in 0 until count) {
                         if (index == indicator.current) continue
-                        drawOption(layout, index, currentUnselectedColor(currentOptions[index]), unselectedBorder, unselectedShapeFor(index, count))
+                        drawOption(
+                            padPx, gapPx, itemW, itemH, count, index,
+                            currentUnselectedColor(currentOptions[index]),
+                            unselectedBorder, borderStroke, unselectedShapeFor(index, count)
+                        )
                     }
                     fun colorAt(index: Int): Color {
                         val option = currentOptions.getOrNull(index) ?: return lerp(disabledIndicator, defaultIndicator, mix)
@@ -165,11 +177,11 @@ fun <T> ShellSelector(
                     val previous = indicator.previous
                     val fade = indicator.fadeOut.value
                     if (previous in 0 until count && previous != indicator.current && fade > 0f) {
-                        drawIndicator(layout, previous, 0.85f + 0.15f * fade, fade, colorAt(previous), indicatorShape)
+                        drawIndicator(padPx, gapPx, itemW, itemH, count, previous, 0.85f + 0.15f * fade, fade, colorAt(previous), indicatorShape)
                     }
                     val current = indicator.current
                     if (current in 0 until count) {
-                        drawIndicator(layout, current, indicator.grow.value, indicator.reveal.value, colorAt(current), indicatorShape)
+                        drawIndicator(padPx, gapPx, itemW, itemH, count, current, indicator.grow.value, indicator.reveal.value, colorAt(current), indicatorShape)
                     }
                 }
                 .padding(contentPadding)
@@ -246,17 +258,9 @@ object ShellSelectorDefaults {
     val NoFill: (Any?) -> Color = { Color.Transparent }
 }
 
-/** Where [ShellSelector]'s options lie in its row: inset by [pad], [gap] apart, [count] equal slots. */
-private class SelectorLayout(val pad: Float, val gap: Float, val count: Int)
-
-/** Option [index]'s slot (its top left and size), mirrored right to left, as [ShellSelector]'s row lays it out. */
-private fun DrawScope.slotOf(layout: SelectorLayout, index: Int): Pair<Offset, Size>? {
-    val itemW = (size.width - 2f * layout.pad - (layout.count - 1) * layout.gap) / layout.count
-    val itemH = size.height - 2f * layout.pad
-    if (itemW <= 0f || itemH <= 0f) return null
-    val slot = if (layoutDirection == LayoutDirection.Ltr) index else layout.count - 1 - index
-    return Offset(layout.pad + slot * (itemW + layout.gap), layout.pad) to Size(itemW, itemH)
-}
+private val CONNECTED_START_SHAPE = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 8.dp, bottomEnd = 8.dp)
+private val CONNECTED_END_SHAPE = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 20.dp, bottomEnd = 20.dp)
+private val CONNECTED_MIDDLE_SHAPE = RoundedCornerShape(8.dp)
 
 /** Fills [shape] laid out at [topLeft] in [shapeSize] with [color]. */
 private fun DrawScope.drawShape(
@@ -273,17 +277,30 @@ private fun DrawScope.drawShape(
 }
 
 /** Draws an option that isn't chosen: its [fill] and [border], each where it has one. */
-private fun DrawScope.drawOption(layout: SelectorLayout, index: Int, fill: Color, border: BorderStroke?, shape: Shape) {
-    val (topLeft, slot) = slotOf(layout, index) ?: return
-    if (fill.alpha > 0f) drawShape(shape, topLeft, slot, fill)
-    if (border != null) {
+private fun DrawScope.drawOption(
+    padPx: Float,
+    gapPx: Float,
+    itemW: Float,
+    itemH: Float,
+    count: Int,
+    index: Int,
+    fill: Color,
+    border: BorderStroke?,
+    borderStroke: Stroke?,
+    shape: Shape
+) {
+    val slot = if (layoutDirection == LayoutDirection.Ltr) index else count - 1 - index
+    val left = padPx + slot * (itemW + gapPx)
+    if (fill.alpha > 0f) drawShape(shape, Offset(left, padPx), Size(itemW, itemH), fill)
+    if (border != null && borderStroke != null) {
         // Just inside the option's edge, as a Material chip draws its outline.
-        val width = border.width.toPx()
-        val inset = Size(slot.width - width, slot.height - width)
-        if (inset.width <= 0f || inset.height <= 0f) return
-        val outline = shape.createOutline(inset, layoutDirection, this)
-        translate(topLeft.x + width / 2f, topLeft.y + width / 2f) {
-            drawOutline(outline, border.brush, style = Stroke(width))
+        val width = borderStroke.width
+        val insetW = itemW - width
+        val insetH = itemH - width
+        if (insetW <= 0f || insetH <= 0f) return
+        val outline = shape.createOutline(Size(insetW, insetH), layoutDirection, this)
+        translate(left + width / 2f, padPx + width / 2f) {
+            drawOutline(outline, border.brush, style = borderStroke)
         }
     }
 }
@@ -294,20 +311,24 @@ private fun DrawScope.drawOption(layout: SelectorLayout, index: Int, fill: Color
  * [color]).
  */
 private fun DrawScope.drawIndicator(
-    layout: SelectorLayout,
+    padPx: Float,
+    gapPx: Float,
+    itemW: Float,
+    itemH: Float,
+    count: Int,
     index: Int,
     grow: Float,
     reveal: Float,
     color: Color,
     shape: Shape
 ) {
-    val (slotTopLeft, slot) = slotOf(layout, index) ?: return
-    val w = slot.width * (0.6f + 0.4f * grow)
-    val h = slot.height * (0.8f + 0.2f * grow)
+    val slot = if (layoutDirection == LayoutDirection.Ltr) index else count - 1 - index
+    val slotLeft = padPx + slot * (itemW + gapPx)
+    val w = itemW * (0.6f + 0.4f * grow)
+    val h = itemH * (0.8f + 0.2f * grow)
     if (w <= 0f || h <= 0f) return
-    val topLeft = Offset(slotTopLeft.x + (slot.width - w) / 2f, slotTopLeft.y + (slot.height - h) / 2f)
-    val indicatorSize = Size(w, h)
-    drawShape(shape, topLeft, indicatorSize, color, alpha = reveal.coerceIn(0f, 1f))
+    val topLeft = Offset(slotLeft + (itemW - w) / 2f, padPx + (itemH - h) / 2f)
+    drawShape(shape, topLeft, Size(w, h), color, alpha = reveal.coerceIn(0f, 1f))
 }
 
 /** Where [ShellSelector]'s indicator is, and how far its grow, reveal and fade-out have come. */

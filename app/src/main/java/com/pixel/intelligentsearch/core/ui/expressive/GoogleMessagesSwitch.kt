@@ -6,6 +6,7 @@ import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -53,7 +54,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
 
-private val SwitchRipple = ripple(bounded = false, radius = 24.dp)
+private val SwitchRipple = ripple(bounded = true, radius = 24.dp)
 private val SwitchColorSpring: SpringSpec<Color> = spring(dampingRatio = 0.85f, stiffness = 650f)
 private val SwitchBorderWidthSpring: SpringSpec<Dp> = spring(dampingRatio = 0.85f, stiffness = 650f)
 private val SwitchThumbSizeSpring: SpringSpec<Dp> = spring(dampingRatio = 0.82f, stiffness = 700f)
@@ -190,7 +191,7 @@ fun GoogleMessagesSwitch(
         Modifier
             .clickable(
                 interactionSource = effectiveInteractionSource,
-                indication = SwitchRipple,
+                indication = null,
                 enabled = true,
                 onClick = {
                     sensoryEngine?.toggle(view)
@@ -236,6 +237,7 @@ fun GoogleMessagesSwitch(
                 .size(width = trackWidth, height = trackHeight)
                 .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
                 .clip(CircleShape)
+                .indication(effectiveInteractionSource, SwitchRipple)
                 .drawBehind {
                     val radius = CornerRadius(size.height / 2f)
                     drawRoundRect(animatedTrackColor.value, cornerRadius = radius)

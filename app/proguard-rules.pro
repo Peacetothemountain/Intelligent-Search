@@ -28,4 +28,17 @@
 -keep class androidx.profileinstaller.ProfileInstallerInitializer { <init>(); }
 -assumenosideeffects class androidx.startup.StartupLogger { public static <methods>; }
 
+# Replace Kotlin Intrinsics null-check helpers with single-instruction null checks, dropping thousands of
+# parameter-name and expression string constants from release DEX while preserving NPE fail-fast behavior.
+-convertchecknotnull class kotlin.jvm.internal.Intrinsics {
+    static void checkNotNull(java.lang.Object);
+    static void checkNotNull(java.lang.Object, java.lang.String);
+    static void checkExpressionValueIsNotNull(java.lang.Object, java.lang.String);
+    static void checkNotNullExpressionValue(java.lang.Object, java.lang.String);
+    static void checkReturnedValueIsNotNull(java.lang.Object, java.lang.String);
+    static void checkFieldIsNotNull(java.lang.Object, java.lang.String);
+    static void checkParameterIsNotNull(java.lang.Object, java.lang.String);
+    static void checkNotNullParameter(java.lang.Object, java.lang.String);
+}
+
 

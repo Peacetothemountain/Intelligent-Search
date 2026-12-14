@@ -74,7 +74,7 @@ internal fun ExpressiveOneBoxCard(
     onClick: (() -> Unit)? = null,
     cornerRadius: Dp = ExpressiveCornerTokens.ExtraLarge,
     containerColor: Color = MaterialTheme.colorScheme.raisedContainer,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f),
     pressedBorderColor: Color? = null,
     idleElevation: Dp = 2.dp,
     pressedElevation: Dp = 6.dp,
@@ -362,7 +362,7 @@ fun MathResultOneBox(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         cornerRadius = ExpressiveCornerTokens.ExtraLarge,
         containerColor = MaterialTheme.colorScheme.raisedContainer,
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f),
         idleElevation = 2.dp,
         contentPadding = DefaultOneBoxPadding
     ) {
@@ -525,7 +525,7 @@ fun ConversionOneBox(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         cornerRadius = ExpressiveCornerTokens.ExtraLarge,
         containerColor = MaterialTheme.colorScheme.raisedContainer,
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f),
         idleElevation = 2.dp,
         contentPadding = DefaultOneBoxPadding
     ) {
@@ -613,7 +613,7 @@ fun DictionaryOneBox(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         cornerRadius = ExpressiveCornerTokens.ExtraLarge,
         containerColor = MaterialTheme.colorScheme.raisedContainer,
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f),
         pressedBorderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f),
         idleElevation = 2.dp,
         pressedElevation = 6.dp,
@@ -698,7 +698,7 @@ fun UrlNavigationOneBox(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         cornerRadius = ExpressiveCornerTokens.ExtraLarge,
         containerColor = MaterialTheme.colorScheme.raisedContainer,
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f),
         pressedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
         idleElevation = 2.dp,
         pressedElevation = 6.dp,
@@ -881,7 +881,7 @@ fun TimeWeatherOneBox(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         cornerRadius = ExpressiveCornerTokens.ExtraLarge,
         containerColor = MaterialTheme.colorScheme.raisedContainer,
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f),
         pressedBorderColor = categoryColor.copy(alpha = 0.55f),
         idleElevation = 2.dp,
         pressedElevation = 6.dp,
@@ -964,13 +964,7 @@ fun RandomOneBox(
     onReroll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val view = LocalView.current
-    val sensoryEngine = remember(context) { TactileSonicEngine.get(context) }
     val iconShape = remember { ExpressiveCornerTokens.ShapeMedium }
-    val actionShape = remember { ExpressiveCornerTokens.ShapeFull }
-    val actionBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-    val actionBorder = remember(actionBorderColor) { BorderStroke(1.dp, actionBorderColor) }
 
     ExpressiveOneBoxCard(
         onClick = null,
@@ -979,7 +973,7 @@ fun RandomOneBox(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         cornerRadius = ExpressiveCornerTokens.ExtraLarge,
         containerColor = MaterialTheme.colorScheme.raisedContainer,
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f),
         idleElevation = 2.dp,
         contentPadding = DefaultOneBoxPadding
     ) {
@@ -998,7 +992,7 @@ fun RandomOneBox(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Symbols.Filled.Refresh,
+                        imageVector = Symbols.Outlined.Shuffle,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(26.dp)
@@ -1053,42 +1047,14 @@ fun RandomOneBox(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically
-            ) {
-                FilledTonalButton(
-                    onClick = {
-                        sensoryEngine.click(view)
-                        onReroll()
-                    },
-                    shape = actionShape,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    border = actionBorder,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                ) {
-                    Icon(
-                        imageVector = Symbols.Filled.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = actionLabel,
-                        fontFamily = GoogleSansFlex,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            AnswerChips {
+                AnswerChip(
+                    label = actionLabel,
+                    icon = Symbols.Filled.Refresh,
+                    emphasized = true,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = onReroll
+                )
             }
         }
     }

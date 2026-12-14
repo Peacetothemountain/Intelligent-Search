@@ -8,7 +8,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,49 +66,56 @@ fun PrioritySetting(key: SettingKey<Int>, label: String) {
     var weight by rememberSetting(key)
     val levelIndex = remember(weight) { PriorityWeightHelper.weightToLevelIndex(weight) }
     val levelLabel = PriorityWeightHelper.levelLabel(levelIndex)
-    Column(
+    Row(
         modifier = Modifier
+            .fillMaxWidth()
             .settingHighlightPulse("$label Priority Weight")
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        TitleWithTrailing {
-            Text(
-                text = "$label Priority Weight",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        // A leading icon like every other row in the card, so the title, explanation and slider start on the same
+        // line as their neighbors' titles (as SettingsSliderRow lays out).
+        SliderLeadingIcon(Symbols.AutoMirrored.Outlined.TrendingUp)
+        Column(modifier = Modifier.weight(1f)) {
+            TitleWithTrailing {
                 Text(
-                    text = levelLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    text = "$label Priority Weight",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                ResetSettingIconButton(
-                    contentDescription = "Reset $label Priority Weight",
-                    onClick = { weight = PriorityWeightHelper.DEFAULT_WEIGHT }
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = levelLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    ResetSettingIconButton(
+                        contentDescription = "Reset $label Priority Weight",
+                        onClick = { weight = PriorityWeightHelper.DEFAULT_WEIGHT }
+                    )
+                }
             }
+            Text(
+                text = "How High $label Results Rank Among the Others.",
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Android17Slider(
+                label = "$label priority weight",
+                valueDescription = levelLabel,
+                value = levelIndex.toFloat(),
+                onValueChange = { newValue ->
+                    val idx = Math.round(newValue).coerceIn(0, PriorityWeightHelper.LEVELS.size - 1)
+                    weight = PriorityWeightHelper.levelIndexToWeight(idx)
+                },
+                valueRange = 0f..(PriorityWeightHelper.LEVELS.size - 1).toFloat(),
+                steps = PriorityWeightHelper.LEVELS.size - 2,
+                isSquiggly = false,
+                modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)
+            )
         }
-        Text(
-            text = "How High $label Results Rank Among the Others.",
-            style = MaterialTheme.typography.bodyMedium,
-            fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Android17Slider(
-            label = "$label priority weight",
-            valueDescription = levelLabel,
-            value = levelIndex.toFloat(),
-            onValueChange = { newValue ->
-                val idx = Math.round(newValue).coerceIn(0, PriorityWeightHelper.LEVELS.size - 1)
-                weight = PriorityWeightHelper.levelIndexToWeight(idx)
-            },
-            valueRange = 0f..(PriorityWeightHelper.LEVELS.size - 1).toFloat(),
-            steps = PriorityWeightHelper.LEVELS.size - 2,
-            isSquiggly = false,
-            modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)
-        )
     }
 }

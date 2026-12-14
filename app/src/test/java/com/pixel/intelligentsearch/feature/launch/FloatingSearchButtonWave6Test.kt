@@ -99,11 +99,12 @@ class FloatingSearchButtonWave6Test {
         assertEquals(FloatingSearchOverlays.IDLE_ALPHA, params.alpha, 0.01f)
         assertTrue("Right-docked idle button should tuck rightward: ${params.x} > $restingX", params.x > restingX)
 
-        // Touch wakes immediately back to full opacity and resting edge position.
+        // Touch wakes smoothly back to full opacity and resting edge position.
         val down = MotionEvent.obtain(100L, 100L, MotionEvent.ACTION_DOWN, 10f, 10f, 0)
         val cancel = MotionEvent.obtain(100L, 120L, MotionEvent.ACTION_CANCEL, 10f, 10f, 0)
         try {
             view.onTouchEvent(down)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250L))
             assertFalse(FloatingSearchOverlays.isButtonIdleTucked)
             assertEquals(1f, params.alpha, 0.001f)
             assertEquals(restingX, params.x)
@@ -318,7 +319,6 @@ class FloatingSearchButtonWave6Test {
         assertTrue("Brisk inward flick should open quick-action menu", FloatingSearchOverlays.isQuickMenuShowing)
         assertEquals(
             listOf(
-                FloatingSearchOverlays.QuickAction.SEARCH,
                 FloatingSearchOverlays.QuickAction.VOICE,
                 FloatingSearchOverlays.QuickAction.LENS,
                 FloatingSearchOverlays.QuickAction.GEMINI,
@@ -338,10 +338,28 @@ class FloatingSearchButtonWave6Test {
         assertTrue(started.getBooleanExtra(IntelligentVoiceInteractionSession.EXTRA_START_VOICE, false))
         assertTrue(started.getBooleanExtra(WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD, false))
 
+        // Slow stop-and-lift nudge (zero release velocity) must NOT false-trigger the quick-action menu.
+        val nudgeDown = MotionEvent.obtain(3_000L, 3_000L, MotionEvent.ACTION_DOWN, 900f, 600f, 0)
+        val nudgeMove = MotionEvent.obtain(3_000L, 3_120L, MotionEvent.ACTION_MOVE, 900f - flickPx, 600f, 0)
+        val nudgePause = MotionEvent.obtain(3_000L, 3_240L, MotionEvent.ACTION_MOVE, 900f - flickPx, 600f, 0)
+        val nudgeUp = MotionEvent.obtain(3_000L, 3_260L, MotionEvent.ACTION_UP, 900f - flickPx, 600f, 0)
+        try {
+            view.onTouchEvent(nudgeDown)
+            view.onTouchEvent(nudgeMove)
+            view.onTouchEvent(nudgePause)
+            view.onTouchEvent(nudgeUp)
+        } finally {
+            nudgeDown.recycle()
+            nudgeMove.recycle()
+            nudgePause.recycle()
+            nudgeUp.recycle()
+        }
+        assertFalse("Stopped nudge must not open quick-action menu", FloatingSearchOverlays.isQuickMenuShowing)
+
         // Under Tor mode, Lens and Gemini are omitted.
         prefs.edit().put(SettingsManager.SEARCH_ENGINE, "Tor Project").commit()
         assertEquals(
-            listOf(FloatingSearchOverlays.QuickAction.SEARCH, FloatingSearchOverlays.QuickAction.VOICE),
+            listOf(FloatingSearchOverlays.QuickAction.VOICE),
             FloatingSearchOverlays.resolveQuickActions(context),
         )
 
@@ -350,7 +368,6 @@ class FloatingSearchButtonWave6Test {
         prefs.edit().put(SettingsManager.SEARCH_ENGINE, "Google").commit()
         assertEquals(
             listOf(
-                FloatingSearchOverlays.QuickAction.SEARCH,
                 FloatingSearchOverlays.QuickAction.VOICE,
                 FloatingSearchOverlays.QuickAction.GEMINI,
             ),

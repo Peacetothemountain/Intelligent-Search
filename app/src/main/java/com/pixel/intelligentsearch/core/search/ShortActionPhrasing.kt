@@ -60,94 +60,73 @@ object ShortActionPhrasing {
     /** AlarmClock.EXTRA_LENGTH accepts 1..86400 seconds. */
     private const val MAX_TIMER_SECONDS = 24 * 60 * 60
 
-    private const val HOUR_UNITS = "h|hr|hrs|hour|hours"
-    private const val MINUTE_UNITS = "m|min|mins|minute|minutes"
-    private const val SECOND_UNITS = "s|sec|secs|second|seconds"
-    private const val AMOUNT = "\\d{1,3}(?:[.,]\\d{1,2})?"
-    private val DURATION_PART = Regex("($AMOUNT)\\s*($HOUR_UNITS|$MINUTE_UNITS|$SECOND_UNITS)")
-    private val DURATION = Regex(
-        "^$AMOUNT\\s*(?:$HOUR_UNITS|$MINUTE_UNITS|$SECOND_UNITS)(?:\\s*(?:and\\s+)?$AMOUNT\\s*(?:$HOUR_UNITS|$MINUTE_UNITS|$SECOND_UNITS)){0,2}(?:\\s+timer)?$"
-    )
+    /** Deferred holder for regexes and keyword tables so plain queries without digits never compile them. */
+    private object Rules {
+        private const val HOUR_UNITS = "h|hr|hrs|hour|hours"
+        private const val MINUTE_UNITS = "m|min|mins|minute|minutes"
+        private const val SECOND_UNITS = "s|sec|secs|second|seconds"
+        private const val AMOUNT = "\\d{1,3}(?:[.,]\\d{1,2})?"
+        val DURATION_PART = Regex("($AMOUNT)\\s*($HOUR_UNITS|$MINUTE_UNITS|$SECOND_UNITS)")
+        val DURATION = Regex(
+            "^$AMOUNT\\s*(?:$HOUR_UNITS|$MINUTE_UNITS|$SECOND_UNITS)(?:\\s*(?:and\\s+)?$AMOUNT\\s*(?:$HOUR_UNITS|$MINUTE_UNITS|$SECOND_UNITS)){0,2}(?:\\s+timer)?$"
+        )
 
-    private const val MERIDIEM = "am|pm|a\\.m\\.|p\\.m\\."
-    /** "7", "7:30", "19:30", each with an optional am/pm; "730am" (no colon) only with one. */
-    private const val TIME = "(\\d{1,2})(?::(\\d{2}))?\\s*($MERIDIEM)?|(\\d{1,2})(\\d{2})\\s*($MERIDIEM)"
-    private val ALARM = Regex("^(at\\s+)?(?:$TIME)(?:\\s+alarm)?$")
+        private const val MERIDIEM = "am|pm|a\\.m\\.|p\\.m\\."
+        private const val TIME = "(\\d{1,2})(?::(\\d{2}))?\\s*($MERIDIEM)?|(\\d{1,2})(\\d{2})\\s*($MERIDIEM)"
+        val ALARM = Regex("^(at\\s+)?(?:$TIME)(?:\\s+alarm)?$")
 
-    private val WEEKDAYS = listOf("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
-    /** Weekdays as quick notes shorten them: "dentist fri 2pm", "gym tues 6am". */
-    private val SHORT_WEEKDAYS = listOf("tues", "thurs", "thur", "weds", "sun", "mon", "tue", "wed", "thu", "fri", "sat")
-    private val DAY_WORD = "today|tonight|tomorrow|tmrw|tmr|tmw|(?:on\\s+)?(?:${(WEEKDAYS + SHORT_WEEKDAYS).joinToString("|")})"
-    private val RELATIVE_REMINDER = Regex(
-        "^(.+?)\\s+in\\s+(?:($AMOUNT)\\s*(min|mins|minute|minutes|m|hr|hrs|hour|hours|h|day|days)|(an?)\\s+(minute|hour|day))$",
-        RegexOption.IGNORE_CASE
-    )
-    private val TIMED_REMINDER = Regex("^(.+?)\\s+(?:($DAY_WORD)\\s+)?(at\\s+)?(?:$TIME)$", RegexOption.IGNORE_CASE)
-    private val DAY_FIRST_REMINDER = Regex("^($DAY_WORD)\\s+(at\\s+)?(?:$TIME)\\s+(.+)$", RegexOption.IGNORE_CASE)
-    /**
-     * A task that ends in a word that bounds or rounds the time after it ("call mom around 5pm", "pay rent by 5pm",
-     * "lunch 12 - 1pm", "meeting from 2 to 3pm"), or makes it another time ("call mum half 5pm" is 5:30 in Britain):
-     * the time it says is no time to set a reminder for.
-     */
-    private val ROUGH_BEFORE_TIME = Regex(
-        "\\b(?:around|about|approx\\.?|approximately|roughly|circa|by|before|after|until|till|til|between|from|to|and|" +
-            "half|quarter|past)\\s*$|[-–—]\\s*$",
-        RegexOption.IGNORE_CASE
-    )
-    private val WHITESPACE = Regex("\\s+")
+        private val WEEKDAYS = listOf("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
+        private val SHORT_WEEKDAYS = listOf("tues", "thurs", "thur", "weds", "sun", "mon", "tue", "wed", "thu", "fri", "sat")
+        private val DAY_WORD = "today|tonight|tomorrow|tmrw|tmr|tmw|(?:on\\s+)?(?:${(WEEKDAYS + SHORT_WEEKDAYS).joinToString("|")})"
+        val RELATIVE_REMINDER = Regex(
+            "^(.+?)\\s+in\\s+(?:($AMOUNT)\\s*(min|mins|minute|minutes|m|hr|hrs|hour|hours|h|day|days)|(an?)\\s+(minute|hour|day))$",
+            RegexOption.IGNORE_CASE
+        )
+        val TIMED_REMINDER = Regex("^(.+?)\\s+(?:($DAY_WORD)\\s+)?(at\\s+)?(?:$TIME)$", RegexOption.IGNORE_CASE)
+        val DAY_FIRST_REMINDER = Regex("^($DAY_WORD)\\s+(at\\s+)?(?:$TIME)\\s+(.+)$", RegexOption.IGNORE_CASE)
+        val ROUGH_BEFORE_TIME = Regex(
+            "\\b(?:around|about|approx\\.?|approximately|roughly|circa|by|before|after|until|till|til|between|from|to|and|" +
+                "half|quarter|past)\\s*$|[-–—]\\s*$",
+            RegexOption.IGNORE_CASE
+        )
+        val WHITESPACE = Regex("\\s+")
 
-    /** First words of searches that name a time without being a task ("weather at 5pm", "what time is it at 6"). */
-    private val NOT_A_TASK = setOf(
-        "what", "whats", "what's", "when", "where", "why", "who", "how", "is", "are", "does", "do", "did", "can",
-        "will", "should", "time", "weather", "news", "score", "scores", "flight", "flights", "movie", "movies",
-        "showtimes", "traffic", "sunrise", "sunset", "open", "opening", "convert", "define", "translate", "timer",
-        "alarm", "remind", "reminder", "set", "start", "days", "weeks", "hours", "minutes", "at", "on", "in",
-        "today", "tonight", "tomorrow", "tmrw", "tmr", "tmw"
-    ) + WEEKDAYS + listOf(
-        // "dec 25 at 5pm" is a date, not a task called "Dec 25".
-        "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may", "jun", "june", "jul", "july",
-        "aug", "august", "sep", "sept", "september", "oct", "october", "nov", "november", "dec", "december"
-    )
+        val NOT_A_TASK = setOf(
+            "what", "whats", "what's", "when", "where", "why", "who", "how", "is", "are", "does", "do", "did", "can",
+            "will", "should", "time", "weather", "news", "score", "scores", "flight", "flights", "movie", "movies",
+            "showtimes", "traffic", "sunrise", "sunset", "open", "opening", "convert", "define", "translate", "timer",
+            "alarm", "remind", "reminder", "set", "start", "days", "weeks", "hours", "minutes", "at", "on", "in",
+            "today", "tonight", "tomorrow", "tmrw", "tmr", "tmw"
+        ) + WEEKDAYS + listOf(
+            "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may", "jun", "june", "jul", "july",
+            "aug", "august", "sep", "sept", "september", "oct", "october", "nov", "november", "dec", "december"
+        )
 
-    /**
-     * Words anywhere in a task that make it a search for when a place is open ("restaurants open at 7pm", "costco hours
-     * at 10", "bars open till 2am", "happy hour at 5"): read as a reminder, Enter opened the calendar instead of searching.
-     */
-    private val OPENING_HOURS_WORDS = setOf(
-        "open", "opens", "opening", "closes", "closing", "closed", "hours", "hour", "till", "until", "near", "nearby"
-    )
+        val OPENING_HOURS_WORDS = setOf(
+            "open", "opens", "opening", "closes", "closing", "closed", "hours", "hour", "till", "until", "near", "nearby"
+        )
 
-    /**
-     * How a task starts: a thing to do ("call mom", "pick up kids", "pay rent") or a plan of one's own ("dinner",
-     * "dentist", "gym"). A time after anything else is a search as often as not ("trains to london at 8am", "nba game
-     * tonight at 8", "mass at 9", "uber at 5am"), and Enter would have opened the calendar for it, so it reads as none.
-     */
-    private val TASK_CUES = setOf(
-        // Things to do
-        "call", "text", "email", "message", "phone", "ring", "ask", "tell", "remind", "pick", "drop", "collect", "buy",
-        "get", "grab", "order", "pay", "book", "cancel", "renew", "return", "send", "post", "take", "bring", "feed",
-        "walk", "water", "wash", "clean", "cook", "make", "bake", "prep", "do", "finish", "check", "charge", "change",
-        "fix", "pack", "unpack", "put", "turn", "close", "lock", "leave", "go", "visit", "meet", "see", "study", "read",
-        "write", "submit", "print", "sign", "file", "review", "prepare", "practice", "practise", "exercise", "run",
-        "stretch", "sleep", "shower", "mow", "vacuum", "iron", "plan", "confirm", "follow", "reply", "respond", "update",
-        "install", "apply", "register", "refill", "defrost", "thaw", "preheat", "load", "empty", "fill", "move", "sort",
-        "tidy", "shop", "pickup", "dropoff", "meditate", "pray", "watch", "listen", "join", "attend", "log", "backup",
-        // Plans of one's own
-        "meeting", "appointment", "event", "dentist", "doctor", "vet", "haircut", "interview", "standup", "stand-up",
-        "meds", "medicine", "pills", "laundry", "gym", "workout", "yoga", "class", "lecture", "rehearsal", "dinner",
-        "lunch", "breakfast", "brunch", "coffee", "date", "chores", "homework", "trash", "bins", "garbage", "recycling",
-        "groceries", "shopping", "school", "work", "doctor's", "doctors", "dr", "dr.", "appt", "checkup", "check-up",
-        "therapy", "physio", "massage", "lesson", "lessons"
-    )
+        val TASK_CUES = setOf(
+            "call", "text", "email", "message", "phone", "ring", "ask", "tell", "remind", "pick", "drop", "collect", "buy",
+            "get", "grab", "order", "pay", "book", "cancel", "renew", "return", "send", "post", "take", "bring", "feed",
+            "walk", "water", "wash", "clean", "cook", "make", "bake", "prep", "do", "finish", "check", "charge", "change",
+            "fix", "pack", "unpack", "put", "turn", "close", "lock", "leave", "go", "visit", "meet", "see", "study", "read",
+            "write", "submit", "print", "sign", "file", "review", "prepare", "practice", "practise", "exercise", "run",
+            "stretch", "sleep", "shower", "mow", "vacuum", "iron", "plan", "confirm", "follow", "reply", "respond", "update",
+            "install", "apply", "register", "refill", "defrost", "thaw", "preheat", "load", "empty", "fill", "move", "sort",
+            "tidy", "shop", "pickup", "dropoff", "meditate", "pray", "watch", "listen", "join", "attend", "log", "backup",
+            "meeting", "appointment", "event", "dentist", "doctor", "vet", "haircut", "interview", "standup", "stand-up",
+            "meds", "medicine", "pills", "laundry", "gym", "workout", "yoga", "class", "lecture", "rehearsal", "dinner",
+            "lunch", "breakfast", "brunch", "coffee", "date", "chores", "homework", "trash", "bins", "garbage", "recycling",
+            "groceries", "shopping", "school", "work", "doctor's", "doctors", "dr", "dr.", "appt", "checkup", "check-up",
+            "therapy", "physio", "massage", "lesson", "lessons"
+        )
 
-    /**
-     * Words that start a plan of one's own only with one of [TASK_CUES] after them: "team meeting", "zoom call", "swim
-     * class", "piano lesson". On their own ("team liquid at 2pm") they start a search as often.
-     */
-    private val TASK_QUALIFIERS = setOf(
-        "team", "staff", "client", "family", "zoom", "conference", "piano", "guitar", "swim", "soccer", "football",
-        "basketball", "baseball", "hockey", "tennis", "dance", "parent", "parents", "sales", "board"
-    )
+        val TASK_QUALIFIERS = setOf(
+            "team", "staff", "client", "family", "zoom", "conference", "piano", "guitar", "swim", "soccer", "football",
+            "basketball", "baseball", "hockey", "tennis", "dance", "parent", "parents", "sales", "board"
+        )
+    }
 
     /**
      * The action [rawQuery] reads as at [nowMs], or null when it reads as none. [is24Hour] is the phone's clock
@@ -179,7 +158,7 @@ object ShortActionPhrasing {
             }
         }
         if (!hasDigit && !hasInA(trimmed)) return null
-        val collapsed = if (needsWsCollapse) trimmed.replace(WHITESPACE, " ") else trimmed
+        val collapsed = if (needsWsCollapse) trimmed.replace(Rules.WHITESPACE, " ") else trimmed
         // "call mom @ 5pm" is "call mom at 5pm".
         val original = NaturalLanguageIntentParser.spellClockTimes(collapsed)
         if (original.isEmpty() || original.length > 80) return null
@@ -216,8 +195,8 @@ object ShortActionPhrasing {
      * "800m" started a 13 hour 20 minute timer on Enter. "15m", "45s", "300s" and "800 min" are still timers.
      */
     private fun parseTimer(lower: String): Suggestion? {
-        if (!DURATION.matches(lower)) return null
-        val parts = DURATION_PART.findAll(lower).toList()
+        if (!Rules.DURATION.matches(lower)) return null
+        val parts = Rules.DURATION_PART.findAll(lower).toList()
         if (!lower.endsWith("timer") && parts.size == 1 && readsAsDistanceOrDecade(parts.single(), lower)) return null
         var seconds = 0.0
         val seen = HashSet<Char>()
@@ -286,7 +265,7 @@ object ShortActionPhrasing {
     }
 
     private fun parseAlarm(lower: String, nowMs: Long, is24Hour: Boolean, zone: TimeZone, locale: Locale): Suggestion? {
-        val match = ALARM.matchEntire(lower) ?: return null
+        val match = Rules.ALARM.matchEntire(lower) ?: return null
         val time = clockTime(match, first = 2, explicitAt = match.groupValues[1].isNotEmpty()) ?: return null
         val alarmWord = lower.endsWith(" alarm")
         // A lone number ("7", "730") is a number; it takes "at", am/pm, "alarm" or a colon to be a time.
@@ -345,7 +324,7 @@ object ShortActionPhrasing {
     private fun parseReminder(original: String, nowMs: Long, is24Hour: Boolean, zone: TimeZone, locale: Locale): Suggestion? {
         // "tomorrow 9am eastern call mom": a time in another zone, which would be set at the phone's own hour.
         if (NaturalLanguageIntentParser.namesTimeZone(original)) return null
-        RELATIVE_REMINDER.matchEntire(original)?.let { match ->
+        Rules.RELATIVE_REMINDER.matchEntire(original)?.let { match ->
             val task = cleanTask(match.groupValues[1]) ?: return null
             val amount = match.groupValues[2].replace(',', '.').toDoubleOrNull() ?: 1.0
             val unit = (match.groupValues[3].ifEmpty { match.groupValues[5] }).lowercase(Locale.ROOT)
@@ -359,19 +338,19 @@ object ShortActionPhrasing {
             // "Things to do in 2 days" is as likely a search as a task, so a day away is offered but not run by Enter.
             return reminder(task, at, nowMs, is24Hour, zone, locale, runsOnEnter = !unit.startsWith("d"))
         }
-        val timed = TIMED_REMINDER.matchEntire(original)
+        val timed = Rules.TIMED_REMINDER.matchEntire(original)
         val (taskText, dayWord, time) = if (timed != null) {
             val time = clockTime(lowerGroups(timed), first = 4, explicitAt = timed.groupValues[3].isNotEmpty()) ?: return null
             Triple(timed.groupValues[1], timed.groupValues[2], time)
         } else {
-            val dayFirst = DAY_FIRST_REMINDER.matchEntire(original) ?: return null
+            val dayFirst = Rules.DAY_FIRST_REMINDER.matchEntire(original) ?: return null
             val time = clockTime(lowerGroups(dayFirst), first = 3, explicitAt = dayFirst.groupValues[2].isNotEmpty()) ?: return null
             Triple(dayFirst.groupValues[9], dayFirst.groupValues[1], time)
         }
         // A trailing number is a time only with "at", am/pm or a colon: "iphone 15" and "bus 42" are searches.
         if (time.meridiem == null && !time.explicitAt && !time.hasMinutes) return null
         // "Call mom around 5pm", "pay rent by 5pm", "lunch 12 - 1pm": the time is said roughly, or as a bound or range.
-        if (timed != null && dayWord.isEmpty() && ROUGH_BEFORE_TIME.containsMatchIn(taskText)) return null
+        if (timed != null && dayWord.isEmpty() && Rules.ROUGH_BEFORE_TIME.containsMatchIn(taskText)) return null
         val now = calendar(nowMs, zone)
         // The day is read as the full phrasing reads it, wherever its words are ("gym tomorrow morning at 7", "dentist
         // on the 3rd at 2pm", "call mom on thanksgiving at 5"), with the time just after them ("dentist fri 2pm",
@@ -380,7 +359,7 @@ object ShortActionPhrasing {
         val said = "$taskText $dayWord"
         val day = NaturalLanguageIntentParser.readDay(said, now, locale, clockFollows = true) ?: return null
         if (day.forOccasionOnly) return null
-        val task = cleanTask(day.text.replace(WHITESPACE, " ")) ?: return null
+        val task = cleanTask(day.text.replace(Rules.WHITESPACE, " ")) ?: return null
         val at = (now.clone() as Calendar).apply { set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
         day.date?.let { at.set(it.year, it.monthValue - 1, it.dayOfMonth) }
         val namedDay = day.namedDay
@@ -449,9 +428,9 @@ object ShortActionPhrasing {
         if (words.size > 8) return null
         val first = words.first().lowercase(Locale.ROOT).replace('’', '\'')
         val second = words.getOrNull(1)?.lowercase(Locale.ROOT)
-        if (first in NOT_A_TASK) return null
-        if (first !in TASK_CUES && !(first in TASK_QUALIFIERS && second in TASK_CUES)) return null
-        if (words.any { it.lowercase(Locale.ROOT) in OPENING_HOURS_WORDS }) return null
+        if (first in Rules.NOT_A_TASK) return null
+        if (first !in Rules.TASK_CUES && !(first in Rules.TASK_QUALIFIERS && second in Rules.TASK_CUES)) return null
+        if (words.any { it.lowercase(Locale.ROOT) in Rules.OPENING_HOURS_WORDS }) return null
         // What is left after the time must not itself be a calculation or conversion ("15 min in", "5 + 3").
         if (task.any { it in "+*/=^%" }) return null
         // The whole-phrase rule: plain words only, so no number or word of when the reader left unread.

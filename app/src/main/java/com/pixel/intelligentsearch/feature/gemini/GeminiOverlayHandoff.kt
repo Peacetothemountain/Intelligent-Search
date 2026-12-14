@@ -1,7 +1,7 @@
 package com.pixel.intelligentsearch.feature.gemini
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.app.SearchManager
-import android.app.role.RoleManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.MediaStore
-import android.provider.Settings
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
@@ -20,6 +19,7 @@ import com.pixel.intelligentsearch.core.ai.AiProvider
 import com.pixel.intelligentsearch.core.bangs.AiAssistants
 import com.pixel.intelligentsearch.core.security.CustomSearchUrl
 import com.pixel.intelligentsearch.core.system.GoogleApps
+import com.pixel.intelligentsearch.core.system.SystemAssistantBridge
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import com.pixel.intelligentsearch.core.util.queryIntentActivitiesCompat
 import java.lang.reflect.Method
@@ -36,9 +36,8 @@ internal object GeminiOverlayHandoff {
     private const val GEMINI_ENTRY_ACTIVITY = "com.google.android.apps.bard.shellapp.BardEntryPointActivity"
     private const val GOOGLE_LENS_URI = "googleapp://lens"
     private const val GEMINI_WEB_URL = "https://gemini.google.com/app"
-    private const val ROLE_CACHE_TTL_MS = 5_000L
     private const val LAUNCH_INTENT_CACHE_TTL_MS = 15_000L
-    private val IS_ROBOLECTRIC: Boolean = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+    private val IS_ROBOLECTRIC: Boolean = isRobolectricTest
 
     internal const val EXTRA_INVOCATION_TYPE = "invocation_type"
     internal const val EXTRA_INVOCATION_TIME_MS = "invocation_time_ms"
@@ -51,29 +50,11 @@ internal object GeminiOverlayHandoff {
      */
     internal const val INVOCATION_TYPE_POWER_BUTTON_LONG_PRESS = 6
 
-    private class CachedLaunchAssist(
-        val ownerClass: Class<*>,
-        val method: Method?
-    )
-
-    private class AssistantStateCacheEntry(
-        val appContextRef: java.lang.ref.WeakReference<Context>,
-        val holdsAssistantRole: Boolean,
-        val noAssistantChosen: Boolean,
-        val timestampMs: Long
-    )
-
     private class LaunchIntentCacheEntry(
         val appContextRef: java.lang.ref.WeakReference<Context>,
         val intent: Intent?,
         val timestampMs: Long
     )
-
-    @Volatile
-    private var cachedLaunchAssist: CachedLaunchAssist? = null
-
-    @Volatile
-    private var cachedAssistantState: AssistantStateCacheEntry? = null
 
     private val cachedLaunchIntents = java.util.concurrent.ConcurrentHashMap<String, LaunchIntentCacheEntry>()
 
@@ -204,19 +185,20 @@ internal object GeminiOverlayHandoff {
         return launchSafeIntent(context, AiAssistants.launchIntent(context, provider.assistant, prompt.trim()))
     }
 
-    /** Opens an http(s) [url] safely, routing strictly through Tor Browser when Tor is selected. */
+    /** Opens an http(s) [url] safely through [SafeWebLaunch.forAddress], strictly isolating Tor Browser under Tor. */
     fun openSafeWebUrl(context: Context, url: String): Boolean {
         val trimmed = url.trim()
         if (!trimmed.startsWith("https://", ignoreCase = true) && !trimmed.startsWith("http://", ignoreCase = true)) {
             return false
         }
         val prefs = com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
-        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)) {
-            return openWebViaTor(context, trimmed, prefs)
-        }
-        val intent = CustomSearchUrl.browsableViewIntent(trimmed.toUri())
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return launchSafeIntent(context, intent)
+        val engine = prefs.getString(
+            com.pixel.intelligentsearch.core.data.SettingsManager.SEARCH_ENGINE.name,
+            com.pixel.intelligentsearch.core.data.SettingsManager.SEARCH_ENGINE.default
+        ).orEmpty()
+        val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, trimmed, engine)
+        return launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open &&
+            launchSafeIntent(context, launch.intent)
     }
 
     /** Shares [uri] (+ optional [prompt]) into Gemini (blocked when Tor is the search engine). */
@@ -373,20 +355,8 @@ internal object GeminiOverlayHandoff {
     /** Launches Google's official floating Gemini Live overlay over the current screen. */
     fun openScreenContext(context: Context): Boolean = openGeminiLive(context)
 
-    private fun launchAssistMethod(searchManager: SearchManager?): Method? {
-        if (searchManager == null) return null
-        val cls = searchManager.javaClass
-        cachedLaunchAssist?.let { if (it.ownerClass === cls) return it.method }
-        return runCatching {
-            cls.methods.find { method ->
-                method.name == "launchAssist" &&
-                    method.parameterTypes.size == 1 &&
-                    method.parameterTypes[0] == Bundle::class.java
-            }
-        }.getOrNull().also {
-            cachedLaunchAssist = CachedLaunchAssist(cls, it)
-        }
-    }
+    private fun launchAssistMethod(searchManager: SearchManager?): Method? =
+        SystemAssistantBridge.launchAssistMethod(searchManager)
 
     private fun cachedLaunchIntentForPackage(context: Context, packageName: String): Intent? {
         val appCtx = context.applicationContext ?: context
@@ -446,34 +416,10 @@ internal object GeminiOverlayHandoff {
     }
 
     private fun assistantBlocked(context: Context): Boolean {
-        val appCtx = context.applicationContext ?: context
-        if (!IS_ROBOLECTRIC && launchAssistOverride == null && launchAssistAvailableOverride == null) {
-            val now = SystemClock.elapsedRealtime()
-            cachedAssistantState?.let { entry ->
-                if (entry.appContextRef.get() === appCtx && (now - entry.timestampMs) in 0..ROLE_CACHE_TTL_MS) {
-                    return entry.holdsAssistantRole || entry.noAssistantChosen
-                }
-            }
-        }
-        val holds = holdsAssistantRole(context)
-        val none = !holds && noAssistantChosen(context)
-        if (!IS_ROBOLECTRIC && launchAssistOverride == null && launchAssistAvailableOverride == null) {
-            cachedAssistantState = AssistantStateCacheEntry(
-                appContextRef = java.lang.ref.WeakReference(appCtx),
-                holdsAssistantRole = holds,
-                noAssistantChosen = none,
-                timestampMs = SystemClock.elapsedRealtime()
-            )
-        }
-        return holds || none
+        val state = SystemAssistantBridge.assistantRoleState(
+            context = context,
+            bypassCache = launchAssistOverride != null || launchAssistAvailableOverride != null
+        )
+        return state.holdsAssistantRole || state.noAssistantChosen
     }
-
-    private fun holdsAssistantRole(context: Context): Boolean = runCatching {
-        context.getSystemService(RoleManager::class.java)
-            ?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
-    }.getOrDefault(false)
-
-    private fun noAssistantChosen(context: Context): Boolean = runCatching {
-        Settings.Secure.getString(context.contentResolver, "assistant") == ""
-    }.getOrDefault(false)
 }

@@ -26,7 +26,11 @@ val POPUP_BLUR_BEHIND_RADIUS: Dp = 10.dp
  * Set only in unit tests (build.gradle.kts): Robolectric can't blur behind windows, so screens are drawn as on a phone
  * that has blur on. Never set on a phone.
  */
-private val BLUR_IN_TESTS: Boolean? = System.getProperty("intelligentsearch.test.crossWindowBlur")?.toBooleanStrictOrNull()
+private val BLUR_IN_TESTS: Boolean? = if (com.pixel.intelligentsearch.BuildConfig.DEBUG) {
+    System.getProperty("intelligentsearch.test.crossWindowBlur")?.toBooleanStrictOrNull()
+} else {
+    null
+}
 
 private class ConstantBooleanState(override val value: Boolean) : State<Boolean>
 
@@ -70,12 +74,17 @@ private object SharedCrossWindowBlurObserver {
         runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
 
     fun stateFor(windowManager: WindowManager): State<Boolean> = synchronized(entries) {
-        val entry = entries.getOrPut(windowManager) { Entry(readEnabledNow(windowManager)) }
-        if (entry.refCount == 0) {
-            val current = readEnabledNow(windowManager)
-            if (entry.state.value != current) entry.state.value = current
+        val existing = entries[windowManager]
+        if (existing != null) {
+            if (existing.refCount == 0) {
+                val current = readEnabledNow(windowManager)
+                if (existing.state.value != current) existing.state.value = current
+            }
+            return@synchronized existing.state
         }
-        entry.state
+        val created = Entry(readEnabledNow(windowManager))
+        entries[windowManager] = created
+        created.state
     }
 
     fun acquire(windowManager: WindowManager, executor: Executor) {
@@ -100,7 +109,19 @@ private object SharedCrossWindowBlurObserver {
  */
 @Composable
 fun rememberCrossWindowBlurEnabled(): State<Boolean> {
-    if (BLUR_IN_TESTS != null) return if (BLUR_IN_TESTS) TRUE_BLUR_STATE else FALSE_BLUR_STATE
+    if (com.pixel.intelligentsearch.BuildConfig.DEBUG) {
+        val testBlur = BLUR_IN_TESTS
+        if (testBlur != null) return if (testBlur) TRUE_BLUR_STATE else FALSE_BLUR_STATE
+    }
+    return rememberRawCrossWindowBlurEnabled()
+}
+
+/**
+ * Shared ref-counted [WindowManager.isCrossWindowBlurEnabled] state without the `crossWindowBlur` test override,
+ * allowing callers with their own test property (such as `Glass.kt`) to share the exact same system listener.
+ */
+@Composable
+internal fun rememberRawCrossWindowBlurEnabled(): State<Boolean> {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext ?: context }
     val windowManager = remember(context, appContext) {

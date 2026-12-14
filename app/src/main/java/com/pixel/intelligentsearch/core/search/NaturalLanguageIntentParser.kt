@@ -66,52 +66,64 @@ import java.util.Locale
  */
 object NaturalLanguageIntentParser {
 
-    // Compiled once: parse() runs on every keystroke, so no pattern may be built per call.
-    // Longest first, so "set an alarm for 7am" isn't read as "set an alarm" followed by "for 7am".
-    private val ALARM_PREFIXES = listOf(
-        "set an alarm for ", "set an alarm at ", "set an alarm ", "set alarm for ", "set alarm at ", "set alarm ",
-        "alarm for ", "alarm at ", "alarm ", "wake me up at ", "wake me up ", "wake me "
-    )
-    private val CALENDAR_TRIGGERS = listOf("add meeting ", "new meeting ", "meeting ", "add event ", "schedule ", "new event ")
-    private val CALL_TRIGGERS = listOf("call ", "dial ", "phone ")
-    private val NAV_TRIGGERS = listOf("directions to ", "navigate to ", "route to ", "take me to ")
-    private val HOME_NAVIGATION_PHRASES = setOf("directions home", "navigate home", "take me home", "route home")
+    private val ALARM_PREFIXES get() = TimeRules.ALARM_PREFIXES
+    private val CALENDAR_TRIGGERS get() = TimeRules.CALENDAR_TRIGGERS
+    private val CALL_TRIGGERS get() = MsgRules.CALL_TRIGGERS
+    private val NAV_TRIGGERS get() = MsgRules.NAV_TRIGGERS
+    private val HOME_NAVIGATION_PHRASES get() = MsgRules.HOME_NAVIGATION_PHRASES
 
-    // Recipient names are Unicode letters/digits so "text José hi" and "message Zoë saying ok" parse, with the marks
-    // names and numbers are written with: "O'Brien", "Jean-Luc", "+1 (415) 555-0100".
     private const val RECIPIENT = "[\\p{L}\\p{N}_\\s'’.+\\-()]"
-    // Longest first so "whatsapp business" matches before "whatsapp".
     private const val MESSENGER_NAMES = "whatsapp\\s+business|whatsapp|telegram|signal"
     private const val MESSAGE_VERBS = "message|text|send message to|send text to|$MESSENGER_NAMES"
-    private val MESSAGE_REGEX = Regex(
-        "^($MESSAGE_VERBS)\\s+($RECIPIENT+?)(?:\\s+(?:on|via)\\s+($MESSENGER_NAMES))?(?:\\s*[:,]\\s*|\\s+(?:that|saying|to)\\s+)(.+)$",
-        RegexOption.IGNORE_CASE
-    )
-    // "text mom hello": nothing marks where the name ends, so it is only known once a contact (or a number) answers.
-    private val MESSAGE_WITHOUT_SEPARATOR_REGEX = Regex("^($MESSAGE_VERBS)\\s+(.+)$", RegexOption.IGNORE_CASE)
-    private val WORD_REGEX = Regex("\\S+")
+    private val MESSAGE_REGEX get() = MsgRules.MESSAGE_REGEX
+    private val MESSAGE_WITHOUT_SEPARATOR_REGEX get() = MsgRules.MESSAGE_WITHOUT_SEPARATOR_REGEX
+    private val WORD_REGEX get() = MsgRules.WORD_REGEX
     /** The most words a name is tried with when nothing marks where it ends ("text mary ann smith hi"). */
     private const val MAX_RECIPIENT_WORDS = 4
-    private val NAME_TOKEN_SPLIT = Regex("[^\\p{L}\\p{N}]+")
-    private val MARKS_REGEX = Regex("\\p{M}+")
+    private val NAME_TOKEN_SPLIT get() = MsgRules.NAME_TOKEN_SPLIT
+    private val MARKS_REGEX get() = MsgRules.MARKS_REGEX
+    private val NOT_A_NAME get() = MsgRules.NOT_A_NAME
 
-    /**
-     * Words that, right after "text", "message" or "whatsapp", start a search rather than name someone: the small words
-     * of "text to speech", "message in a bottle", "text me when you get home", and the things "text editor", "message
-     * board" and "whatsapp web" are. A contact's name is never one of them, so they never pick a recipient.
-     */
-    private val NOT_A_NAME = setOf(
-        "to", "me", "in", "for", "a", "an", "the", "my", "your", "our", "his", "her", "their", "on", "at", "of", "from",
-        "with", "and", "or", "about", "this", "that", "these", "is", "it", "its", "how", "what", "when", "where", "why",
-        "saying", "all", "every", "everyone", "someone", "somebody", "people", "back", "not", "no", "free", "best",
-        "editor", "editors", "board", "boards", "box", "file", "files", "art", "generator", "font", "fonts", "format",
-        "message", "messages", "text", "texts", "app", "apps", "web", "desktop", "online", "bubble", "bubbles", "size",
-        "style", "styles", "color", "tone", "tones", "template", "templates", "scanner", "converter", "translator",
-        "speech", "voice", "video", "chat", "chats", "group", "groups", "backup", "status", "business", "settings",
-        "sticker", "stickers", "emoji", "symbol", "symbols", "number", "numbers", "recovery", "deleted", "delete",
-        "forwarding", "notification", "notifications", "alert", "alerts", "blocker", "spam", "download", "update",
-        "channel", "channels", "bot", "bots", "strength", "booster", "bars"
-    )
+    /** Deferred holder for messaging, calling, and navigation regexes/tables. */
+    private object MsgRules {
+        val CALL_TRIGGERS = listOf("call ", "dial ", "phone ")
+        val NAV_TRIGGERS = listOf("directions to ", "navigate to ", "route to ", "take me to ")
+        val HOME_NAVIGATION_PHRASES = setOf("directions home", "navigate home", "take me home", "route home")
+        val MESSAGE_REGEX = Regex(
+            "^($MESSAGE_VERBS)\\s+($RECIPIENT+?)(?:\\s+(?:on|via)\\s+($MESSENGER_NAMES))?(?:\\s*[:,]\\s*|\\s+(?:that|saying|to)\\s+)(.+)$",
+            RegexOption.IGNORE_CASE
+        )
+        val MESSAGE_WITHOUT_SEPARATOR_REGEX = Regex("^($MESSAGE_VERBS)\\s+(.+)$", RegexOption.IGNORE_CASE)
+        val WORD_REGEX = Regex("\\S+")
+        val NAME_TOKEN_SPLIT = Regex("[^\\p{L}\\p{N}]+")
+        val MARKS_REGEX = Regex("\\p{M}+")
+        val INITIAL_REGEX = Regex("\\p{L}\\.?")
+        val POSSESSIVE_REGEX = Regex("^([\\p{L}\\p{M}]+)['’]s?$")
+        val ON_MESSENGER_PREFIX_REGEX = Regex("^(?:on|via)\\s+($MESSENGER_NAMES)\\b\\s*", RegexOption.IGNORE_CASE)
+        val JOINED_NAMES_REGEX = Regex("(?:^|\\s)(?:and|&|or|\\+|n)(?:\\s|$)", RegexOption.IGNORE_CASE)
+        val TROUBLESHOOTING = Regex(
+            "^(?:(?:not|won'?t|doesn'?t|isn'?t|can'?t|cannot|didn'?t|aren'?t|wasn'?t|stopped|stuck)\\s+" +
+                "(?:(?:be|being|get|getting)\\s+)?(?:send(?:s|ing)?|sent|deliver(?:s|ed|ing)?|go(?:es|ing)?\\s+through|" +
+                "fail(?:s|ed|ing)?|load(?:s|ed|ing)?|receiv(?:e|es|ed|ing)|show(?:s|ing)?\\s+up)" +
+                "(?:\\s+(?:any\\s+|my\\s+|the\\s+|group\\s+)?(?:messages?|texts?|sms|mms|imessages?|pictures?|photos?|pics?|" +
+                "images?|videos?|attachments?|links?|gifs?|emojis?|codes?|verification\\s+codes?))?" +
+                "(?:\\s+(?:to|on|from|with)\\s+(?:an?\\s+)?(?:android|iphone|ios|samsung|pixel|my\\s+phone|wi-?fi))?\\W*$|" +
+                "(?:not|won'?t|doesn'?t|isn'?t|aren'?t|stopped)\\s+work(?:s|ing)?\\W*$|keeps\\s+fail(?:s|ing)?(?!\\p{L}))",
+            RegexOption.IGNORE_CASE
+        )
+        val NOT_A_NAME = setOf(
+            "to", "me", "in", "for", "a", "an", "the", "my", "your", "our", "his", "her", "their", "on", "at", "of", "from",
+            "with", "and", "or", "about", "this", "that", "these", "is", "it", "its", "how", "what", "when", "where", "why",
+            "saying", "all", "every", "everyone", "someone", "somebody", "people", "back", "not", "no", "free", "best",
+            "editor", "editors", "board", "boards", "box", "file", "files", "art", "generator", "font", "fonts", "format",
+            "message", "messages", "text", "texts", "app", "apps", "web", "desktop", "online", "bubble", "bubbles", "size",
+            "style", "styles", "color", "tone", "tones", "template", "templates", "scanner", "converter", "translator",
+            "speech", "voice", "video", "chat", "chats", "group", "groups", "backup", "status", "business", "settings",
+            "sticker", "stickers", "emoji", "symbol", "symbols", "number", "numbers", "recovery", "deleted", "delete",
+            "forwarding", "notification", "notifications", "alert", "alerts", "blocker", "spam", "download", "update",
+            "channel", "channels", "bot", "bots", "strength", "booster", "bars"
+        )
+    }
 
     internal data class ParsedRecipientQuery(
         val wholeTokens: List<String>,
@@ -162,10 +174,8 @@ object NaturalLanguageIntentParser {
         return namesContact(parsed, nameTokens(contactName))
     }
 
-    // A lone letter, maybe with a dot: an initial ("sarah c", "john f.").
-    private val INITIAL_REGEX = Regex("\\p{L}\\.?")
-    // A word that owns the next ("smith's", "james'"): "text will smith's wife" is no message to Will Smith.
-    private val POSSESSIVE_REGEX = Regex("^([\\p{L}\\p{M}]+)['’]s?$")
+    private val INITIAL_REGEX get() = MsgRules.INITIAL_REGEX
+    private val POSSESSIVE_REGEX get() = MsgRules.POSSESSIVE_REGEX
 
     // Letters with no accent to take off ("ø", "ß") are written as people type them without the key, as the search
     // does, so "bjorn" names Bjørn and "strasse" Straße.
@@ -173,455 +183,403 @@ object NaturalLanguageIntentParser {
         java.text.Normalizer.normalize(QueryNormalizer.foldLetters(text), java.text.Normalizer.Form.NFD)
             .replace(MARKS_REGEX, "").lowercase(Locale.ROOT).split(NAME_TOKEN_SPLIT).filter { it.isNotEmpty() }
 
-    // The units a time from now is read in: "10 minutes", "1.5 hours", "2 days", "1h". The unit must end there: "in 5
-    // minutes" used to match as "in 5 min" and leave "utes" in the title. A digit may follow it, as in "1h30m".
     private const val RELATIVE_UNITS = "(minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?|m)(?!\\p{L})"
     private const val RELATIVE_PART = "(?<![\\d.,])\\d+(?:[.,]\\d+)?\\s*$RELATIVE_UNITS"
-    // "1 hour and a half", and "1 hour 30": a bare number after the last unit counts in the next smaller one ("2 hours
-    // 15" is 2 h 15 min), at the end or before "to" ("remind me in 1 hour 30 to call").
     private const val RELATIVE_HALF = "\\s+and\\s+a\\s+half(?!\\p{L})"
     private const val RELATIVE_TRAILING = "\\s*(?<![\\d.,])\\d{1,2}(?=\\s*$|\\s+to\\b)"
-    // Every part of an amount counts: "1 hour 30 minutes", "2 hours and 15 minutes" and "1h30m" kept only the first.
     private const val RELATIVE_AMOUNT = "$RELATIVE_PART(?:\\s*(?:,\\s*|and\\s+)?$RELATIVE_PART)*(?:$RELATIVE_HALF|$RELATIVE_TRAILING)?"
-    private val RELATIVE_HALF_REGEX = Regex("^\\s*and\\s+a\\s+half", RegexOption.IGNORE_CASE)
-    private val RELATIVE_TRAILING_REGEX = Regex("^\\s*(\\d{1,2})")
-    // The amount in words: "an hour", "half an hour", "a half hour", "an hour and a half".
     private const val RELATIVE_WORDS =
         "(?:half\\s+an?\\s+hour|an?\\s+half\\s+hour|half\\s+hour|an?\\s+(?:minute|hour|day|week)(?:\\s+and\\s+a\\s+half)?)(?!\\p{L})"
-    private val RELATIVE_PART_REGEX = Regex("(\\d+(?:[.,]\\d+)?)\\s*$RELATIVE_UNITS", RegexOption.IGNORE_CASE)
-    private val RELATIVE_WORD_UNIT_REGEX = Regex("minute|hour|day|week", RegexOption.IGNORE_CASE)
-    // "in 10 minutes", "in an hour". "In" must be a word of its own: "check the cabin 2 hours" is not "in 2 hours".
-    private val RELATIVE_TIME_REGEX = Regex("\\bin\\s+(?:$RELATIVE_AMOUNT|$RELATIVE_WORDS)", RegexOption.IGNORE_CASE)
-    // An alarm given a duration can only mean that long from now, so "alarm for 10 minutes" needs no "in". Words
-    // still do, so "alarm at a minute past 7" isn't a minute from now.
-    private val ALARM_DURATION_REGEX = Regex("(?:\\bin\\s+)?$RELATIVE_AMOUNT|\\bin\\s+$RELATIVE_WORDS", RegexOption.IGNORE_CASE)
-    // "10 to 7" and "quarter past 6" are clock times said another way: not 10 o'clock, so no alarm rather than a wrong one.
-    private val SPOKEN_CLOCK_REGEX = Regex("\\b(?:\\d{1,2}|quarter|half)\\s+(?:to|past|after|before)\\s+\\d", RegexOption.IGNORE_CASE)
-    // An amount (a number or number words) and any unit of time, whether it can be read or not.
     private const val SPOKEN_DURATION =
         "(?:(?:\\d+(?:[.,]\\d+)?(?!\\d)|(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|" +
             "thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|" +
             "eighty|ninety|hundred|half|couple|few|several|and|of)\\b)[\\s-]*){1,4}" +
             "(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|fortnights?|months?|years?|yrs?)\\b"
-    // A time from now that can't be read ("in two hours", "in 30 seconds", "in 3 months"): the phrase is then not
-    // taken as an event or reminder at all rather than one set for now. "In" must be followed by an amount (a number
-    // or a number word), so words that merely sit in the task, "fill in hours tomorrow at 9", are left to be read.
-    private val UNREAD_RELATIVE_TIME_REGEX = Regex("\\bin\\s+$SPOKEN_DURATION", RegexOption.IGNORE_CASE)
-    // The same for an alarm, "in" or not: "alarm 5 seconds" is not 5 o'clock.
-    private val UNREAD_ALARM_DURATION_REGEX = Regex("\\b$SPOKEN_DURATION", RegexOption.IGNORE_CASE)
-    // "am" or "pm", also written "a.m.", "p.m" or "p m"; only the letter is kept.
     private const val MERIDIEM = "\\s*([ap])\\.?\\s?m\\b\\.?"
-    // Minutes follow a colon or a dot ("6:30", "6.30pm"). In an event or reminder a dot counts only with "at" or
-    // am/pm, so "budget 12.50" is not a time.
-    private val EXPLICIT_TIME_REGEX = Regex(
-        "\\b(?:(at)\\s+)?(\\d{1,2})(?:([:.])(\\d{2}))?(?:$MERIDIEM|\\s*o['’]?clock\\b|\\b)",
-        RegexOption.IGNORE_CASE
-    )
-    // "730pm": the hour and minutes run together, which only am/pm makes a time.
-    private val COMPACT_TIME_REGEX = Regex("\\b(\\d{1,2})(\\d{2})(?=$MERIDIEM)", RegexOption.IGNORE_CASE)
-    // "2-3pm", "from 2 to 3pm", "10:30-11am", "at 2-3": a time range, which starts at its first time.
-    private val TIME_RANGE_REGEX = Regex(
-        "(?:\\b(from|at)\\s+)?(?<![\\d/.:,-])\\b(\\d{1,2})(?:[:.](\\d{2}))?(?:$MERIDIEM)?\\s*(?:-|–|—|\\bto\\b|\\buntil\\b|\\btill\\b)" +
-            "\\s*(\\d{1,2})(?:[:.](\\d{2}))?(?:$MERIDIEM)?(?![\\d/:])",
-        RegexOption.IGNORE_CASE
-    )
-    // What, left in a task once its clock time is read, is another time the reader couldn't place: "at 1930", "at 7
-    // 30"'s "30", a second "6pm".
-    private val LEFTOVER_TIME_REGEX = Regex("\\bat\\s+\\d|\\b\\d{1,2}(?:[:.]\\d{2})?$MERIDIEM|\\b\\d{1,2}:\\d{2}\\b", RegexOption.IGNORE_CASE)
-    private val MINUTES_AFTER_REGEX = Regex("^\\s+\\d{2}\\b")
-    // An alarm is only a time of day, so a space can part the hour from the minutes too: "alarm 6 30".
-    private val CLOCK_TIME_REGEX = Regex("\\b(\\d{1,2})(?:([:.\\s])(\\d{2}))?(?:$MERIDIEM|\\s*o['’]?clock\\b|\\b)", RegexOption.IGNORE_CASE)
-    private val NOON_OR_MIDNIGHT_REGEX = Regex("\\b(noon|midday|midnight)\\b", RegexOption.IGNORE_CASE)
-    // Whole words only, so "read todays report" keeps its "todays" and "today's report" its "'s". Quick notes write
-    // tomorrow "tmrw", "tmr" or "tmw".
-    private val TOMORROW_REGEX = Regex("\\b(?:tomorrow|tmrw|tmr|tmw)\\b(?!['’]\\w)", RegexOption.IGNORE_CASE)
-    private val TONIGHT_REGEX = Regex("\\btonight\\b(?!['’]\\w)", RegexOption.IGNORE_CASE)
-    private val TODAY_REGEX = Regex("\\btoday\\b(?!['’]\\w)", RegexOption.IGNORE_CASE)
-    private val RELATIVE_DAY_REGEXES = listOf(
-        Triple(TOMORROW_REGEX, 1L, NamedDay.TOMORROW),
-        Triple(TONIGHT_REGEX, 0L, NamedDay.TONIGHT),
-        Triple(TODAY_REGEX, 0L, NamedDay.TODAY)
-    )
-    private val NAMED_DAY_PRIORITY = listOf(
-        NamedDay.TONIGHT, NamedDay.TOMORROW, NamedDay.TODAY, NamedDay.WEEKDAY, NamedDay.DATE
-    )
-    // "at noon", "at 12 noon", "midnight".
-    private val NOON_OR_MIDNIGHT_TIME_REGEX = Regex("\\b(?:at\\s+)?(?:12\\s+)?(noon|midday|midnight)\\b", RegexOption.IGNORE_CASE)
-    // "this evening", "in the morning", "tomorrow night", "friday afternoon", "thanksgiving morning": the part of a
-    // day, which a day word may come before ("today", "tomorrow" and every weekday end in "day").
-    private val PART_OF_DAY_REGEX = Regex(
-        "(?:\\b(this|in\\s+the)\\s+|(?<=(?:tomorrow|tmrw|tmr|tmw|day|eve|christmas|xmas|halloween|thanksgiving|easter)\\s))" +
-            "(morning|afternoon|evening|night)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    /** The hour a part of the day starts at when no time is given: "this evening" is 6 PM, "tomorrow night" 8 PM. */
-    private val PART_OF_DAY_HOURS = mapOf("morning" to 9, "afternoon" to 13, "evening" to 18, "night" to 20)
-    private val DAY_AFTER_TOMORROW_REGEX = Regex("\\b(?:the\\s+)?day\\s+after\\s+tomorrow\\b", RegexOption.IGNORE_CASE)
-    // "next week", not "next week's".
-    private val NEXT_WEEK_REGEX = Regex("\\bnext\\s+week\\b(?!['’])", RegexOption.IGNORE_CASE)
-    // A date may be said with what it's for: "appointment for nov 12", "submit by friday".
     private const val DATE_LEAD = "(?:\\b(?:on|for|by)\\s+)?"
-    // A month and day, either way round: "dec 5", "december 5th, 2027", "on the 5th of december", "5 dec".
     private const val MONTHS =
         "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|" +
             "oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?"
     private const val DATE_YEAR = "(?:,?\\s+(20\\d{2})\\b)?"
-    // The day is not an hour: "dec 5 pm" and "dec 5:30" are left to be read as times.
-    private val MONTH_DAY_REGEX = Regex(
-        "$DATE_LEAD\\b$MONTHS\\s*(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\s*(?:[:.]\\d|[ap]\\.?\\s?m\\b))$DATE_YEAR",
-        RegexOption.IGNORE_CASE
-    )
-    private val DAY_MONTH_REGEX = Regex(
-        "$DATE_LEAD(?:\\bthe\\s+)?\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?$MONTHS$DATE_YEAR",
-        RegexOption.IGNORE_CASE
-    )
-    // "on 11/5", "12/5/2027": the month or the day first as the phone's region writes dates ([monthBeforeDay]).
-    private val NUMERIC_DATE_REGEX = Regex(
-        "(?:\\b(on|for|by)\\s+)?(?<![\\d/.:,])\\b(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![/\\d])",
-        RegexOption.IGNORE_CASE
-    )
-    /** "first" to "thirty-first", the days of a month written out. */
-    private val SPELLED_ORDINALS: Map<String, Int> = buildMap {
-        val units = listOf("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
-        units.forEachIndexed { index, word -> put(word, index + 1); put("twenty-$word", index + 21) }
-        listOf("tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth",
-            "eighteenth", "nineteenth", "twentieth").forEachIndexed { index, word -> put(word, index + 10) }
-        put("thirtieth", 30)
-        put("thirty-first", 31)
-    }
-    private val SPELLED_ORDINAL = SPELLED_ORDINALS.keys.sortedByDescending { it.length }.joinToString("|") { it.replace("-", "[\\s-]") }
-    // "on the 1st", "by the 21st", "on the fifteenth": a day of this month or the next that has it. It takes "on",
-    // "for" or "by": "the 3rd" alone is as often a chapter or a floor.
-    private val ORDINAL_DAY_REGEX = Regex(
-        "\\b(on|for|by)\\s+(?:(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)|the\\s+($SPELLED_ORDINAL))(?![\\p{L}\\p{N}])",
-        RegexOption.IGNORE_CASE
-    )
-    // "the 12th", "12th", "the fifth" with no "on": a date only with a clock time right after it ("dentist the 12th at
-    // 10am"). Left anywhere else, and not describing the word after it, it is a date the reader can't place.
-    private val BARE_ORDINAL_REGEX = Regex(
-        "(?<![\\p{L}\\p{N}])(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)(?![\\p{L}\\p{N}])|\\bthe\\s+($SPELLED_ORDINAL)(?![\\p{L}\\p{N}])",
-        RegexOption.IGNORE_CASE
-    )
-    // "in may", "in march 2027": the first of that month.
-    private val MONTH_ALONE_REGEX = Regex("\\bin\\s+$MONTHS$DATE_YEAR", RegexOption.IGNORE_CASE)
-    /** Reads the days named for an occasion ("christmas", "valentine's day", "thanksgiving"), as date maths does. */
-    private val OCCASIONS = DateMathEngine()
-    private val OCCASION_NAMES = OCCASIONS.occasionNames.sortedByDescending { it.length }.joinToString("|") { name ->
-        name.replace(".", "\\.").replace("'", "['’]").replace(" ", "\\s+")
-    }
-    // "on christmas", "for valentine's day": the occasion's next date.
-    private val OCCASION_REGEX = Regex("\\b(on|for)\\s+(?:the\\s+)?($OCCASION_NAMES)(?!\\p{L})", RegexOption.IGNORE_CASE)
-    /**
-     * Days of the year the reader has no date for ("on juneteenth", "for passover", "on payday", "super bowl sunday").
-     * A day named "<words> day" ("on election day") is found by [hasUnreadDayLeft] instead.
-     */
     private const val UNKNOWN_HOLIDAYS =
         "juneteenth|hanukk?ah|chanukk?ah|kwanzaa|diwali|eid|ramadan|passover|rosh\\s+hashanah?|yom\\s+kippur|purim|lent|" +
             "mardi\\s+gras|cinco\\s+de\\s+mayo|super\\s+bowl|payday|pay\\s+day|(?:lunar|chinese)\\s+new\\s+year|bank\\s+holiday"
-    /**
-     * Days whose date depends on the country or the person ("mother's day", "labor day", "my birthday"): never read,
-     * so a phrase that names one for when it is no reminder rather than one set for now.
-     */
-    private val UNREAD_OCCASION_REGEX = Regex(
-        "\\b(on|for|by)\\s+(?:the\\s+)?(?:mother['’]?s\\s+day|father['’]?s\\s+day|memorial\\s+day|labou?r\\s+day|" +
-            "good\\s+friday|cyber\\s+monday|(?:my|his|her|their|your|our|\\p{L}+['’]s)\\s+(?:birthday|bday|anniversary))(?!\\p{L})",
-        RegexOption.IGNORE_CASE
-    )
-    /**
-     * Words that may come right after a date ("on the 3rd at 2pm", "for christmas tomorrow", "on the 5th to pay
-     * rent"). Any other word is one the date describes, "the 3rd floor", "christmas presents", "the first time", so
-     * the date words are then part of the task, not when it is.
-     */
-    private val DATE_FOLLOWERS = setOf(
-        "at", "by", "on", "in", "to", "and", "or", "then", "from", "until", "till", "before", "after", "around", "about",
-        "with", "for", "so", "but", "if", "when", "while", "every", "this", "next", "coming", "please", "today", "tonight",
-        "tomorrow", "tmrw", "tmr", "tmw", "morning", "afternoon", "evening", "night", "noon", "midday", "midnight", "sunday", "monday",
-        "tuesday", "wednesday", "thursday", "friday", "saturday", "because", "re", "regarding", "as", "since", "unless",
-        "again", "too", "also", "instead"
-    )
-    /**
-     * When-words that need a clock time with them ("before bed", "at lunch", "over lunch", "with dinner", "after
-     * supper", "after church", "by eod", "later"): they say no hour, so a phrase with nothing else to say one is no
-     * reminder rather than one set for now.
-     */
-    private val UNTIMED_WHEN_REGEX = Regex(
-        "\\b(?:before|after)\\s+(?:bed|bedtime|work|school|class|lunch|dinner|breakfast|supper|brunch|church|mass)\\b|" +
-            "\\b(?:at|by|around|during|over|with)\\s+(?:lunch|lunchtime|dinner|dinnertime|breakfast|brunch|supper|" +
-            "bedtime|eod|cob|close\\s+of\\s+business)\\b|" +
-            "\\bend\\s+of\\s+(?:the\\s+)?(?:day|business\\s+day|workday)\\b|\\beod\\b|\\blater(?:\\s+on)?\\s*$",
-        RegexOption.IGNORE_CASE
-    )
     private const val FULL_MONTHS =
         "january|february|march|april|may|june|july|august|september|october|november|december"
-    /**
-     * When-words left in a task once everything readable is out ("this weekend", "next month", "by june", "end of the
-     * week", "half past 5"): a time that can't be read, so the phrase is no event or reminder, rather than one set for
-     * now with the words in its title.
-     */
-    private val UNREAD_DATE_REGEX = Regex(
-        "\\b(?:next|this|coming)\\s+(?:week|weekend|month|year)\\b(?!['’])|\\b(?:on|at|over)\\s+the\\s+weekend\\b|" +
-            "\\b(?:end|beginning|start|middle)\\s+of\\s+(?:the\\s+)?(?:week|month|year|$FULL_MONTHS)\\b|" +
-            "\\b(?:by|before|until|till|after|during|early|late|mid|in)\\s+(?:$FULL_MONTHS)\\b|" +
-            "\\b(?:quarter|half)\\s+(?:past|to|after|before)\\b|\\b(?:this|in\\s+the)\\s+(?:morning|afternoon|evening|night)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    private val MONTH_ABBREVIATIONS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-    internal val WHITESPACE_REGEX = Regex("\\s+")
-    private val LEADING_TO_REGEX = Regex("^to\\s+", RegexOption.IGNORE_CASE)
-    // What a title is left with when the time words came out from between commas: "meeting on friday, dec 4 at 3pm".
-    private val STRAY_PUNCTUATION = charArrayOf(',', ';', ':', '-', ' ')
-    // "meeting with john" names the meeting by who it's with, "meeting at the office" by where; the title says so,
-    // "Meeting with john" and "Meeting w/ bob", not "with john" and "w/ bob".
-    private val MEETING_PREPOSITION_REGEX = Regex("^(?:with|w/|about|re|for|on|at|in)\\s", RegexOption.IGNORE_CASE)
-    private val WEEKDAYS = listOf("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
-    /** Weekdays as quick notes shorten them ("fri", "tues"), by the full name. */
-    private val SHORT_WEEKDAYS = mapOf(
-        "sun" to "sunday", "mon" to "monday", "tue" to "tuesday", "tues" to "tuesday", "wed" to "wednesday",
-        "weds" to "wednesday", "thu" to "thursday", "thur" to "thursday", "thurs" to "thursday", "fri" to "friday",
-        "sat" to "saturday"
-    )
-    private val WEEKDAY_WORDS = (WEEKDAYS + SHORT_WEEKDAYS.keys).sortedByDescending { it.length }.joinToString("|")
-    // "on friday", "this friday", "next tuesday", "this coming monday", "fri": "next" is the one in next week. "Black
-    // friday", "good friday" and "cyber monday" are days of their own, and "c'mon" is no Monday. "Saturday's game" names
-    // a thing, not when.
-    private val WEEKDAY_REGEX = Regex(
-        "(?:\\b(on|for|by)\\s+)?(?:\\b(next|this\\s+coming|this|coming)\\s+)?(?<!black\\s)(?<!good\\s)(?<!cyber\\s)(?<!['’])\\b($WEEKDAY_WORDS)\\b(?!['’])\\.?",
-        RegexOption.IGNORE_CASE
-    )
-    // "friday the 13th", "tuesday, 11/10", "monday nov 2": a weekday said with its date.
-    private val WEEKDAY_DATE_REGEX = Regex(
-        "(?<!['’])\\b($WEEKDAY_WORDS)\\b\\.?,?\\s+(?:(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)(?![\\p{L}\\p{N}])|" +
-            "the\\s+($SPELLED_ORDINAL)(?![\\p{L}\\p{N}])|(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![/\\d])|(?=$MONTHS))",
-        RegexOption.IGNORE_CASE
-    )
-    /** Words before a short weekday that make it a thing: "the sun", "my sat score", "get some sun". */
-    private val DETERMINERS = setOf(
-        "the", "a", "an", "my", "your", "his", "her", "our", "their", "its", "some", "more", "any", "no", "much", "enough", "less"
-    )
-    // A clock time right after a word: "fri 2pm", "fri at 2", "the 12th at 10am", "sat noon".
-    private val TIME_FOLLOWS_REGEX = Regex(
-        "^\\s*,?\\s*(?:(?:at|@)\\s*\\d|\\d{1,2}(?:[:.]\\d{2})?$MERIDIEM|\\d{1,2}:\\d{2}|(?:at\\s+)?(?:noon|midday|midnight)\\b)",
-        RegexOption.IGNORE_CASE
-    )
-
     private const val CLOCK_WORDS = "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
-    // A number of minutes said in words, as in "ten past five" or "twenty-five to six".
     private const val SPOKEN_NUMBERS = "(?:twenty|thirty|forty|fifty)(?:[\\s-](?:one|two|three|four|five|six|seven|eight|nine))?|" +
         "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|" +
         "eighteen|nineteen|a\\s+quarter"
-    /**
-     * When-words outside what the reader reads ([readDay] lists what it does), wherever they sit: a time said roughly
-     * ("at 7ish", "noonish") or the spoken way ("at 10 to 7", "20 past 6"), a day counted from another ("a week from today", "2 days from now", "the week after
-     * next", "after 2 days"), part of a week ("early next week", "by the end of next week"), the sun ("at dawn", "at
-     * sunset") or "at night", a task that repeats ("every monday", "each morning", "the 1st of every month", "on
-     * weekdays"), a day misspelled or gone ("tomorow", "tonite", "yesterday"), "asap", "soon", "in a bit", a bound on a
-     * day ("before friday", "until the 5th", "from monday", "by christmas"), a day counted back from another ("2 days
-     * before christmas", "the day before thanksgiving"), the nth weekday of a month ("the second friday of november"),
-     * "a week on friday", and a holiday the reader has no date for ([UNKNOWN_HOLIDAYS]). Also: a clock time said in
-     * words ("ten past five", "twenty to six") or the British "half five" (5:30, "half 6" included), a day of the month
-     * with no "the" ("on twelfth"), a task done so many times a day ("twice a day", "once a day"), a season ("this
-     * summer", "next spring"), "the wee hours", "month end", the slang of a part of the day after a day ("tomorrow
-     * eve", "this aft", "this avo"), and a time that is a moment of the user's own ("when i get home", "once we land").
-     */
-    private val NEVER_READ_REGEX = Regex(
-        "\\d\\s*-?\\s*ish\\b|\\b(?:noon|midday|midnight|$CLOCK_WORDS)-?ish\\b|" +
-            "\\bat\\s+\\d{1,2}\\s+(?:to|past|after|before)\\s+\\d|\\b\\d{1,2}\\s+(?:past|after)\\s+\\d|" +
-            "(?<!\\bday\\s)\\b(?:from|after)\\s+(?:now|today|tomorrow|tonight|next)\\b|\\bweek\\s+after\\b|" +
-            "\\b(?:after|within)\\s+$SPOKEN_DURATION|\\b$SPOKEN_DURATION\\s+(?:from|later|after|hence|ago)\\b|" +
-            "\\b(?:early|late|mid|(?:end|beginning|start|middle|rest)\\s+of)[\\s-]+(?:the\\s+)?(?:next|this|coming)\\s+(?:week|month|year)\\b|" +
-            "\\b(?:at|by|before|after|around|until|till|from|toward|towards)\\s+(?:dawn|dusk|sunrise|sunset|sundown|sunup|" +
-            "daybreak|nightfall|first\\s+light|night)\\b|" +
-            "\\b(?:every|each)\\s+(?:other\\s+|single\\s+|\\d+\\s*|few\\s+|couple\\s+of\\s+)?(?:day|week|month|year|hour|minute|" +
-            "morning|afternoon|evening|night|weekday|weekend|time|$WEEKDAY_WORDS)s?\\b|\\bof\\s+(?:the|this|next|every|each|a)\\s+month\\b|" +
-            "\\b(?:weekdays|weekends|weeknights|sundays|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays)\\b|" +
-            "\\b(?:yesterday|tomorow|tommorow|tommorrow|tomorrw|tmorrow|tomoro|tomorro|2morrow|2moro|2morow|tonite|2nite|" +
-            "tonigt|tonght|tomoz|2day|asap|soon)\\b|\\bin\\s+a\\s+(?:bit|while|sec|moment|jiffy|few|little\\s+(?:bit|while))\\b|" +
-            "(?<!\\bday\\s)\\b(?:before|after|until|till|til)\\s+(?:the\\s+)?(?:\\d|(?:$WEEKDAY_WORDS|today|tomorrow|tonight|next)\\b|$MONTHS)|" +
-            "\\bfrom\\s+(?:(?:$WEEKDAY_WORDS)\\b|$MONTHS)|" +
-            "\\b(?:before|after|until|till|til|by|since|around|from)\\s+(?:the\\s+)?(?:$OCCASION_NAMES)(?!\\p{L})|" +
-            "\\b$SPOKEN_DURATION\\s+(?:before|prior\\s+to)\\b|\\b(?:day|night|morning|evening|weekend)\\s+(?:before|prior\\s+to)\\b|" +
-            "\\b(?:first|second|third|fourth|fifth|last|[1-5](?:st|nd|rd|th))\\s+(?:$WEEKDAY_WORDS|weekday|weekend|day|week)\\s+(?:of|in)\\b|" +
-            "\\b(?:a|one|1)\\s+week\\s+on\\s+(?:$WEEKDAY_WORDS)\\b|" +
-            "\\b(?:on|for|by|before|after|until|till|til|since|from|over|during|around|through)\\s+(?:the\\s+)?(?:$UNKNOWN_HOLIDAYS)\\b|" +
-            "\\b(?:$UNKNOWN_HOLIDAYS|ash|palm|holy|maundy|shrove|fat|giving)\\s+(?:$WEEKDAY_WORDS)\\b|" +
-            "\\b(?:$SPOKEN_NUMBERS|quarter|half)[\\s-]+(?:past|to|after|before|til|till)\\s+(?:$CLOCK_WORDS|\\d)|" +
-            "\\bhalf\\s+(?:$CLOCK_WORDS|\\d{1,2}(?![\\d/]))|" +
-            "\\b(?:on|by|until|till)\\s+(?:$SPELLED_ORDINAL)(?![\\p{L}\\p{N}])|" +
-            "\\b(?:once|twice|thrice|(?:\\d+|two|three|four|five|six|several|many)\\s+times)\\s+(?:a|an|per|each|every)\\s+" +
-            "(?:day|week|month|year|hour|night|morning|evening)\\b|\\bper\\s+(?:day|week|month|year|hour|night)\\b|" +
-            "\\b(?:this|next|coming|last|in\\s+the|by|until|till|over\\s+the|during\\s+the|for\\s+the|early|late|mid|" +
-            "(?:end|start|beginning|middle)\\s+of(?:\\s+the)?)[\\s-]+(?:summer|winter|spring|fall|autumn)\\b|" +
-            "\\b(?:wee|small)\\s+hours\\b|\\b(?:month|year|quarter)[\\s-]?end\\b|" +
-            "\\b(?:today|tomorrow|tmrw|tmr|tmw|tonight|this|$WEEKDAY_WORDS)\\s+(?:eve|evo|aft|avo|arvo|arvos)\\b|" +
-            "\\b(?:when|once|as\\s+soon\\s+as|whenever)\\s+(?:i|i'm|im|we|we're|you|he|she|they|it)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    /**
-     * A clock time said roughly or as a bound ("around 7", "about 5pm", "by 5", "before 9am", "between 2 and 3"), or in
-     * words ("at seven"): unread, unless the word after it is one the number describes ("about 3 things", "at one
-     * point").
-     */
-    private val ROUGH_TIME_REGEX = Regex(
-        "\\b(?:(?:around|about|approx\\.?|approximately|roughly|circa|by|before|after|until|till|til|between|" +
-            "no\\s+later\\s+than)\\s+(?:\\d{1,2}(?:[:.]\\d{2})?|noon|midday|midnight|$CLOCK_WORDS)|" +
-            "at\\s+(?:$CLOCK_WORDS))(?:$MERIDIEM|\\s*o['’]?clock\\b)?(?![\\p{L}\\p{N}/])",
-        RegexOption.IGNORE_CASE
-    )
-    /**
-     * Words that say a task repeats ("take vitamins daily", "weekly"), or a rough part of the day ("in the early
-     * afternoon", "late morning"): unread, unless they describe the word after them ("the weekly report", "a late
-     * night snack").
-     */
-    private val REPEAT_OR_ROUGH_PART_REGEX = Regex(
-        "\\b(?:daily|weekly|monthly|yearly|annually|nightly|hourly|biweekly|fortnightly|" +
-            "(?:early|late|mid)[\\s-]+(?:morning|afternoon|evening|night)|mid(?:morning|afternoon|evening))\\b",
-        RegexOption.IGNORE_CASE
-    )
-    // A month beside a day ("december first", "the fifth of december"), "on december", or "of" any month. A clock
-    // time after it is no day: "call june 5pm".
-    private val MONTH_LEFT_REGEX = Regex(
-        "\\b$MONTHS\\s*(?:\\d(?!\\d?\\s*(?:[:.]\\d|[ap]\\.?\\s?m\\b))|(?:$SPELLED_ORDINAL)\\b)|(?:\\b\\d{1,2}(?:st|nd|rd|th)?|\\b(?:$SPELLED_ORDINAL))\\s+(?:of\\s+)?$MONTHS|" +
-            "\\bof\\s+$MONTHS|\\bon\\s+(?:$FULL_MONTHS)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    private val SHORT_WEEKDAY_LEFT_REGEX = Regex("(?<!['’])\\b(?:${SHORT_WEEKDAYS.keys.joinToString("|")})\\b", RegexOption.IGNORE_CASE)
-    // "on election day", "for veterans day", "by payday": a day named for something, which the reader has no date for
-    // unless it is one of [OCCASIONS]'s. "For the day" and "on a day" name none.
-    private val NAMED_DAY_LEFT_REGEX = Regex(
-        "\\b(?:on|for|by|before|after|until|till|til|since)\\s+(?:the\\s+)?" +
-            "((?:(?!(?:the|a|an|this|that|each|every|one|per)\\s)\\p{L}+['’]?s?\\s+){1,3}day|\\p{L}+day)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    // A misspelled weekday ("wensday", "thrusday", "fryday"): a day that can't be read.
-    private val UNKNOWN_WEEKDAY_REGEX = Regex("\\b(?:mo|tu|we|th|fr|sa|su)\\p{L}{0,7}day\\b", RegexOption.IGNORE_CASE)
-    /** Words [UNKNOWN_WEEKDAY_REGEX] finds that are no misspelling. */
-    private val KNOWN_DAY_WORDS = WEEKDAYS.toSet() + "weekday"
 
-    // "@ 5" is "at 5", and "6 in the am" is "6 am": the same clock time, written the quick-note or spoken way. An "@"
-    // inside a word, as in an email address, is left alone.
-    private val AT_SIGN_REGEX = Regex("(?<![\\p{L}\\p{N}])@\\s*(?=\\d)")
-    private val TRAILING_AT_BEFORE_TIME_REGEX = Regex("(?:^|\\s)at\\s*$", RegexOption.IGNORE_CASE)
-    private val ALARM_LABEL_LEAD_REGEX = Regex("^(?:(?:for|to|called|labeled|labelled|named)(?:\\s+|$))+", RegexOption.IGNORE_CASE)
-    private val EXPLICIT_ALARM_LABEL_REGEX = Regex("\\s+(?:called|labeled|labelled|named)\\s+(.+)$", RegexOption.IGNORE_CASE)
-    private val IN_THE_MERIDIEM_REGEX = Regex("(?<=\\d)\\s+in\\s+the\\s+([ap])\\.?\\s?m\\b\\.?", RegexOption.IGNORE_CASE)
-    // "at 5 sharp", "9am sharp": the same time, said firmly. "Sharp" was left in the task ("Call mom sharp").
-    private val SHARP_REGEX = Regex("(\\d|(?<!\\p{L})[ap]\\.?m\\b\\.?|o['’]?clock|\\bnoon|\\bmidnight)\\s+sharp\\b", RegexOption.IGNORE_CASE)
-    // "this time tomorrow", "same time next week": now's minute on the day named ([extractTemporalInfo]).
-    private val SAME_TIME_REGEX = Regex("\\b(?:this|same|the\\s+same)\\s+time\\b", RegexOption.IGNORE_CASE)
-    // A time zone said after a clock time: "at 5pm eastern", "3pm my time", "9am london time", and in up to three
-    // words before "time": "at 5 new york time", "9am east coast time", "at 5 dad's time". The words may not start
-    // with one that joins on another part of the phrase ("at 6 to check the time", "in 5 minutes' time"). Zone
-    // abbreviations ("est", "cet") are [WHEN_WORDS] wherever they are.
-    private val ZONE_AFTER_TIME_REGEX = Regex(
-        "(?:\\d|(?<!\\p{L})[ap]\\.?m\\b\\.?)\\s*(?:(?:eastern|pacific|central|mountain|atlantic|alaska|hawaii)\\b|" +
-            "(?!(?:minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|years?|to|for|and|or|then|the|a|an|this|that|" +
-            "every|each|at|on|in|by|with|of|from|is|it|same|some|any|no|what)['’]?\\s)" +
-            "(?:[\\p{L}'’]+\\s+){0,2}[\\p{L}'’]+\\s+time\\b)|" +
-            "\\b(?:eastern|pacific|central|mountain|atlantic|alaska|hawaii)\\s+(?:standard\\s+|daylight\\s+)?time\\b",
-        RegexOption.IGNORE_CASE
-    )
-    /**
-     * A clock time with a place right after it: "3pm new york", "9am london", "10am sydney". The time is that place's,
-     * which the reader can't convert, so it is no action rather than the phone's own hour.
-     */
-    private val PLACE_AFTER_TIME_REGEX = Regex(
-        "(?:\\d|(?<!\\p{L})[ap]\\.?m\\b\\.?)\\s+(?:new\\s+york|nyc|ny|london|paris|berlin|madrid|rome|amsterdam|dublin|" +
-            "lisbon|zurich|stockholm|moscow|istanbul|dubai|delhi|new\\s+delhi|mumbai|bangalore|bengaluru|india|singapore|" +
-            "hong\\s+kong|hk|beijing|shanghai|tokyo|seoul|manila|jakarta|bangkok|sydney|melbourne|brisbane|perth|auckland|" +
-            "los\\s+angeles|san\\s+francisco|sf|seattle|chicago|denver|dallas|houston|boston|miami|atlanta|phoenix|toronto|" +
-            "vancouver|montreal|mexico\\s+city|sao\\s+paulo|são\\s+paulo|rio|buenos\\s+aires|johannesburg|cairo|lagos|" +
-            "nairobi|uk|britain|england|europe|asia|australia|japan|china|germany|france|spain|italy|brazil|canada|mexico|" +
-            "east\\s+coast|west\\s+coast|hawaii|alaska)(?!\\p{L})",
-        RegexOption.IGNORE_CASE
-    )
-    /**
-     * A token of three or four letters right after a clock time ("2pm sgt", "10am hkt", "at 9 aet"): a time zone
-     * abbreviation when it isn't one of these everyday words, as the list of zones can never be whole.
-     */
-    private val TOKEN_AFTER_TIME_REGEX = Regex(
-        "(?:\\d{1,2}(?:[:.]\\d{2})?\\s*[ap]\\.?m\\b\\.?|\\b\\d{1,2}[:.]\\d{2}\\b|\\bat\\s+\\d{1,2}\\b)\\s+(\\p{L}{3,4})(?![\\p{L}'’.\\-])",
-        RegexOption.IGNORE_CASE
-    )
-    /** Everyday words of three or four letters that may follow a clock time in a task ([TOKEN_AFTER_TIME_REGEX]). */
-    private val WORDS_AFTER_TIME = setOf(
-        // Small words
-        "and", "the", "for", "with", "then", "from", "till", "next", "this", "that", "each", "both", "also", "plus", "but",
-        "not", "nor", "when", "once", "via", "per", "near", "over", "into", "onto", "upon", "just", "only", "too", "all",
-        "any", "some", "more", "less", "our", "his", "her", "its", "your", "them", "they", "you", "him", "she", "who",
-        "out", "off", "back", "down", "here", "sure", "pls", "plz", "now", "yes", "okay", "fyi", "ish",
-        // Days and their short forms, which the reader reads itself
-        "tmrw", "tmr", "tmw", "tmro", "nite", "mon", "tue", "tues", "wed", "weds", "thu", "thur", "thurs", "fri", "sat",
-        "sun", "noon", "jan", "feb", "mar", "apr", "may", "jun", "june", "jul", "july", "aug", "sep", "sept", "oct",
-        "nov", "dec", "eod", "asap", "week", "hrs", "mins", "min", "secs", "sec", "hour", "days",
-        // Things to do and plans
-        "call", "text", "meet", "pick", "drop", "take", "get", "see", "eat", "buy", "pay", "run", "ring", "send", "book",
-        "wake", "feed", "walk", "fix", "cook", "make", "bake", "play", "read", "sign", "pack", "wash", "mow", "help", "ask",
-        "tell", "let", "stop", "open", "shut", "lock", "move", "join", "log", "post", "file", "sort", "fill", "park", "rest",
-        "nap", "mom", "dad", "mum", "bro", "sis", "kid", "kids", "baby", "wife", "son", "team", "boss", "crew",
-        "gym", "work", "home", "room", "desk", "car", "bus", "bank", "shop", "cafe", "club", "pool", "yoga", "golf", "test",
-        "exam", "quiz", "chat", "demo", "sync", "prep", "meds", "pill", "pills", "dog", "vet", "doc", "appt", "mtg", "conf",
-        "food", "tea", "date", "trip", "game", "show", "talk", "zoom", "bins", "mass", "swim", "jog", "hike", "ride",
-        "bath", "pray", "dine", "pub", "bar", "lab", "gig", "hair", "spa"
-    )
-    // Zone abbreviations that are no everyday word, wherever they are. Those that are ("wet", "cat", "art") count only
-    // right after a time ([TOKEN_AFTER_TIME_REGEX]).
-    private val TIME_ZONES = listOf(
-        "est", "edt", "pst", "pdt", "cst", "cdt", "mst", "mdt", "et", "pt", "ct", "mt", "gmt", "utc", "bst", "cet", "cest",
-        "ist", "aest", "aedt", "jst", "kst", "hst", "akst", "akdt", "eet", "eest", "nzst", "nzdt", "aet", "acst", "acdt",
-        "awst", "sgt", "hkt", "msk", "brt", "ast", "adt", "nst", "ndt", "pht", "wib", "sast", "pkt", "ict", "irst", "gst",
-        "clt", "nzt"
-    )
-    /**
-     * The words of when a task may not hold ([isPlainTask]): day, weekday and month names and their short forms, today,
-     * tonight and tomorrow and how quick notes write them, the parts of the day and their slang, am and pm, "o'clock",
-     * weeks and how notes shorten them ("wk", "nxt"), weekends, "midweek", end-of-day words, meal times said as one
-     * word ("lunchtime"), "every" and "everyday" (a task that repeats), days said another way ("mañana", "nye",
-     * "vday") and time zones. A word left in a task once the reader is done is one it didn't read:
-     * "call mom nxt week at 5" was a reminder for today, "a week tomorrow" for tomorrow. Names that are as often an
-     * everyday word or a name ("may", "march", "april", "june", "jan", "dec", "sun", "sat", "wed") count only beside a
-     * day ([hasUnreadDayLeft]), so "call april at 5" and "get some sun at 2pm" stay tasks.
-     */
-    private val WHEN_WORDS: Set<String> = buildSet {
-        addAll(WEEKDAYS)
-        addAll(WEEKDAYS.map { it + "s" })
-        addAll(listOf("mon", "tue", "tues", "thu", "thur", "thurs", "fri", "weds"))
-        addAll(listOf("january", "february", "july", "august", "september", "october", "november", "december"))
-        addAll(listOf("feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov"))
-        addAll(listOf(
-            "today", "tonight", "tomorrow", "yesterday", "tmrw", "tmr", "tmw", "tmrow", "tmro", "tomm", "tomoz", "tonite", "nite",
-            "morning", "mornings", "mornin", "morn", "afternoon", "afternoons", "arvo", "evening", "evenings", "night", "nights",
-            "noon", "midday", "midnight", "am", "pm", "oclock", "o'clock", "weekend", "weekends", "wknd", "wkend", "wk", "wks",
-            "weekday", "weekdays", "weeknight", "weeknights", "fortnight", "eod", "eow", "eom", "eoy", "cob", "eob", "asap",
-            "soon", "later", "week", "weeks", "nxt", "midweek", "every", "everyday", "lunchtime", "dinnertime", "suppertime",
-            "teatime", "breakfasttime", "mañana", "manana", "nye", "vday"
-        ))
-        addAll(TIME_ZONES)
-    }
-    /** The words of when a typo of which ([nearWhenWord]) is no task word either. */
-    private val TYPO_TARGETS = WEEKDAYS + listOf(
-        "january", "february", "august", "september", "october", "november", "december", "today", "tonight", "tomorrow",
-        "yesterday", "tmrw", "morning", "afternoon", "evening", "midnight", "weekend"
-    )
-    // Tomorrow typed fast: "tommrow", "tommorw", "tomorrowww".
-    private val TOMORROW_SHAPE_REGEX = Regex("to{0,2}m+o{0,2}r+o{0,2}w*")
-    // Phrases of when a task may not hold: "first thing", a holiday ("christmas presents", "halloween party", "diwali
-    // lights", "st patricks", "v-day"), "or so", "or two". Not the [UNKNOWN_HOLIDAYS] that are as often a thing ("the
-    // super bowl", "lent").
-    private val WHEN_PHRASE_REGEX = Regex(
-        "\\bfirst\\s+thing\\b|\\b(?:$OCCASION_NAMES|juneteenth|hanukk?ah|chanukk?ah|kwanzaa|diwali|eid|ramadan|passover|" +
-            "rosh\\s+hashanah?|yom\\s+kippur|purim|mardi\\s+gras|cinco\\s+de\\s+mayo|day\\s+of\\s+the\\s+dead|" +
-            "st\\.?\\s+patrick['’]?s?|st\\.?\\s+paddy['’]?s?|paddy['’]?s\\s+day|v[\\s-]day)(?!\\p{L})|" +
-            "\\bor\\s+(?:so|two|three|four|five|six|seven|eight|nine|ten|more|less|later|earlier)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    /** What a task's words may start or end with besides letters: punctuation, quotes and brackets. */
+    private val RELATIVE_HALF_REGEX get() = TimeRules.RELATIVE_HALF_REGEX
+    private val RELATIVE_TRAILING_REGEX get() = TimeRules.RELATIVE_TRAILING_REGEX
+    private val RELATIVE_PART_REGEX get() = TimeRules.RELATIVE_PART_REGEX
+    private val RELATIVE_WORD_UNIT_REGEX get() = TimeRules.RELATIVE_WORD_UNIT_REGEX
+    private val RELATIVE_TIME_REGEX get() = TimeRules.RELATIVE_TIME_REGEX
+    private val ALARM_DURATION_REGEX get() = TimeRules.ALARM_DURATION_REGEX
+    private val SPOKEN_CLOCK_REGEX get() = TimeRules.SPOKEN_CLOCK_REGEX
+    private val UNREAD_RELATIVE_TIME_REGEX get() = TimeRules.UNREAD_RELATIVE_TIME_REGEX
+    private val UNREAD_ALARM_DURATION_REGEX get() = TimeRules.UNREAD_ALARM_DURATION_REGEX
+    private val EXPLICIT_TIME_REGEX get() = TimeRules.EXPLICIT_TIME_REGEX
+    private val COMPACT_TIME_REGEX get() = TimeRules.COMPACT_TIME_REGEX
+    private val TIME_RANGE_REGEX get() = TimeRules.TIME_RANGE_REGEX
+    private val LEFTOVER_TIME_REGEX get() = TimeRules.LEFTOVER_TIME_REGEX
+    private val MINUTES_AFTER_REGEX get() = TimeRules.MINUTES_AFTER_REGEX
+    private val CLOCK_TIME_REGEX get() = TimeRules.CLOCK_TIME_REGEX
+    private val NOON_OR_MIDNIGHT_REGEX get() = TimeRules.NOON_OR_MIDNIGHT_REGEX
+    private val TOMORROW_REGEX get() = TimeRules.TOMORROW_REGEX
+    private val TONIGHT_REGEX get() = TimeRules.TONIGHT_REGEX
+    private val TODAY_REGEX get() = TimeRules.TODAY_REGEX
+    private val RELATIVE_DAY_REGEXES get() = TimeRules.RELATIVE_DAY_REGEXES
+    private val NAMED_DAY_PRIORITY get() = TimeRules.NAMED_DAY_PRIORITY
+    private val NOON_OR_MIDNIGHT_TIME_REGEX get() = TimeRules.NOON_OR_MIDNIGHT_TIME_REGEX
+    private val PART_OF_DAY_REGEX get() = TimeRules.PART_OF_DAY_REGEX
+    private val PART_OF_DAY_HOURS get() = TimeRules.PART_OF_DAY_HOURS
+    private val DAY_AFTER_TOMORROW_REGEX get() = TimeRules.DAY_AFTER_TOMORROW_REGEX
+    private val NEXT_WEEK_REGEX get() = TimeRules.NEXT_WEEK_REGEX
+    private val MONTH_DAY_REGEX get() = TimeRules.MONTH_DAY_REGEX
+    private val DAY_MONTH_REGEX get() = TimeRules.DAY_MONTH_REGEX
+    private val NUMERIC_DATE_REGEX get() = TimeRules.NUMERIC_DATE_REGEX
+    private val SPELLED_ORDINALS get() = TimeRules.SPELLED_ORDINALS
+    private val ORDINAL_DAY_REGEX get() = TimeRules.ORDINAL_DAY_REGEX
+    private val BARE_ORDINAL_REGEX get() = TimeRules.BARE_ORDINAL_REGEX
+    private val MONTH_ALONE_REGEX get() = TimeRules.MONTH_ALONE_REGEX
+    private val OCCASIONS get() = TimeRules.OCCASIONS
+    private val OCCASION_REGEX get() = TimeRules.OCCASION_REGEX
+    private val UNREAD_OCCASION_REGEX get() = TimeRules.UNREAD_OCCASION_REGEX
+    private val DATE_FOLLOWERS get() = TimeRules.DATE_FOLLOWERS
+    private val UNTIMED_WHEN_REGEX get() = TimeRules.UNTIMED_WHEN_REGEX
+    private val UNREAD_DATE_REGEX get() = TimeRules.UNREAD_DATE_REGEX
+    private val MONTH_ABBREVIATIONS get() = TimeRules.MONTH_ABBREVIATIONS
+    internal val WHITESPACE_REGEX get() = TimeRules.WHITESPACE_REGEX
+    private val LEADING_TO_REGEX get() = TimeRules.LEADING_TO_REGEX
+    private val STRAY_PUNCTUATION get() = TimeRules.STRAY_PUNCTUATION
+    private val MEETING_PREPOSITION_REGEX get() = TimeRules.MEETING_PREPOSITION_REGEX
+    private val WEEKDAYS get() = TimeRules.WEEKDAYS
+    private val SHORT_WEEKDAYS get() = TimeRules.SHORT_WEEKDAYS
+    private val WEEKDAY_REGEX get() = TimeRules.WEEKDAY_REGEX
+    private val WEEKDAY_DATE_REGEX get() = TimeRules.WEEKDAY_DATE_REGEX
+    private val DETERMINERS get() = TimeRules.DETERMINERS
+    private val TIME_FOLLOWS_REGEX get() = TimeRules.TIME_FOLLOWS_REGEX
+    private val NEVER_READ_REGEX get() = TimeRules.NEVER_READ_REGEX
+    private val ROUGH_TIME_REGEX get() = TimeRules.ROUGH_TIME_REGEX
+    private val REPEAT_OR_ROUGH_PART_REGEX get() = TimeRules.REPEAT_OR_ROUGH_PART_REGEX
+    private val MONTH_LEFT_REGEX get() = TimeRules.MONTH_LEFT_REGEX
+    private val SHORT_WEEKDAY_LEFT_REGEX get() = TimeRules.SHORT_WEEKDAY_LEFT_REGEX
+    private val NAMED_DAY_LEFT_REGEX get() = TimeRules.NAMED_DAY_LEFT_REGEX
+    private val UNKNOWN_WEEKDAY_REGEX get() = TimeRules.UNKNOWN_WEEKDAY_REGEX
+    private val KNOWN_DAY_WORDS get() = TimeRules.KNOWN_DAY_WORDS
+    private val AT_SIGN_REGEX get() = TimeRules.AT_SIGN_REGEX
+    private val TRAILING_AT_BEFORE_TIME_REGEX get() = TimeRules.TRAILING_AT_BEFORE_TIME_REGEX
+    private val ALARM_LABEL_LEAD_REGEX get() = TimeRules.ALARM_LABEL_LEAD_REGEX
+    private val EXPLICIT_ALARM_LABEL_REGEX get() = TimeRules.EXPLICIT_ALARM_LABEL_REGEX
+    private val IN_THE_MERIDIEM_REGEX get() = TimeRules.IN_THE_MERIDIEM_REGEX
+    private val SHARP_REGEX get() = TimeRules.SHARP_REGEX
+    private val SAME_TIME_REGEX get() = TimeRules.SAME_TIME_REGEX
+    private val ZONE_AFTER_TIME_REGEX get() = TimeRules.ZONE_AFTER_TIME_REGEX
+    private val PLACE_AFTER_TIME_REGEX get() = TimeRules.PLACE_AFTER_TIME_REGEX
+    private val TOKEN_AFTER_TIME_REGEX get() = TimeRules.TOKEN_AFTER_TIME_REGEX
+    private val WORDS_AFTER_TIME get() = TimeRules.WORDS_AFTER_TIME
+    private val TIME_ZONES get() = TimeRules.TIME_ZONES
+    private val WHEN_WORDS get() = TimeRules.WHEN_WORDS
+    private val TYPO_TARGETS get() = TimeRules.TYPO_TARGETS
+    private val TOMORROW_SHAPE_REGEX get() = TimeRules.TOMORROW_SHAPE_REGEX
+    private val WHEN_PHRASE_REGEX get() = TimeRules.WHEN_PHRASE_REGEX
     internal val TASK_WORD_TRIM = charArrayOf(',', '.', ';', ':', '!', '?', '"', '“', '”', '\'', '‘', '’', '(', ')', '[', ']', '…')
-    /** Marks that may stand alone between a task's words: "pay rent - landlord", "milk & eggs", "lunch w/ sam". */
-    private val STANDALONE_MARKS = setOf("-", "–", "—", "&", "w/", "w/o")
-    // Clock faces (🕐 to 🕧) say an hour; other emoji only decorate a task.
+    private val STANDALONE_MARKS get() = TimeRules.STANDALONE_MARKS
     private val CLOCK_FACES = 0x1F550..0x1F567
-    // Letters, with an apostrophe, hyphen or dot inside ("mom's", "follow-up", "o'brien", "a.m").
-    private val PLAIN_WORD_REGEX = Regex("[\\p{L}\\p{M}]+(?:['’.\\-][\\p{L}\\p{M}]+)*")
+    private val PLAIN_WORD_REGEX get() = TimeRules.PLAIN_WORD_REGEX
+
+    /** Deferred holder for all date/time/calendar/alarm regexes and DateMathEngine so keystroke 1 never compiles them. */
+    private object TimeRules {
+        val ALARM_PREFIXES = listOf(
+            "set an alarm for ", "set an alarm at ", "set an alarm ", "set alarm for ", "set alarm at ", "set alarm ",
+            "alarm for ", "alarm at ", "alarm ", "wake me up at ", "wake me up ", "wake me "
+        )
+        val CALENDAR_TRIGGERS = listOf("add meeting ", "new meeting ", "meeting ", "add event ", "schedule ", "new event ")
+        val RELATIVE_HALF_REGEX = Regex("^\\s*and\\s+a\\s+half", RegexOption.IGNORE_CASE)
+        val RELATIVE_TRAILING_REGEX = Regex("^\\s*(\\d{1,2})")
+        val RELATIVE_PART_REGEX = Regex("(\\d+(?:[.,]\\d+)?)\\s*$RELATIVE_UNITS", RegexOption.IGNORE_CASE)
+        val RELATIVE_WORD_UNIT_REGEX = Regex("minute|hour|day|week", RegexOption.IGNORE_CASE)
+        val RELATIVE_TIME_REGEX = Regex("\\bin\\s+(?:$RELATIVE_AMOUNT|$RELATIVE_WORDS)", RegexOption.IGNORE_CASE)
+        val ALARM_DURATION_REGEX = Regex("(?:\\bin\\s+)?$RELATIVE_AMOUNT|\\bin\\s+$RELATIVE_WORDS", RegexOption.IGNORE_CASE)
+        val SPOKEN_CLOCK_REGEX = Regex("\\b(?:\\d{1,2}|quarter|half)\\s+(?:to|past|after|before)\\s+\\d", RegexOption.IGNORE_CASE)
+        val UNREAD_RELATIVE_TIME_REGEX = Regex("\\bin\\s+$SPOKEN_DURATION", RegexOption.IGNORE_CASE)
+        val UNREAD_ALARM_DURATION_REGEX = Regex("\\b$SPOKEN_DURATION", RegexOption.IGNORE_CASE)
+        val EXPLICIT_TIME_REGEX = Regex(
+            "\\b(?:(at)\\s+)?(\\d{1,2})(?:([:.])(\\d{2}))?(?:$MERIDIEM|\\s*o['’]?clock\\b|\\b)",
+            RegexOption.IGNORE_CASE
+        )
+        val COMPACT_TIME_REGEX = Regex("\\b(\\d{1,2})(\\d{2})(?=$MERIDIEM)", RegexOption.IGNORE_CASE)
+        val TIME_RANGE_REGEX = Regex(
+            "(?:\\b(from|at)\\s+)?(?<![\\d/.:,-])\\b(\\d{1,2})(?:[:.](\\d{2}))?(?:$MERIDIEM)?\\s*(?:-|–|—|\\bto\\b|\\buntil\\b|\\btill\\b)" +
+                "\\s*(\\d{1,2})(?:[:.](\\d{2}))?(?:$MERIDIEM)?(?![\\d/:])",
+            RegexOption.IGNORE_CASE
+        )
+        val LEFTOVER_TIME_REGEX = Regex("\\bat\\s+\\d|\\b\\d{1,2}(?:[:.]\\d{2})?$MERIDIEM|\\b\\d{1,2}:\\d{2}\\b", RegexOption.IGNORE_CASE)
+        val MINUTES_AFTER_REGEX = Regex("^\\s+\\d{2}\\b")
+        val CLOCK_TIME_REGEX = Regex("\\b(\\d{1,2})(?:([:.\\s])(\\d{2}))?(?:$MERIDIEM|\\s*o['’]?clock\\b|\\b)", RegexOption.IGNORE_CASE)
+        val NOON_OR_MIDNIGHT_REGEX = Regex("\\b(noon|midday|midnight)\\b", RegexOption.IGNORE_CASE)
+        val TOMORROW_REGEX = Regex("\\b(?:tomorrow|tmrw|tmr|tmw)\\b(?!['’]\\w)", RegexOption.IGNORE_CASE)
+        val TONIGHT_REGEX = Regex("\\btonight\\b(?!['’]\\w)", RegexOption.IGNORE_CASE)
+        val TODAY_REGEX = Regex("\\btoday\\b(?!['’]\\w)", RegexOption.IGNORE_CASE)
+        val RELATIVE_DAY_REGEXES = listOf(
+            Triple(TOMORROW_REGEX, 1L, NamedDay.TOMORROW),
+            Triple(TONIGHT_REGEX, 0L, NamedDay.TONIGHT),
+            Triple(TODAY_REGEX, 0L, NamedDay.TODAY)
+        )
+        val NAMED_DAY_PRIORITY = listOf(
+            NamedDay.TONIGHT, NamedDay.TOMORROW, NamedDay.TODAY, NamedDay.WEEKDAY, NamedDay.DATE
+        )
+        val NOON_OR_MIDNIGHT_TIME_REGEX = Regex("\\b(?:at\\s+)?(?:12\\s+)?(noon|midday|midnight)\\b", RegexOption.IGNORE_CASE)
+        val PART_OF_DAY_REGEX = Regex(
+            "(?:\\b(this|in\\s+the)\\s+|(?<=(?:tomorrow|tmrw|tmr|tmw|day|eve|christmas|xmas|halloween|thanksgiving|easter)\\s))" +
+                "(morning|afternoon|evening|night)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val PART_OF_DAY_HOURS = mapOf("morning" to 9, "afternoon" to 13, "evening" to 18, "night" to 20)
+        val DAY_AFTER_TOMORROW_REGEX = Regex("\\b(?:the\\s+)?day\\s+after\\s+tomorrow\\b", RegexOption.IGNORE_CASE)
+        val NEXT_WEEK_REGEX = Regex("\\bnext\\s+week\\b(?!['’])", RegexOption.IGNORE_CASE)
+        val MONTH_DAY_REGEX = Regex(
+            "$DATE_LEAD\\b$MONTHS\\s*(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\s*(?:[:.]\\d|[ap]\\.?\\s?m\\b))$DATE_YEAR",
+            RegexOption.IGNORE_CASE
+        )
+        val DAY_MONTH_REGEX = Regex(
+            "$DATE_LEAD(?:\\bthe\\s+)?\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?$MONTHS$DATE_YEAR",
+            RegexOption.IGNORE_CASE
+        )
+        val NUMERIC_DATE_REGEX = Regex(
+            "(?:\\b(on|for|by)\\s+)?(?<![\\d/.:,])\\b(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![/\\d])",
+            RegexOption.IGNORE_CASE
+        )
+        val SPELLED_ORDINALS: Map<String, Int> = buildMap {
+            val units = listOf("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
+            units.forEachIndexed { index, word -> put(word, index + 1); put("twenty-$word", index + 21) }
+            listOf("tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth",
+                "eighteenth", "nineteenth", "twentieth").forEachIndexed { index, word -> put(word, index + 10) }
+            put("thirtieth", 30)
+            put("thirty-first", 31)
+        }
+        val SPELLED_ORDINAL = SPELLED_ORDINALS.keys.sortedByDescending { it.length }.joinToString("|") { it.replace("-", "[\\s-]") }
+        val ORDINAL_DAY_REGEX = Regex(
+            "\\b(on|for|by)\\s+(?:(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)|the\\s+($SPELLED_ORDINAL))(?![\\p{L}\\p{N}])",
+            RegexOption.IGNORE_CASE
+        )
+        val BARE_ORDINAL_REGEX = Regex(
+            "(?<![\\p{L}\\p{N}])(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)(?![\\p{L}\\p{N}])|\\bthe\\s+($SPELLED_ORDINAL)(?![\\p{L}\\p{N}])",
+            RegexOption.IGNORE_CASE
+        )
+        val MONTH_ALONE_REGEX = Regex("\\bin\\s+$MONTHS$DATE_YEAR", RegexOption.IGNORE_CASE)
+        val OCCASIONS = DateMathEngine()
+        val OCCASION_NAMES = OCCASIONS.occasionNames.sortedByDescending { it.length }.joinToString("|") { name ->
+            name.replace(".", "\\.").replace("'", "['’]").replace(" ", "\\s+")
+        }
+        val OCCASION_REGEX = Regex("\\b(on|for)\\s+(?:the\\s+)?($OCCASION_NAMES)(?!\\p{L})", RegexOption.IGNORE_CASE)
+        val UNREAD_OCCASION_REGEX = Regex(
+            "\\b(on|for|by)\\s+(?:the\\s+)?(?:mother['’]?s\\s+day|father['’]?s\\s+day|memorial\\s+day|labou?r\\s+day|" +
+                "good\\s+friday|cyber\\s+monday|(?:my|his|her|their|your|our|\\p{L}+['’]s)\\s+(?:birthday|bday|anniversary))(?!\\p{L})",
+            RegexOption.IGNORE_CASE
+        )
+        val DATE_FOLLOWERS = setOf(
+            "at", "by", "on", "in", "to", "and", "or", "then", "from", "until", "till", "before", "after", "around", "about",
+            "with", "for", "so", "but", "if", "when", "while", "every", "this", "next", "coming", "please", "today", "tonight",
+            "tomorrow", "tmrw", "tmr", "tmw", "morning", "afternoon", "evening", "night", "noon", "midday", "midnight", "sunday", "monday",
+            "tuesday", "wednesday", "thursday", "friday", "saturday", "because", "re", "regarding", "as", "since", "unless",
+            "again", "too", "also", "instead"
+        )
+        val UNTIMED_WHEN_REGEX = Regex(
+            "\\b(?:before|after)\\s+(?:bed|bedtime|work|school|class|lunch|dinner|breakfast|supper|brunch|church|mass)\\b|" +
+                "\\b(?:at|by|around|during|over|with)\\s+(?:lunch|lunchtime|dinner|dinnertime|breakfast|brunch|supper|" +
+                "bedtime|eod|cob|close\\s+of\\s+business)\\b|" +
+                "\\bend\\s+of\\s+(?:the\\s+)?(?:day|business\\s+day|workday)\\b|\\beod\\b|\\blater(?:\\s+on)?\\s*$",
+            RegexOption.IGNORE_CASE
+        )
+        val UNREAD_DATE_REGEX = Regex(
+            "\\b(?:next|this|coming)\\s+(?:week|weekend|month|year)\\b(?!['’])|\\b(?:on|at|over)\\s+the\\s+weekend\\b|" +
+                "\\b(?:end|beginning|start|middle)\\s+of\\s+(?:the\\s+)?(?:week|month|year|$FULL_MONTHS)\\b|" +
+                "\\b(?:by|before|until|till|after|during|early|late|mid|in)\\s+(?:$FULL_MONTHS)\\b|" +
+                "\\b(?:quarter|half)\\s+(?:past|to|after|before)\\b|\\b(?:this|in\\s+the)\\s+(?:morning|afternoon|evening|night)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val MONTH_ABBREVIATIONS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+        val WHITESPACE_REGEX = Regex("\\s+")
+        val LEADING_TO_REGEX = Regex("^to\\s+", RegexOption.IGNORE_CASE)
+        val STRAY_PUNCTUATION = charArrayOf(',', ';', ':', '-', ' ')
+        val MEETING_PREPOSITION_REGEX = Regex("^(?:with|w/|about|re|for|on|at|in)\\s", RegexOption.IGNORE_CASE)
+        val WEEKDAYS = listOf("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
+        val SHORT_WEEKDAYS = mapOf(
+            "sun" to "sunday", "mon" to "monday", "tue" to "tuesday", "tues" to "tuesday", "wed" to "wednesday",
+            "weds" to "wednesday", "thu" to "thursday", "thur" to "thursday", "thurs" to "thursday", "fri" to "friday",
+            "sat" to "saturday"
+        )
+        val WEEKDAY_WORDS = (WEEKDAYS + SHORT_WEEKDAYS.keys).sortedByDescending { it.length }.joinToString("|")
+        val WEEKDAY_REGEX = Regex(
+            "(?:\\b(on|for|by)\\s+)?(?:\\b(next|this\\s+coming|this|coming)\\s+)?(?<!black\\s)(?<!good\\s)(?<!cyber\\s)(?<!['’])\\b($WEEKDAY_WORDS)\\b(?!['’])\\.?",
+            RegexOption.IGNORE_CASE
+        )
+        val WEEKDAY_DATE_REGEX = Regex(
+            "(?<!['’])\\b($WEEKDAY_WORDS)\\b\\.?,?\\s+(?:(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)(?![\\p{L}\\p{N}])|" +
+                "the\\s+($SPELLED_ORDINAL)(?![\\p{L}\\p{N}])|(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![/\\d])|(?=$MONTHS))",
+            RegexOption.IGNORE_CASE
+        )
+        val DETERMINERS = setOf(
+            "the", "a", "an", "my", "your", "his", "her", "our", "their", "its", "some", "more", "any", "no", "much", "enough", "less"
+        )
+        val TIME_FOLLOWS_REGEX = Regex(
+            "^\\s*,?\\s*(?:(?:at|@)\\s*\\d|\\d{1,2}(?:[:.]\\d{2})?$MERIDIEM|\\d{1,2}:\\d{2}|(?:at\\s+)?(?:noon|midday|midnight)\\b)",
+            RegexOption.IGNORE_CASE
+        )
+        val NEVER_READ_REGEX = Regex(
+            "\\d\\s*-?\\s*ish\\b|\\b(?:noon|midday|midnight|$CLOCK_WORDS)-?ish\\b|" +
+                "\\bat\\s+\\d{1,2}\\s+(?:to|past|after|before)\\s+\\d|\\b\\d{1,2}\\s+(?:past|after)\\s+\\d|" +
+                "(?<!\\bday\\s)\\b(?:from|after)\\s+(?:now|today|tomorrow|tonight|next)\\b|\\bweek\\s+after\\b|" +
+                "\\b(?:after|within)\\s+$SPOKEN_DURATION|\\b$SPOKEN_DURATION\\s+(?:from|later|after|hence|ago)\\b|" +
+                "\\b(?:early|late|mid|(?:end|beginning|start|middle|rest)\\s+of)[\\s-]+(?:the\\s+)?(?:next|this|coming)\\s+(?:week|month|year)\\b|" +
+                "\\b(?:at|by|before|after|around|until|till|from|toward|towards)\\s+(?:dawn|dusk|sunrise|sunset|sundown|sunup|" +
+                "daybreak|nightfall|first\\s+light|night)\\b|" +
+                "\\b(?:every|each)\\s+(?:other\\s+|single\\s+|\\d+\\s*|few\\s+|couple\\s+of\\s+)?(?:day|week|month|year|hour|minute|" +
+                "morning|afternoon|evening|night|weekday|weekend|time|$WEEKDAY_WORDS)s?\\b|\\bof\\s+(?:the|this|next|every|each|a)\\s+month\\b|" +
+                "\\b(?:weekdays|weekends|weeknights|sundays|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays)\\b|" +
+                "\\b(?:yesterday|tomorow|tommorow|tommorrow|tomorrw|tmorrow|tomoro|tomorro|2morrow|2moro|2morow|tonite|2nite|" +
+                "tonigt|tonght|tomoz|2day|asap|soon)\\b|\\bin\\s+a\\s+(?:bit|while|sec|moment|jiffy|few|little\\s+(?:bit|while))\\b|" +
+                "(?<!\\bday\\s)\\b(?:before|after|until|till|til)\\s+(?:the\\s+)?(?:\\d|(?:$WEEKDAY_WORDS|today|tomorrow|tonight|next)\\b|$MONTHS)|" +
+                "\\bfrom\\s+(?:(?:$WEEKDAY_WORDS)\\b|$MONTHS)|" +
+                "\\b(?:before|after|until|till|til|by|since|around|from)\\s+(?:the\\s+)?(?:$OCCASION_NAMES)(?!\\p{L})|" +
+                "\\b$SPOKEN_DURATION\\s+(?:before|prior\\s+to)\\b|\\b(?:day|night|morning|evening|weekend)\\s+(?:before|prior\\s+to)\\b|" +
+                "\\b(?:first|second|third|fourth|fifth|last|[1-5](?:st|nd|rd|th))\\s+(?:$WEEKDAY_WORDS|weekday|weekend|day|week)\\s+(?:of|in)\\b|" +
+                "\\b(?:a|one|1)\\s+week\\s+on\\s+(?:$WEEKDAY_WORDS)\\b|" +
+                "\\b(?:on|for|by|before|after|until|till|til|since|from|over|during|around|through)\\s+(?:the\\s+)?(?:$UNKNOWN_HOLIDAYS)\\b|" +
+                "\\b(?:$UNKNOWN_HOLIDAYS|ash|palm|holy|maundy|shrove|fat|giving)\\s+(?:$WEEKDAY_WORDS)\\b|" +
+                "\\b(?:$SPOKEN_NUMBERS|quarter|half)[\\s-]+(?:past|to|after|before|til|till)\\s+(?:$CLOCK_WORDS|\\d)|" +
+                "\\bhalf\\s+(?:$CLOCK_WORDS|\\d{1,2}(?![\\d/]))|" +
+                "\\b(?:on|by|until|till)\\s+(?:$SPELLED_ORDINAL)(?![\\p{L}\\p{N}])|" +
+                "\\b(?:once|twice|thrice|(?:\\d+|two|three|four|five|six|several|many)\\s+times)\\s+(?:a|an|per|each|every)\\s+" +
+                "(?:day|week|month|year|hour|night|morning|evening)\\b|\\bper\\s+(?:day|week|month|year|hour|night)\\b|" +
+                "\\b(?:this|next|coming|last|in\\s+the|by|until|till|over\\s+the|during\\s+the|for\\s+the|early|late|mid|" +
+                "(?:end|start|beginning|middle)\\s+of(?:\\s+the)?)[\\s-]+(?:summer|winter|spring|fall|autumn)\\b|" +
+                "\\b(?:wee|small)\\s+hours\\b|\\b(?:month|year|quarter)[\\s-]?end\\b|" +
+                "\\b(?:today|tomorrow|tmrw|tmr|tmw|tonight|this|$WEEKDAY_WORDS)\\s+(?:eve|evo|aft|avo|arvo|arvos)\\b|" +
+                "\\b(?:when|once|as\\s+soon\\s+as|whenever)\\s+(?:i|i'm|im|we|we're|you|he|she|they|it)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val ROUGH_TIME_REGEX = Regex(
+            "\\b(?:(?:around|about|approx\\.?|approximately|roughly|circa|by|before|after|until|till|til|between|" +
+                "no\\s+later\\s+than)\\s+(?:\\d{1,2}(?:[:.]\\d{2})?|noon|midday|midnight|$CLOCK_WORDS)|" +
+                "at\\s+(?:$CLOCK_WORDS))(?:$MERIDIEM|\\s*o['’]?clock\\b)?(?![\\p{L}\\p{N}/])",
+            RegexOption.IGNORE_CASE
+        )
+        val REPEAT_OR_ROUGH_PART_REGEX = Regex(
+            "\\b(?:daily|weekly|monthly|yearly|annually|nightly|hourly|biweekly|fortnightly|" +
+                "(?:early|late|mid)[\\s-]+(?:morning|afternoon|evening|night)|mid(?:morning|afternoon|evening))\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val MONTH_LEFT_REGEX = Regex(
+            "\\b$MONTHS\\s*(?:\\d(?!\\d?\\s*(?:[:.]\\d|[ap]\\.?\\s?m\\b))|(?:$SPELLED_ORDINAL)\\b)|(?:\\b\\d{1,2}(?:st|nd|rd|th)?|\\b(?:$SPELLED_ORDINAL))\\s+(?:of\\s+)?$MONTHS|" +
+                "\\bof\\s+$MONTHS|\\bon\\s+(?:$FULL_MONTHS)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val SHORT_WEEKDAY_LEFT_REGEX = Regex("(?<!['’])\\b(?:${SHORT_WEEKDAYS.keys.joinToString("|")})\\b", RegexOption.IGNORE_CASE)
+        val NAMED_DAY_LEFT_REGEX = Regex(
+            "\\b(?:on|for|by|before|after|until|till|til|since)\\s+(?:the\\s+)?" +
+                "((?:(?!(?:the|a|an|this|that|each|every|one|per)\\s)\\p{L}+['’]?s?\\s+){1,3}day|\\p{L}+day)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val UNKNOWN_WEEKDAY_REGEX = Regex("\\b(?:mo|tu|we|th|fr|sa|su)\\p{L}{0,7}day\\b", RegexOption.IGNORE_CASE)
+        val KNOWN_DAY_WORDS = WEEKDAYS.toSet() + "weekday"
+        val AT_SIGN_REGEX = Regex("(?<![\\p{L}\\p{N}])@\\s*(?=\\d)")
+        val TRAILING_AT_BEFORE_TIME_REGEX = Regex("(?:^|\\s)at\\s*$", RegexOption.IGNORE_CASE)
+        val ALARM_LABEL_LEAD_REGEX = Regex("^(?:(?:for|to|called|labeled|labelled|named)(?:\\s+|$))+", RegexOption.IGNORE_CASE)
+        val EXPLICIT_ALARM_LABEL_REGEX = Regex("\\s+(?:called|labeled|labelled|named)\\s+(.+)$", RegexOption.IGNORE_CASE)
+        val IN_THE_MERIDIEM_REGEX = Regex("(?<=\\d)\\s+in\\s+the\\s+([ap])\\.?\\s?m\\b\\.?", RegexOption.IGNORE_CASE)
+        val SHARP_REGEX = Regex("(\\d|(?<!\\p{L})[ap]\\.?m\\b\\.?|o['’]?clock|\\bnoon|\\bmidnight)\\s+sharp\\b", RegexOption.IGNORE_CASE)
+        val SAME_TIME_REGEX = Regex("\\b(?:this|same|the\\s+same)\\s+time\\b", RegexOption.IGNORE_CASE)
+        val ZONE_AFTER_TIME_REGEX = Regex(
+            "(?:\\d|(?<!\\p{L})[ap]\\.?m\\b\\.?)\\s*(?:(?:eastern|pacific|central|mountain|atlantic|alaska|hawaii)\\b|" +
+                "(?!(?:minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|years?|to|for|and|or|then|the|a|an|this|that|" +
+                "every|each|at|on|in|by|with|of|from|is|it|same|some|any|no|what)['’]?\\s)" +
+                "(?:[\\p{L}'’]+\\s+){0,2}[\\p{L}'’]+\\s+time\\b)|" +
+                "\\b(?:eastern|pacific|central|mountain|atlantic|alaska|hawaii)\\s+(?:standard\\s+|daylight\\s+)?time\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val PLACE_AFTER_TIME_REGEX = Regex(
+            "(?:\\d|(?<!\\p{L})[ap]\\.?m\\b\\.?)\\s+(?:new\\s+york|nyc|ny|london|paris|berlin|madrid|rome|amsterdam|dublin|" +
+                "lisbon|zurich|stockholm|moscow|istanbul|dubai|delhi|new\\s+delhi|mumbai|bangalore|bengaluru|india|singapore|" +
+                "hong\\s+kong|hk|beijing|shanghai|tokyo|seoul|manila|jakarta|bangkok|sydney|melbourne|brisbane|perth|auckland|" +
+                "los\\s+angeles|san\\s+francisco|sf|seattle|chicago|denver|dallas|houston|boston|miami|atlanta|phoenix|toronto|" +
+                "vancouver|montreal|mexico\\s+city|sao\\s+paulo|são\\s+paulo|rio|buenos\\s+aires|johannesburg|cairo|lagos|" +
+                "nairobi|uk|britain|england|europe|asia|australia|japan|china|germany|france|spain|italy|brazil|canada|mexico|" +
+                "east\\s+coast|west\\s+coast|hawaii|alaska)(?!\\p{L})",
+            RegexOption.IGNORE_CASE
+        )
+        val TOKEN_AFTER_TIME_REGEX = Regex(
+            "(?:\\d{1,2}(?:[:.]\\d{2})?\\s*[ap]\\.?m\\b\\.?|\\b\\d{1,2}[:.]\\d{2}\\b|\\bat\\s+\\d{1,2}\\b)\\s+(\\p{L}{3,4})(?![\\p{L}'’.\\-])",
+            RegexOption.IGNORE_CASE
+        )
+        val WORDS_AFTER_TIME = setOf(
+            "and", "the", "for", "with", "then", "from", "till", "next", "this", "that", "each", "both", "also", "plus", "but",
+            "not", "nor", "when", "once", "via", "per", "near", "over", "into", "onto", "upon", "just", "only", "too", "all",
+            "any", "some", "more", "less", "our", "his", "her", "its", "your", "them", "they", "you", "him", "she", "who",
+            "out", "off", "back", "down", "here", "sure", "pls", "plz", "now", "yes", "okay", "fyi", "ish",
+            "tmrw", "tmr", "tmw", "tmro", "nite", "mon", "tue", "tues", "wed", "weds", "thu", "thur", "thurs", "fri", "sat",
+            "sun", "noon", "jan", "feb", "mar", "apr", "may", "jun", "june", "jul", "july", "aug", "sep", "sept", "oct",
+            "nov", "dec", "eod", "asap", "week", "hrs", "mins", "min", "secs", "sec", "hour", "days",
+            "call", "text", "meet", "pick", "drop", "take", "get", "see", "eat", "buy", "pay", "run", "ring", "send", "book",
+            "wake", "feed", "walk", "fix", "cook", "make", "bake", "play", "read", "sign", "pack", "wash", "mow", "help", "ask",
+            "tell", "let", "stop", "open", "shut", "lock", "move", "join", "log", "post", "file", "sort", "fill", "park", "rest",
+            "nap", "mom", "dad", "mum", "bro", "sis", "kid", "kids", "baby", "wife", "son", "team", "boss", "crew",
+            "gym", "work", "home", "room", "desk", "car", "bus", "bank", "shop", "cafe", "club", "pool", "yoga", "golf", "test",
+            "exam", "quiz", "chat", "demo", "sync", "prep", "meds", "pill", "pills", "dog", "vet", "doc", "appt", "mtg", "conf",
+            "food", "tea", "date", "trip", "game", "show", "talk", "zoom", "bins", "mass", "swim", "jog", "hike", "ride",
+            "bath", "pray", "dine", "pub", "bar", "lab", "gig", "hair", "spa"
+        )
+        val TIME_ZONES = listOf(
+            "est", "edt", "pst", "pdt", "cst", "cdt", "mst", "mdt", "et", "pt", "ct", "mt", "gmt", "utc", "bst", "cet", "cest",
+            "ist", "aest", "aedt", "jst", "kst", "hst", "akst", "akdt", "eet", "eest", "nzst", "nzdt", "aet", "acst", "acdt",
+            "awst", "sgt", "hkt", "msk", "brt", "ast", "adt", "nst", "ndt", "pht", "wib", "sast", "pkt", "ict", "irst", "gst",
+            "clt", "nzt"
+        )
+        val WHEN_WORDS: Set<String> = buildSet {
+            addAll(WEEKDAYS)
+            addAll(WEEKDAYS.map { it + "s" })
+            addAll(listOf("mon", "tue", "tues", "thu", "thur", "thurs", "fri", "weds"))
+            addAll(listOf("january", "february", "july", "august", "september", "october", "november", "december"))
+            addAll(listOf("feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov"))
+            addAll(listOf(
+                "today", "tonight", "tomorrow", "yesterday", "tmrw", "tmr", "tmw", "tmrow", "tmro", "tomm", "tomoz", "tonite", "nite",
+                "morning", "mornings", "mornin", "morn", "afternoon", "afternoons", "arvo", "evening", "evenings", "night", "nights",
+                "noon", "midday", "midnight", "am", "pm", "oclock", "o'clock", "weekend", "weekends", "wknd", "wkend", "wk", "wks",
+                "weekday", "weekdays", "weeknight", "weeknights", "fortnight", "eod", "eow", "eom", "eoy", "cob", "eob", "asap",
+                "soon", "later", "week", "weeks", "nxt", "midweek", "every", "everyday", "lunchtime", "dinnertime", "suppertime",
+                "teatime", "breakfasttime", "mañana", "manana", "nye", "vday"
+            ))
+            addAll(TIME_ZONES)
+        }
+        val TYPO_TARGETS = WEEKDAYS + listOf(
+            "january", "february", "august", "september", "october", "november", "december", "today", "tonight", "tomorrow",
+            "yesterday", "tmrw", "morning", "afternoon", "evening", "midnight", "weekend"
+        )
+        val TOMORROW_SHAPE_REGEX = Regex("to{0,2}m+o{0,2}r+o{0,2}w*")
+        val WHEN_PHRASE_REGEX = Regex(
+            "\\bfirst\\s+thing\\b|\\b(?:$OCCASION_NAMES|juneteenth|hanukk?ah|chanukk?ah|kwanzaa|diwali|eid|ramadan|passover|" +
+                "rosh\\s+hashanah?|yom\\s+kippur|purim|mardi\\s+gras|cinco\\s+de\\s+mayo|day\\s+of\\s+the\\s+dead|" +
+                "st\\.?\\s+patrick['’]?s?|st\\.?\\s+paddy['’]?s?|paddy['’]?s\\s+day|v[\\s-]day)(?!\\p{L})|" +
+                "\\bor\\s+(?:so|two|three|four|five|six|seven|eight|nine|ten|more|less|later|earlier)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val STANDALONE_MARKS = setOf("-", "–", "—", "&", "w/", "w/o")
+        val PLAIN_WORD_REGEX = Regex("[\\p{L}\\p{M}]+(?:['’.\\-][\\p{L}\\p{M}]+)*")
+        val MEAL_REGEX = Regex("\\b(?:breakfast|brunch|lunch|dinner|supper)\\b", RegexOption.IGNORE_CASE)
+        val BEDTIME_REGEX = Regex("\\b(?:before|at|by)\\s+bed\\b|\\bbedtime\\b", RegexOption.IGNORE_CASE)
+        val AFTER_WORK_REGEX = Regex("\\b(?:after|from)\\s+(work|school|class)\\b", RegexOption.IGNORE_CASE)
+        val BEFORE_WORK_REGEX = Regex("\\bbefore\\s+(?:work|school|class)\\b", RegexOption.IGNORE_CASE)
+        val TO_BED_REGEX = Regex("\\b(?:go|going|get|getting|head|heading|off)\\s+to\\s+(?:bed|sleep)\\b|\\bsleep\\b", RegexOption.IGNORE_CASE)
+        val WAKE_REGEX = Regex("\\b(?:wake|waking|wakes)\\b|\\bget(?:ting)?\\s+up\\b", RegexOption.IGNORE_CASE)
+        val TO_WORK_REGEX = Regex(
+            "\\b(?:leave|leaving|head|heading|go|going|drive|driving|walk|walking|commute|get|take|drop|bring|cycle|bike)\\b" +
+                "(?:\\s+[\\p{L}'’]+){0,3}?\\s+(?:to|for)\\s+(?:work|school)\\b|\\bfor\\s+(?:work|school)\\b",
+            RegexOption.IGNORE_CASE
+        )
+    }
 
     /** AlarmClock.EXTRA_LENGTH accepts 1..86400 seconds. */
     // Longest countdown a timer will accept: 24 hours.
@@ -653,6 +611,7 @@ object NaturalLanguageIntentParser {
         }.isSuccess
     }
 
+    @androidx.compose.runtime.Immutable
     sealed class ParsedIntent {
         /** [certain]: the day and time were said, not guessed (THE CERTAINTY RULE FOR ENTER). */
         data class CalendarEvent(
@@ -725,20 +684,24 @@ object NaturalLanguageIntentParser {
         ) : ParsedIntent()
     }
 
-    /** Media apps "play ... on <app>" can name, as typed, with their shown name and package. */
-    private val MEDIA_APPS = mapOf(
-        "spotify" to ("Spotify" to "com.spotify.music"),
-        "youtube music" to ("YouTube Music" to "com.google.android.apps.youtube.music"),
-        "yt music" to ("YouTube Music" to "com.google.android.apps.youtube.music")
-    )
-    private val PLAY_ON_APP_REGEX = Regex(
-        "^play (.+?) (?:on|in|with|using|via) (spotify|youtube music|yt music|youtube)$",
-        RegexOption.IGNORE_CASE
-    )
-    /** "play store", "play games", "play books": searches for Google Play's apps, not for something to play. */
-    private val NOT_MEDIA_FIRST_WORDS = setOf(
-        "store", "games", "game", "console", "books", "movies", "services", "protect", "points", "pass", "billing"
-    )
+    private val MEDIA_APPS get() = MediaRules.MEDIA_APPS
+    private val PLAY_ON_APP_REGEX get() = MediaRules.PLAY_ON_APP_REGEX
+    private val NOT_MEDIA_FIRST_WORDS get() = MediaRules.NOT_MEDIA_FIRST_WORDS
+
+    private object MediaRules {
+        val MEDIA_APPS = mapOf(
+            "spotify" to ("Spotify" to "com.spotify.music"),
+            "youtube music" to ("YouTube Music" to "com.google.android.apps.youtube.music"),
+            "yt music" to ("YouTube Music" to "com.google.android.apps.youtube.music")
+        )
+        val PLAY_ON_APP_REGEX = Regex(
+            "^play (.+?) (?:on|in|with|using|via) (spotify|youtube music|yt music|youtube)$",
+            RegexOption.IGNORE_CASE
+        )
+        val NOT_MEDIA_FIRST_WORDS = setOf(
+            "store", "games", "game", "console", "books", "movies", "services", "protect", "points", "pass", "billing"
+        )
+    }
 
     /**
      * [contactLookup] resolves a name in "call ..." and "text ..." to a contact; without it only numbers resolve.
@@ -1208,11 +1171,8 @@ object NaturalLanguageIntentParser {
         val messenger: Messenger? = null
     )
 
-    private val ON_MESSENGER_PREFIX_REGEX = Regex("^(?:on|via)\\s+($MESSENGER_NAMES)\\b\\s*", RegexOption.IGNORE_CASE)
-
-    // A word that joins one name to another: "mom and dad", "mom & dad", "sam or alex", "mom + dad". In a message's
-    // words ([splitAtRecipient]) it counts only where they start ("text mom i love you and dad" is a message to Mom).
-    private val JOINED_NAMES_REGEX = Regex("(?:^|\\s)(?:and|&|or|\\+|n)(?:\\s|$)", RegexOption.IGNORE_CASE)
+    private val ON_MESSENGER_PREFIX_REGEX get() = MsgRules.ON_MESSENGER_PREFIX_REGEX
+    private val JOINED_NAMES_REGEX get() = MsgRules.JOINED_NAMES_REGEX
 
     /** Whether [name], as typed where a recipient would be, starts with one of the [NOT_A_NAME] words. */
     private fun startsAsSearch(name: String): Boolean =
@@ -1263,16 +1223,7 @@ object NaturalLanguageIntentParser {
      * working" with nothing after it. A message that only starts with one ("text mom can't make it", "text sarah stuck
      * in traffic", "text boss not working today", "text mom didn't receive the package") still goes.
      */
-    private val TROUBLESHOOTING = Regex(
-        "^(?:(?:not|won'?t|doesn'?t|isn'?t|can'?t|cannot|didn'?t|aren'?t|wasn'?t|stopped|stuck)\\s+" +
-            "(?:(?:be|being|get|getting)\\s+)?(?:send(?:s|ing)?|sent|deliver(?:s|ed|ing)?|go(?:es|ing)?\\s+through|" +
-            "fail(?:s|ed|ing)?|load(?:s|ed|ing)?|receiv(?:e|es|ed|ing)|show(?:s|ing)?\\s+up)" +
-            "(?:\\s+(?:any\\s+|my\\s+|the\\s+|group\\s+)?(?:messages?|texts?|sms|mms|imessages?|pictures?|photos?|pics?|" +
-            "images?|videos?|attachments?|links?|gifs?|emojis?|codes?|verification\\s+codes?))?" +
-            "(?:\\s+(?:to|on|from|with)\\s+(?:an?\\s+)?(?:android|iphone|ios|samsung|pixel|my\\s+phone|wi-?fi))?\\W*$|" +
-            "(?:not|won'?t|doesn'?t|isn'?t|aren'?t|stopped)\\s+work(?:s|ing)?\\W*$|keeps\\s+fail(?:s|ing)?(?!\\p{L}))",
-        RegexOption.IGNORE_CASE
-    )
+    private val TROUBLESHOOTING get() = MsgRules.TROUBLESHOOTING
 
     /** [target] as someone to message: a number if it is one, else a matching contact with a number. */
     private fun resolveRecipient(
@@ -2066,48 +2017,22 @@ object NaturalLanguageIntentParser {
         return after.isEmpty() || !after.first().isLetter() || after.startsWith("at ", ignoreCase = true)
     }
 
-    private val MEAL_REGEX = Regex("\\b(?:breakfast|brunch|lunch|dinner|supper)\\b", RegexOption.IGNORE_CASE)
-    private val BEDTIME_REGEX = Regex("\\b(?:before|at|by)\\s+bed\\b|\\bbedtime\\b", RegexOption.IGNORE_CASE)
-    // "after work", and "from work": "pick the kids up from school at 3" is the afternoon.
-    private val AFTER_WORK_REGEX = Regex("\\b(?:after|from)\\s+(work|school|class)\\b", RegexOption.IGNORE_CASE)
-    private val BEFORE_WORK_REGEX = Regex("\\bbefore\\s+(?:work|school|class)\\b", RegexOption.IGNORE_CASE)
-    // Tasks that say the night themselves: "go to bed", "get to sleep", "sleep". Not "make the bed", a morning task.
-    private val TO_BED_REGEX = Regex("\\b(?:go|going|get|getting|head|heading|off)\\s+to\\s+(?:bed|sleep)\\b|\\bsleep\\b", RegexOption.IGNORE_CASE)
-    // Tasks that say the morning themselves: "wake up", "wake the kids", "get up".
-    private val WAKE_REGEX = Regex("\\b(?:wake|waking|wakes)\\b|\\bget(?:ting)?\\s+up\\b", RegexOption.IGNORE_CASE)
-    // The way to work or school: "leave for work", "take the kids to school", "drive to work", "alarm at 7 for school".
-    private val TO_WORK_REGEX = Regex(
-        "\\b(?:leave|leaving|head|heading|go|going|drive|driving|walk|walking|commute|get|take|drop|bring|cycle|bike)\\b" +
-            "(?:\\s+[\\p{L}'’]+){0,3}?\\s+(?:to|for)\\s+(?:work|school)\\b|\\bfor\\s+(?:work|school)\\b",
-        RegexOption.IGNORE_CASE
-    )
-
-    /**
-     * The 24-hour hour a bare [hour] (no am/pm) means beside the words of [words] that say which half of the day: a
-     * meal (breakfast is the morning, brunch late morning to early afternoon, lunch 11 to 4, dinner and supper the
-     * evening), bedtime and "go to bed" or "sleep" (6 to 11 at night), "after work" or "from work" (the afternoon or
-     * evening), "after school" or "from school" (1 to 7 in the afternoon or evening), "before work", "school" or
-     * "class" (5 to 11 in the morning), "wake up" or "get up" (1 to 11 in the morning) and the way to work or school
-     * ("leave for work", "take the kids to school", "alarm at 7 for school": 4 to 11 in the morning). These go before
-     * any other rule, "tonight"'s included: "dinner tonight at 5:30" is 5:30 PM, "go to bed at 11" 11 PM and "wake up
-     * at 7" 7 AM, where the 1-7 afternoon rule ([bareHour]) said 7 PM. A word counts only when it is the plan itself,
-     * at the time or ending the task ("dinner at 7", "make dinner at 7", "at 7 to eat dinner"): one that describes the
-     * word after it ("book dinner reservations at 10") or says what the task is for ("take the chicken out for dinner at
-     * 8") says nothing about the hour. Null when no such word is there, or when the hour doesn't fit it
-     * ([wordsDisagreeWithHour]). Each is a reading, so Enter treats it as guessed (THE CERTAINTY RULE FOR ENTER).
-     */
-    internal fun hourForWords(words: String, hour: Int): Int? = halfOfDay(words, hour)?.takeIf { it != UNFIT_HOUR }
-
-    /**
-     * Whether a word of [words] says which half of the day a bare [hour] is ([hourForWords]) but the hour doesn't fit
-     * it: "pack lunch at 7" is no lunch at 7 PM and may as well be 7 AM, so the phrase is no action rather than a guess.
-     */
-    internal fun wordsDisagreeWithHour(words: String, hour: Int): Boolean = halfOfDay(words, hour) == UNFIT_HOUR
+    private val MEAL_REGEX get() = TimeRules.MEAL_REGEX
+    private val BEDTIME_REGEX get() = TimeRules.BEDTIME_REGEX
+    private val AFTER_WORK_REGEX get() = TimeRules.AFTER_WORK_REGEX
+    private val BEFORE_WORK_REGEX get() = TimeRules.BEFORE_WORK_REGEX
+    private val TO_BED_REGEX get() = TimeRules.TO_BED_REGEX
+    private val WAKE_REGEX get() = TimeRules.WAKE_REGEX
+    private val TO_WORK_REGEX get() = TimeRules.TO_WORK_REGEX
 
     /** [halfOfDay]'s answer for a word that says the half of the day an hour isn't in. */
     internal const val UNFIT_HOUR = -1
 
-    /** [hourForWords]' hour, [UNFIT_HOUR] when a word says a half of the day [hour] isn't in, or null with no such word. */
+    /**
+     * The 24-hour hour a bare [hour] (no am/pm) means beside the words of [words] that say which half of the day
+     * (meal, bedtime, work/school, wake up), [UNFIT_HOUR] when a word says a half of the day [hour] isn't in,
+     * or null with no such word.
+     */
     internal fun halfOfDay(words: String, hour: Int): Int? {
         fun counts(word: MatchResult) = !describesNext(words, word.range.last + 1)
         fun fit(hour24: Int?) = hour24 ?: UNFIT_HOUR

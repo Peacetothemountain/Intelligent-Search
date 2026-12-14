@@ -33,8 +33,12 @@ object OccasionCalendar {
     /** The time doodles go by: the phone's clock and time zone. Tests replace it. */
     @Volatile
     internal var now: () -> ZonedDateTime = {
-        System.getProperty(PINNED_DATE_PROPERTY)?.let { LocalDate.parse(it).atTime(12, 0).atZone(ZoneId.systemDefault()) }
-            ?: ZonedDateTime.now()
+        if (com.pixel.intelligentsearch.BuildConfig.DEBUG) {
+            System.getProperty(PINNED_DATE_PROPERTY)?.let { LocalDate.parse(it).atTime(12, 0).atZone(ZoneId.systemDefault()) }
+                ?: ZonedDateTime.now()
+        } else {
+            ZonedDateTime.now()
+        }
     }
 
     /** The phone's region, an ISO country code such as "US" (empty when unknown). Tests replace it. */

@@ -16,6 +16,7 @@ import android.os.Process
 import android.provider.BaseColumns
 import android.util.Log
 import com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine
+import com.pixel.intelligentsearch.core.search.UnifiedSearchCoordinator
 import com.pixel.intelligentsearch.di.appEntryPoint
 import androidx.core.net.toUri
 
@@ -145,10 +146,34 @@ class GlobalSearchProvider : ContentProvider() {
 
         try {
             if (coordinator != null && cancellationSignal?.isCanceled != true) {
-                val results = coordinator.executeSearchSync(queryTerm)
+                // Validate caller contact permission BEFORE searching so unauthorized/disabled domains never run.
+                val callingUid = android.os.Binder.getCallingUid()
+                val myUid = Process.myUid()
+                val isAuthorized = if (!contactsOn || safeCtx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    false
+                } else if (callingUid == myUid || callingUid == Process.SYSTEM_UID) {
+                    true
+                } else {
+                    val callPkg = try { callingPackage } catch (_: Exception) { null }
+                    if (callPkg != null) {
+                        androidx.core.content.PermissionChecker.checkCallingPermission(
+                            safeCtx,
+                            android.Manifest.permission.READ_CONTACTS,
+                            callPkg
+                        ) == androidx.core.content.PermissionChecker.PERMISSION_GRANTED
+                    } else {
+                        safeCtx.checkCallingPermission(android.Manifest.permission.READ_CONTACTS) ==
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                    }
+                }
 
-                // 1. Math calculation result if available (its row searches the web, so not for Tor or with Web off)
-                results.mathResult?.takeUnless { isTorEngine || !calculatorOn || !webOn }?.let { math ->
+                // 1. Math calculation result if allowed (its row searches the web, so skip for Tor or with Web/Calc off)
+                val mathResult = if (!isTorEngine && calculatorOn && webOn) {
+                    coordinator.evaluateMathSync(queryTerm)
+                } else {
+                    null
+                }
+                mathResult?.let { math ->
                     val display = when (math) {
                         is MathematicalExpressionEngine.MathEvaluationResult.Computation -> math.formattedResult
                         is MathematicalExpressionEngine.MathEvaluationResult.UnitConversion -> math.formatted
@@ -164,6 +189,17 @@ class GlobalSearchProvider : ContentProvider() {
                         display,
                         "math:$display"
                     ))
+                }
+
+                val results = if (appsOn || isAuthorized) {
+                    coordinator.searchResultsOnlySync(
+                        rawQuery = queryTerm,
+                        includeApps = appsOn,
+                        includeContacts = isAuthorized,
+                        includeFiles = false
+                    )
+                } else {
+                    UnifiedSearchCoordinator.UnifiedSearchResults(query = queryTerm)
                 }
 
                 // 2. Apps - In-memory intent synthesis
@@ -190,28 +226,7 @@ class GlobalSearchProvider : ContentProvider() {
                 }
 
                 // 3. Contacts (Strict caller validation preventing unauthorized contact leakage)
-                val callingUid = android.os.Binder.getCallingUid()
-                val myUid = Process.myUid()
-                val isAuthorized = if (safeCtx == null || safeCtx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    false
-                } else if (callingUid == myUid || callingUid == Process.SYSTEM_UID) {
-                    true
-                } else {
-                    val callPkg = try { callingPackage } catch (_: Exception) { null }
-                    if (callPkg != null) {
-                        androidx.core.content.PermissionChecker.checkCallingPermission(
-                            safeCtx,
-                            android.Manifest.permission.READ_CONTACTS,
-                            callPkg
-                        ) == androidx.core.content.PermissionChecker.PERMISSION_GRANTED
-                    } else {
-                        safeCtx.checkCallingPermission(android.Manifest.permission.READ_CONTACTS) == 
-                            android.content.pm.PackageManager.PERMISSION_GRANTED
-                    }
-                }
-
-                // Contacts show only when the user has contact search on, as in the app itself.
-                if (isAuthorized && contactsOn) {
+                if (isAuthorized) {
                     for (contact in results.contacts) {
                         if (cancellationSignal?.isCanceled == true) break
                         cursor.addRow(arrayOf<Any?>(

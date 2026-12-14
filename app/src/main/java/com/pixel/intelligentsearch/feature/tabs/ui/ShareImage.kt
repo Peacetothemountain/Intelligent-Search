@@ -74,6 +74,7 @@ private fun writeShareablePng(context: Context, bitmap: Bitmap, safeName: String
     if (hasFileProvider) {
         val fileUri = runCatching {
             val dir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
+            pruneSharedCardCache(dir)
             val file = File(dir, "$safeName.png")
             FileOutputStream(file).use { out ->
                 if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) return@runCatching null
@@ -104,4 +105,19 @@ private fun writeShareablePng(context: Context, bitmap: Bitmap, safeName: String
         resolver.update(uri, ready, null, null)
         uri
     }.getOrNull()
+}
+
+private const val MAX_SHARED_CARDS = 5
+private const val MAX_SHARED_CARD_AGE_MS = 24L * 60L * 60L * 1000L
+
+private fun pruneSharedCardCache(dir: File) {
+    val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".png", ignoreCase = true) } ?: return
+    val cutoff = System.currentTimeMillis() - MAX_SHARED_CARD_AGE_MS
+    val sorted = files.sortedByDescending { it.lastModified() }
+    for (i in sorted.indices) {
+        val file = sorted[i]
+        if (i >= MAX_SHARED_CARDS || file.lastModified() < cutoff) {
+            runCatching { file.delete() }
+        }
+    }
 }

@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,12 +47,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
+import com.pixel.intelligentsearch.feature.search.today.isInViewport
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
@@ -512,6 +522,7 @@ internal class RamScene {
 }
 
 /** The graph's colors: one for each part, the grid's, and the surface the peaks' dots are ringed with. */
+@androidx.compose.runtime.Immutable
 internal class RamTones(val parts: List<Color>, val grid: Color, val surface: Color) {
     fun part(i: Int): Color = parts[i % parts.size]
 }
@@ -695,6 +706,10 @@ internal class RamPeaksState(reading: RamReading) {
 
     /** The tapped part, or -1: the page reads it to pick out that part's row and its piece of the bar. */
     val picked = mutableIntStateOf(-1)
+
+    /** Viewport visibility flags so the frame loop pauses completely when scrolled off-screen. */
+    val graphVisible = mutableStateOf(true)
+    val barVisible = mutableStateOf(false)
 }
 
 /**
@@ -708,15 +723,23 @@ internal fun rememberRamPeaks(parts: List<ProcessRamEntry>, availableMb: Float, 
     }
     val state = remember { RamPeaksState(reading) }
     state.reading.value = reading
-    LaunchedEffect(state, animate) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val visible = state.graphVisible.value || state.barVisible.value
+    val shouldTick = animate && visible && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    LaunchedEffect(state, lifecycle, animate, shouldTick) {
         if (!animate) {
             state.picked.intValue = -1
             return@LaunchedEffect
         }
-        while (true) withInfiniteAnimationFrameNanos { now ->
-            state.scene.frame(now, state.reading.value)
-            if (state.picked.intValue != state.scene.picked) state.picked.intValue = state.scene.picked
-            state.frame.longValue = now
+        if (!shouldTick) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) withInfiniteAnimationFrameNanos { now ->
+                state.scene.frame(now, state.reading.value)
+                if (state.picked.intValue != state.scene.picked) state.picked.intValue = state.scene.picked
+                state.frame.longValue = now
+            }
         }
     }
     return state
@@ -739,10 +762,15 @@ internal fun RamPeaksGraph(
     val painter = remember { RamPainter() }
     val scene = state.scene
     val density = LocalDensity.current.density
+    val windowInfo = LocalWindowInfo.current
     val labelColor = scheme.onSurfaceVariant
     val axisStyle = MaterialTheme.typography.labelSmall
     Column(
         modifier = modifier
+            .onGloballyPositioned { coords ->
+                val shows = coords.isInViewport(windowInfo.containerSize)
+                if (shows != state.graphVisible.value) state.graphVisible.value = shows
+            }
             .clip(RoundedCornerShape(12.dp))
             .background(scheme.surfaceVariant.copy(alpha = 0.45f))
             // Read as one picture; the list beside it says each category's share.
@@ -844,8 +872,13 @@ internal fun RamPeaksGraph(
  */
 @Composable
 internal fun UsedMemoryBar(state: RamPeaksState, colors: List<Color>, restColor: Color, animate: Boolean, modifier: Modifier = Modifier) {
+    val windowInfo = LocalWindowInfo.current
     Canvas(
         modifier = modifier
+            .onGloballyPositioned { coords ->
+                val shows = coords.isInViewport(windowInfo.containerSize)
+                if (shows != state.barVisible.value) state.barVisible.value = shows
+            }
             .fillMaxWidth()
             .height(14.dp)
     ) {

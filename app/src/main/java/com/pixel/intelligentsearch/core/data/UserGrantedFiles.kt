@@ -10,7 +10,6 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
-import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
@@ -121,7 +120,6 @@ object UserGrantedFiles {
     @Volatile
     private var lastCachedExcludedFolders: Set<String> = emptySet()
 
-    @VisibleForTesting
     internal fun clearCaches() {
         pickedMediaCache.clear()
         safDirectoryCache.clear()

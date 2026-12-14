@@ -52,8 +52,6 @@ enum class WidgetDesign(val prefix: String, val themeStyle: String) {
 
     internal val keys: DesignKeys = DesignKeys(prefix, isSystem = prefix == "widget_system")
 
-    val savedFlagKey: String get() = keys.savedFlag
-
     /** The design's outline and corner settings. */
     val outlineThicknessKey: IntSetting
         get() = if (this == SYSTEM) SettingsManager.WIDGET_SYSTEM_OUTLINE_THICKNESS else SettingsManager.WIDGET_MATERIAL_OUTLINE_THICKNESS

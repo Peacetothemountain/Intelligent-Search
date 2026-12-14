@@ -49,9 +49,13 @@ enum class ThemeMode(val storedValue: String) {
          */
         @Volatile
         internal var holidayNow: () -> Instant = {
-            System.getProperty(OccasionCalendar.PINNED_DATE_PROPERTY)?.let {
-                LocalDate.parse(it).atTime(12, 0).atZone(HOLIDAY_THEME_ZONE).toInstant()
-            } ?: Instant.now()
+            if (com.pixel.intelligentsearch.BuildConfig.DEBUG) {
+                System.getProperty(OccasionCalendar.PINNED_DATE_PROPERTY)?.let {
+                    LocalDate.parse(it).atTime(12, 0).atZone(HOLIDAY_THEME_ZONE).toInstant()
+                } ?: Instant.now()
+            } else {
+                Instant.now()
+            }
         }
 
         /** The first day holiday themes unlock in [year]: the day after US Thanksgiving (4th Thursday of November). */

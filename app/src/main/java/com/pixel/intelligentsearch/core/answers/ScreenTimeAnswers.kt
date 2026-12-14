@@ -40,10 +40,7 @@ object ScreenTimeCalculator {
     const val PAUSED = EventKind.PAUSED
     const val STOPPED = EventKind.STOPPED
     const val ACTIVITY_DESTROYED = EventKind.ACTIVITY_DESTROYED
-    const val SCREEN_INTERACTIVE = EventKind.SCREEN_ON
     const val SCREEN_NON_INTERACTIVE = EventKind.SCREEN_OFF
-    const val DEVICE_SHUTDOWN = EventKind.SHUTDOWN
-    const val DEVICE_STARTUP = EventKind.STARTUP
 
     class Event(val packageName: String, val type: Int, val timeMs: Long, val className: String? = null)
 

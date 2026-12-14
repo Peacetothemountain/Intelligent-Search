@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.widget
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -8,22 +9,15 @@ import androidx.core.net.toUri
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.answers.GoogleTranslate
 import com.pixel.intelligentsearch.core.system.GoogleApps
+import com.pixel.intelligentsearch.core.system.SystemAssistantBridge
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 
-private const val ASSISTANT_STATE_CACHE_TTL_MS = 30_000L
-private val IS_ROBOLECTRIC_INTENTS = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+private val IS_ROBOLECTRIC_INTENTS = isRobolectricTest
 private val widgetIntentCacheGeneration = java.util.concurrent.atomic.AtomicInteger(0)
 
 private class CachedWidgetIntent(
     val generation: Int,
     val template: Intent?
-)
-
-private class CachedAssistantState(
-    val generation: Int,
-    val holdsAssistantRole: Boolean,
-    val noAssistantChosen: Boolean,
-    val timestampMs: Long
 )
 
 @Volatile
@@ -38,9 +32,6 @@ private var cachedNowPlayingLocal: CachedWidgetIntent? = null
 @Volatile
 private var cachedNowPlayingNonTor: CachedWidgetIntent? = null
 
-@Volatile
-private var cachedAssistantState: CachedAssistantState? = null
-
 /** Drops cached PackageManager-resolved widget intents after packages are installed, updated, removed, or toggled. */
 fun invalidateWidgetIntentCaches() {
     widgetIntentCacheGeneration.incrementAndGet()
@@ -48,7 +39,7 @@ fun invalidateWidgetIntentCaches() {
     cachedGoogleAppLaunch = null
     cachedNowPlayingLocal = null
     cachedNowPlayingNonTor = null
-    cachedAssistantState = null
+    SystemAssistantBridge.invalidateCache()
 }
 
 object WidgetIntents {
@@ -222,65 +213,11 @@ fun launchGeminiCornerOverlay(context: Context): Boolean {
     return false
 }
 
-private fun resolveAssistantState(context: Context): CachedAssistantState {
-    val useCache = !IS_ROBOLECTRIC_INTENTS
-    val gen = widgetIntentCacheGeneration.get()
-    val now = android.os.SystemClock.elapsedRealtime()
-    if (useCache) {
-        val entry = cachedAssistantState
-        if (entry != null && entry.generation == gen && (now - entry.timestampMs) in 0..ASSISTANT_STATE_CACHE_TTL_MS) {
-            return entry
-        }
-    }
-    val holds = holdsAssistantRole(context)
-    val none = !holds && noAssistantChosen(context)
-    val resolved = CachedAssistantState(
-        generation = gen,
-        holdsAssistantRole = holds,
-        noAssistantChosen = none,
-        timestampMs = now
-    )
-    if (useCache && widgetIntentCacheGeneration.get() == gen) {
-        cachedAssistantState = resolved
-    }
-    return resolved
-}
+private fun resolveAssistantState(context: Context): SystemAssistantBridge.AssistantRoleState =
+    SystemAssistantBridge.assistantRoleState(context)
 
-private fun holdsAssistantRole(context: Context): Boolean = runCatching {
-    context.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true
-}.getOrDefault(false)
-
-/**
- * Whether the phone has no assistant (Settings, Default apps, Digital assistant app: None), which Android records as an
- * empty "assistant" setting. Unreadable or never written counts as one being there, as before.
- */
-private fun noAssistantChosen(context: Context): Boolean = runCatching {
-    android.provider.Settings.Secure.getString(context.contentResolver, "assistant") == ""
-}.getOrDefault(false)
-
-private class CachedLaunchAssistMethod(
-    val ownerClass: Class<*>,
-    val method: java.lang.reflect.Method?
-)
-
-@Volatile
-private var cachedLaunchAssistMethod: CachedLaunchAssistMethod? = null
-
-/** SearchManager's hidden launchAssist(Bundle), or null where Android doesn't offer it. */
-private fun launchAssistMethod(searchManager: android.app.SearchManager?): java.lang.reflect.Method? {
-    if (searchManager == null) return null
-    val cls = searchManager.javaClass
-    cachedLaunchAssistMethod?.let { if (it.ownerClass === cls) return it.method }
-    val resolved = runCatching {
-        cls.methods.find {
-            it.name == "launchAssist" &&
-                it.parameterTypes.size == 1 &&
-                it.parameterTypes[0] == android.os.Bundle::class.java
-        }
-    }.getOrNull()
-    cachedLaunchAssistMethod = CachedLaunchAssistMethod(cls, resolved)
-    return resolved
-}
+private fun launchAssistMethod(searchManager: android.app.SearchManager?): java.lang.reflect.Method? =
+    SystemAssistantBridge.launchAssistMethod(searchManager)
 
 /**
  * This app's own voice search when that is where [launchGeminiCornerOverlay] would open the assistant (this app is the

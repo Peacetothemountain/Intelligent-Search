@@ -139,7 +139,7 @@ class AtAGlanceOverlayTest {
         assertEquals("the empty search reads At a Glance", 1, collecting.get())
     }
 
-    /** At a Glance is one full-width card at the top of the zero-query list holding every item. */
+    /** At a Glance is one squarish corner card in the top-start of the zero-query list holding every item. */
     @Test
     fun atAGlanceIsOneCardInTheTopStartCorner() {
         prefs.edit().put(SettingsManager.SEARCH_CONTACTS, true).commit()
@@ -149,7 +149,7 @@ class AtAGlanceOverlayTest {
         val alarm = alarmRow.getUnclippedBoundsInRoot()
         val clock = compose.onNodeWithTag(GLANCE_CLOCK_TAG).getUnclippedBoundsInRoot()
         assertTrue("the card starts at the list's start margin", heading.left < 40.dp)
-        assertTrue("the card spans the full column width on 412 dp screens", clock.right > 340.dp && clock.right <= 412.dp)
+        assertTrue("the card stays compact in the top-start corner on 412 dp screens", clock.right < 300.dp)
         assertTrue("the clock is in the card's top end corner", clock.left >= heading.right && clock.top < alarm.top)
         assertEquals("the clock is 64 dp", 64f, (clock.right - clock.left).value, 0.5f)
         // The heading is in the top start corner: as high as the clock, and 8 dp in from the rows' own start, which
@@ -214,7 +214,7 @@ class AtAGlanceOverlayTest {
         val birthday = compose.onNodeWithText("Ana Lima's birthday").getUnclippedBoundsInRoot()
         val recent = compose.onNodeWithText("Recent").getUnclippedBoundsInRoot()
         assertTrue("heading, alarm, event, birthday, then Recent", heading.top < alarm.top && alarm.top < event.top && event.top < birthday.top && birthday.top < recent.top)
-        assertTrue("expanded to full container width", event.right > 300.dp)
+        assertTrue("stays inside the corner card's width", event.right < 300.dp)
         compose.onNodeWithText("Today · ", substring = true).assertExists()
 
         dentist.performClick()

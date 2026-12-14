@@ -115,7 +115,7 @@ class WidgetSettingsSaveTest {
         compose.settle(steps = 5)
 
         assertEquals("Material You (Minimal)", prefs.getString(SettingsManager.WIDGET_THEME_STYLE.name, null))
-        // Switching design only shows the Material design; its "Inner Pill & Circle State" stays as the user left it.
+        // Switching design only shows the Material design; its "Solid Inner Pill and Circle" stays as the user left it.
         assertFalse(prefs.getBoolean("widget_material_lock_black", true))
     }
 

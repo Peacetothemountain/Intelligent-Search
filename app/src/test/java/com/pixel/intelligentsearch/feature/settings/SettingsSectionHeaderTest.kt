@@ -105,7 +105,7 @@ class SettingsSectionHeaderTest {
     fun headerKeepsTheSettingsInset() {
         show { Column { SettingsSectionHeader("Section Title") } }
         val bounds = compose.onAllNodesWithText("Section Title")[0].getUnclippedBoundsInRoot()
-        assertEquals(16.dp, bounds.left)
+        assertEquals(20.dp, bounds.left)
         assertEquals(8.dp, bounds.top)
     }
 
@@ -148,9 +148,9 @@ class SettingsSectionHeaderTest {
     @Test
     fun developerSettingsHeaderIsTitleCaseInTheSharedStyle() {
         show { DebugScreen(prefs, {}, {}) }
-        assertSectionHeader("Tutorial & Cache")
-        assertSectionHeader("Seasonal Themes & Doodle Previews")
-        assertSectionHeader("Search Fault Injection & HUD")
+        assertSectionHeader("Tutorial and Cache")
+        assertSectionHeader("Seasonal Themes and Doodle Previews")
+        assertSectionHeader("Search Fault Injection and HUD")
         compose.onAllNodesWithText("SECRET DEBUG MENU").fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }
 

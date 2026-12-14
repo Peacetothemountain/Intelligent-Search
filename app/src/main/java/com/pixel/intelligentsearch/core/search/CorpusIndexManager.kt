@@ -79,6 +79,7 @@ class CorpusIndexManager @Inject constructor(
         private const val APP_USAGE_SNAPSHOT_TTL_MS = 30 * 1000L
         private const val CONTACTS_REFRESH_INTERVAL_MS = 60 * 1000L
         private const val CONTACTS_OBSERVER_DEBOUNCE_MS = 5000L
+        private val CONTACTS_WATERMARK_PROJECTION = arrayOf(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -373,7 +374,7 @@ class CorpusIndexManager @Inject constructor(
         var hasTimestampColumn = false
         context.contentResolver.query(
             ContactsContract.Contacts.CONTENT_URI,
-            arrayOf(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP),
+            CONTACTS_WATERMARK_PROJECTION,
             null,
             null,
             null

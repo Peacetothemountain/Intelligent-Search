@@ -34,6 +34,8 @@ import com.pixel.intelligentsearch.feature.settings.SetupStatusCard
 import com.pixel.intelligentsearch.feature.settings.HardwareSecurityPage
 import com.pixel.intelligentsearch.feature.settings.MemorySnapshot
 import com.pixel.intelligentsearch.feature.settings.ProcessRamEntry
+import com.pixel.intelligentsearch.feature.settings.StorageCategory
+import com.pixel.intelligentsearch.feature.settings.StorageSnapshot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -139,6 +141,21 @@ class DiagnosticsGoldenTest(
                 isLowMem = false, thresholdMb = 288, memPressure = "Normal",
                 processes = listOf(ProcessRamEntry("Apps", 5400f), ProcessRamEntry("Kernel", 900f), ProcessRamEntry("Other", 2800f)),
                 breakdownAvailable = true, physicalGb = 16
+            ),
+            storage = StorageSnapshot(
+                totalGb = 256.0,
+                userPoolGb = 233.2,
+                usedGb = 149.2,
+                freeGb = 106.8,
+                usedPercent = 58,
+                reclaimableGb = 3.6,
+                categories = listOf(
+                    StorageCategory("Apps", 74.2, StorageCategory.Role.Apps),
+                    StorageCategory("Media", 48.6, StorageCategory.Role.Media),
+                    StorageCategory("System OS", 22.8, StorageCategory.Role.SystemOs),
+                    StorageCategory("Cache", 3.6, StorageCategory.Role.Cache)
+                ),
+                status = "Healthy"
             )
         )
 
@@ -160,10 +177,10 @@ class DiagnosticsGoldenTest(
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0} dark={1} font={2} w={3}")
         fun parameters(): List<Array<Any>> = listOf(
-            arrayOf("battery", false, 1f, DIALOG_WIDTH, 572),
-            arrayOf("battery", true, 1f, DIALOG_WIDTH, 572),
-            arrayOf("battery", false, 2f, DIALOG_WIDTH, 1360),
-            arrayOf("battery", false, 1f, 240, 820),
+            arrayOf("battery", false, 1f, DIALOG_WIDTH, 1110),
+            arrayOf("battery", true, 1f, DIALOG_WIDTH, 1110),
+            arrayOf("battery", false, 2f, DIALOG_WIDTH, 2400),
+            arrayOf("battery", false, 1f, 240, 1410),
             arrayOf("security", false, 1f, DIALOG_WIDTH, 740),
             arrayOf("security", true, 1f, DIALOG_WIDTH, 740),
             arrayOf("security", false, 2f, DIALOG_WIDTH, 1880),

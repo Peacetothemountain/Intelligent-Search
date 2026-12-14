@@ -8,25 +8,18 @@ import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.net.HttpsClient
 import com.pixel.intelligentsearch.core.net.HttpsGet
 import com.pixel.intelligentsearch.core.security.NetworkPolicy
+import com.pixel.intelligentsearch.core.util.KeyedSingleFlight
 import com.pixel.intelligentsearch.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -83,9 +76,27 @@ class LiveAnswerEngine internal constructor(
     enum class Feature { DICTIONARY, WEATHER, WIKIPEDIA }
 
     private val clearGeneration = AtomicLong(0L)
+    @Volatile
+    private var registeredPrefs: SharedPreferences? = null
+
+    /** Returns the active SharedPreferences (DE before unlock, CE after unlock) and re-binds the listener on switch. */
+    private fun activePrefs(): SharedPreferences {
+        val current = prefs()
+        if (registeredPrefs !== current) {
+            synchronized(this) {
+                val prev = registeredPrefs
+                if (prev !== current) {
+                    runCatching { prev?.unregisterOnSharedPreferenceChangeListener(this) }
+                    runCatching { current.registerOnSharedPreferenceChangeListener(this) }
+                    registeredPrefs = current
+                }
+            }
+        }
+        return current
+    }
 
     private fun canPersistSince(generation: Long): Boolean =
-        clearGeneration.get() == generation && NetworkPolicy.webAnswersKept(prefs())
+        clearGeneration.get() == generation && NetworkPolicy.webAnswersKept(activePrefs())
 
     @Inject
     constructor(
@@ -134,45 +145,45 @@ class LiveAnswerEngine internal constructor(
 
     private suspend fun FlowCollector<LiveAnswer>.wikipedia(question: LiveAnswerQuery.Wikipedia, query: String) {
         val repo = wikipedia ?: return
-        if (!NetworkPolicy.webAnswersAllowed(prefs())) return
+        if (!NetworkPolicy.webAnswersAllowed(activePrefs())) return
         val generation = clearGeneration.get()
         val cached = repo.cached(question.topic)
         if (cached != null) {
-            if (NetworkPolicy.webAnswersAllowed(prefs()) && clearGeneration.get() == generation) {
+            if (NetworkPolicy.webAnswersAllowed(activePrefs()) && clearGeneration.get() == generation) {
                 emit(LiveAnswer.Wikipedia(query, cached))
             }
             return
         }
         if (repo.recentlyMissed(question.topic)) return
         delay(debounceMs)
-        if (!NetworkPolicy.webAnswersAllowed(prefs()) || clearGeneration.get() != generation) return
+        if (!NetworkPolicy.webAnswersAllowed(activePrefs()) || clearGeneration.get() != generation) return
         val summary = repo.fetch(question.topic) { canPersistSince(generation) } ?: return
-        if (NetworkPolicy.webAnswersAllowed(prefs()) && clearGeneration.get() == generation) {
+        if (NetworkPolicy.webAnswersAllowed(activePrefs()) && clearGeneration.get() == generation) {
             emit(LiveAnswer.Wikipedia(query, summary))
         }
     }
 
     private suspend fun FlowCollector<LiveAnswer>.define(question: LiveAnswerQuery.Define, query: String) {
-        if (!NetworkPolicy.webAnswersAllowed(prefs())) return
+        if (!NetworkPolicy.webAnswersAllowed(activePrefs())) return
         val generation = clearGeneration.get()
         val cached = dictionary.cached(question.word)
         if (cached != null) {
-            if (NetworkPolicy.webAnswersAllowed(prefs()) && clearGeneration.get() == generation) {
+            if (NetworkPolicy.webAnswersAllowed(activePrefs()) && clearGeneration.get() == generation) {
                 emit(LiveAnswer.Definition(query, cached))
             }
             return
         }
         if (dictionary.recentlyMissed(question.word)) return
         delay(debounceMs)
-        if (!NetworkPolicy.webAnswersAllowed(prefs()) || clearGeneration.get() != generation) return
+        if (!NetworkPolicy.webAnswersAllowed(activePrefs()) || clearGeneration.get() != generation) return
         val entry = dictionary.fetch(question.word) { canPersistSince(generation) } ?: return
-        if (NetworkPolicy.webAnswersAllowed(prefs()) && clearGeneration.get() == generation) {
+        if (NetworkPolicy.webAnswersAllowed(activePrefs()) && clearGeneration.get() == generation) {
             emit(LiveAnswer.Definition(query, entry))
         }
     }
 
     private suspend fun FlowCollector<LiveAnswer>.weather(question: LiveAnswerQuery.Weather, query: String) {
-        val settings = prefs()
+        val settings = activePrefs()
         if (!NetworkPolicy.webAnswersAllowed(settings)) return
         val generation = clearGeneration.get()
         val unit = question.unit ?: TemperatureUnit.chosen(settings[SettingsManager.TEMPERATURE_UNIT], locale())
@@ -180,7 +191,7 @@ class LiveAnswerEngine internal constructor(
         suspend fun once(): Boolean {
             if (!debounced) delay(debounceMs)
             debounced = true
-            return NetworkPolicy.webAnswersAllowed(prefs()) && clearGeneration.get() == generation
+            return NetworkPolicy.webAnswersAllowed(activePrefs()) && clearGeneration.get() == generation
         }
 
         // The phone's own location is never written to disk: its forecast is kept in memory only.
@@ -319,12 +330,12 @@ class LiveAnswerEngine internal constructor(
     }
 
     init {
-        runCatching { prefs().registerOnSharedPreferenceChangeListener(this) }
+        runCatching { activePrefs() }
     }
 
     /** Places called [name], for setting the weather's location; null when the lookup failed or isn't allowed. */
     suspend fun findPlaces(name: String): List<GeoPlace>? = withContext(ioDispatcher) {
-        if (!NetworkPolicy.webAnswersAllowed(prefs()) || name.isBlank()) return@withContext null
+        if (!NetworkPolicy.webAnswersAllowed(activePrefs()) || name.isBlank()) return@withContext null
         val generation = clearGeneration.get()
         val language = locale().language
         val parsed = GeoPlaceMatcher.parseQuery(name)
@@ -354,96 +365,4 @@ class LiveAnswerEngine internal constructor(
     }
 }
 
-/**
- * Shares one in-flight suspend request across concurrent callers for the same key.
- * Cancelling one caller detaches only that caller; the underlying request is cancelled as soon as
- * the last waiting caller cancels, so keystroke cancellation still terminates the socket immediately
- * while concurrent Discover + Search fetches share one network request.
- */
-internal class SingleFlight<V>(dispatcher: CoroutineDispatcher = Dispatchers.IO) {
-    private class Flight<V>(
-        val result: CompletableDeferred<V>,
-        val job: Job,
-        var waiters: Int = 0,
-        var finished: Boolean = false
-    )
-
-    private val lock = Any()
-    private val active = HashMap<String, Flight<V>>()
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-
-    suspend fun run(key: String, block: suspend () -> V): V {
-        currentCoroutineContext().ensureActive()
-        val flight: Flight<V>
-        var startJob: Job? = null
-        synchronized(lock) {
-            val existing = active[key]
-            if (existing != null && !existing.finished && !existing.job.isCancelled && !existing.job.isCompleted) {
-                existing.waiters++
-                flight = existing
-            } else {
-                val deferred = CompletableDeferred<V>()
-                lateinit var created: Flight<V>
-                val job = scope.launch(start = CoroutineStart.LAZY) {
-                    try {
-                        val value = block()
-                        synchronized(lock) {
-                            created.finished = true
-                            if (active[key] === created) active.remove(key)
-                        }
-                        deferred.complete(value)
-                    } catch (e: CancellationException) {
-                        synchronized(lock) {
-                            created.finished = true
-                            if (active[key] === created) active.remove(key)
-                        }
-                        deferred.cancel(e)
-                        throw e
-                    } catch (t: Throwable) {
-                        synchronized(lock) {
-                            created.finished = true
-                            if (active[key] === created) active.remove(key)
-                        }
-                        deferred.completeExceptionally(t)
-                    }
-                }
-                created = Flight(deferred, job, waiters = 1)
-                active[key] = created
-                flight = created
-                startJob = job
-            }
-        }
-        startJob?.start()
-        return try {
-            flight.result.await()
-        } catch (e: CancellationException) {
-            var cancelFlight: Job? = null
-            synchronized(lock) {
-                flight.waiters--
-                if (!flight.finished && flight.waiters <= 0) {
-                    if (active[key] === flight) active.remove(key)
-                    cancelFlight = flight.job
-                }
-            }
-            cancelFlight?.cancel()
-            throw e
-        }
-    }
-
-    /** Cancels and detaches all active in-flight requests so privacy clears abort sockets immediately. */
-    fun clear() {
-        val toCancel = synchronized(lock) {
-            val snapshot = active.values.toList()
-            for (flight in snapshot) {
-                flight.finished = true
-            }
-            active.clear()
-            snapshot
-        }
-        val cause = CancellationException("Cleared")
-        for (flight in toCancel) {
-            flight.job.cancel(cause)
-            flight.result.cancel(cause)
-        }
-    }
-}
+internal typealias SingleFlight<V> = KeyedSingleFlight<String, V>

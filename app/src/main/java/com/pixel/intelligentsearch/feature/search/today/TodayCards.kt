@@ -44,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +64,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -671,11 +674,23 @@ private fun RestOfDayTimeline(
                 }
             }
             if (overflow.isNotEmpty()) {
+                val overflowScroll = rememberScrollState()
+                val overflowCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                DisposableEffect(overlayLock, overflowScroll) {
+                    if (overlayLock == null) return@DisposableEffect onDispose {}
+                    val region = OverlayGestureLock.HorizontalScrollRegion(
+                        boundsInWindow = { overflowCoords[0]?.takeIf { it.isAttached }?.boundsInWindow() },
+                        canScrollTowardHome = { overflowScroll.canScrollForward }
+                    )
+                    overlayLock.registerHorizontalRegion(region)
+                    onDispose { overlayLock.unregisterHorizontalRegion(region) }
+                }
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .padding(top = 6.dp)
-                        .horizontalScroll(rememberScrollState()),
+                        .onGloballyPositioned { overflowCoords[0] = it }
+                        .horizontalScroll(overflowScroll),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     for (idx in overflow) {

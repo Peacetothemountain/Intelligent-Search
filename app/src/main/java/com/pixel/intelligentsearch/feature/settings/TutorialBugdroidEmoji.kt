@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.content.res.Resources
 import android.util.LruCache
 import androidx.compose.animation.core.LinearEasing
@@ -32,9 +33,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.R
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
 import com.pixel.intelligentsearch.core.ui.decodeSampledResource
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -74,7 +82,7 @@ fun AnimatedBugdroidEmoji(
     val resources = androidx.compose.ui.platform.LocalResources.current
     // Each picture is decoded only as large as the mascot is drawn (its 40 dp width), not at its full 418 px.
     val px = with(LocalDensity.current) { MASCOT_WIDTH.roundToPx() }
-    val isRobolectric = android.os.Build.FINGERPRINT == "robolectric"
+    val isRobolectric = isRobolectricTest
     val ioDispatcher = if (isRobolectric) Dispatchers.Unconfined else Dispatchers.IO
 
     val frames by produceState(
@@ -87,12 +95,20 @@ fun AnimatedBugdroidEmoji(
     }
 
     val animationsEnabled by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateAsState()
+    val motionActive = animationsEnabled &&
+        !powerSave &&
+        thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE &&
+        lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
 
     // Both phases stay State and are read only inside graphicsLayer {} below, so the float and sway run
-    // in the draw phase instead of recomposing the mascot every frame. Skipped entirely when reduced motion is on.
+    // in the draw phase instead of recomposing the mascot every frame. Skipped when paused/reduced-motion/hot.
     val hoverPhase: State<Float>
     val breezePhase: State<Float>
-    if (animationsEnabled) {
+    if (motionActive) {
         val infiniteTransition = rememberInfiniteTransition(label = "bugdroid_motion_transition")
         hoverPhase = infiniteTransition.animateFloat(
             initialValue = 0f,
@@ -120,34 +136,37 @@ fun AnimatedBugdroidEmoji(
     // 0 = open, 1 = half closed/opening, 2 = fully closed
     var blinkPhase by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(animationsEnabled) {
-        if (!animationsEnabled) {
+    val blinkEnabled = animationsEnabled && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
+    LaunchedEffect(blinkEnabled, lifecycle) {
+        if (!blinkEnabled) {
             blinkPhase = 0
             return@LaunchedEffect
         }
-        val random = java.util.Random()
-        while (true) {
-            // Idle interval between blinks: around 3.2 to 4.2 seconds
-            delay(3200L + random.nextInt(1000))
-            // Natural blink down
-            blinkPhase = 1
-            delay(35L)
-            blinkPhase = 2
-            delay(80L)
-            blinkPhase = 1
-            delay(35L)
-            blinkPhase = 0
-
-            // 15% chance of an expressive double-blink matching the settings video
-            if (random.nextFloat() < 0.15f) {
-                delay(120L)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val random = java.util.Random()
+            while (true) {
+                // Idle interval between blinks: around 3.2 to 4.2 seconds
+                delay(3200L + random.nextInt(1000))
+                // Natural blink down
                 blinkPhase = 1
-                delay(30L)
+                delay(35L)
                 blinkPhase = 2
-                delay(70L)
+                delay(80L)
                 blinkPhase = 1
-                delay(30L)
+                delay(35L)
                 blinkPhase = 0
+
+                // 15% chance of an expressive double-blink matching the settings video
+                if (random.nextFloat() < 0.15f) {
+                    delay(120L)
+                    blinkPhase = 1
+                    delay(30L)
+                    blinkPhase = 2
+                    delay(70L)
+                    blinkPhase = 1
+                    delay(30L)
+                    blinkPhase = 0
+                }
             }
         }
     }

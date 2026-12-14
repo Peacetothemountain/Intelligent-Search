@@ -246,7 +246,7 @@ fun ManageHiddenAppsScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "Use Fingerprint, Face Unlock or Your Screen Lock to View and Manage Hidden Applications.",
+                        "Use Fingerprint, Face Unlock or Your Screen Lock to See and Change Which Apps Are Hidden.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -216,6 +216,9 @@ private fun AppOpeningSurface(opening: AppOpening, onProgress: (Float) -> Unit, 
     }
 
     val density = view.resources.displayMetrics.density
+    val startColorFilter = remember(opening.startIconMonochrome, opening.startTint) {
+        if (opening.startIconMonochrome) ColorFilter.tint(opening.startTint) else null
+    }
     Canvas(
         Modifier
             .fillMaxSize()
@@ -267,7 +270,7 @@ private fun AppOpeningSurface(opening: AppOpening, onProgress: (Float) -> Unit, 
                 dstOffset = IntOffset((center.x - iconSize / 2f).toInt(), (center.y - iconSize / 2f).toInt()),
                 dstSize = IntSize(iconSize.toInt(), iconSize.toInt()),
                 alpha = startAlpha,
-                colorFilter = if (opening.startIconMonochrome) ColorFilter.tint(opening.startTint) else null
+                colorFilter = startColorFilter
             )
         }
     }

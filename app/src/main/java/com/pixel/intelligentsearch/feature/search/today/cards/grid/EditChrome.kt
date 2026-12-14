@@ -202,7 +202,7 @@ private fun EditTopBar(state: DiscoverEditState, layout: DiscoverLayout, modifie
                 TopBarPill(
                     icon = Symbols.Filled.Refresh,
                     label = "Reset",
-                    description = "Reset layout",
+                    description = "Revert to saved layout",
                     container = scheme.surfaceContainerHighest,
                     content = scheme.onSurface,
                     onClick = { state.resetLayout() }
@@ -222,13 +222,13 @@ private fun EditTopBar(state: DiscoverEditState, layout: DiscoverLayout, modifie
                     .horizontalScroll(rememberScrollState())
                     .selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 for (preset in DiscoverLayoutPreset.entries) {
                     val isSelected = activePreset == preset
                     Row(
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 40.dp)
                             .clip(CircleShape)
                             .background(if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
                             .bouncyClickable(shape = CircleShape, role = Role.RadioButton) { state.applyPreset(preset) }
@@ -236,7 +236,7 @@ private fun EditTopBar(state: DiscoverEditState, layout: DiscoverLayout, modifie
                                 this.selected = isSelected
                                 contentDescription = "${preset.label} layout preset, ${preset.description}"
                             }
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -252,15 +252,15 @@ private fun EditTopBar(state: DiscoverEditState, layout: DiscoverLayout, modifie
                         )
                     }
                 }
-                androidx.compose.animation.AnimatedVisibility(hint && state.selectedId == null, enter = fadeIn(tween(250)), exit = fadeOut(tween(500))) {
-                    Text(
-                        "Drag any card · Pinch to resize",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = 6.dp).clearAndSetSemantics { }
-                    )
-                }
+            }
+            androidx.compose.animation.AnimatedVisibility(hint && state.selectedId == null, enter = fadeIn(tween(250)), exit = fadeOut(tween(500))) {
+                Text(
+                    "Tap a card to edit · Pinch to resize",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    modifier = Modifier.padding(horizontal = 4.dp).clearAndSetSemantics { }
+                )
             }
         }
     }
@@ -371,16 +371,10 @@ private fun Toolbar(state: DiscoverEditState, spec: CardSpec) {
                 description = if (wide) "Make half width" else "Make full width"
             ) { state.toggleHalfFull(spec.id) }
             if (spec.kind.shaped) {
-                val isShaped = spec.form == CardForm.SHAPE
-                ToolButton(
-                    icon = if (isShaped) EditIcons.CropSquare else Symbols.Outlined.Interests,
-                    label = if (isShaped) "Card" else "Shape",
-                    description = if (isShaped) "Switch to full card" else "Switch to shape"
-                ) { state.toggleForm(spec.id) }
                 ToolButton(
                     icon = Symbols.Outlined.Interests,
                     label = "Shapes",
-                    description = "Choose shape",
+                    description = "Choose card or shape",
                     on = state.strip == spec.id
                 ) { state.toggleStrip(spec.id) }
             }
@@ -448,12 +442,12 @@ private fun ShapeStrip(state: DiscoverEditState, spec: CardSpec) {
             contentPadding = PaddingValues(6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            item(key = "card") {
+            item(key = "card", contentType = "card_swatch") {
                 StripItem(selected = current == 0, description = "Full card", onClick = { state.setForm(spec.id, CardForm.CARD) }) {
                     CardSwatch(current == 0, Modifier.fillMaxSize())
                 }
             }
-            items(CARD_SHAPES, key = { it }) { name ->
+            items(CARD_SHAPES, key = { it }, contentType = { "shape_swatch" }) { name ->
                 val selected = spec.form == CardForm.SHAPE && spec.shape == name
                 StripItem(selected = selected, description = "${shapeName(name)} shape", onClick = { state.setForm(spec.id, CardForm.SHAPE, name) }) {
                     ShapeSwatch(name, selected, Modifier.fillMaxSize())

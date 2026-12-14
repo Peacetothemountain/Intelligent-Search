@@ -70,6 +70,7 @@ internal object AppLaunchAnimation {
  * Match out of its card's icon, or out of the same app's icon in the app row when the card is scrolled away), and
  * whether a touch opened it, so a launch whose icon is not on screen can still open out of the touch.
  */
+@androidx.compose.runtime.Immutable
 internal class LaunchSource(val iconKeys: List<String>, val byTouch: Boolean) {
     companion object {
         /** A tap on the icon under [key]. */

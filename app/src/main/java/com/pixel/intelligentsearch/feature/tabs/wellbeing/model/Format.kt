@@ -77,10 +77,13 @@ object Fmt {
     /** "Nov 9". */
     fun shortDate(d: LocalDate): String = "${monthShort(d)} ${d.dayOfMonth}"
 
+    private val HR_REGEX = Regex("\\b(\\d+) hr\\b")
+    private val MIN_REGEX = Regex("\\b(\\d+) min\\b")
+
     /** Words a screen reader says for the page's units: "3 hours 42 minutes", "7 to 9 PM". */
     fun say(s: String): String = s
-        .replace(Regex("\\b(\\d+) hr\\b")) { "${it.groupValues[1]} hour${if (it.groupValues[1] == "1") "" else "s"}" }
-        .replace(Regex("\\b(\\d+) min\\b")) { "${it.groupValues[1]} minute${if (it.groupValues[1] == "1") "" else "s"}" }
+        .replace(HR_REGEX) { "${it.groupValues[1]} hour${if (it.groupValues[1] == "1") "" else "s"}" }
+        .replace(MIN_REGEX) { "${it.groupValues[1]} minute${if (it.groupValues[1] == "1") "" else "s"}" }
         .replace("–", " to ")
         .replace(" · ", ", ")
 }

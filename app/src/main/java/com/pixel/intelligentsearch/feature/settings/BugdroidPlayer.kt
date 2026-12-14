@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import android.graphics.BitmapFactory
 import android.graphics.BlendMode
 import android.graphics.Matrix
 import android.graphics.RectF
@@ -7,6 +8,7 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import android.util.LruCache
 import android.view.TextureView
 import androidx.annotation.DrawableRes
 import androidx.annotation.RawRes
@@ -19,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,10 +34,11 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -42,6 +46,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.theme.isDark
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -206,10 +213,34 @@ fun BugdroidPlayer(
     var videoShowing by remember(player) { mutableStateOf(false) }
     val frameToken = remember(player) { intArrayOf(0) }
 
+    val showPoster = player != null && bugdroidShaders != null && (!attachVideo || !videoShowing)
+    val readyPoster: ImageBitmap? = if (showPoster) {
+        val res = LocalResources.current
+        val posterRes = clip.posterRes
+        val cachedPoster = remember(posterRes) {
+            BugdroidPosterCache.get(posterRes) ?: if (isRobolectricTest) {
+                decodeAndCacheBugdroidPoster(res, posterRes)
+            } else {
+                null
+            }
+        }
+        val poster by produceState(initialValue = cachedPoster, posterRes) {
+            if (value == null) {
+                value = withContext(Dispatchers.IO) { decodeAndCacheBugdroidPoster(res, posterRes) }
+            }
+        }
+        poster
+    } else {
+        null
+    }
+
     Box(
         modifier = modifier
             .graphicsLayer()
             .drawWithContent {
+                // While neither the TextureView nor the async-decoded poster is ready, skip shader setup and
+                // offscreen video/shadow layer recording completely so cold start pays zero empty GPU passes.
+                if (!attachVideo && readyPoster == null) return@drawWithContent
                 videoLayer.renderEffect = effects.keyForSize(size)
                 videoLayer.record { this@drawWithContent.drawContent() }
                 val full = size
@@ -282,12 +313,11 @@ fun BugdroidPlayer(
             )
         }
         // Drawn over the video, unkeyed like it, so the key turns both into the same bugdroid with the same shadow.
-        if (player != null && bugdroidShaders != null && (!attachVideo || !videoShowing)) {
-            val poster = ImageBitmap.imageResource(clip.posterRes)
+        if (readyPoster != null) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val rect = clip.videoRectInView(size.width, size.height, scaleFactor)
                 drawImage(
-                    image = poster,
+                    image = readyPoster,
                     dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
                     dstSize = IntSize(rect.width().roundToInt(), rect.height().roundToInt()),
                     filterQuality = FilterQuality.Medium
@@ -295,6 +325,26 @@ fun BugdroidPlayer(
             }
         }
     }
+}
+
+/** Process-scoped cache for decoded Bugdroid poster WebPs so repeat tab visits avoid synchronous Main-thread decodes. */
+private object BugdroidPosterCache {
+    private val cache = LruCache<Int, ImageBitmap>(3)
+    fun get(resId: Int): ImageBitmap? = synchronized(cache) { cache.get(resId) }
+    fun put(resId: Int, bitmap: ImageBitmap) = synchronized(cache) { cache.put(resId, bitmap) }
+    fun clear() = synchronized(cache) { cache.evictAll() }
+}
+
+private fun decodeAndCacheBugdroidPoster(resources: android.content.res.Resources, @DrawableRes resId: Int): ImageBitmap? {
+    BugdroidPosterCache.get(resId)?.let { return it }
+    val decoded = runCatching { BitmapFactory.decodeResource(resources, resId)?.asImageBitmap() }.getOrNull() ?: return null
+    BugdroidPosterCache.put(resId, decoded)
+    return decoded
+}
+
+/** Releases cached Bugdroid poster bitmaps when UI caches are trimmed. */
+internal fun clearBugdroidPosterCache() {
+    BugdroidPosterCache.clear()
 }
 
 /**
@@ -433,6 +483,11 @@ internal class BugdroidShaders(source: (String) -> String = { it }) {
 private val bugdroidShaders: BugdroidShaders? by lazy {
     if (!isBugdroidVideoSupported) return@lazy null
     runCatching { BugdroidShaders() }.getOrNull()
+}
+
+/** Pre-compiles the Bugdroid luma-key, shadow, and edge-fade AGSL shaders off the main thread. */
+internal fun prewarmBugdroidShaders() {
+    bugdroidShaders
 }
 
 /** One part of the shadow (see [SHADOW_SHADER]) at [strength], cast by [clip] placed in a [vw] x [vh] view. */

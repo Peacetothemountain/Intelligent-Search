@@ -5,16 +5,8 @@ import com.pixel.intelligentsearch.core.net.HttpsCall
 import com.pixel.intelligentsearch.core.net.HttpsClient
 import com.pixel.intelligentsearch.core.net.HttpsGet
 import com.pixel.intelligentsearch.core.net.withHttpsCall
+import com.pixel.intelligentsearch.core.util.KeyedSingleFlight
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -28,86 +20,9 @@ object WebSearchProvider {
         val customUrl: String
     )
 
-    private class SingleFlight<K, V> {
-        private class Flight<V>(
-            val result: CompletableDeferred<V>,
-            val job: Job,
-            var waiters: Int = 0,
-            var finished: Boolean = false
-        )
-
-        private val lock = Any()
-        private val active = HashMap<K, Flight<V>>()
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-        suspend fun run(key: K, block: suspend () -> V): V {
-            currentCoroutineContext().ensureActive()
-            val flight: Flight<V>
-            var startJob: Job? = null
-            synchronized(lock) {
-                val existing = active[key]
-                if (existing != null && !existing.finished && !existing.job.isCancelled && !existing.job.isCompleted) {
-                    existing.waiters++
-                    flight = existing
-                } else {
-                    val deferred = CompletableDeferred<V>()
-                    lateinit var created: Flight<V>
-                    val job = scope.launch(start = CoroutineStart.LAZY) {
-                        try {
-                            val value = block()
-                            synchronized(lock) {
-                                created.finished = true
-                                if (active[key] === created) active.remove(key)
-                            }
-                            deferred.complete(value)
-                        } catch (e: CancellationException) {
-                            synchronized(lock) {
-                                created.finished = true
-                                if (active[key] === created) active.remove(key)
-                            }
-                            deferred.cancel(e)
-                            throw e
-                        } catch (t: Throwable) {
-                            synchronized(lock) {
-                                created.finished = true
-                                if (active[key] === created) active.remove(key)
-                            }
-                            deferred.completeExceptionally(t)
-                        }
-                    }
-                    created = Flight(deferred, job, waiters = 1)
-                    active[key] = created
-                    flight = created
-                    startJob = job
-                }
-            }
-            startJob?.start()
-            return try {
-                flight.result.await()
-            } catch (e: CancellationException) {
-                var cancelFlight: Job? = null
-                synchronized(lock) {
-                    flight.waiters--
-                    if (!flight.finished && flight.waiters <= 0) {
-                        if (active[key] === flight) active.remove(key)
-                        cancelFlight = flight.job
-                    }
-                }
-                cancelFlight?.cancel()
-                throw e
-            }
-        }
-
-        fun clear() {
-            synchronized(lock) {
-                active.clear()
-            }
-        }
-    }
-
     private val suggestionCache = LruCache<String, List<WebSuggestion>>(128)
     private val clientsByTimeout = ConcurrentHashMap<Int, HttpsClient>()
-    private val inFlight = SingleFlight<FlightKey, List<WebSuggestion>>()
+    private val inFlight = KeyedSingleFlight<FlightKey, List<WebSuggestion>>()
 
     /** The longest suggestion answer read; real ones are a few KB. */
     private const val MAX_RESPONSE_BYTES = 64 * 1024

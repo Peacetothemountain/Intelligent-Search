@@ -116,16 +116,6 @@ internal class Scene(val canvas: Canvas, val w: Float, val h: Float, val full: F
         canvas.drawRect(0f, 0f, full, h, p)
     }
 
-    /** The whole picture under one shader or color (a tint, a veil). */
-    fun veil(shader: Shader? = null, color: Int = Color.BLACK, alpha: Float = 1f, mode: BlendMode? = null) {
-        val p = fresh()
-        p.color = color
-        p.shader = shader
-        p.alpha = (alpha * 255).roundToInt().coerceIn(0, 255)
-        if (mode != null) p.blendMode = mode
-        canvas.drawRect(0f, 0f, full, h, p)
-    }
-
     /**
      * A pool of light: [color] at its center easing out to nothing at [r], with no edge. [squash] flattens it,
      * [hold] keeps the center solid for that share of the radius.

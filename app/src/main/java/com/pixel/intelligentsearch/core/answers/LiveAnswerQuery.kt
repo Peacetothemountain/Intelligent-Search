@@ -42,296 +42,191 @@ sealed interface LiveAnswerQuery {
  */
 object LiveAnswerParser {
 
-    private val WHITESPACE = Regex("\\s+")
-
     /** Quotes people put around a word or phrase: straight and curly, single and double. */
     private val QUOTES = charArrayOf('"', '\'', '“', '”', '‘', '’')
-
-    // ---------------------------------------------------------------------------------------------
-    // SCREEN TIME
-    // ---------------------------------------------------------------------------------------------
-
-    private val SCREEN_TIME_PATTERNS = listOf(
-        Regex("^(?:what(?:'s| is) )?(?:my |today'?s |todays )?screen ?time(?: today)?$"),
-        Regex("^how (?:long|much(?: time)?) (?:have i (?:been|spent) |did i spend |i spent )?(?:on|using|used) (?:my |the )?phone(?: today)?$"),
-        Regex("^(?:my )?phone usage(?: today)?$")
-    )
-
-    // ---------------------------------------------------------------------------------------------
-    // DEFINITIONS
-    // ---------------------------------------------------------------------------------------------
-
-    private val DEFINE_PREFIXES = listOf(
-        "define ", "definition of ", "meaning of ", "what is the meaning of ", "what's the meaning of ",
-        "whats the meaning of "
-    )
-    private val DEFINE_SUFFIX = Regex("^(.+?) (?:meaning|definition|define|defined)$")
-    private val WHAT_DOES_MEAN = Regex("^what (?:does|do) (.+?) mean$")
-    private val WHATS_MEAN = Regex("^what(?:'s| is) (.+?) mean$")
-    private val BARE_QUESTION_WORD = Regex("^([\\p{L}][\\p{L}'-]{1,29})\\?$")
-
-    /** An English word or short phrase: letters, with inner apostrophes, hyphens and spaces. */
-    private val DEFINABLE = Regex("^[\\p{L}][\\p{L}'\\- ]{0,39}$")
-
-    /** Words a "word?" query or "what does X mean" is far more often a question with than a word to look up. */
-    private val NOT_DEFINABLE = setOf(
-        "who", "what", "why", "when", "where", "how", "which", "huh", "ok", "okay", "yes", "no", "hi", "hey", "hello",
-        "it", "this", "that", "he", "she", "they", "you", "we", "me", "us", "them", "him", "her", "one", "anything"
-    )
-
-    // ---------------------------------------------------------------------------------------------
-    // TRANSLATION
-    // ---------------------------------------------------------------------------------------------
-
-    // The text runs to the last "to" or "in" before the language, as the words to translate may have their own: "translate
-    // nice to meet you to spanish", "i live in london in french". No language's name has a "to" or "in" in it.
-    private val TRANSLATE_FROM_TO = Regex("^translate(?:\\s*:\\s*|\\s+)(.+) from ([\\p{L} ]+?) (?:to|into) ([\\p{L} ]+)$")
-    private val TRANSLATE_TO = Regex("^translate(?:\\s*:\\s*|\\s+)(.+) (?:to|into|in) ([\\p{L} ]+)$")
-    private val TRANSLATE_FROM = Regex("^translate(?:\\s*:\\s*|\\s+)(.+) from ([\\p{L} ]+)$")
-    private val TRANSLATE_ONLY = Regex("^translate(?:\\s*:\\s*|\\s+)(.+)$")
-    private val TRANSLATE_LEADING_FROM_TO = Regex("^translate(?:\\s*:\\s*|\\s+)from ([\\p{L} ]+?) (?:to|into) (.+)$")
-    private val TRANSLATE_LEADING_TO = Regex("^translate(?:\\s*:\\s*|\\s+)(?:to|into) (.+)$")
-    private val TRANSLATE_LEADING_FROM = Regex("^translate(?:\\s*:\\s*|\\s+)from (.+)$")
-    // "how do you say thank you in japanese", and "how to say ..." as it is often typed.
-    private val HOW_DO_YOU_SAY = Regex("^how (?:(?:do|would|can|should) (?:you|u|i|we) |to )say (.+) in ([\\p{L} ]+)$")
-    private val MEANING_IN = Regex("^(.+) (?:meaning|translation) in ([\\p{L} ]+)$")
-    private val WHAT_IS_IN = Regex("^what(?:'s|s| is) (.+) in ([\\p{L} ]+)$")
-    private val BARE_IN = Regex("^(.+) in ([\\p{L} ]+)$")
-
-    /**
-     * Words that make "X in <language>" a search for things in that language ("songs in spanish", "learn python in
-     * english", "news in hindi") rather than words to translate.
-     */
-    private val NOT_TRANSLATABLE = setOf(
-        "song", "songs", "music", "lyrics", "movie", "movies", "film", "films", "show", "shows", "series", "tv", "news",
-        "video", "videos", "book", "books", "novel", "novels", "story", "stories", "poem", "poems", "podcast",
-        "podcasts", "radio", "channel", "channels", "cartoon", "cartoons", "anime", "episode", "episodes", "dubbed",
-        "subtitles", "learn", "learning", "course", "courses", "class", "classes", "lesson", "lessons", "tutorial",
-        "tutorials", "typing", "keyboard", "app", "apps", "game", "games", "jobs", "website", "websites",
-        // What is done in a language, not a word of one: "taught in english" was "taught" to translate.
-        "taught", "teach", "teaching", "written", "spoken", "sung", "fluent", "available", "explained", "published",
-        "subtitled", "recorded", "filmed", "released", "printed", "proficient", "certified", "trained", "educated",
-        "schooled", "lectures", "conducted", "offered", "presented", "delivered"
-    )
-
-    /**
-     * Words that mark a phrase someone wants said in another language: people, questions, greetings and courtesies
-     * ("thank you", "where is the station", "good morning"). A run of other words is more often a name or a title
-     * ("harry potter in hindi"), so the bare "X in <language>" form needs one of these when X is longer than a word.
-     */
-    private val PHRASE_WORDS = setOf(
-        "i", "i'm", "me", "my", "you", "your", "he", "she", "it", "it's", "we", "they", "him", "her", "us", "them",
-        "our", "their", "this", "that", "is", "are", "am", "was", "were", "be", "do", "does", "did", "don't", "can",
-        "could", "would", "will", "have", "has", "not", "what", "what's", "where", "where's", "when", "why", "who",
-        "how", "which", "let's", "please", "thank", "thanks", "sorry", "excuse", "hello", "hi", "goodbye", "bye",
-        "good", "happy", "merry", "welcome", "love", "cheers", "congratulations", "yes", "no"
-    )
-
-    /** Words that make "what is X" a question of its own ("what is your name"), not a word asked about. */
-    private val PRONOUNS = setOf(
-        "i", "me", "my", "you", "your", "he", "him", "his", "she", "her", "it", "we", "us", "our", "they", "them",
-        "their", "this", "that"
-    )
-
-    /**
-     * How-to searches: "how to make tea in hindi" asks for the recipe in Hindi, as "how do i lose weight in tamil" asks
-     * for the advice in Tamil, not for the words translated.
-     */
-    private val HOW_TO = Regex("^how (?:to|do i|do we|can i|can we|should i|does)\\b")
-
-    /**
-     * A question put to someone, "how can i help you", "how may i help you": words to say in the language, not a
-     * how-to. A "how to" never is one ("how to make you happy").
-     */
-    private val SAID_TO_SOMEONE = Regex("^how (?:can|may|could) (?:i|we) .*\\byou\\b")
-
-    /**
-     * The everyday words people most often ask for in another language on their own ("water in hindi", "cat in
-     * french", "beautiful in spanish"). A lone word outside these and [PHRASE_WORDS] is left to the web search, which
-     * still answers a word; "translate x to <language>" and "x meaning in <language>" translate any word.
-     */
-    private val EVERYDAY_WORDS = setOf(
-        // People and family
-        "mother", "mom", "mum", "mommy", "father", "dad", "daddy", "brother", "sister", "son", "daughter", "baby",
-        "child", "children", "kid", "kids", "family", "friend", "friends", "boyfriend", "girlfriend", "husband", "wife",
-        "grandma", "grandmother", "grandpa", "grandfather", "uncle", "aunt", "cousin", "man", "woman", "boy", "girl",
-        "people", "person", "teacher", "doctor", "king", "queen", "god",
-        // Animals
-        "cat", "dog", "bird", "fish", "horse", "cow", "pig", "chicken", "duck", "rabbit", "mouse", "lion", "tiger",
-        "bear", "elephant", "monkey", "snake", "butterfly", "bee", "sheep", "goat", "frog", "turtle", "wolf", "fox",
-        // Food and drink
-        "water", "food", "bread", "milk", "rice", "egg", "eggs", "meat", "fruit", "apple", "banana", "orange", "mango",
-        "grape", "grapes", "strawberry", "lemon", "tomato", "potato", "onion", "garlic", "carrot", "vegetable",
-        "vegetables", "cheese", "butter", "sugar", "salt", "pepper", "honey", "coffee", "tea", "juice", "beer", "wine",
-        "cake", "chocolate", "soup", "breakfast", "lunch", "dinner",
-        // Home and things
-        "house", "home", "room", "kitchen", "bathroom", "toilet", "bed", "door", "window", "table", "chair", "book",
-        "pen", "paper", "phone", "computer", "car", "bus", "train", "plane", "bike", "bicycle", "money", "key", "bag",
-        "shoes", "shirt", "dress", "hat", "clothes", "gift", "ball", "school", "hospital", "street", "city", "country",
-        "shop", "store", "church", "beach", "island", "mountain", "river", "lake", "sea", "ocean", "forest", "garden",
-        // Nature, time and weather
-        "sun", "moon", "star", "stars", "sky", "rain", "snow", "wind", "cloud", "fire", "earth", "world", "tree",
-        "flower", "flowers", "rose", "grass", "weather", "time", "day", "night", "morning", "evening", "afternoon",
-        "today", "tomorrow", "yesterday", "week", "month", "year", "birthday", "summer", "winter", "spring", "autumn",
-        "fall", "christmas",
-        // Body
-        "head", "hair", "eye", "eyes", "ear", "nose", "mouth", "hand", "hands", "foot", "feet", "heart", "face",
-        // Colors and numbers
-        "red", "blue", "green", "yellow", "black", "white", "pink", "purple", "brown", "gray", "grey", "color", "colour",
-        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "hundred", "thousand",
-        // Feelings, describing words and doings
-        "beautiful", "pretty", "cute", "ugly", "big", "small", "little", "hot", "cold", "new", "old", "young", "nice",
-        "bad", "great", "best", "delicious", "sad", "angry", "tired", "hungry", "thirsty", "sick", "funny", "strong",
-        "smart", "crazy", "friendship", "life", "death", "peace", "hope", "dream", "smile", "kiss", "hug", "beauty",
-        "eat", "drink", "sleep", "go", "come", "run", "walk", "dance", "sing", "speak", "help", "stop", "wait", "miss",
-        "like", "want", "need", "know", "understand", "see", "work", "play", "learn", "name", "word", "language",
-        "freedom", "goodnight", "okay", "ok"
-    )
-
     private const val ENGLISH = "en"
 
     /** Longest text a query offers to translate; anything longer is better pasted into a translator. */
     const val MAX_TRANSLATE_CHARS = 500
-
-    // ---------------------------------------------------------------------------------------------
-    // WEATHER
-    // ---------------------------------------------------------------------------------------------
-
-    /**
-     * When a forecast is for: the day, with the part of it people add ("tomorrow morning", "this evening", "in the
-     * afternoon", "at night").
-     */
-    private val DAY_WORD = "((?:today|tomorrow|tmrw|tmr|tmw)(?: (?:morning|afternoon|evening|night))?|tonight|now|right now|" +
-        "this (?:morning|afternoon|evening)|in the (?:morning|afternoon|evening)|at night|later(?: today)?)"
-    private val WEATHER_LEAD = Regex("^(?:what(?:'s| is|s) the |how(?:'s| is|s) the |the )")
-    private val WEATHER_WORD = Regex("\\b(?:weather|forecast)\\b")
-
-    /**
-     * Words that mean where the user is, not a place to look up: "near me", "here", "outside", "in my area", "at my
-     * location", "nearby". Geocoding them finds villages called "Me" and suburbs called "Outside".
-     */
-    private val WEATHER_HERE = Regex(
-        "\\b(?:(?:near|around|at|in|for|close to) (?:me|here|my (?:current )?(?:area|location))|(?:my )?current location|" +
-            "my (?:area|location)|right here|here|outside|nearby|near by|close by|where i am|where i live|" +
-            "(?:at|near|around) (?:my )?home|(?:in|near|around|for) my (?:city|town|village|neighborhood|neighbourhood))\\b"
-    )
-
-    /**
-     * A clock time in a weather question: "at 5pm", "at noon", "at 3", "around 8", or "5pm" with its am/pm. A number
-     * with neither "at" nor am/pm is left alone, as it may be a postcode ("weather 90210").
-     */
-    private val WEATHER_CLOCK_TIME = Regex(
-        "(?:\\b(?:at|around|by)|@)\\s*(?:\\d{1,2}(?:[:.]\\d{2})?(?:\\s?[ap]\\.?m\\b\\.?)?|noon|midday|midnight)(?![\\p{L}\\p{N}])|" +
-            "(?<![\\p{L}\\p{N}])\\d{1,2}(?::\\d{2})?\\s?[ap]\\.?m\\b\\.?"
-    )
-
-    /** A scale the query asks the temperatures in ("in celsius", "in c", "in °f", "°c", "fahrenheit"). */
-    private val WEATHER_UNIT = Regex(
-        "(?:\\bin\\s+(?:deg(?:rees?)?\\s+)?°?(celsius|centigrade|fahrenheit|c|f)(?=$|[\\s,])|" +
-            "\\b(?:deg(?:rees?)?\\s+)?(celsius|centigrade|fahrenheit)\\b|" +
-            "(?:\\bin\\s+)?°(c|f)(?=$|[\\s,]))"
-    )
-
-    /**
-     * A stretch of days ("10 day forecast", "this weekend", "next 7 days"): more than the card's one day shows, so
-     * those stay searches, as "weather 10 day" always has, rather than being read as a place.
-     */
-    private val WEATHER_SPAN = Regex(
-        "\\b(?:(?:\\d+|three|five|seven|ten|fourteen)[ -]?days?|next (?:few |couple of )?days|weeks?|weekends?|weekly)\\b"
-    )
-
-    /**
-     * "for" or "on" before the day, wherever it is ("weather for tomorrow", "weather for tomorrow in boston"), which would
-     * otherwise read as a place called "tomorrow" or "tomorrow in boston".
-     */
-    private val WEATHER_FOR_DAY = Regex("\\b(?:for|on) (?=$DAY_WORD(?: |$))")
-    private val WEATHER_LIKE = Regex("\\bweather like\\b")
-    private val WEATHER_ALONE = Regex("^(?:weather|forecast|weather forecast)(?: $DAY_WORD)?$")
-    private val WEATHER_OWNED = Regex("^(today'?s|todays|tonight'?s|tomorrow'?s|tomorrows|current|local|my) (?:weather|forecast|weather forecast)$")
-    private val WEATHER_IN = Regex("^(?:weather|forecast|weather forecast) (?:in|for|at|near) (.+?)(?: $DAY_WORD)?$")
-    private val WEATHER_DAY_IN = Regex("^(?:weather|forecast|weather forecast) $DAY_WORD (?:in|for|at|near) (.+)$")
-    private val WEATHER_PLACE_FIRST = Regex("^(.+?) (?:weather|forecast|weather forecast)(?: $DAY_WORD)?$")
-    // "weather boston tomorrow": the day after the place, as after "in" ([WEATHER_IN]).
-    private val WEATHER_BARE_PLACE = Regex("^(?:weather|forecast) (.+?)(?: $DAY_WORD)?$")
-
-    /** A place name: letters, digits (postcodes), spaces and the punctuation place names use. */
-    private val PLACE = Regex("^[\\p{L}\\p{N}][\\p{L}\\p{N} .,'\\-]{0,59}$")
-
-    /** Words after or before "weather" that name something other than a place ("weather radar", "the weather channel"). */
-    private val NOT_A_PLACE = setOf(
-        "radar", "channel", "app", "apps", "map", "maps", "alert", "alerts", "warning", "warnings", "report", "news",
-        "underground", "network", "station", "widget", "forecast", "today", "tomorrow", "tmrw", "tmr", "tmw",
-        "tonight", "now", "live",
-        "update", "updates", "hourly", "weekly", "10 day", "10-day", "7 day", "7-day", "this week", "next week",
-        "weekend", "this weekend", "the", "a", "bad", "good", "nice", "cold", "hot", "the weather channel"
-    )
-    /** [NOT_A_PLACE]'s words for weather that are towns too, named as places after "in": "weather in nice" is Nice. */
-    private val TOWNS_AFTER_IN = setOf("nice", "bad", "good", "cold", "hot")
-
-    /**
-     * Words that make what's beside "weather" something other than a place, wherever they sit in it. A day other than
-     * today or tomorrow ("weather friday", "weather sunday in london") asks for a forecast the card doesn't show, and
-     * "home", "work" and "school" are places only the user knows. Geocoded, each found a real town: Thursday Island,
-     * Friday Harbor, Homyel, Worksop.
-     */
-    private val NOT_A_PLACE_WORDS = setOf(
-        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "yesterday", "home", "work",
-        "office", "school", "vs", "versus"
-    )
-
-    /**
-     * The days as quick notes shorten them ("weather sat", "weather fri in london"). Many are a town's first word too
-     * (Mon Repos), so one is a day only on its own, last, or before "in", "at", "for" or "near". "Sun" isn't one, nor
-     * "tom" for tomorrow: towns end in them (Rising Sun, Mount Tom).
-     */
-    private val SHORT_DAYS = setOf("mon", "tue", "tues", "wed", "weds", "thu", "thur", "thurs", "fri", "sat")
-    private val PLACE_LEADS = setOf("in", "at", "for", "near")
-
-    /** Tomorrow as quick notes write it, which [DAY_WORD] takes as it does "tomorrow". */
-    private val TOMORROW_SHORT = setOf("tmrw", "tmr", "tmw")
-
-    /**
-     * Things said with "weather" ("weather man", "weather balloon", "weather the storm"), not places, in a place of
-     * one or two words; a longer name may hold one ("isle of man", "las vegas strip").
-     */
-    private val WEATHER_THINGS = setOf(
-        "man", "men", "woman", "women", "girl", "girls", "boy", "guy", "lady", "presenter", "anchor", "balloon",
-        "balloons", "vane", "vanes", "stripping", "strip", "proof", "proofing", "resistant", "storm", "climate", "change",
-        "pattern", "patterns"
-    )
-    private val MONTHS = setOf(
-        "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
-        "december"
-    )
-    private val MONTH_LEADS = setOf("in", "this", "next", "last", "during", "for", "of", "early", "late", "mid")
-    private val MONTH_INS = setOf("in", "during")
-
-    /** The second word of a place named for something else: Friday Harbor, Storm Lake, Thursday Island, June Lake. */
-    private val PLACE_FEATURES = setOf(
-        "harbor", "harbour", "lake", "lakes", "river", "island", "islands", "isle", "bay", "beach", "falls", "springs",
-        "valley", "creek", "point", "mountain", "mountains", "hills", "heights", "park", "port", "cove", "peak", "city",
-        "town", "village", "county"
-    )
-
-    // ---------------------------------------------------------------------------------------------
-    // WIKIPEDIA
-    // ---------------------------------------------------------------------------------------------
-
-    private val WIKI_EXPLICIT = Regex("^(?:wiki|wikipedia)(?:\\s*:\\s*|\\s+)(.+)$")
-    private val WIKI_QUESTION = Regex("^(?:who(?:'s|s| is| was| were)|what(?:'s|s| is| are| was| were)) (.+)$")
-    private val WIKI_LEADING_ARTICLE = Regex("^(?:a|an|the) ")
-    private val WIKI_SPOKEN_MATH = Regex("\\b(?:times|plus|minus|divided by|multiplied by|squared|cubed|percent of|mod|modulo)\\b")
-    private val WIKI_BLOCKED_TOPICS = setOf(
-        "up", "new", "wrong", "happening", "going on", "next", "calling", "online", "playing", "open", "closed",
-        "left", "right", "good", "bad", "best", "better", "worse", "it", "this", "that", "there", "here", "he",
-        "she", "they", "we", "you", "me", "him", "her", "them", "today", "tomorrow", "yesterday", "now"
-    )
-    private val WIKI_BLOCKED_PREFIXES = listOf("my ", "your ", "our ", "this ", "that ", "today's ", "todays ")
-    private val WIKI_NON_ENCYCLOPEDIC = Regex("\\b(?:weather|forecast|screen ?time|ip(?: address)?|time ?zone|time|date)\\b")
-    private val WIKI_CONVERSION_PAIR = Regex("^[a-z]{2,4} (?:to|in|into) [a-z]{2,4}$")
     private const val MAX_WIKI_TOPIC_CHARS = 80
     private const val MAX_WIKI_QUESTION_WORDS = 6
     private const val MAX_WIKI_EXPLICIT_WORDS = 8
+
+    /** Deferred holder for whitespace regex so single-word queries never touch java.util.regex. */
+    private object CommonPatterns {
+        val WHITESPACE = Regex("\\s+")
+    }
+
+    private object ScreenTimeRules {
+        val PATTERNS = listOf(
+            Regex("^(?:what(?:'s| is) )?(?:my |today'?s |todays )?screen ?time(?: today)?$"),
+            Regex("^how (?:long|much(?: time)?) (?:have i (?:been|spent) |did i spend |i spent )?(?:on|using|used) (?:my |the )?phone(?: today)?$"),
+            Regex("^(?:my )?phone usage(?: today)?$")
+        )
+    }
+
+    private object DefinitionRules {
+        val PREFIXES = listOf(
+            "define ", "definition of ", "meaning of ", "what is the meaning of ", "what's the meaning of ",
+            "whats the meaning of "
+        )
+        val SUFFIX = Regex("^(.+?) (?:meaning|definition|define|defined)$")
+        val WHAT_DOES_MEAN = Regex("^what (?:does|do) (.+?) mean$")
+        val WHATS_MEAN = Regex("^what(?:'s| is) (.+?) mean$")
+        val BARE_QUESTION_WORD = Regex("^([\\p{L}][\\p{L}'-]{1,29})\\?$")
+        /** An English word or short phrase: letters, with inner apostrophes, hyphens and spaces. */
+        val DEFINABLE = Regex("^[\\p{L}][\\p{L}'\\- ]{0,39}$")
+        /** Words a "word?" query or "what does X mean" is far more often a question with than a word to look up. */
+        val NOT_DEFINABLE = setOf(
+            "who", "what", "why", "when", "where", "how", "which", "huh", "ok", "okay", "yes", "no", "hi", "hey", "hello",
+            "it", "this", "that", "he", "she", "they", "you", "we", "me", "us", "them", "him", "her", "one", "anything"
+        )
+    }
+
+    private object TranslationRules {
+        val FROM_TO = Regex("^translate(?:\\s*:\\s*|\\s+)(.+) from ([\\p{L} ]+?) (?:to|into) ([\\p{L} ]+)$")
+        val TO = Regex("^translate(?:\\s*:\\s*|\\s+)(.+) (?:to|into|in) ([\\p{L} ]+)$")
+        val FROM = Regex("^translate(?:\\s*:\\s*|\\s+)(.+) from ([\\p{L} ]+)$")
+        val ONLY = Regex("^translate(?:\\s*:\\s*|\\s+)(.+)$")
+        val LEADING_FROM_TO = Regex("^translate(?:\\s*:\\s*|\\s+)from ([\\p{L} ]+?) (?:to|into) (.+)$")
+        val LEADING_TO = Regex("^translate(?:\\s*:\\s*|\\s+)(?:to|into) (.+)$")
+        val LEADING_FROM = Regex("^translate(?:\\s*:\\s*|\\s+)from (.+)$")
+        val HOW_DO_YOU_SAY = Regex("^how (?:(?:do|would|can|should) (?:you|u|i|we) |to )say (.+) in ([\\p{L} ]+)$")
+        val MEANING_IN = Regex("^(.+) (?:meaning|translation) in ([\\p{L} ]+)$")
+        val WHAT_IS_IN = Regex("^what(?:'s|s| is) (.+) in ([\\p{L} ]+)$")
+        val BARE_IN = Regex("^(.+) in ([\\p{L} ]+)$")
+        val NOT_TRANSLATABLE = setOf(
+            "song", "songs", "music", "lyrics", "movie", "movies", "film", "films", "show", "shows", "series", "tv", "news",
+            "video", "videos", "book", "books", "novel", "novels", "story", "stories", "poem", "poems", "podcast",
+            "podcasts", "radio", "channel", "channels", "cartoon", "cartoons", "anime", "episode", "episodes", "dubbed",
+            "subtitles", "learn", "learning", "course", "courses", "class", "classes", "lesson", "lessons", "tutorial",
+            "tutorials", "typing", "keyboard", "app", "apps", "game", "games", "jobs", "website", "websites",
+            "taught", "teach", "teaching", "written", "spoken", "sung", "fluent", "available", "explained", "published",
+            "subtitled", "recorded", "filmed", "released", "printed", "proficient", "certified", "trained", "educated",
+            "schooled", "lectures", "conducted", "offered", "presented", "delivered"
+        )
+        val PHRASE_WORDS = setOf(
+            "i", "i'm", "me", "my", "you", "your", "he", "she", "it", "it's", "we", "they", "him", "her", "us", "them",
+            "our", "their", "this", "that", "is", "are", "am", "was", "were", "be", "do", "does", "did", "don't", "can",
+            "could", "would", "will", "have", "has", "not", "what", "what's", "where", "where's", "when", "why", "who",
+            "how", "which", "let's", "please", "thank", "thanks", "sorry", "excuse", "hello", "hi", "goodbye", "bye",
+            "good", "happy", "merry", "welcome", "love", "cheers", "congratulations", "yes", "no"
+        )
+        val PRONOUNS = setOf(
+            "i", "me", "my", "you", "your", "he", "him", "his", "she", "her", "it", "we", "us", "our", "they", "them",
+            "their", "this", "that"
+        )
+        val HOW_TO = Regex("^how (?:to|do i|do we|can i|can we|should i|does)\\b")
+        val SAID_TO_SOMEONE = Regex("^how (?:can|may|could) (?:i|we) .*\\byou\\b")
+        val EVERYDAY_WORDS = setOf(
+            "mother", "mom", "mum", "mommy", "father", "dad", "daddy", "brother", "sister", "son", "daughter", "baby",
+            "child", "children", "kid", "kids", "family", "friend", "friends", "boyfriend", "girlfriend", "husband", "wife",
+            "grandma", "grandmother", "grandpa", "grandfather", "uncle", "aunt", "cousin", "man", "woman", "boy", "girl",
+            "people", "person", "teacher", "doctor", "king", "queen", "god",
+            "cat", "dog", "bird", "fish", "horse", "cow", "pig", "chicken", "duck", "rabbit", "mouse", "lion", "tiger",
+            "bear", "elephant", "monkey", "snake", "butterfly", "bee", "sheep", "goat", "frog", "turtle", "wolf", "fox",
+            "water", "food", "bread", "milk", "rice", "egg", "eggs", "meat", "fruit", "apple", "banana", "orange", "mango",
+            "grape", "grapes", "strawberry", "lemon", "tomato", "potato", "onion", "garlic", "carrot", "vegetable",
+            "vegetables", "cheese", "butter", "sugar", "salt", "pepper", "honey", "coffee", "tea", "juice", "beer", "wine",
+            "cake", "chocolate", "soup", "breakfast", "lunch", "dinner",
+            "house", "home", "room", "kitchen", "bathroom", "toilet", "bed", "door", "window", "table", "chair", "book",
+            "pen", "paper", "phone", "computer", "car", "bus", "train", "plane", "bike", "bicycle", "money", "key", "bag",
+            "shoes", "shirt", "dress", "hat", "clothes", "gift", "ball", "school", "hospital", "street", "city", "country",
+            "shop", "store", "church", "beach", "island", "mountain", "river", "lake", "sea", "ocean", "forest", "garden",
+            "sun", "moon", "star", "stars", "sky", "rain", "snow", "wind", "cloud", "fire", "earth", "world", "tree",
+            "flower", "flowers", "rose", "grass", "weather", "time", "day", "night", "morning", "evening", "afternoon",
+            "today", "tomorrow", "yesterday", "week", "month", "year", "birthday", "summer", "winter", "spring", "autumn",
+            "fall", "christmas",
+            "head", "hair", "eye", "eyes", "ear", "nose", "mouth", "hand", "hands", "foot", "feet", "heart", "face",
+            "red", "blue", "green", "yellow", "black", "white", "pink", "purple", "brown", "gray", "grey", "color", "colour",
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "hundred", "thousand",
+            "beautiful", "pretty", "cute", "ugly", "big", "small", "little", "hot", "cold", "new", "old", "young", "nice",
+            "bad", "great", "best", "delicious", "sad", "angry", "tired", "hungry", "thirsty", "sick", "funny", "strong",
+            "smart", "crazy", "friendship", "life", "death", "peace", "hope", "dream", "smile", "kiss", "hug", "beauty",
+            "eat", "drink", "sleep", "go", "come", "run", "walk", "dance", "sing", "speak", "help", "stop", "wait", "miss",
+            "like", "want", "need", "know", "understand", "see", "work", "play", "learn", "name", "word", "language",
+            "freedom", "goodnight", "okay", "ok"
+        )
+    }
+
+    private object WeatherRules {
+        val DAY_WORD = "((?:today|tomorrow|tmrw|tmr|tmw)(?: (?:morning|afternoon|evening|night))?|tonight|now|right now|" +
+            "this (?:morning|afternoon|evening)|in the (?:morning|afternoon|evening)|at night|later(?: today)?)"
+        val LEAD = Regex("^(?:what(?:'s| is|s) the |how(?:'s| is|s) the |the )")
+        val WORD = Regex("\\b(?:weather|forecast)\\b")
+        val HERE = Regex(
+            "\\b(?:(?:near|around|at|in|for|close to) (?:me|here|my (?:current )?(?:area|location))|(?:my )?current location|" +
+                "my (?:area|location)|right here|here|outside|nearby|near by|close by|where i am|where i live|" +
+                "(?:at|near|around) (?:my )?home|(?:in|near|around|for) my (?:city|town|village|neighborhood|neighbourhood))\\b"
+        )
+        val CLOCK_TIME = Regex(
+            "(?:\\b(?:at|around|by)|@)\\s*(?:\\d{1,2}(?:[:.]\\d{2})?(?:\\s?[ap]\\.?m\\b\\.?)?|noon|midday|midnight)(?![\\p{L}\\p{N}])|" +
+                "(?<![\\p{L}\\p{N}])\\d{1,2}(?::\\d{2})?\\s?[ap]\\.?m\\b\\.?"
+        )
+        val UNIT = Regex(
+            "(?:\\bin\\s+(?:deg(?:rees?)?\\s+)?°?(celsius|centigrade|fahrenheit|c|f)(?=$|[\\s,])|" +
+                "\\b(?:deg(?:rees?)?\\s+)?(celsius|centigrade|fahrenheit)\\b|" +
+                "(?:\\bin\\s+)?°(c|f)(?=$|[\\s,]))"
+        )
+        val SPAN = Regex(
+            "\\b(?:(?:\\d+|three|five|seven|ten|fourteen)[ -]?days?|next (?:few |couple of )?days|weeks?|weekends?|weekly)\\b"
+        )
+        val FOR_DAY = Regex("\\b(?:for|on) (?=$DAY_WORD(?: |$))")
+        val LIKE = Regex("\\bweather like\\b")
+        val ALONE = Regex("^(?:weather|forecast|weather forecast)(?: $DAY_WORD)?$")
+        val OWNED = Regex("^(today'?s|todays|tonight'?s|tomorrow'?s|tomorrows|current|local|my) (?:weather|forecast|weather forecast)$")
+        val IN = Regex("^(?:weather|forecast|weather forecast) (?:in|for|at|near) (.+?)(?: $DAY_WORD)?$")
+        val DAY_IN = Regex("^(?:weather|forecast|weather forecast) $DAY_WORD (?:in|for|at|near) (.+)$")
+        val PLACE_FIRST = Regex("^(.+?) (?:weather|forecast|weather forecast)(?: $DAY_WORD)?$")
+        val BARE_PLACE = Regex("^(?:weather|forecast) (.+?)(?: $DAY_WORD)?$")
+        val PLACE = Regex("^[\\p{L}\\p{N}][\\p{L}\\p{N} .,'\\-]{0,59}$")
+        val NOT_A_PLACE = setOf(
+            "radar", "channel", "app", "apps", "map", "maps", "alert", "alerts", "warning", "warnings", "report", "news",
+            "underground", "network", "station", "widget", "forecast", "today", "tomorrow", "tmrw", "tmr", "tmw",
+            "tonight", "now", "live",
+            "update", "updates", "hourly", "weekly", "10 day", "10-day", "7 day", "7-day", "this week", "next week",
+            "weekend", "this weekend", "the", "a", "bad", "good", "nice", "cold", "hot", "the weather channel"
+        )
+        val TOWNS_AFTER_IN = setOf("nice", "bad", "good", "cold", "hot")
+        val NOT_A_PLACE_WORDS = setOf(
+            "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "yesterday", "home", "work",
+            "office", "school", "vs", "versus"
+        )
+        val SHORT_DAYS = setOf("mon", "tue", "tues", "wed", "weds", "thu", "thur", "thurs", "fri", "sat")
+        val PLACE_LEADS = setOf("in", "at", "for", "near")
+        val TOMORROW_SHORT = setOf("tmrw", "tmr", "tmw")
+        val THINGS = setOf(
+            "man", "men", "woman", "women", "girl", "girls", "boy", "guy", "lady", "presenter", "anchor", "balloon",
+            "balloons", "vane", "vanes", "stripping", "strip", "proof", "proofing", "resistant", "storm", "climate", "change",
+            "pattern", "patterns"
+        )
+        val MONTHS = setOf(
+            "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+            "december"
+        )
+        val MONTH_LEADS = setOf("in", "this", "next", "last", "during", "for", "of", "early", "late", "mid")
+        val MONTH_INS = setOf("in", "during")
+        val PLACE_FEATURES = setOf(
+            "harbor", "harbour", "lake", "lakes", "river", "island", "islands", "isle", "bay", "beach", "falls", "springs",
+            "valley", "creek", "point", "mountain", "mountains", "hills", "heights", "park", "port", "cove", "peak", "city",
+            "town", "village", "county"
+        )
+    }
+
+    private object WikiRules {
+        val EXPLICIT = Regex("^(?:wiki|wikipedia)(?:\\s*:\\s*|\\s+)(.+)$")
+        val QUESTION = Regex("^(?:who(?:'s|s| is| was| were)|what(?:'s|s| is| are| was| were)) (.+)$")
+        val LEADING_ARTICLE = Regex("^(?:a|an|the) ")
+        val SPOKEN_MATH = Regex("\\b(?:times|plus|minus|divided by|multiplied by|squared|cubed|percent of|mod|modulo)\\b")
+        val BLOCKED_TOPICS = setOf(
+            "up", "new", "wrong", "happening", "going on", "next", "calling", "online", "playing", "open", "closed",
+            "left", "right", "good", "bad", "best", "better", "worse", "it", "this", "that", "there", "here", "he",
+            "she", "they", "we", "you", "me", "him", "her", "them", "today", "tomorrow", "yesterday", "now"
+        )
+        val BLOCKED_PREFIXES = listOf("my ", "your ", "our ", "this ", "that ", "today's ", "todays ")
+        val NON_ENCYCLOPEDIC = Regex("\\b(?:weather|forecast|screen ?time|ip(?: address)?|time ?zone|time|date)\\b")
+        val CONVERSION_PAIR = Regex("^[a-z]{2,4} (?:to|in|into) [a-z]{2,4}$")
+    }
 
     /** What [rawQuery] asks to be answered inline, or null for an ordinary search. */
     fun parse(rawQuery: String): LiveAnswerQuery? {
@@ -339,6 +234,7 @@ object LiveAnswerParser {
         if (trimmed.isEmpty() || trimmed.length > MAX_TRANSLATE_CHARS + 40) return null
 
         var hasWhitespace = false
+        var hasColon = false
         var needsWsCollapse = false
         var hasCurlyQuote = false
         var prevWasSpace = false
@@ -350,12 +246,14 @@ object LiveAnswerParser {
                 prevWasSpace = true
             } else {
                 prevWasSpace = false
-                if (c == '’' || c == '‘') hasCurlyQuote = true
+                if (c == ':') hasColon = true
+                else if (c == '’' || c == '‘') hasCurlyQuote = true
             }
         }
 
-        // Single-word fast-path: only "weather", "forecast", "screentime", or a bare "word?" can match.
-        if (!hasWhitespace) {
+        // Single-word fast-path: only "weather", "forecast", "screentime", or a bare "word?" can match;
+        // colon-prefixed single tokens ("wiki:mars", "translate:hola") fall through to the prefix rules.
+        if (!hasWhitespace && !hasColon) {
             val endsQuestion = trimmed[trimmed.length - 1] == '?'
             val lowerSingle = if (hasCurlyQuote) {
                 trimmed.lowercase(Locale.ROOT).replace('’', '\'').replace('‘', '\'')
@@ -369,7 +267,7 @@ object LiveAnswerParser {
                 return LiveAnswerQuery.Weather(null, ForecastDay.TODAY, null)
             }
             if (endsQuestion) {
-                BARE_QUESTION_WORD.matchEntire(lowerSingle)?.let { match ->
+                DefinitionRules.BARE_QUESTION_WORD.matchEntire(lowerSingle)?.let { match ->
                     return definition(match.groupValues[1], explicit = false, strict = true)
                 }
             }
@@ -379,18 +277,18 @@ object LiveAnswerParser {
         // "What’s the weather", as voice search and some keyboards write it, is "what's the weather".
         var lower = trimmed.lowercase(Locale.ROOT)
         if (hasCurlyQuote) lower = lower.replace('’', '\'').replace('‘', '\'')
-        if (needsWsCollapse) lower = lower.replace(WHITESPACE, " ")
+        if (needsWsCollapse) lower = lower.replace(CommonPatterns.WHITESPACE, " ")
         // A trailing question mark or full stop is punctuation, except on a bare "word?", which it marks.
         val sentence = lower.trimEnd('?', '.', '!').trim()
         if (sentence.isEmpty()) return null
 
-        if (("screen" in sentence || "phone" in sentence) && SCREEN_TIME_PATTERNS.any { it.matches(sentence) }) {
+        if (("screen" in sentence || "phone" in sentence) && ScreenTimeRules.PATTERNS.any { it.matches(sentence) }) {
             return LiveAnswerQuery.ScreenTime
         }
 
         val first = sentence[0]
         if (first == 'd' || first == 'm' || first == 'w') {
-            DEFINE_PREFIXES.firstOrNull { sentence.startsWith(it) }?.let { prefix ->
+            DefinitionRules.PREFIXES.firstOrNull { sentence.startsWith(it) }?.let { prefix ->
                 return definition(sentence.removePrefix(prefix), explicit = true, strict = false)
             }
         }
@@ -398,10 +296,10 @@ object LiveAnswerParser {
         if (sentence.endsWith("meaning") || sentence.endsWith("definition") ||
             sentence.endsWith("define") || sentence.endsWith("defined")
         ) {
-            DEFINE_SUFFIX.matchEntire(sentence)?.let { return definition(it.groupValues[1], explicit = true, strict = false) }
+            DefinitionRules.SUFFIX.matchEntire(sentence)?.let { return definition(it.groupValues[1], explicit = true, strict = false) }
         }
         if (first == 'w' && sentence.endsWith(" mean")) {
-            (WHAT_DOES_MEAN.matchEntire(sentence) ?: WHATS_MEAN.matchEntire(sentence))?.let { match ->
+            (DefinitionRules.WHAT_DOES_MEAN.matchEntire(sentence) ?: DefinitionRules.WHATS_MEAN.matchEntire(sentence))?.let { match ->
                 definition(match.groupValues[1], explicit = true, strict = true)?.let { return it }
             }
         }
@@ -422,8 +320,8 @@ object LiveAnswerParser {
     /** [raw] as a word to define. [strict] leaves out words that more likely start a question ("what does it mean"). */
     private fun definition(raw: String, explicit: Boolean, strict: Boolean): LiveAnswerQuery.Define? {
         val word = raw.trim().trim(*QUOTES).trim()
-        if (word.isEmpty() || !DEFINABLE.matches(word) || word.split(' ').size > 3) return null
-        if (strict && word in NOT_DEFINABLE) return null
+        if (word.isEmpty() || !DefinitionRules.DEFINABLE.matches(word) || word.split(' ').size > 3) return null
+        if (strict && word in DefinitionRules.NOT_DEFINABLE) return null
         return LiveAnswerQuery.Define(word, explicit)
     }
 
@@ -433,12 +331,12 @@ object LiveAnswerParser {
 
     private fun parseTranslation(original: String, sentence: String): LiveAnswerQuery.Translate? {
         if (sentence.startsWith("translate ") || sentence.startsWith("translate:")) {
-            TRANSLATE_FROM_TO.matchEntire(sentence)?.let { match ->
+            TranslationRules.FROM_TO.matchEntire(sentence)?.let { match ->
                 val source = TranslationLanguages.codeFor(match.groupValues[2])
                 val target = TranslationLanguages.codeFor(match.groupValues[3])
                 if (source != null && target != null) return translation(original, sentence, match.groups[1]!!.range, target, source)
             }
-            TRANSLATE_LEADING_FROM_TO.matchEntire(sentence)?.let { match ->
+            TranslationRules.LEADING_FROM_TO.matchEntire(sentence)?.let { match ->
                 val source = TranslationLanguages.codeFor(match.groupValues[1])
                 if (source != null) {
                     val tailGroup = match.groups[2]!!
@@ -449,11 +347,11 @@ object LiveAnswerParser {
                     }
                 }
             }
-            TRANSLATE_TO.matchEntire(sentence)?.let { match ->
+            TranslationRules.TO.matchEntire(sentence)?.let { match ->
                 val target = TranslationLanguages.codeFor(match.groupValues[2])
                 if (target != null) return translation(original, sentence, match.groups[1]!!.range, target, null)
             }
-            TRANSLATE_LEADING_TO.matchEntire(sentence)?.let { match ->
+            TranslationRules.LEADING_TO.matchEntire(sentence)?.let { match ->
                 val tailGroup = match.groups[1]!!
                 val split = splitLeadingLanguage(tailGroup.value, tailGroup.range.first)
                 if (split != null) {
@@ -461,11 +359,11 @@ object LiveAnswerParser {
                     return textRange?.let { translation(original, sentence, it, target, null) }
                 }
             }
-            TRANSLATE_FROM.matchEntire(sentence)?.let { match ->
+            TranslationRules.FROM.matchEntire(sentence)?.let { match ->
                 val source = TranslationLanguages.codeFor(match.groupValues[2])
                 if (source != null) return translation(original, sentence, match.groups[1]!!.range, null, source)
             }
-            TRANSLATE_LEADING_FROM.matchEntire(sentence)?.let { match ->
+            TranslationRules.LEADING_FROM.matchEntire(sentence)?.let { match ->
                 val tailGroup = match.groups[1]!!
                 val split = splitLeadingLanguage(tailGroup.value, tailGroup.range.first)
                 if (split != null) {
@@ -473,25 +371,25 @@ object LiveAnswerParser {
                     return textRange?.let { translation(original, sentence, it, null, source) }
                 }
             }
-            TRANSLATE_ONLY.matchEntire(sentence)?.let { match ->
+            TranslationRules.ONLY.matchEntire(sentence)?.let { match ->
                 return translation(original, sentence, match.groups[1]!!.range, null, null)
             }
         }
         if (" in " !in sentence) return null
         if (sentence.startsWith("how ") && " say " in sentence) {
-            HOW_DO_YOU_SAY.matchEntire(sentence)?.let { match ->
+            TranslationRules.HOW_DO_YOU_SAY.matchEntire(sentence)?.let { match ->
                 val target = TranslationLanguages.codeFor(match.groupValues[2])
                 if (target != null) return translation(original, sentence, match.groups[1]!!.range, target, null)
             }
         }
         if (" meaning in " in sentence || " translation in " in sentence) {
-            MEANING_IN.matchEntire(sentence)?.let { match ->
+            TranslationRules.MEANING_IN.matchEntire(sentence)?.let { match ->
                 val target = TranslationLanguages.codeFor(match.groupValues[2])
                 if (target != null) return translation(original, sentence, match.groups[1]!!.range, target, null)
             }
         }
         if (sentence.startsWith("what")) {
-            WHAT_IS_IN.matchEntire(sentence)?.let { match ->
+            TranslationRules.WHAT_IS_IN.matchEntire(sentence)?.let { match ->
                 val target = TranslationLanguages.codeFor(match.groupValues[2])
                 if (target != null) {
                     val askedGroup = match.groups[1]!!
@@ -503,14 +401,14 @@ object LiveAnswerParser {
                         quoted -> asked
                         askedText.startsWith(wordForPrefix) && askedText.length > wordForPrefix.length ->
                             (asked.first + wordForPrefix.length)..asked.last
-                        askedText.split(' ').any { it in PRONOUNS } -> 0..asked.last
+                        askedText.split(' ').any { it in TranslationRules.PRONOUNS } -> 0..asked.last
                         else -> asked
                     }
                     return translation(original, sentence, effectiveRange, target, null)
                 }
             }
         }
-        BARE_IN.matchEntire(sentence)?.let { match ->
+        TranslationRules.BARE_IN.matchEntire(sentence)?.let { match ->
             val target = TranslationLanguages.codeFor(match.groupValues[2])
             if (target != null && readsAsPhrase(match.groupValues[1], target)) {
                 return translation(original, sentence, match.groups[1]!!.range, target, null)
@@ -594,11 +492,11 @@ object LiveAnswerParser {
         if (quoted) return true
         val words = unwrapped.split(' ').map { it.trim(*QUOTES, ',', '.', '!', '?') }.filter { it.isNotEmpty() }
         if (words.isEmpty()) return false
-        if (words.any { it in NOT_TRANSLATABLE }) return false
-        if (HOW_TO.containsMatchIn(unwrapped) && !SAID_TO_SOMEONE.containsMatchIn(unwrapped)) return false
-        if (words.size > 1) return words.any { it in PHRASE_WORDS }
+        if (words.any { it in TranslationRules.NOT_TRANSLATABLE }) return false
+        if (TranslationRules.HOW_TO.containsMatchIn(unwrapped) && !TranslationRules.SAID_TO_SOMEONE.containsMatchIn(unwrapped)) return false
+        if (words.size > 1) return words.any { it in TranslationRules.PHRASE_WORDS }
         val word = words.single()
-        return target == ENGLISH || word in PHRASE_WORDS || word in EVERYDAY_WORDS
+        return target == ENGLISH || word in TranslationRules.PHRASE_WORDS || word in TranslationRules.EVERYDAY_WORDS
     }
 
     /**
@@ -622,7 +520,7 @@ object LiveAnswerParser {
     }
 
     private fun extractOriginalSlice(original: String, sentence: String, range: IntRange): String {
-        val collapsed = original.trim().replace(WHITESPACE, " ")
+        val collapsed = original.trim().replace(CommonPatterns.WHITESPACE, " ")
         val lowered = collapsed.lowercase(Locale.ROOT).replace('’', '\'').replace('‘', '\'')
         val fromOriginal = if (lowered.length == collapsed.length && range.last < collapsed.length) {
             collapsed.substring(range)
@@ -637,32 +535,32 @@ object LiveAnswerParser {
     // ---------------------------------------------------------------------------------------------
 
     private fun parseWeather(sentence: String): LiveAnswerQuery.Weather? {
-        val asked = sentence.replace(WEATHER_LEAD, "").replace(WEATHER_LIKE, "weather")
-        if (!WEATHER_WORD.containsMatchIn(asked) || WEATHER_SPAN.containsMatchIn(asked)) return null
-        val unit = WEATHER_UNIT.find(asked)?.let { match ->
+        val asked = sentence.replace(WeatherRules.LEAD, "").replace(WeatherRules.LIKE, "weather")
+        if (!WeatherRules.WORD.containsMatchIn(asked) || WeatherRules.SPAN.containsMatchIn(asked)) return null
+        val unit = WeatherRules.UNIT.find(asked)?.let { match ->
             val token = match.groupValues[1].ifEmpty { match.groupValues[2].ifEmpty { match.groupValues[3] } }
             if (token == "fahrenheit" || token == "f") TemperatureUnit.FAHRENHEIT else TemperatureUnit.CELSIUS
         }
         // What's left once the scale, "near me" and a clock time are out is the plain question: "weather near me
         // tomorrow" is "weather tomorrow", here, and "weather tomorrow at 3" too. The card shows the day's hours, so the
         // time asks nothing more; it was the place, "Weather in 3".
-        val q = asked.replace(WEATHER_UNIT, " ").replace(WEATHER_HERE, " ").replace(WEATHER_CLOCK_TIME, " ")
-            .replace(WHITESPACE, " ").trim()
-            .replace(WEATHER_FOR_DAY, "")
-        WEATHER_ALONE.matchEntire(q)?.let { return LiveAnswerQuery.Weather(null, dayOf(it.groupValues[1]), unit) }
-        WEATHER_OWNED.matchEntire(q)?.let { match ->
+        val q = asked.replace(WeatherRules.UNIT, " ").replace(WeatherRules.HERE, " ").replace(WeatherRules.CLOCK_TIME, " ")
+            .replace(CommonPatterns.WHITESPACE, " ").trim()
+            .replace(WeatherRules.FOR_DAY, "")
+        WeatherRules.ALONE.matchEntire(q)?.let { return LiveAnswerQuery.Weather(null, dayOf(it.groupValues[1]), unit) }
+        WeatherRules.OWNED.matchEntire(q)?.let { match ->
             return LiveAnswerQuery.Weather(null, dayOf(match.groupValues[1]), unit)
         }
-        WEATHER_DAY_IN.matchEntire(q)?.let { match ->
+        WeatherRules.DAY_IN.matchEntire(q)?.let { match ->
             return place(match.groupValues[2], afterIn = true)?.let { LiveAnswerQuery.Weather(it, dayOf(match.groupValues[1]), unit) }
         }
-        WEATHER_IN.matchEntire(q)?.let { match ->
+        WeatherRules.IN.matchEntire(q)?.let { match ->
             return place(match.groupValues[1], afterIn = true)?.let { LiveAnswerQuery.Weather(it, dayOf(match.groupValues[2]), unit) }
         }
-        WEATHER_PLACE_FIRST.matchEntire(q)?.let { match ->
+        WeatherRules.PLACE_FIRST.matchEntire(q)?.let { match ->
             return place(match.groupValues[1])?.let { LiveAnswerQuery.Weather(it, dayOf(match.groupValues[2]), unit) }
         }
-        WEATHER_BARE_PLACE.matchEntire(q)?.let { match ->
+        WeatherRules.BARE_PLACE.matchEntire(q)?.let { match ->
             return place(match.groupValues[1])?.let { LiveAnswerQuery.Weather(it, dayOf(match.groupValues[2]), unit) }
         }
         return null
@@ -670,27 +568,27 @@ object LiveAnswerParser {
 
     /** "tomorrow", "tomorrow morning", "tomorrow's", "tmr": tomorrow; every other day word is today. */
     private fun dayOf(word: String): ForecastDay =
-        if (word.startsWith("tomorrow") || word.substringBefore(' ') in TOMORROW_SHORT) ForecastDay.TOMORROW else ForecastDay.TODAY
+        if (word.startsWith("tomorrow") || word.substringBefore(' ') in WeatherRules.TOMORROW_SHORT) ForecastDay.TOMORROW else ForecastDay.TODAY
 
     /** [raw] as a place to look up, or null when it names something else. [afterIn]: it came after "in", "for" or "at". */
     private fun place(raw: String, afterIn: Boolean = false): String? {
         val place = raw.trim().trim(',', '.').trim()
-        if (place.isEmpty() || (place in NOT_A_PLACE && !(afterIn && place in TOWNS_AFTER_IN)) || !PLACE.matches(place) ||
+        if (place.isEmpty() || (place in WeatherRules.NOT_A_PLACE && !(afterIn && place in WeatherRules.TOWNS_AFTER_IN)) || !WeatherRules.PLACE.matches(place) ||
             place.split(' ').size > 5
         ) return null
         val words = place.split(' ', ',').filter { it.isNotEmpty() }
         // A word before "harbor", "lake" or "river" is part of a town's name: Friday Harbor, Storm Lake, Sunday River.
-        fun named(i: Int) = words.getOrNull(i + 1) in PLACE_FEATURES
-        if (words.indices.any { words[it] in NOT_A_PLACE_WORDS && !named(it) }) return null
-        if (words.indices.any { words[it] in SHORT_DAYS && (it == words.lastIndex || words[it + 1] in PLACE_LEADS) }) {
+        fun named(i: Int) = words.getOrNull(i + 1) in WeatherRules.PLACE_FEATURES
+        if (words.indices.any { words[it] in WeatherRules.NOT_A_PLACE_WORDS && !named(it) }) return null
+        if (words.indices.any { words[it] in WeatherRules.SHORT_DAYS && (it == words.lastIndex || words[it + 1] in WeatherRules.PLACE_LEADS) }) {
             return null
         }
-        if (words.size <= 2 && words.indices.any { words[it] in WEATHER_THINGS && !named(it) }) return null
+        if (words.size <= 2 && words.indices.any { words[it] in WeatherRules.THINGS && !named(it) }) return null
         // "weather in july", "weather this may": a month, not the towns called May or July. "May" in a longer name
         // ("weather mayfield", "isle of may") is still a place.
-        if (words.last() in MONTHS && words.dropLast(1).all { it in MONTH_LEADS }) return null
+        if (words.last() in WeatherRules.MONTHS && words.dropLast(1).all { it in WeatherRules.MONTH_LEADS }) return null
         // "weather in july in rome", "weather in rome in may": a month's weather, which the card doesn't show.
-        if (words.indices.any { words[it] in MONTHS && !named(it) && (it == 0 || words[it - 1] in MONTH_INS) }) {
+        if (words.indices.any { words[it] in WeatherRules.MONTHS && !named(it) && (it == 0 || words[it - 1] in WeatherRules.MONTH_INS) }) {
             return null
         }
         return place
@@ -701,31 +599,31 @@ object LiveAnswerParser {
     // ---------------------------------------------------------------------------------------------
 
     private fun parseWikipedia(original: String, sentence: String): LiveAnswerQuery.Wikipedia? {
-        WIKI_EXPLICIT.matchEntire(sentence)?.let { match ->
+        WikiRules.EXPLICIT.matchEntire(sentence)?.let { match ->
             val rawTopic = extractOriginalSlice(original, sentence, match.groups[1]!!.range).trim().trim(*QUOTES).trim()
             if (rawTopic.length < 2 || rawTopic.length > MAX_WIKI_TOPIC_CHARS) return null
             if (rawTopic.split(' ').size > MAX_WIKI_EXPLICIT_WORDS) return null
             return LiveAnswerQuery.Wikipedia(rawTopic)
         }
-        WIKI_QUESTION.matchEntire(sentence)?.let { match ->
+        WikiRules.QUESTION.matchEntire(sentence)?.let { match ->
             val group = match.groups[1]!!
             val lowerTopic = group.value.trim().trim(*QUOTES).trim()
             if (lowerTopic.length < 2 || lowerTopic.length > MAX_WIKI_TOPIC_CHARS) return null
-            if (lowerTopic in WIKI_BLOCKED_TOPICS) return null
-            if (WIKI_BLOCKED_PREFIXES.any { lowerTopic.startsWith(it) }) return null
-            if (WIKI_NON_ENCYCLOPEDIC.containsMatchIn(lowerTopic)) return null
+            if (lowerTopic in WikiRules.BLOCKED_TOPICS) return null
+            if (WikiRules.BLOCKED_PREFIXES.any { lowerTopic.startsWith(it) }) return null
+            if (WikiRules.NON_ENCYCLOPEDIC.containsMatchIn(lowerTopic)) return null
             if (looksLikeMathOrConversion(lowerTopic)) return null
 
             var range = group.range
-            val articleMatch = WIKI_LEADING_ARTICLE.find(group.value)
+            val articleMatch = WikiRules.LEADING_ARTICLE.find(group.value)
             if (articleMatch != null && articleMatch.range.last + 1 < group.value.length) {
                 range = (group.range.first + articleMatch.range.last + 1)..group.range.last
             }
             val rawTopic = extractOriginalSlice(original, sentence, range).trim().trim(*QUOTES).trim()
             val normalizedTopic = rawTopic.lowercase(Locale.ROOT)
             if (rawTopic.length < 2 || rawTopic.length > MAX_WIKI_TOPIC_CHARS) return null
-            if (normalizedTopic in WIKI_BLOCKED_TOPICS) return null
-            if (WIKI_NON_ENCYCLOPEDIC.containsMatchIn(normalizedTopic)) return null
+            if (normalizedTopic in WikiRules.BLOCKED_TOPICS) return null
+            if (WikiRules.NON_ENCYCLOPEDIC.containsMatchIn(normalizedTopic)) return null
             if (rawTopic.split(' ').size > MAX_WIKI_QUESTION_WORDS) return null
             return LiveAnswerQuery.Wikipedia(rawTopic)
         }
@@ -735,8 +633,8 @@ object LiveAnswerParser {
     private fun looksLikeMathOrConversion(lowerTopic: String): Boolean {
         val first = lowerTopic[0]
         if (first.isDigit() || first in "$€£¥₹") return true
-        if (WIKI_SPOKEN_MATH.containsMatchIn(lowerTopic)) return true
-        if (WIKI_CONVERSION_PAIR.matches(lowerTopic)) return true
+        if (WikiRules.SPOKEN_MATH.containsMatchIn(lowerTopic)) return true
+        if (WikiRules.CONVERSION_PAIR.matches(lowerTopic)) return true
         val hasDigit = lowerTopic.any(Char::isDigit)
         if (hasDigit && lowerTopic.any { it in "+*/=^%×÷" }) return true
         return false

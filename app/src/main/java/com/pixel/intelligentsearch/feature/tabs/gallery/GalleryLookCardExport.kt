@@ -75,14 +75,24 @@ internal object GalleryLookCardExport {
         }
         canvas.drawText("INTELLIGENT SEARCH · LOOK CARD", 112f, 152f, eyebrowPaint)
 
-        // Look title
+        // Look title: step size down if needed and ellipsize cleanly inside the card bounds.
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = onSurfaceColor.toArgb()
             textSize = 72f
             if (typeface != null) this.typeface = typeface
             fontVariationSettings = FLEX_BOLD
         }
-        canvas.drawText(look.name.take(24), 112f, 240f, titlePaint)
+        val maxTitleWidth = CARD_WIDTH - 224f
+        var fittedTitle = look.name.trim()
+        while (titlePaint.textSize > 48f && titlePaint.measureText(fittedTitle) > maxTitleWidth) {
+            titlePaint.textSize -= 4f
+        }
+        if (titlePaint.measureText(fittedTitle) > maxTitleWidth) {
+            var count = titlePaint.breakText(fittedTitle, true, maxTitleWidth - titlePaint.measureText("…"), null)
+            if (count < 1) count = 1
+            fittedTitle = fittedTitle.take(count).trimEnd() + "…"
+        }
+        canvas.drawText(fittedTitle, 112f, 240f, titlePaint)
 
         // Description / facet line
         val metaParts = buildList {
@@ -128,7 +138,7 @@ internal object GalleryLookCardExport {
             if (typeface != null) this.typeface = typeface
             fontVariationSettings = FLEX_BOLD
         }
-        canvas.drawText("Scan QR or paste code in Gallery", CARD_WIDTH / 2f, 1184f, footerPaint)
+        canvas.drawText("Paste code in Gallery to import", CARD_WIDTH / 2f, 1184f, footerPaint)
 
         val codePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = onSurfaceVariantColor.toArgb()

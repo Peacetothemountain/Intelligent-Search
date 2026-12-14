@@ -258,7 +258,7 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                             },
                             showDivider = false,
                             showChevron = false,
-                            trailingIcon = Symbols.Outlined.Close,
+                            trailingIcon = Symbols.Outlined.Add,
                             trailingIconDescription = "Search subfolder again"
                         )
                     }
@@ -314,10 +314,7 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                             icon = Symbols.Outlined.DeleteSweep,
                             onClick = { confirmClearMedia = true },
                             showDivider = false,
-                            showChevron = false,
-                            trailingIcon = Symbols.Outlined.Close,
-                            trailingIconTint = MaterialTheme.colorScheme.error,
-                            trailingIconDescription = "Clear chosen photos and videos"
+                            showChevron = false
                         )
                     }
                 }

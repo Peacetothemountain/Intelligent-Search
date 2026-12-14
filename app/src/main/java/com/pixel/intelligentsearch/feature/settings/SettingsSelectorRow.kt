@@ -115,7 +115,7 @@ internal fun <T> SettingsSelectorRow(
     showDivider: Boolean,
     modifier: Modifier = Modifier,
     selectorModifier: Modifier = Modifier,
-    leading: (@Composable (option: T, isSelected: Boolean) -> Unit)? = null,
+    leading: (@Composable @androidx.compose.ui.UiComposable (option: T, isSelected: Boolean) -> Unit)? = null,
     indicatorColor: (T) -> Color = ShellSelectorDefaults.NoOverride,
     enabled: Boolean = true,
     subtitleCandidates: List<String>? = null

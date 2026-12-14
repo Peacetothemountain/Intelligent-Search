@@ -22,10 +22,10 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     private val settingsManager: SettingsManager,
     private val historyDao: dagger.Lazy<HistoryDao>,
-    private val bangManager: SearchBangManager,
+    private val bangManager: dagger.Lazy<SearchBangManager>,
     private val backupManager: dagger.Lazy<BackupManager>,
     private val strongBoxSecurityManager: dagger.Lazy<com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager>,
-    private val corpusIndexManager: com.pixel.intelligentsearch.core.search.CorpusIndexManager
+    private val corpusIndexManager: dagger.Lazy<com.pixel.intelligentsearch.core.search.CorpusIndexManager>
 ) : ViewModel() {
 
     constructor(
@@ -38,10 +38,10 @@ class SettingsViewModel @Inject constructor(
     ) : this(
         settingsManager = settingsManager,
         historyDao = dagger.Lazy { historyDao },
-        bangManager = bangManager,
+        bangManager = dagger.Lazy { bangManager },
         backupManager = dagger.Lazy { backupManager },
         strongBoxSecurityManager = dagger.Lazy { strongBoxSecurityManager },
-        corpusIndexManager = corpusIndexManager
+        corpusIndexManager = dagger.Lazy { corpusIndexManager }
     )
 
     val settingsState: StateFlow<IntelligentSearchSettings> = settingsManager.settingsFlow
@@ -51,23 +51,25 @@ class SettingsViewModel @Inject constructor(
             initialValue = settingsManager.getInitialSettings()
         )
 
-    val bangsFlow: StateFlow<List<SearchBang>> = bangManager.bangsFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
+    val bangsFlow: StateFlow<List<SearchBang>> by lazy {
+        bangManager.get().bangsFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = emptyList()
+            )
+    }
 
 
     fun <T : Any> updateSetting(key: SettingKey<T>, value: T) {
         settingsManager.set(key, value)
         if (key == SettingsManager.SEARCH_CONTACTS && value == true) {
-            corpusIndexManager.reindexContacts()
+            corpusIndexManager.get().reindexContacts()
         }
     }
 
     fun reindexContacts() {
-        corpusIndexManager.reindexContacts()
+        corpusIndexManager.get().reindexContacts()
     }
 
     fun clearSearchHistory() {
@@ -85,15 +87,15 @@ class SettingsViewModel @Inject constructor(
     // --- Search Bangs Operations ---
     // Each user action is one manager call, so its writes can't interleave with another action's.
     fun saveBang(bang: SearchBang, replacing: SearchBang? = null) {
-        viewModelScope.launch(Dispatchers.IO) { bangManager.saveBang(bang, replacing) }
+        viewModelScope.launch(Dispatchers.IO) { bangManager.get().saveBang(bang, replacing) }
     }
 
     fun removeBangs(bangs: List<SearchBang>) {
-        viewModelScope.launch(Dispatchers.IO) { bangManager.removeBangs(bangs) }
+        viewModelScope.launch(Dispatchers.IO) { bangManager.get().removeBangs(bangs) }
     }
 
     fun restoreBuiltInBang(prefix: String) {
-        viewModelScope.launch(Dispatchers.IO) { bangManager.restoreBuiltInBang(prefix) }
+        viewModelScope.launch(Dispatchers.IO) { bangManager.get().restoreBuiltInBang(prefix) }
     }
 
     // --- Backup & Restore Operations ---

@@ -18,7 +18,6 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.*
 import androidx.compose.material3.*
@@ -46,6 +45,72 @@ private val batteryCurrentReader = BatteryReadings.CurrentReader()
 @Volatile
 private var cachedPhysicalRamGb: Pair<java.lang.ref.WeakReference<Context>, Int>? = null
 
+private const val STORAGE_BREAKDOWN_TTL_MS = 60_000L
+private const val STORAGE_PARTITION_TTL_MS = 15_000L
+
+private data class CachedStorageBreakdown(
+    val sampledAtMs: Long,
+    val appsBytes: Long,
+    val mediaBytes: Long,
+    val cacheBytes: Long
+)
+
+private data class CachedStorageSystemStats(
+    val sampledAtMs: Long,
+    val reportedTotalBytes: Long,
+    val reportedFreeBytes: Long,
+    val systemReclaimableBytes: Long,
+    val appOwnCacheBytes: Long
+)
+
+/** Process-wide 60s cache for StorageStatsManager/StorageManager quota IPCs so initial telemetry never stalls. */
+@Volatile
+private var cachedStorageSystemStats: CachedStorageSystemStats? = null
+
+/** Process-wide 60s cache for StorageStatsManager package scans so the 2.5s battery/RAM poll stays instant. */
+@Volatile
+private var cachedStorageBreakdown: CachedStorageBreakdown? = null
+
+/** Process-wide latest storage reading keyed by app context so Device Health renders Internal Storage on frame 0. */
+@Volatile
+private var cachedStorageSnapshot: Pair<java.lang.ref.WeakReference<Context>, StorageSnapshot>? = null
+
+@Volatile
+private var cachedStorageSnapshotMs: Long = Long.MIN_VALUE
+
+/** Monotonic revision bumped whenever async storage enrichment completes so live samplers refresh immediately. */
+private val storageDataRevision = java.util.concurrent.atomic.AtomicLong(0L)
+
+/** Deduplicates background storage enrichment (quota IPCs + per-UID breakdown) across concurrent polls/prewarms. */
+private val storageEnrichmentInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
+/** Active Device Health page wake callback so an in-flight prewarm wakes the UI immediately upon completion. */
+@Volatile
+private var activeStorageWake: (() -> Unit)? = null
+
+/**
+ * Pre-populates [cachedStorageSnapshot], system quota stats, and per-UID breakdown off the main thread when
+ * Settings opens so opening Device Health shows Internal Storage immediately alongside Battery and RAM.
+ */
+internal fun prewarmDiagnosticsStorage(context: Context) {
+    val appContext = context.applicationContext ?: context
+    val nowMs = android.os.SystemClock.elapsedRealtime()
+    val existingSnap = cachedStorageSnapshot?.takeIf { it.first.get() === appContext }?.second
+    val existingStats = cachedStorageSystemStats
+    val existingBreakdown = cachedStorageBreakdown
+    val allFresh = existingSnap != null &&
+        cachedStorageSnapshotMs != Long.MIN_VALUE &&
+        (nowMs - cachedStorageSnapshotMs) in 0L..STORAGE_PARTITION_TTL_MS &&
+        existingStats != null && (nowMs - existingStats.sampledAtMs) in 0L..STORAGE_BREAKDOWN_TTL_MS &&
+        existingBreakdown != null && (nowMs - existingBreakdown.sampledAtMs) in 0L..STORAGE_BREAKDOWN_TTL_MS
+    if (allFresh) return
+
+    val sampler = DeviceDiagnosticsSampler(appContext)
+    sampler.readFastStorageSnapshot(appContext, nowMs)
+    sampler.runStorageEnrichment(appContext, onReady = null)
+}
+
+@androidx.compose.runtime.Immutable
 internal data class MemorySnapshot(
     val totalGb: Double,
     val usedGb: Double,
@@ -62,6 +127,7 @@ internal data class MemorySnapshot(
     val physicalGb: Int
 )
 
+@androidx.compose.runtime.Immutable
 internal data class BatteryTelemetrySnapshot(
     val level: Int,
     val temp: Float,
@@ -127,8 +193,34 @@ internal fun pressureChipColors(pressure: String, scheme: ColorScheme): Pair<Col
     else -> scheme.secondaryContainer to scheme.onSecondaryContainer
 }
 
-/** One battery and memory reading for the diagnostics page. */
-internal data class DiagnosticsSample(val battery: BatteryTelemetrySnapshot, val memory: MemorySnapshot)
+@androidx.compose.runtime.Immutable
+internal data class StorageCategory(
+    val name: String,
+    val gb: Double,
+    val role: Role
+) {
+    enum class Role { Apps, Media, SystemOs, Cache }
+}
+
+@androidx.compose.runtime.Immutable
+internal data class StorageSnapshot(
+    val totalGb: Double,
+    val userPoolGb: Double,
+    val usedGb: Double,
+    val freeGb: Double,
+    val usedPercent: Int,
+    val reclaimableGb: Double,
+    val categories: List<StorageCategory>,
+    val status: String
+)
+
+/** One battery, memory and storage reading for the diagnostics page. */
+@androidx.compose.runtime.Immutable
+internal data class DiagnosticsSample(
+    val battery: BatteryTelemetrySnapshot,
+    val memory: MemorySnapshot,
+    val storage: StorageSnapshot? = null
+)
 
 /**
  * Takes one reading per call, off the main thread. A sampler carries the battery current's smoothing from one
@@ -139,7 +231,11 @@ internal fun interface DiagnosticsSampler {
 }
 
 /** The phone's own battery and memory readings. */
-internal class DeviceDiagnosticsSampler(context: Context) : DiagnosticsSampler {
+internal class DeviceDiagnosticsSampler(
+    context: Context,
+    private val asyncScope: kotlinx.coroutines.CoroutineScope? = null,
+    private val onStorageBreakdownReady: (() -> Unit)? = null
+) : DiagnosticsSampler {
     private val appContext = context.applicationContext ?: context
     private val actMgr = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
     private val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
@@ -148,6 +244,9 @@ internal class DeviceDiagnosticsSampler(context: Context) : DiagnosticsSampler {
     // state changes. The current unit and sign are learned process-wide by batteryCurrentReader.
     private var smoothedNetMa: Float? = null
     private var lastChargeState: BatteryReadings.ChargeState? = null
+    @Volatile private var lastStorageSampleMs: Long = Long.MIN_VALUE
+    @Volatile private var lastStorageRevision: Long = -1L
+    @Volatile private var lastStorageSnapshot: StorageSnapshot? = null
 
     override fun sample(): DiagnosticsSample {
         val ifilter = android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)
@@ -370,14 +469,278 @@ internal class DeviceDiagnosticsSampler(context: Context) : DiagnosticsSampler {
             physicalGb = physGb
         )
 
-        return DiagnosticsSample(batterySnap, memSnap)
+        val storageSnap = readStorageSnapshot(appContext, nowMs)
+
+        return DiagnosticsSample(batterySnap, memSnap, storageSnap)
+    }
+
+    private fun readStorageSnapshot(ctx: Context, nowMs: Long): StorageSnapshot? {
+        val currentRev = storageDataRevision.get()
+        val cachedSnap = lastStorageSnapshot
+        if (
+            cachedSnap != null &&
+            lastStorageRevision == currentRev &&
+            lastStorageSampleMs != Long.MIN_VALUE &&
+            (nowMs - lastStorageSampleMs) in 0L..STORAGE_PARTITION_TTL_MS
+        ) {
+            return cachedSnap
+        }
+        val scope = asyncScope
+        if (scope != null) {
+            val freshStats = cachedStorageSystemStats?.takeIf { (nowMs - it.sampledAtMs) in 0L..STORAGE_BREAKDOWN_TTL_MS }
+            val freshBreakdown = cachedStorageBreakdown?.takeIf { (nowMs - it.sampledAtMs) in 0L..STORAGE_BREAKDOWN_TTL_MS }
+            if (freshStats == null || freshBreakdown == null) {
+                scheduleStorageEnrichment(ctx, scope)
+            }
+            return buildStorageSnapshot(
+                ctx = ctx,
+                nowMs = nowMs,
+                systemStats = freshStats ?: cachedStorageSystemStats,
+                breakdown = freshBreakdown ?: cachedStorageBreakdown,
+                revision = currentRev
+            )
+        }
+        // Synchronous path (used by unit tests with asyncScope == null).
+        val storageStats = ctx.getSystemService(Context.STORAGE_STATS_SERVICE) as? android.app.usage.StorageStatsManager
+        val storageManager = ctx.getSystemService(Context.STORAGE_SERVICE) as? android.os.storage.StorageManager
+        val uuid = android.os.storage.StorageManager.UUID_DEFAULT
+        val stats = readStorageSystemStats(ctx, storageStats, storageManager, uuid, nowMs)
+        val breakdown = cachedStorageBreakdown?.takeIf { (nowMs - it.sampledAtMs) in 0L..STORAGE_BREAKDOWN_TTL_MS }
+            ?: storageStats?.let { scanStorageBreakdown(ctx, it, uuid, nowMs) }
+        return buildStorageSnapshot(ctx, nowMs, stats, breakdown, currentRev)
+    }
+
+    /** Fast StatFs-only snapshot (~0.05 ms, no installd IPC) used to seed process cache immediately. */
+    internal fun readFastStorageSnapshot(ctx: Context, nowMs: Long): StorageSnapshot? {
+        val stats = cachedStorageSystemStats?.takeIf { (nowMs - it.sampledAtMs) in 0L..STORAGE_BREAKDOWN_TTL_MS }
+            ?: cachedStorageSystemStats
+        val breakdown = cachedStorageBreakdown?.takeIf { (nowMs - it.sampledAtMs) in 0L..STORAGE_BREAKDOWN_TTL_MS }
+            ?: cachedStorageBreakdown
+        return buildStorageSnapshot(ctx, nowMs, stats, breakdown, storageDataRevision.get())
+    }
+
+    private fun buildStorageSnapshot(
+        ctx: Context,
+        nowMs: Long,
+        systemStats: CachedStorageSystemStats?,
+        breakdown: CachedStorageBreakdown?,
+        revision: Long
+    ): StorageSnapshot? = runCatching {
+        val dataStat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
+        val stat = if (dataStat.totalBytes > 0L) {
+            dataStat
+        } else {
+            android.os.StatFs(ctx.filesDir.path)
+        }
+        val userPoolBytes = stat.totalBytes.coerceAtLeast(0L)
+        if (userPoolBytes <= 0L) return null
+
+        val reportedTotalBytes = systemStats?.reportedTotalBytes ?: 0L
+        val totalBytes = if (reportedTotalBytes >= userPoolBytes) reportedTotalBytes else userPoolBytes
+        val reportedFreeBytes = systemStats?.reportedFreeBytes ?: -1L
+        val freeBytes = (if (reportedFreeBytes in 0L..totalBytes) reportedFreeBytes else stat.availableBytes)
+            .coerceIn(0L, totalBytes)
+        val usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
+
+        val systemReclaimableBytes = systemStats?.systemReclaimableBytes ?: 0L
+        val appOwnCacheBytes = systemStats?.appOwnCacheBytes ?: 0L
+        val osPartitionBytes = (totalBytes - userPoolBytes).coerceAtLeast(0L)
+
+        val reclaimableBytes: Long
+        val categories = buildList {
+            if (breakdown != null) {
+                val appsBytes = breakdown.appsBytes.coerceIn(0L, usedBytes)
+                val mediaBytes = breakdown.mediaBytes.coerceIn(0L, (usedBytes - appsBytes).coerceAtLeast(0L))
+                val cacheBytes = maxOf(breakdown.cacheBytes, systemReclaimableBytes, appOwnCacheBytes)
+                    .coerceIn(0L, (usedBytes - appsBytes - mediaBytes).coerceAtLeast(0L))
+                val systemBytes = (usedBytes - appsBytes - mediaBytes - cacheBytes).coerceAtLeast(0L)
+                reclaimableBytes = cacheBytes
+
+                if (appsBytes > 0L) add(StorageCategory("Apps", appsBytes / 1_000_000_000.0, StorageCategory.Role.Apps))
+                if (mediaBytes > 0L) add(StorageCategory("Media", mediaBytes / 1_000_000_000.0, StorageCategory.Role.Media))
+                if (systemBytes > 0L) add(StorageCategory("System OS", systemBytes / 1_000_000_000.0, StorageCategory.Role.SystemOs))
+                if (cacheBytes > 0L) add(StorageCategory("Cache", cacheBytes / 1_000_000_000.0, StorageCategory.Role.Cache))
+            } else {
+                // Honest partition-level telemetry when Usage Access is not granted or breakdown is warming.
+                val cacheBytes = maxOf(systemReclaimableBytes, appOwnCacheBytes).coerceIn(0L, usedBytes)
+                val systemBytes = osPartitionBytes.coerceIn(0L, (usedBytes - cacheBytes).coerceAtLeast(0L))
+                val appsAndFilesBytes = (usedBytes - systemBytes - cacheBytes).coerceAtLeast(0L)
+                reclaimableBytes = cacheBytes
+
+                if (appsAndFilesBytes > 0L) {
+                    add(StorageCategory("Apps and Files", appsAndFilesBytes / 1_000_000_000.0, StorageCategory.Role.Apps))
+                }
+                if (systemBytes > 0L) {
+                    add(StorageCategory("System OS", systemBytes / 1_000_000_000.0, StorageCategory.Role.SystemOs))
+                }
+                if (cacheBytes > 0L) {
+                    add(StorageCategory("Cache", cacheBytes / 1_000_000_000.0, StorageCategory.Role.Cache))
+                }
+            }
+        }
+
+        val totalGb = totalBytes / 1_000_000_000.0
+        val userPoolGb = userPoolBytes / 1_000_000_000.0
+        val freeGb = freeBytes / 1_000_000_000.0
+        val usedGb = usedBytes / 1_000_000_000.0
+        val reclaimableGb = reclaimableBytes / 1_000_000_000.0
+        val usedPct = kotlin.math.round((usedBytes * 100.0) / totalBytes).toInt().coerceIn(0, 100)
+        StorageSnapshot(
+            totalGb = totalGb,
+            userPoolGb = userPoolGb,
+            usedGb = usedGb,
+            freeGb = freeGb,
+            usedPercent = usedPct,
+            reclaimableGb = reclaimableGb,
+            categories = categories,
+            status = storageStatusLabel(usedPct)
+        ).also { snap ->
+            lastStorageSnapshot = snap
+            lastStorageSampleMs = nowMs
+            lastStorageRevision = revision
+            cachedStorageSnapshot = java.lang.ref.WeakReference(appContext) to snap
+            cachedStorageSnapshotMs = nowMs
+        }
+    }.getOrNull()
+
+    private fun scheduleStorageEnrichment(ctx: Context, scope: kotlinx.coroutines.CoroutineScope) {
+        if (!storageEnrichmentInFlight.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                executeStorageEnrichment(ctx, onStorageBreakdownReady)
+            } finally {
+                storageEnrichmentInFlight.set(false)
+            }
+        }
+    }
+
+    /** Runs deduplicated quota IPCs + per-UID breakdown off-main and wakes any active Diagnostics page. */
+    internal fun runStorageEnrichment(ctx: Context, onReady: (() -> Unit)?) {
+        if (!storageEnrichmentInFlight.compareAndSet(false, true)) return
+        try {
+            executeStorageEnrichment(ctx, onReady)
+        } finally {
+            storageEnrichmentInFlight.set(false)
+        }
+    }
+
+    private fun executeStorageEnrichment(ctx: Context, onReady: (() -> Unit)?) {
+        val storageStats = ctx.getSystemService(Context.STORAGE_STATS_SERVICE) as? android.app.usage.StorageStatsManager
+        val storageManager = ctx.getSystemService(Context.STORAGE_SERVICE) as? android.os.storage.StorageManager
+        val uuid = android.os.storage.StorageManager.UUID_DEFAULT
+
+        // Stage 1: system quota / reclaimable cache IPCs (publishes immediately before the 200-UID scan).
+        val statsNow = android.os.SystemClock.elapsedRealtime()
+        val currentStats = cachedStorageSystemStats
+        if (currentStats == null || (statsNow - currentStats.sampledAtMs) !in 0L..STORAGE_BREAKDOWN_TTL_MS) {
+            val freshStats = readStorageSystemStats(ctx, storageStats, storageManager, uuid, statsNow)
+            cachedStorageSystemStats = freshStats
+            val rev = storageDataRevision.incrementAndGet()
+            buildStorageSnapshot(ctx, statsNow, freshStats, cachedStorageBreakdown, rev)
+            onReady?.invoke()
+            activeStorageWake?.invoke()
+        }
+
+        // Stage 2: per-UID Apps / Media / Cache breakdown when Usage Access is granted.
+        if (storageStats != null) {
+            val bdNow = android.os.SystemClock.elapsedRealtime()
+            val currentBd = cachedStorageBreakdown
+            if (currentBd == null || (bdNow - currentBd.sampledAtMs) !in 0L..STORAGE_BREAKDOWN_TTL_MS) {
+                val freshBreakdown = scanStorageBreakdown(ctx, storageStats, uuid, bdNow)
+                if (freshBreakdown != null) {
+                    val rev = storageDataRevision.incrementAndGet()
+                    buildStorageSnapshot(ctx, bdNow, cachedStorageSystemStats, freshBreakdown, rev)
+                    onReady?.invoke()
+                    activeStorageWake?.invoke()
+                }
+            }
+        }
+    }
+
+    private fun readStorageSystemStats(
+        ctx: Context,
+        storageStats: android.app.usage.StorageStatsManager?,
+        storageManager: android.os.storage.StorageManager?,
+        uuid: java.util.UUID,
+        nowMs: Long
+    ): CachedStorageSystemStats {
+        val reportedTotalBytes = runCatching { storageStats?.getTotalBytes(uuid) ?: 0L }.getOrDefault(0L)
+        val reportedFreeBytes = runCatching { storageStats?.getFreeBytes(uuid) ?: -1L }.getOrDefault(-1L)
+        val allocatableBytes = runCatching { storageManager?.getAllocatableBytes(uuid) ?: 0L }.getOrDefault(0L)
+        val freeForDelta = if (reportedFreeBytes >= 0L) reportedFreeBytes else {
+            runCatching { android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes }.getOrDefault(0L)
+        }
+        val systemReclaimableBytes = (allocatableBytes - freeForDelta).coerceAtLeast(0L)
+        val appOwnCacheBytes = boundedDirectoryBytes(ctx.cacheDir) + boundedDirectoryBytes(ctx.codeCacheDir)
+        return CachedStorageSystemStats(
+            sampledAtMs = nowMs,
+            reportedTotalBytes = reportedTotalBytes,
+            reportedFreeBytes = reportedFreeBytes,
+            systemReclaimableBytes = systemReclaimableBytes,
+            appOwnCacheBytes = appOwnCacheBytes
+        )
+    }
+
+    private fun scanStorageBreakdown(
+        ctx: Context,
+        storageStats: android.app.usage.StorageStatsManager,
+        uuid: java.util.UUID,
+        nowMs: Long
+    ): CachedStorageBreakdown? {
+        if (!runCatching { com.pixel.intelligentsearch.core.wellbeing.WellbeingRepository.hasAccess(ctx) }.getOrDefault(false)) {
+            return null
+        }
+
+        return runCatching {
+            val userHandle = android.os.Process.myUserHandle()
+            val ext = storageStats.queryExternalStatsForUser(uuid, userHandle)
+            val mediaBytes = (ext.totalBytes - ext.appBytes)
+                .coerceAtLeast(ext.imageBytes + ext.videoBytes + ext.audioBytes)
+                .coerceAtLeast(0L)
+
+            val installed = ctx.packageManager.getInstalledApplications(0)
+            val seenUids = HashSet<Int>(installed.size)
+            var appsBytes = 0L
+            var cacheBytes = 0L
+            for (appInfo in installed) {
+                if (!seenUids.add(appInfo.uid)) continue
+                val stats = runCatching { storageStats.queryStatsForUid(uuid, appInfo.uid) }.getOrNull() ?: continue
+                appsBytes += stats.appBytes + (stats.dataBytes - stats.cacheBytes).coerceAtLeast(0L)
+                cacheBytes += stats.cacheBytes
+            }
+            if (appsBytes <= 0L && mediaBytes <= 0L && cacheBytes <= 0L) return null
+            CachedStorageBreakdown(
+                sampledAtMs = nowMs,
+                appsBytes = appsBytes,
+                mediaBytes = mediaBytes,
+                cacheBytes = cacheBytes
+            ).also { cachedStorageBreakdown = it }
+        }.getOrNull()
+    }
+
+    /** Bounded recursive size walk so sampling cache directories never stalls even if large. */
+    private fun boundedDirectoryBytes(root: java.io.File?, maxEntries: Int = 512): Long {
+        if (root == null || !root.exists()) return 0L
+        var total = 0L
+        var seen = 0
+        val stack = ArrayDeque<java.io.File>()
+        stack.addLast(root)
+        while (stack.isNotEmpty() && seen < maxEntries) {
+            val dir = stack.removeLast()
+            val children = dir.listFiles() ?: continue
+            for (child in children) {
+                if (++seen > maxEntries) break
+                if (child.isDirectory) stack.addLast(child) else total += child.length()
+            }
+        }
+        return total
     }
 }
 
 @Composable
 internal fun BatteryAndMemoryDiagnosticsPage(
     context: Context,
-    newSampler: (Context) -> DiagnosticsSampler = ::DeviceDiagnosticsSampler,
+    newSampler: ((Context) -> DiagnosticsSampler)? = null,
     powerEvents: (Context) -> kotlinx.coroutines.flow.Flow<Unit> = ::powerChangeEvents
 ) {
     var batteryLevel by remember { mutableIntStateOf(0) }
@@ -411,6 +774,11 @@ internal fun BatteryAndMemoryDiagnosticsPage(
     var lmkThresholdMb by remember { mutableIntStateOf(0) }
     var topProcesses by remember { mutableStateOf<List<ProcessRamEntry>>(emptyList()) }
     var breakdownAvailable by remember { mutableStateOf(true) }
+    var storageSnap by remember(appContext, newSampler) {
+        mutableStateOf(
+            if (newSampler == null) cachedStorageSnapshot?.takeIf { it.first.get() === appContext }?.second else null
+        )
+    }
 
     val currentNewSampler by rememberUpdatedState(newSampler)
     val currentPowerEvents by rememberUpdatedState(powerEvents)
@@ -418,48 +786,56 @@ internal fun BatteryAndMemoryDiagnosticsPage(
     // Reads only while the page is on screen; each time it comes back a new sampler starts the smoothing afresh.
     LaunchedEffect(lifecycle, context) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            val sampler = currentNewSampler(context)
-            // Plugging in, unplugging or switching USB mode reads again at once instead of at the next poll.
+            // Plugging in, unplugging, switching USB mode, or async storage enrichment wakes polling immediately.
             val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+            val wakeFn: () -> Unit = { wake.trySend(Unit) }
+            val customSampler = currentNewSampler?.invoke(context)
+            val sampler = customSampler ?: DeviceDiagnosticsSampler(context, asyncScope = this, onStorageBreakdownReady = wakeFn)
+            if (customSampler == null) activeStorageWake = wakeFn
             launch { currentPowerEvents(context).collect { wake.trySend(Unit) } }
-            while (true) {
-                try {
-                    val (bSnap, mSnap) = withContext(Dispatchers.IO) { sampler.sample() }
+            try {
+                while (true) {
+                    try {
+                        val (bSnap, mSnap, sSnap) = withContext(Dispatchers.IO) { sampler.sample() }
 
-                    // Update Compose state on Main thread
-                    batteryLevel = bSnap.level
-                    batteryTemp = bSnap.temp
-                    batteryVolt = bSnap.volt
-                    batteryWatts = bSnap.watts
-                    batteryPowerIn = bSnap.powerIn
-                    batteryHealth = bSnap.health
-                    batteryHealthSeverity = bSnap.healthSeverity
-                    batteryCycles = bSnap.cycles
-                    batteryTechnology = bSnap.technology
-                    thermalStatus = bSnap.thermalStatus
-                    isCharging = bSnap.isCharging
-                    chargingRateStr = bSnap.chargingRateStr
-                    timeEstimateStr = bSnap.timeEstimateStr
-                    power = bSnap.power
+                        // Update Compose state on Main thread
+                        batteryLevel = bSnap.level
+                        batteryTemp = bSnap.temp
+                        batteryVolt = bSnap.volt
+                        batteryWatts = bSnap.watts
+                        batteryPowerIn = bSnap.powerIn
+                        batteryHealth = bSnap.health
+                        batteryHealthSeverity = bSnap.healthSeverity
+                        batteryCycles = bSnap.cycles
+                        batteryTechnology = bSnap.technology
+                        thermalStatus = bSnap.thermalStatus
+                        isCharging = bSnap.isCharging
+                        chargingRateStr = bSnap.chargingRateStr
+                        timeEstimateStr = bSnap.timeEstimateStr
+                        power = bSnap.power
 
-                    totalRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.totalGb)
-                    usedRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.usedGb)
-                    usedRamPercent = mSnap.pct
-                    availableRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.availGb)
-                    availableRamMb = (mSnap.availGb * 1000.0).toFloat()
-                    physicalRamGb = mSnap.physicalGb
-                    zRamUsedGb = String.format(java.util.Locale.US, "%.1f", mSnap.zRamUsedGb)
-                    zRamTotalGb = String.format(java.util.Locale.US, "%.1f", mSnap.zRamTotalGb)
-                    cachedRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.cachedGb)
-                    memoryPressure = mSnap.memPressure
-                    lmkThresholdMb = mSnap.thresholdMb
-                    topProcesses = mSnap.processes
-                    breakdownAvailable = mSnap.breakdownAvailable
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Throwable) {}
+                        totalRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.totalGb)
+                        usedRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.usedGb)
+                        usedRamPercent = mSnap.pct
+                        availableRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.availGb)
+                        availableRamMb = (mSnap.availGb * 1000.0).toFloat()
+                        physicalRamGb = mSnap.physicalGb
+                        zRamUsedGb = String.format(java.util.Locale.US, "%.1f", mSnap.zRamUsedGb)
+                        zRamTotalGb = String.format(java.util.Locale.US, "%.1f", mSnap.zRamTotalGb)
+                        cachedRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.cachedGb)
+                        memoryPressure = mSnap.memPressure
+                        lmkThresholdMb = mSnap.thresholdMb
+                        topProcesses = mSnap.processes
+                        breakdownAvailable = mSnap.breakdownAvailable
+                        storageSnap = sSnap
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {}
 
-                kotlinx.coroutines.withTimeoutOrNull(2500) { wake.receive() }
+                    kotlinx.coroutines.withTimeoutOrNull(2500) { wake.receive() }
+                }
+            } finally {
+                if (activeStorageWake === wakeFn) activeStorageWake = null
             }
         }
     }
@@ -668,7 +1044,85 @@ internal fun BatteryAndMemoryDiagnosticsPage(
                 )
             )
         }
+
+        // --- CARD 3: Internal Storage (Sculpted 3D Neural Horizon Orb) ---
+        val activeStorage = storageSnap
+        if (activeStorage != null || newSampler == null) {
+            val isDarkSurface = scheme.surface.luminance() < 0.5f
+            val storagePalette = remember(scheme, isDarkSurface) { storageOrbPalette(scheme, isDarkSurface) }
+            val (storageChipBg, storageChipFg) = if (activeStorage != null) {
+                storageChipColors(activeStorage.status, scheme)
+            } else {
+                scheme.primaryContainer.copy(alpha = 0.6f) to scheme.onPrimaryContainer
+            }
+            DiagnosticsCard(
+                icon = Symbols.Outlined.Storage,
+                title = "Internal Storage",
+                accent = scheme.primary,
+                modifier = Modifier.testTag("diagnostics_storage_card"),
+                trailing = {
+                    DiagnosticsStatusChip(
+                        text = activeStorage?.status ?: "Reading…",
+                        container = storageChipBg,
+                        content = storageChipFg
+                    )
+                    if (activeStorage != null) {
+                        Text(
+                            text = "${activeStorage.usedPercent}% used",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = if (activeStorage.usedPercent >= 90) scheme.error else scheme.primary
+                        )
+                    }
+                }
+            ) {
+                if (activeStorage != null) {
+                    InternalStorageHero(
+                        storage = activeStorage,
+                        animate = animationsEnabled
+                    )
+
+                    DiagnosticsMetricGrid(
+                        listOf(
+                            DiagnosticsMetric("Installed", formatStorageTierGb(activeStorage.totalGb)),
+                            DiagnosticsMetric("User Pool", "${formatStorageGbPrecise(activeStorage.userPoolGb)} GB"),
+                            DiagnosticsMetric("Available", "${formatStorageGbPrecise(activeStorage.freeGb)} GB"),
+                            DiagnosticsMetric(
+                                "Reclaimable",
+                                formatStorageCategorySize(activeStorage.reclaimableGb),
+                                if (isDarkSurface) storagePalette.cacheCrest else storagePalette.cache
+                            )
+                        )
+                    )
+                } else {
+                    InternalStorageLoadingHero()
+
+                    DiagnosticsMetricGrid(
+                        listOf(
+                            DiagnosticsMetric("Installed", "—"),
+                            DiagnosticsMetric("User Pool", "—"),
+                            DiagnosticsMetric("Available", "—"),
+                            DiagnosticsMetric("Reclaimable", "—")
+                        )
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
     }
+}
+
+internal fun storageStatusLabel(usedPercent: Int): String = when {
+    usedPercent >= 90 -> "Low Space"
+    usedPercent >= 78 -> "Getting Full"
+    else -> "Healthy"
+}
+
+internal fun storageChipColors(status: String, scheme: ColorScheme): Pair<Color, Color> = when (status) {
+    "Low Space" -> scheme.errorContainer to scheme.onErrorContainer
+    "Getting Full" -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+    else -> scheme.primaryContainer.copy(alpha = 0.6f) to scheme.onPrimaryContainer
 }
 
 /**

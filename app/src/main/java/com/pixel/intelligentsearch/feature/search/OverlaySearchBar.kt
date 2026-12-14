@@ -108,20 +108,20 @@ internal const val MATH_ACCESSORY_ROW_TAG = "math_accessory_row"
 internal const val MIN_FIELD_DP = 120
 
 /**
- * The leading chrome width before the text field: Discover (`48dp` + `2dp` gap) + lens (`26dp`) + `8dp` gap when
- * [discover] is on, else `6dp` lead-in + lens (`28dp`) + `10dp` gap. Independent of [hasQuery] so typing or clearing
+ * The leading chrome width before the text field: Discover (`48dp` + `2dp` gap) + lens (`28dp`) + `10dp` gap when
+ * [discover] is on, else `8dp` lead-in + lens (`28dp`) + `12dp` gap. Independent of [hasQuery] so typing or clearing
  * never shifts the leading cursor anchor horizontally.
  */
 internal fun leadingAnchorWidthDp(discover: Boolean, @Suppress("UNUSED_PARAMETER") hasQuery: Boolean = false): Float =
-    if (discover) 84f else 44f
+    if (discover) 88f else 48f
 
 /**
- * The room the field gets in a bar [barDp] wide with all its buttons out: tightened pill margins and inner padding
- * (`16dp` outer + `14dp` inner = `30dp`), the fixed leading slot ([leadingAnchorWidthDp]), the clear button while
+ * The room the field gets in a bar [barDp] wide with all its buttons out: pill margins and inner padding
+ * (`20dp` outer + `20dp` inner = `40dp`), the fixed leading slot ([leadingAnchorWidthDp]), the clear button while
  * there is a query (`48dp`), the mic ([mic], `48dp`) and the settings button (`48dp`).
  */
 internal fun fieldRoomDp(barDp: Float, discover: Boolean, mic: Boolean): Float =
-    barDp - 30f - leadingAnchorWidthDp(discover, hasQuery = true) - 48f - (if (mic) 48f else 0f) - 48f
+    barDp - 40f - leadingAnchorWidthDp(discover, hasQuery = true) - 48f - (if (mic) 48f else 0f) - 48f
 
 /** Inserts [token] at the active cursor/selection of [current] and places the cursor immediately after it. */
 internal fun applyCalculatorToken(current: TextFieldValue, token: String): TextFieldValue {
@@ -164,7 +164,6 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
     val focusRequester = s.focusRequester
     val voice = s.voice
     val calculatorKeyboard by viewModel.calculatorKeyboard.collectAsStateWithLifecycle()
-    val bestMatchText = s.bestMatchText
     var hasStartedTyping by s.ui::hasStartedTyping
     var textFieldValue by s.ui::textFieldValue
     var showDebugPill by s.ui::showDebugPill
@@ -179,7 +178,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
     // The bar's own width: the whole panel on a phone, the start pane beside the results on a large screen.
     var barWidthPx by remember { mutableIntStateOf(0) }
     Column(modifier = Modifier.fillMaxWidth().onSizeChanged { barWidthPx = it.width }, horizontalAlignment = Alignment.CenterHorizontally) {
-        AnimatedVisibility(
+        LazyAnimatedVisibility(
             visible = showDebugPill,
             enter = fadeIn(animationSpec = ExpressiveMotionTokens.morphSpring()) + expandVertically(animationSpec = ExpressiveMotionTokens.morphSpring()),
             exit = fadeOut(animationSpec = ExpressiveMotionTokens.morphSpring()) + shrinkVertically(animationSpec = ExpressiveMotionTokens.morphSpring())
@@ -201,7 +200,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
         val debugUnlocked by rememberSetting(SettingsManager.DEBUG_UNLOCKED)
         val perfStatsOn by rememberSetting(SettingsManager.DEBUG_SHOW_PERF_STATS)
         val showPerfStats = debugUnlocked && perfStatsOn
-        AnimatedVisibility(
+        LazyAnimatedVisibility(
             visible = showPerfStats,
             enter = fadeIn(animationSpec = ExpressiveMotionTokens.morphSpring()) + expandVertically(animationSpec = ExpressiveMotionTokens.morphSpring()),
             exit = fadeOut(animationSpec = ExpressiveMotionTokens.morphSpring()) + shrinkVertically(animationSpec = ExpressiveMotionTokens.morphSpring())
@@ -239,7 +238,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             val barDp = (if (barWidthPx > 0) barWidthPx else windowWidthPx - 8.dp.roundToPx()).toDp().value
             fieldRoomDp(barDp, discover = todayButton, mic = showMic) < MIN_FIELD_DP
         }
-        val hideTrailingMic = narrowBar && barSlice.query.isNotEmpty()
+        val hideTrailingMic = narrowBar && barSlice.hasQuery
         val sensoryEngine = rememberTactileSonicEngine()
         val view = LocalView.current
         LaunchedEffect(calculatorKeyboard) {
@@ -271,7 +270,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             modifier = Modifier
                 .tutorialTarget(1, prefs)
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
                 .graphicsLayer {
                     shape = searchBarShapeCache.shapeFor(searchBarCornerRadiusState.value)
                     clip = true
@@ -282,9 +281,9 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     cornerRadius = { searchBarCornerRadiusState.value },
                     alpha = pillAlpha(settingsState.pillOpacity)
                 )
-                // While the bar sits idle, that bottom light flows gently.
+                // While the bar sits idle, that bottom light flows gently once the opening spring has settled.
                 .geminiPlateIdleFlow(
-                    idle = !isPaused && plateFlowsWhileIdle(if (s.ui.hasFieldText) "1" else "", voice.active),
+                    idle = !isPaused && s.hasEntered && plateFlowsWhileIdle(if (s.ui.hasFieldText) "1" else "", voice.active),
                     alpha = pillAlpha(settingsState.pillOpacity),
                     motion = com.pixel.intelligentsearch.core.ui.IdleFlowMotion.SearchBar
                 )
@@ -312,7 +311,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         }
                     } catch (_: Exception) {}
                 }
-                .padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (voice.active) {
@@ -358,16 +357,16 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     Spacer(modifier = Modifier.width(2.dp))
                     SearchOverlayLensIcon(
                         palette = iconPalette,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(28.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                 } else {
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     SearchOverlayLensIcon(
                         palette = iconPalette,
                         modifier = Modifier.size(28.dp)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
                 }
             }
             Column(
@@ -476,7 +475,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     },
                     decorator = { innerTextField ->
                         Box(contentAlignment = Alignment.CenterStart) {
-                            if (barSlice.query.isEmpty()) {
+                            if (!barSlice.hasQuery) {
                                 // One line: in a field too narrow for it (a small screen at the largest text) it wrapped out of the bar.
                                 // Where the bar's buttons leave the field little room (412 dp phones with Discover on), it
                                 // steps down to fit whole, and only past the smallest size ends with an ellipsis.
@@ -494,9 +493,8 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                                 )
                             } else {
                                 SearchFieldGhostText(
-                                    ui = s.ui,
-                                    scopeMarker = scopeMarker,
-                                    bestMatchText = bestMatchText
+                                    s = s,
+                                    scopeMarker = scopeMarker
                                 )
                             }
                             innerTextField()
@@ -505,7 +503,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                 )
                 }
 
-                AnimatedVisibility(
+                LazyAnimatedVisibility(
                     visible = hasStartedTyping,
                     enter = fadeIn(ExpressiveMotionTokens.gentleSpring()) + expandVertically(ExpressiveMotionTokens.gentleSpring()),
                     exit = fadeOut(ExpressiveMotionTokens.gentleSpring()) + shrinkVertically(ExpressiveMotionTokens.gentleSpring())
@@ -522,8 +520,8 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                 }
             }
 
-            AnimatedVisibility(
-                visible = barSlice.query.isNotEmpty() && !voice.active,
+            LazyAnimatedVisibility(
+                visible = barSlice.hasQuery && !voice.active,
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut()
             ) {
@@ -661,7 +659,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
         }
         val pressCalcEquals: () -> Unit = {
             sensoryEngine.click(view)
-            val result = barSlice.mathResult
+            val result = s.uiState.mathResult
             if (result != null) {
                 viewModel.commitMathResult()
                 val updated = applyCalculatorEquals(s.ui.textFieldValue, result)
@@ -671,28 +669,24 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             }
         }
 
-        val showMathAccessory = !voice.active && settingsState.searchCalculator && (calculatorKeyboard || barSlice.mathResult != null)
-        AnimatedVisibility(
-            visible = showMathAccessory,
+        val showCalculatorTools = !voice.active && settingsState.searchCalculator && calculatorKeyboard
+        LazyAnimatedVisibility(
+            visible = showCalculatorTools,
             enter = fadeIn(ExpressiveMotionTokens.morphSpring()) + expandVertically(ExpressiveMotionTokens.morphSpring()),
             exit = fadeOut(ExpressiveMotionTokens.morphSpring()) + shrinkVertically(ExpressiveMotionTokens.morphSpring())
         ) {
             MathOperatorAccessoryRow(
-                calculatorKeypadOpen = calculatorKeyboard,
-                hasMathResult = barSlice.mathResult != null,
-                onToggleMode = toggleCalculatorMode,
-                onInsertToken = insertCalcToken,
-                onEquals = pressCalcEquals
+                onInsertToken = insertCalcToken
             )
         }
 
-        AnimatedVisibility(
-            visible = !voice.active && calculatorKeyboard,
+        LazyAnimatedVisibility(
+            visible = showCalculatorTools,
             enter = fadeIn(ExpressiveMotionTokens.morphSpring()) + expandVertically(ExpressiveMotionTokens.morphSpring()),
             exit = fadeOut(ExpressiveMotionTokens.morphSpring()) + shrinkVertically(ExpressiveMotionTokens.morphSpring())
         ) {
             ExpressiveCalculatorKeypad(
-                hasMathResult = barSlice.mathResult != null,
+                hasMathResult = barSlice.hasMathResult,
                 onInsertToken = insertCalcToken,
                 onBackspace = pressCalcBackspace,
                 onClear = pressCalcClear,
@@ -700,7 +694,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             )
         }
 
-        AnimatedVisibility(
+        LazyAnimatedVisibility(
             visible = barSlice.bangSuggestions.isNotEmpty(),
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
@@ -716,7 +710,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         onClick = {
                             // Only the bang word the chips were found for becomes the chip's (whatever its trigger
                             // symbol); the rest of the query stays.
-                            val newQ = replaceBangWord(barSlice.query, barSlice.bangWordStart, bang.prefix)
+                            val newQ = replaceBangWord(s.uiState.query, barSlice.bangWordStart, bang.prefix)
                             textFieldValue = TextFieldValue(
                                 text = newQ,
                                 selection = TextRange(newQ.length)
@@ -752,19 +746,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
     }
 }
 
-private val MATH_ACCESSORY_OPERATORS = listOf(
-    "+" to "+",
-    "−" to "-",
-    "×" to "*",
-    "÷" to "/",
-    "(" to "(",
-    ")" to ")",
-    "%" to "%",
-    "^" to "^",
-    "ans" to "ans"
-)
-
-/** Extra scientific/helper tokens shown when [ExpressiveCalculatorKeypad] already covers digits, +−×÷, (), and =. */
+/** Extra scientific/helper tokens shown above [ExpressiveCalculatorKeypad] when calculator mode is active. */
 private val MATH_KEYPAD_EXTRA_OPERATORS = listOf(
     "%" to "%",
     "^" to "^",
@@ -773,22 +755,13 @@ private val MATH_KEYPAD_EXTRA_OPERATORS = listOf(
     "ans" to "ans"
 )
 
-/**
- * Compact docked math operator strip shown above the IME during calculations or above the full calculator keypad,
- * paired with a 1-tap `123` mode toggle while the system QWERTY keyboard is up (when the calculator keypad is open,
- * the search bar already displays the `ABC` escape pill and the keypad covers digits/+−×÷/()/=).
- */
+/** Compact scientific operator strip shown above [ExpressiveCalculatorKeypad] when calculator mode is active. */
 @Composable
 private fun MathOperatorAccessoryRow(
-    calculatorKeypadOpen: Boolean,
-    hasMathResult: Boolean,
-    onToggleMode: () -> Unit,
     onInsertToken: (String) -> Unit,
-    onEquals: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val operators = if (calculatorKeypadOpen) MATH_KEYPAD_EXTRA_OPERATORS else MATH_ACCESSORY_OPERATORS
     LazyRow(
         modifier = modifier
             .fillMaxWidth()
@@ -797,32 +770,12 @@ private fun MathOperatorAccessoryRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (!calculatorKeypadOpen) {
-            item(key = "calc_mode_toggle") {
-                AssistChip(
-                    onClick = onToggleMode,
-                    label = {
-                        Text(
-                            text = "123",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            fontFamily = GoogleSansFlex
-                        )
-                    },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = scheme.primaryContainer,
-                        labelColor = scheme.onPrimaryContainer
-                    ),
-                    border = null,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.semantics {
-                        contentDescription = "Open calculator keypad"
-                    }
-                )
-            }
-        }
-        items(operators.size, key = { idx -> "op_${operators[idx].first}" }) { idx ->
-            val (label, token) = operators[idx]
+        items(
+            count = MATH_KEYPAD_EXTRA_OPERATORS.size,
+            key = { idx -> "op_${MATH_KEYPAD_EXTRA_OPERATORS[idx].first}" },
+            contentType = { "math_operator" }
+        ) { idx ->
+            val (label, token) = MATH_KEYPAD_EXTRA_OPERATORS[idx]
             AssistChip(
                 onClick = { onInsertToken(token) },
                 label = {
@@ -837,32 +790,9 @@ private fun MathOperatorAccessoryRow(
                     containerColor = scheme.surfaceContainerHigh,
                     labelColor = scheme.onSurface
                 ),
-                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.25f)),
                 shape = RoundedCornerShape(16.dp)
             )
-        }
-        if (!calculatorKeypadOpen) {
-            item(key = "op_equals") {
-                AssistChip(
-                    onClick = onEquals,
-                    enabled = hasMathResult,
-                    label = {
-                        Text(
-                            text = "=",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            fontFamily = GoogleSansFlex
-                        )
-                    },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = scheme.secondaryContainer,
-                        labelColor = scheme.onSecondaryContainer
-                    ),
-                    border = null,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.semantics { contentDescription = "Commit result" }
-                )
-            }
         }
     }
 }
@@ -988,11 +918,11 @@ private fun CalcPadKey(
  */
 @Composable
 private fun SearchFieldGhostText(
-    ui: OverlayUiState,
-    scopeMarker: Char?,
-    bestMatchText: String?
+    s: OverlayScope,
+    scopeMarker: Char?
 ) {
-    val typed = ui.fieldText
+    val typed = s.ui.fieldText
+    val bestMatchText = s.bestMatchText
     val markerLength = if (scopeMarker != null && typed.firstOrNull() == scopeMarker) 1 else 0
     val ghostTextAnnotated = remember(typed, bestMatchText, markerLength) {
         ghostText(typed, bestMatchText, markerLength)
@@ -1048,4 +978,24 @@ private fun Modifier.searchBarListeningGlow(
         lastActiveRadius
     }
     this.listeningGlow(active = active, level = level, cornerRadius = radius)
+}
+
+/**
+ * Defers allocating [AnimatedVisibility]'s [MutableTransitionState] and subcomposition machinery on Frame 0
+ * when [visible] starts false, while preserving full enter/exit transitions once first shown.
+ */
+@Composable
+private fun LazyAnimatedVisibility(
+    visible: Boolean,
+    enter: EnterTransition,
+    exit: ExitTransition,
+    content: @Composable AnimatedVisibilityScope.() -> Unit
+) {
+    val initiallyVisible = remember { visible }
+    var everVisible by remember { mutableStateOf(visible) }
+    if (visible) everVisible = true
+    if (!everVisible) return
+    val state = remember { MutableTransitionState(initiallyVisible) }
+    state.targetState = visible
+    AnimatedVisibility(visibleState = state, enter = enter, exit = exit, content = content)
 }

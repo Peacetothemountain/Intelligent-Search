@@ -1,6 +1,5 @@
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
-import android.graphics.BlendMode
 import android.graphics.Path
 import com.pixel.intelligentsearch.feature.tabs.gallery.Scene.Companion.alpha
 
@@ -72,28 +71,6 @@ private val ring: Scene.() -> Unit = {
         val lit = Scene.mix(c(tones[i]), c(0xFFFFFF), 0.07f)
         val low = Scene.mix(c(tones[i]), c(0x000000), 0.06f)
         draw(band, shader = linear(x - 0.5f, y - 0.22f, x + 0.3f, y + 0.25f, lit, low))
-    }
-}
-
-/** Soft Square: warm clay, rounded squares turning as they open out. */
-private val square: Scene.() -> Unit = {
-    val x = 0.70f
-    val y = 0.255f
-    val sides = floatArrayOf(640f, 500f, 392f, 306f, 238f, 182f, 136f, 97f, 64f, 36f)
-    val tones = intArrayOf(0x4A2015, 0x5F2A1B, 0x793823, 0x95482D, 0xB05C3B, 0xC8744E, 0xDB8F68, 0xEAAB87, 0xF4C8A8, 0xFBE3CD)
-    fun turn(i: Int) = 9f + i * 6.5f
-    for (i in sides.indices) {
-        val tile = roundRect(x, y, sides[i], sides[i], sides[i] * 0.24f, turn = turn(i))
-        if (i < sides.lastIndex) {
-            // The middle is left for the smaller tiles (each lies wholly inside the one before it).
-            val next = sides[i + 1] - 10f
-            tile.fillType = Path.FillType.EVEN_ODD
-            tile.addPath(roundRect(x, y, next, next, next * 0.24f, turn = turn(i + 1)))
-        }
-        if (i > 0) roundShade(x, y, sides[i], sides[i], sides[i] * 0.24f, c(0x2A0F08), 0.32f, 4.5f + sides[i] * 0.014f, turn = turn(i), dx = -0.8f, dy = 1.8f)
-        val lit = Scene.mix(c(tones[i]), c(0xFFFFFF), 0.07f)
-        val low = Scene.mix(c(tones[i]), c(0x000000), 0.07f)
-        draw(tile, shader = linear(x - 0.5f, y - 0.22f, x + 0.3f, y + 0.25f, lit, low))
     }
 }
 
@@ -487,7 +464,6 @@ internal val WALLPAPERS: Map<String, Wallpaper> = listOf(
     Wallpaper("classic", 0.30f, c(0x5072C9), c(0x3768DD), classic),
     Wallpaper("glass", 0.30f, c(0x2C82A4), c(0x219DA7), glass),
     Wallpaper("ring", 0.30f, c(0x6EA47D), c(0x67A579), ring),
-    Wallpaper("square", 0.30f, c(0xBF7F61), c(0xC17450), square),
     Wallpaper("ink", 0.46f, c(0xEAE4E6), c(0x523E80), ink),
     Wallpaper("paper", 0.30f, c(0xEBE2D3), c(0xF5EEE2), paper),
     Wallpaper("bare", 0.51f, c(0x302333), c(0x402E43), bare),

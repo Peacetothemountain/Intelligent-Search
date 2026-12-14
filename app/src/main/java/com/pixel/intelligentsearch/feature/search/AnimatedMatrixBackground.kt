@@ -4,8 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path as AndroidPath
-import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -21,7 +21,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -32,6 +31,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.RuntimeShaderPool
+import com.pixel.intelligentsearch.core.ui.rememberPooledRuntimeShader
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
 import kotlinx.coroutines.isActive
 import org.intellij.lang.annotations.Language
 import kotlin.math.PI
@@ -93,6 +95,18 @@ const val AGSL_MATRIX_SPARKLE_SHADER = """
     }
 """
 
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object MatrixSparkleShaders {
+    val pool = RuntimeShaderPool(AGSL_MATRIX_SPARKLE_SHADER, maxSize = 2)
+}
+
+/** Pre-compiles the matrix sparkle AGSL shader off the main thread when the effect is enabled. */
+internal fun prewarmMatrixSparkleShader() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        MatrixSparkleShaders.pool.prewarm(count = 1)
+    }
+}
+
 /**
  * Modern GPU-Accelerated Gemini Star Matrix Background for Android 17 / API 37.
  */
@@ -104,7 +118,8 @@ fun AnimatedMatrixBackground(modifier: Modifier = Modifier, isPaused: Boolean = 
     val isSevereThrottled = throttleLevel == ADPFThermalManager.ThermalThrottleLevel.SEVERE ||
             throttleLevel == ADPFThermalManager.ThermalThrottleLevel.CRITICAL
     val animationsEnabled by com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
-    val shouldAnimate = !isPaused && !isSevereThrottled && animationsEnabled
+    val powerSave by rememberPowerSaveMode()
+    val shouldAnimate = !isPaused && !isSevereThrottled && !powerSave && animationsEnabled
 
     val background = MaterialTheme.colorScheme.background
     val isDark = background.luminance() < 0.5f
@@ -150,7 +165,7 @@ fun AnimatedMatrixBackground(modifier: Modifier = Modifier, isPaused: Boolean = 
     // soft tint on the light backdrop as Gemini's light sparkles are; near-black specks read as gray dust there.
     val lightBaseColor = MaterialTheme.colorScheme.primary
     val targetBaseColor = if (isDark) Color(0xFFA6A3B6) else lightBaseColor
-    val animatedBaseColor by animateColorAsState(
+    val animatedBaseColor = animateColorAsState(
         targetValue = targetBaseColor,
         animationSpec = tween(
             durationMillis = 600,
@@ -167,18 +182,14 @@ fun AnimatedMatrixBackground(modifier: Modifier = Modifier, isPaused: Boolean = 
     val darkOffsetDivisorPx = with(density) { 95.dp.toPx() }
     val lightOffsetDivisorPx = with(density) { 80.dp.toPx() }
 
-    // AGSL RuntimeShader available on Android 13+ (API 33 to API 37)
-    val runtimeShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(AGSL_MATRIX_SPARKLE_SHADER) }.getOrNull()
-        } else {
-            null
-        }
+    // Pooled AGSL RuntimeShader available on Android 13+ (API 33 to API 38): avoids SkSL recompile on warm reopen.
+    val pooledShader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        rememberPooledRuntimeShader(MatrixSparkleShaders.pool)
+    } else {
+        null
     }
-
-    val shaderBrush = remember(runtimeShader) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runtimeShader?.let { ShaderBrush(it) } else null
-    }
+    val runtimeShader = pooledShader?.shader
+    val shaderBrush = pooledShader?.brush
     val useShader = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null && shaderBrush != null
     val sparkleSizePx = if (isDark) darkSparkleSizePx else lightSparkleSizePx
     val fallbackSprite = remember(useShader, sparkleSizePx) {
@@ -245,8 +256,8 @@ fun AnimatedMatrixBackground(modifier: Modifier = Modifier, isPaused: Boolean = 
                     return@onDrawBehind
                 }
 
-                // Zero heap allocation color uniform binding
-                runtimeShader.setColorUniform("uBaseColor", animatedBaseColor.toArgb())
+                // Zero heap allocation color uniform binding (read in draw phase so color transitions skip recomposition)
+                runtimeShader.setColorUniform("uBaseColor", animatedBaseColor.value.toArgb())
                 runtimeShader.setFloatUniform("uPhase", phaseState.floatValue)
                 drawRect(brush = shaderBrush)
             }
@@ -286,7 +297,7 @@ fun AnimatedMatrixBackground(modifier: Modifier = Modifier, isPaused: Boolean = 
                     return@onDrawBehind
                 }
 
-                val currentColorInt = animatedBaseColor.toArgb()
+                val currentColorInt = animatedBaseColor.value.toArgb()
                 if (cachedColorFilter == null || currentColorInt != lastBlitColor) {
                     lastBlitColor = currentColorInt
                     cachedColorFilter = android.graphics.PorterDuffColorFilter(

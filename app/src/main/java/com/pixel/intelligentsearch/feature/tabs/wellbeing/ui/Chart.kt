@@ -162,20 +162,18 @@ internal fun ChartCard(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 CardTitle(if (p.range == Range.Day) "By Hour" else "By Day", Modifier.weight(1f))
                 if (p.range == Range.Week && weekUsual != null && goalSec != null) {
-                    val toggleShape = RoundedCornerShape(18.dp)
+                    val toggleShape = RoundedCornerShape(16.dp)
                     Box(
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .bouncyClickable(toggleShape, role = Role.Button, onClickLabel = "Toggle reference line") {
-                                view.showGoalLine = !view.showGoalLine
-                            },
+                        Modifier.heightIn(min = 48.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
                             Modifier
                                 .heightIn(min = 32.dp)
-                                .clip(toggleShape)
-                                .background(if (showGoalRef) c.secondaryContainer else c.surfaceContainerHigh)
+                                .bouncyClickable(toggleShape, role = Role.Button, onClickLabel = "Toggle reference line") {
+                                    view.showGoalLine = !view.showGoalLine
+                                }
+                                .background(if (showGoalRef) c.secondaryContainer else c.surfaceContainerHigh, toggleShape)
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -245,7 +243,15 @@ internal fun ChartCard(
             if (p.range == Range.Month) {
                 HeatmapLegend(anchorLabel = monthAnchorLabel)
             }
-            if (p.range != Range.Day && m.allDays(p).any { it.isBefore(m.h.first) }) LegendItem("No Record", null) { Ring(c.outlineVariant) }
+            if (p.range != Range.Day && m.allDays(p).any { it.isBefore(m.h.first) }) {
+                LegendItem("No Record", null) {
+                    if (p.range == Range.Month) {
+                        Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(3.dp)))
+                    } else {
+                        Ring(c.outlineVariant)
+                    }
+                }
+            }
         }
         val moments = m.moments(p)
         if (moments.isNotEmpty()) {
@@ -278,14 +284,14 @@ private fun HeatmapLegend(anchorLabel: String) {
         HeatmapLevel.Over to "Over"
     )
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 24.dp)) {
-        Text("vs $anchorLabel", style = WbType.label12, color = c.onSurfaceVariant)
-        HGap(8.dp)
+        Text("Compared to $anchorLabel · Less", style = WbType.label12, color = c.onSurfaceVariant)
+        HGap(6.dp)
         levels.forEach { (lvl, _) ->
             val bg = heatmapTileColors(lvl, c, surface).first
             Box(Modifier.padding(end = 3.dp).size(12.dp).clip(RoundedCornerShape(3.dp)).background(bg))
         }
         HGap(4.dp)
-        Text("Calm → Over", style = WbType.label12, color = c.onSurfaceVariant)
+        Text("More", style = WbType.label12, color = c.onSurfaceVariant)
     }
 }
 
@@ -338,9 +344,22 @@ private fun Readout(m: WellbeingModel, p: Period, view: ViewState, selectedSel: 
     // scrubbed, so there the reading follows the finger without one.
     val animate by rememberAnimationsEnabled()
     val pop = remember { Animatable(0f) }
-    // The hint goes once the chart has been used.
+    // The hint goes once the chart has been used. Read prefs off-main on real devices to avoid disk I/O in composition.
     val context = LocalContext.current
-    var hinted by remember { mutableStateOf(ChartHint.used(context)) }
+    var hinted by remember {
+        mutableStateOf(
+            ChartHint.peekUsed() ?: if (com.pixel.intelligentsearch.core.util.isRobolectricTest) {
+                ChartHint.used(context)
+            } else {
+                true
+            }
+        )
+    }
+    LaunchedEffect(context) {
+        if (ChartHint.peekUsed() == null) {
+            hinted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ChartHint.used(context) }
+        }
+    }
     var firstRun by remember { mutableStateOf(true) }
     LaunchedEffect(sel) {
         if (sel != null && !hinted) { ChartHint.markUsed(context); hinted = true }
@@ -436,8 +455,13 @@ private fun BarPlot(
 
     val animate by rememberAnimationsEnabled()
     // The bars rise for a period not shown before; coming back to the tab, they are already up, as everything else is.
-    val rise = remember(p) { List(n) { Animatable(if (animate && view.risen != p) 0f else 1f) } }
-    LaunchedEffect(p) { view.risen = p; rise.forEachIndexed { i, a -> launch { delay(i * if (day) 10L else 30L); a.animateTo(1f, Springs.bouncy()) } } }
+    val shouldRise = remember(p) { animate && view.risen != p }
+    val rise = remember(p) { List(n) { Animatable(if (shouldRise) 0f else 1f) } }
+    LaunchedEffect(p, shouldRise) {
+        view.risen = p
+        if (!shouldRise) return@LaunchedEffect
+        rise.forEachIndexed { i, a -> launch { delay(i * if (day) 10L else 30L); a.animateTo(1f, Springs.bouncy()) } }
+    }
     val colX = remember { Animatable(0f) }
     val colOn = remember { Animatable(0f) }
     var scrubbing by remember { mutableStateOf(false) }
@@ -660,8 +684,12 @@ private fun MonthPlot(
     val lead = ((first.dayOfWeek.value - m.h.weekStart.value) + 7) % 7
     val rows = ceil((lead + days.size) / 7.0).toInt()
     val animate by rememberAnimationsEnabled()
-    val rise = remember(p) { Animatable(if (animate && view.risen != p) 0f else 1f) }
-    LaunchedEffect(p) { view.risen = p; rise.animateTo(1f, Springs.bouncy()) }
+    val shouldRise = remember(p) { animate && view.risen != p }
+    val rise = remember(p) { Animatable(if (shouldRise) 0f else 1f) }
+    LaunchedEffect(p, shouldRise) {
+        view.risen = p
+        if (shouldRise) rise.animateTo(1f, Springs.bouncy())
+    }
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val goalSec = m.dailyGoalSec
     val anchorWord = if (goalSec != null) "your daily goal" else "your usual day"
@@ -703,11 +731,14 @@ private fun MonthPlot(
                 )
             }
         }
+        val large = largeText()
+        val cellHeight = if (large) 56.dp else 48.dp
+        val tileSize = if (large) 44.dp else 38.dp
         for (r in 0 until rows) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             for (col in 0 until 7) {
                 val k = r * 7 + col - lead
                 val d = days.getOrNull(k)
-                val mod = Modifier.weight(1f).height(48.dp)
+                val mod = Modifier.weight(1f).height(cellHeight)
                 if (k < 0 || d == null) { Box(mod); continue }
                 val name = "${Fmt.weekday(d)}, ${Fmt.month(d)} ${d.dayOfMonth}"
                 when {
@@ -725,7 +756,7 @@ private fun MonthPlot(
                     ) {
                         Box(
                             Modifier
-                                .size(38.dp)
+                                .size(tileSize)
                                 .clip(RoundedCornerShape(12.dp))
                                 .border(1.dp, c.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
@@ -763,7 +794,7 @@ private fun MonthPlot(
                         ) {
                             Box(
                                 Modifier
-                                    .size(38.dp)
+                                    .size(tileSize)
                                     .graphicsLayer {
                                         val s = (0.75f + 0.25f * rise.value).coerceAtLeast(0.5f)
                                         scaleX = s
@@ -802,6 +833,8 @@ internal object ChartHint {
     private const val PREFS = "wellbeing"
     private const val KEY = "chart_used"
     @Volatile private var used: Boolean? = null
+
+    fun peekUsed(): Boolean? = used
 
     fun used(context: android.content.Context): Boolean =
         used ?: runCatching { context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getBoolean(KEY, false) }.getOrDefault(false).also { used = it }

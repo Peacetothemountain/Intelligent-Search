@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.search.today
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.app.NotificationManager
 import android.app.UiModeManager
 import android.bluetooth.BluetoothAdapter
@@ -201,10 +202,35 @@ private fun rememberResumes(): Int {
     }.value
 }
 
+@Volatile
+private var cachedHasNfc: Boolean? = null
+
+@Composable
+private fun rememberHasNfc(context: Context): Boolean {
+    val appContext = remember(context) { context.applicationContext ?: context }
+    if (isRobolectricTest) {
+        return remember(appContext) {
+            runCatching { NfcAdapter.getDefaultAdapter(appContext) != null }.getOrDefault(false)
+        }
+    }
+    return produceState(initialValue = cachedHasNfc ?: false, appContext) {
+        val existing = cachedHasNfc
+        if (existing != null) {
+            value = existing
+            return@produceState
+        }
+        val present = withContext(Dispatchers.IO) {
+            runCatching { NfcAdapter.getDefaultAdapter(appContext) != null }.getOrDefault(false)
+        }
+        cachedHasNfc = present
+        value = present
+    }.value
+}
+
 /** Whether [control] is there on this phone (the flashlight and NFC need the hardware). */
-private fun available(context: Context, control: QuickControl, hasFlash: Boolean): Boolean = when (control) {
+private fun available(control: QuickControl, hasFlash: Boolean, hasNfc: Boolean): Boolean = when (control) {
     QuickControl.FLASHLIGHT -> hasFlash
-    QuickControl.NFC -> NfcAdapter.getDefaultAdapter(context) != null
+    QuickControl.NFC -> hasNfc
     else -> true
 }
 
@@ -303,7 +329,9 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
     val saver = rememberControlState(active, saverFlow) == true
     val resumes = rememberResumes()
     var flips by remember { mutableIntStateOf(0) }
-    val shown = chosen.filter { available(context, it, flashlight != null) }
+    val hasFlash = flashlight != null
+    val hasNfc = rememberHasNfc(context)
+    val shown = remember(chosen, hasFlash, hasNfc) { chosen.filter { available(it, hasFlash, hasNfc) } }
     // Observe Wi-Fi, Bluetooth, Airplane, Location, NFC broadcasts and Auto-Rotate setting changes live while active and
     // started, unregistering synchronously on !active or ON_STOP without waiting on background IO state reads.
     val focused = LocalWindowInfo.current.isWindowFocused
@@ -432,7 +460,7 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
             .padding(14.dp)
     ) {
         CardLabel(Symbols.Outlined.Tune, "Quick controls", modifier = Modifier.padding(bottom = 12.dp))
-        val tiles: List<QuickControl?> = shown + listOf(null)
+        val tiles: List<QuickControl?> = remember(shown) { shown + listOf(null) }
         // As many to a row as fit at a readable size, up to four, so a narrow card keeps its controls full size.
         val fontScale = LocalDensity.current.fontScale
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -468,9 +496,11 @@ internal fun ChooseControlsSheet(controls: TodayControls, onDismiss: () -> Unit)
     val context = LocalContext.current
     val (chosen, setChosen) = rememberChosenControls(context)
     val hasFlash = remember(controls) { controls.flashlight() != null }
+    val hasNfc = rememberHasNfc(context)
+    val availableControls = remember(hasFlash, hasNfc) { QuickControl.entries.filter { available(it, hasFlash, hasNfc) } }
     ControlsSheet(
         chosen = chosen,
-        available = QuickControl.entries.filter { available(context, it, hasFlash) },
+        available = availableControls,
         onChange = setChosen,
         onDismiss = onDismiss
     )

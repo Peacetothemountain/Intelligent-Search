@@ -5,7 +5,6 @@ import android.widget.Toast
 import com.pixel.intelligentsearch.core.theme.isDark
 import com.pixel.intelligentsearch.core.theme.pageContainer
 import com.pixel.intelligentsearch.core.ui.expressive.expressivePress
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,7 +48,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -229,6 +227,7 @@ internal fun DoodleGallery(
         }
         val filterContext = LocalContext.current
         val filterView = androidx.compose.ui.platform.LocalView.current
+        val mockColors = rememberDoodleMockColors(light = lightPill)
 
         val stageContent: @Composable (Modifier) -> Unit = { stageModifier ->
             DoodleStage(
@@ -238,6 +237,7 @@ internal fun DoodleGallery(
                 today = today,
                 region = region,
                 lightPill = lightPill,
+                mockColors = mockColors,
                 onWidgets = previewing == selected,
                 onShowOnWidgets = { onPreview(if (previewing == selected) null else selected) },
                 onTestTap = {
@@ -274,7 +274,7 @@ internal fun DoodleGallery(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(filters, key = { it.first }) { (key, label) ->
+                items(filters, key = { it.first }, contentType = { "filter_chip" }) { (key, label) ->
                     val checked = filter == key
                     FilledTonalToggleButton(
                         checked = checked,
@@ -330,7 +330,7 @@ internal fun DoodleGallery(
                                             )
                                         }
                                     }
-                                    items(shown, key = { it.name }) { occasion ->
+                                    items(shown, key = { it.name }, contentType = { "doodle_card" }) { occasion ->
                                         DoodleCard(
                                             occasion = occasion,
                                             title = titles.getValue(occasion),
@@ -338,6 +338,7 @@ internal fun DoodleGallery(
                                             selected = occasion == selected,
                                             onWidgets = occasion == previewing,
                                             lightPill = lightPill,
+                                            mockColors = mockColors,
                                             onClick = { pick(occasion) }
                                         )
                                     }
@@ -366,7 +367,7 @@ internal fun DoodleGallery(
                                 LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    items(filters, key = { it.first }) { (key, label) ->
+                                    items(filters, key = { it.first }, contentType = { "filter_chip" }) { (key, label) ->
                                         val checked = filter == key
                                         FilledTonalToggleButton(
                                             checked = checked,
@@ -392,7 +393,7 @@ internal fun DoodleGallery(
                                     )
                                 }
                             }
-                            items(shown, key = { it.name }) { occasion ->
+                            items(shown, key = { it.name }, contentType = { "doodle_card" }) { occasion ->
                                 DoodleCard(
                                     occasion = occasion,
                                     title = titles.getValue(occasion),
@@ -400,6 +401,7 @@ internal fun DoodleGallery(
                                     selected = occasion == selected,
                                     onWidgets = occasion == previewing,
                                     lightPill = lightPill,
+                                    mockColors = mockColors,
                                     onClick = { pick(occasion) }
                                 )
                             }
@@ -431,7 +433,7 @@ internal fun DoodleGallery(
                                         )
                                     }
                                 }
-                                items(shown, key = { it.name }) { occasion ->
+                                items(shown, key = { it.name }, contentType = { "doodle_card" }) { occasion ->
                                     DoodleCard(
                                         occasion = occasion,
                                         title = titles.getValue(occasion),
@@ -439,6 +441,7 @@ internal fun DoodleGallery(
                                         selected = occasion == selected,
                                         onWidgets = occasion == previewing,
                                         lightPill = lightPill,
+                                        mockColors = mockColors,
                                         onClick = { pick(occasion) }
                                     )
                                 }
@@ -490,6 +493,7 @@ private fun DoodleStage(
     today: LocalDate,
     region: String,
     lightPill: Boolean,
+    mockColors: DoodleMockColors,
     onWidgets: Boolean,
     onShowOnWidgets: () -> Unit,
     onTestTap: () -> Unit,
@@ -503,7 +507,7 @@ private fun DoodleStage(
         color = MaterialTheme.colorScheme.pageContainer
     ) {
         Column(Modifier.padding(16.dp)) {
-            DoodleWidgetMock(occasion, scale = 2f, light = lightPill, full = true, modifier = Modifier.fillMaxWidth())
+            DoodleWidgetMock(occasion, scale = 2f, light = lightPill, colors = mockColors, full = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -567,6 +571,7 @@ private fun DoodleCard(
     selected: Boolean,
     onWidgets: Boolean,
     lightPill: Boolean,
+    mockColors: DoodleMockColors,
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -596,7 +601,7 @@ private fun DoodleCard(
     ) {
         Box {
             Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                DoodleWidgetMock(occasion, scale = 1f, light = lightPill, full = false, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
+                DoodleWidgetMock(occasion, scale = 1f, light = lightPill, colors = mockColors, full = false, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
                 Spacer(Modifier.height(4.dp))
                 Text(
                     title,
@@ -628,6 +633,43 @@ private fun DoodleCard(
     }
 }
 
+@androidx.compose.runtime.Immutable
+private data class DoodleMockColors(
+    val rim: Color,
+    val pill: Color,
+    val gPrimary: Color,
+    val gSecondary: Color,
+    val gTertiary: Color
+)
+
+@Composable
+private fun rememberDoodleMockColors(light: Boolean): DoodleMockColors {
+    val context = LocalContext.current
+    val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
+    val dynamicColor = remember(context) {
+        com.pixel.intelligentsearch.core.theme.DynamicThemeDetector.isDynamicColorActive(context)
+    }
+    return remember(context, light, themeMode, dynamicColor) {
+        val scheme = if (light) androidx.compose.material3.dynamicLightColorScheme(context)
+        else androidx.compose.material3.dynamicDarkColorScheme(context)
+        val rim = scheme.primaryContainer.copy(alpha = 0.72f)
+        val pill = Color(com.pixel.intelligentsearch.core.theme.DynamicThemeDetector.resolveWidgetColors(context, isDark = !light).lockedPill)
+        val accents = com.pixel.intelligentsearch.core.theme.SearchIconColors.themeAccents(
+            context = context,
+            isLight = light,
+            themeMode = themeMode,
+            dynamicColor = dynamicColor
+        )
+        DoodleMockColors(
+            rim = rim,
+            pill = pill,
+            gPrimary = Color(accents.primary),
+            gSecondary = Color(accents.secondary),
+            gTertiary = Color(accents.tertiary)
+        )
+    }
+}
+
 /**
  * A mock-up of the Material design widget as it comes (accent rim, Material You G, and the theme's own solid pill:
  * black in the dark, its light twin in the light,
@@ -636,32 +678,19 @@ private fun DoodleCard(
  * the voice search button and the round search button too; without, just the G's end of the bar.
  */
 @Composable
-private fun DoodleWidgetMock(occasion: Occasion, scale: Float, light: Boolean, full: Boolean, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val scheme = remember(context, light) {
-        if (light) androidx.compose.material3.dynamicLightColorScheme(context)
-        else androidx.compose.material3.dynamicDarkColorScheme(context)
-    }
-    // The design's defaults: the rim 28% see-through around the theme's own pill, which stays solid.
-    val alpha = 0.72f
-    val rim = scheme.primaryContainer.copy(alpha = alpha)
-    val pill = remember(context, light) {
-        Color(com.pixel.intelligentsearch.core.theme.DynamicThemeDetector.resolveWidgetColors(context, isDark = !light).lockedPill)
-    }
-    // The widget's Material icons are the search overlay's, worked out from the overlay's accents for the pill's shade.
-    val themeMode = com.pixel.intelligentsearch.core.theme.LocalThemeMode.current
-    val dynamicColor = remember(context) {
-        com.pixel.intelligentsearch.core.theme.DynamicThemeDetector.isDynamicColorActive(context)
-    }
-    val (gPrimary, gSecondary, gTertiary) = remember(context, light, themeMode, dynamicColor) {
-        val accents = com.pixel.intelligentsearch.core.theme.SearchIconColors.themeAccents(
-            context = context,
-            isLight = light,
-            themeMode = themeMode,
-            dynamicColor = dynamicColor
-        )
-        listOf(accents.primary, accents.secondary, accents.tertiary).map { Color(it) }
-    }
+private fun DoodleWidgetMock(
+    occasion: Occasion,
+    scale: Float,
+    light: Boolean,
+    colors: DoodleMockColors,
+    full: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val rim = colors.rim
+    val pill = colors.pill
+    val gPrimary = colors.gPrimary
+    val gSecondary = colors.gSecondary
+    val gTertiary = colors.gTertiary
     Row(
         modifier = modifier
             .background(rim, RoundedCornerShape(32.dp * scale))

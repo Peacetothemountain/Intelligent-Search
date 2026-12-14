@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.widget
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.ActivityOptions
@@ -149,7 +150,7 @@ class WidgetLaunchReceiver : BroadcastReceiver() {
         internal const val EXTRA_LAUNCH_UPTIME_MS = "com.pixel.intelligentsearch.extra.LAUNCH_UPTIME_MS"
         private const val PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
         private const val HOME_CACHE_TTL_MS = 30_000L
-        private val IS_ROBOLECTRIC = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        private val IS_ROBOLECTRIC = isRobolectricTest
 
         @Volatile
         internal var onRefreshWidgetsForTest: ((Context) -> Unit)? = null

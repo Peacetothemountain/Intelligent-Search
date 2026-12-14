@@ -77,6 +77,7 @@ object FloatingSearchOverlays {
     internal const val IDLE_ALPHA = 0.55f
     internal const val IDLE_TUCK_FRACTION = 0.38f
     private const val IDLE_TRANSITION_MS = 320L
+    private const val WAKE_TRANSITION_MS = 180L
 
     /** Bottom-center drag-to-hide pill target geometry. */
     internal const val DISMISS_TARGET_HEIGHT_DP = 52
@@ -101,7 +102,6 @@ object FloatingSearchOverlays {
     )
 
     internal enum class QuickAction(val label: String) {
-        SEARCH("Search"),
         VOICE("Voice"),
         LENS("Lens"),
         GEMINI("Gemini"),
@@ -176,7 +176,7 @@ object FloatingSearchOverlays {
     internal fun resolveQuickActions(context: Context): List<QuickAction> {
         val app = context.applicationContext ?: context
         val torSelected = NetworkPolicy.torSelected(LaunchSurfaces.prefs(app))
-        val actions = mutableListOf(QuickAction.SEARCH, QuickAction.VOICE)
+        val actions = mutableListOf(QuickAction.VOICE)
         if (!torSelected && GoogleApps.isLensAvailable(app)) {
             actions += QuickAction.LENS
         }
@@ -198,7 +198,6 @@ object FloatingSearchOverlays {
     internal fun quickActionIntent(context: Context, action: QuickAction): Intent {
         val app = context.applicationContext ?: context
         return when (action) {
-            QuickAction.SEARCH -> searchLaunchIntent(app)
             QuickAction.VOICE -> NotificationShortcut.voiceIntent(app).apply {
                 putExtra(WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD, true)
             }
@@ -323,9 +322,23 @@ object FloatingSearchOverlays {
         button?.applyVisibility()
     }
 
+    internal fun onDiscoverOverlayVisibilityChanged() {
+        if (button == null) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            refreshVisibility()
+        } else {
+            Handler(Looper.getMainLooper()).post { refreshVisibility() }
+        }
+    }
+
     /** Opens the search overlay with the keyboard up, as the Quick Settings tile does. */
     private fun openSearch(context: Context) {
-        openQuickAction(context, QuickAction.SEARCH)
+        try {
+            // Allowed from the background: the app holds "Display over other apps" and its window was just touched.
+            context.startActivity(searchLaunchIntent(context))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not open floating search", e)
+        }
     }
 
     private fun openQuickAction(context: Context, action: QuickAction) {
@@ -352,7 +365,7 @@ object FloatingSearchOverlays {
     private fun installHooks(app: Context) {
         if (hooks?.app === app) return
         hooks?.uninstall()
-        searchScreens = 0
+        searchScreens = com.pixel.intelligentsearch.App.startedOverlayActivityCount
         hooks = Hooks(app).also { it.install() }
     }
 
@@ -598,7 +611,7 @@ object FloatingSearchOverlays {
         private var lastAlpha = Float.NaN
         private var lastFlags = 0
 
-        open val hidden: Boolean get() = fullScreen || searchScreens > 0
+        open val hidden: Boolean get() = fullScreen || searchScreens > 0 || com.pixel.intelligentsearch.App.hasVisibleDiscoverOverlay
 
         fun dp(value: Int): Int = (value * density).roundToInt()
 
@@ -743,6 +756,7 @@ object FloatingSearchOverlays {
         private var position = 0
         private var draggingNow = false
         private var idleProgress = 0f
+        private var wakingFromIdle = false
         private var accessibilityFocused = false
 
         private var dismissTarget: DismissTargetWindow? = null
@@ -891,6 +905,7 @@ object FloatingSearchOverlays {
             dismissTargetEngaged = false
             accessibilityFocused = false
             idleProgress = 0f
+            wakingFromIdle = false
             super.remove()
         }
 
@@ -975,13 +990,13 @@ object FloatingSearchOverlays {
             }
         }
 
-        override fun posX(): Int = params.x
+        override fun posX(): Int = if (wakingFromIdle) restingXFor() else params.x
 
         override fun posY(): Int = params.y
 
         override fun onTouchDown() {
             hideQuickMenu()
-            wakeFromIdle(updateWindow = true)
+            wakeFromIdle(updateWindow = true, animate = true)
         }
 
         override fun onTouchFinished() {
@@ -1032,7 +1047,7 @@ object FloatingSearchOverlays {
             if (abs(dy) > inwardDx * 0.75f) return false
             if (FloatingButtonGeometry.nearestEdge(params.x, size, area) != edge) return false
             val minVelocityPx = dp(QUICK_MENU_FLICK_MIN_VELOCITY_DP).toFloat()
-            return inwardVelocity >= minVelocityPx || inwardVelocity == 0f
+            return inwardVelocity >= minVelocityPx
         }
 
         override fun onInwardFlick() {
@@ -1110,7 +1125,7 @@ object FloatingSearchOverlays {
 
         override fun onAccessibilityFocus() {
             accessibilityFocused = true
-            wakeFromIdle(updateWindow = true)
+            wakeFromIdle(updateWindow = true, animate = true)
         }
 
         override fun onAccessibilityFocusCleared() {
@@ -1205,15 +1220,51 @@ object FloatingSearchOverlays {
             mainHandler.removeCallbacks(idleTuckRunnable)
             idleAnimator?.cancel()
             idleAnimator = null
+            wakingFromIdle = false
         }
 
-        private fun wakeFromIdle(updateWindow: Boolean) {
+        private fun wakeFromIdle(updateWindow: Boolean, animate: Boolean = false) {
             cancelIdleTimerAndAnimator()
-            val wasTucked = idleProgress != 0f
+            val from = idleProgress
+            if (from <= 0f) {
+                if (!hidden) params.alpha = visibleAlpha
+                if (updateWindow) update()
+                return
+            }
+            if (animate && updateWindow && !hidden && !draggingNow && animationsEnabled(context)) {
+                val area = currentSafeArea()
+                val restX = restingXFor(area)
+                val tuckX = tuckedXFor(area)
+                wakingFromIdle = true
+                val animator = ValueAnimator.ofFloat(from, 0f).apply {
+                    duration = WAKE_TRANSITION_MS
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener { anim ->
+                        if (hidden || draggingNow) {
+                            wakingFromIdle = false
+                            anim.cancel()
+                            return@addUpdateListener
+                        }
+                        idleProgress = anim.animatedValue as Float
+                        params.alpha = visibleAlpha
+                        params.x = restX + ((tuckX - restX) * idleProgress).roundToInt()
+                        update()
+                    }
+                    doOnEnd {
+                        if (idleAnimator === it) {
+                            idleAnimator = null
+                            wakingFromIdle = false
+                        }
+                    }
+                }
+                idleAnimator = animator
+                animator.start()
+                return
+            }
             idleProgress = 0f
             if (!hidden) {
                 params.alpha = visibleAlpha
-                if (wasTucked && !draggingNow) {
+                if (!draggingNow) {
                     params.x = restingXFor()
                 }
             }

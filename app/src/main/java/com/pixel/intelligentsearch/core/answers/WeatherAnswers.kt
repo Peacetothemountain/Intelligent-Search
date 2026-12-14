@@ -529,9 +529,6 @@ class WeatherRepository(
     fun cachedPlaces(name: String, language: String, count: Int = OpenMeteoParser.DEFAULT_GEOCODE_COUNT): List<GeoPlace>? =
         places.get(placeKey(name, language, count)) { OpenMeteoParser.parsePlaces(it) }
 
-    fun peekPlaces(name: String, language: String, count: Int = OpenMeteoParser.DEFAULT_GEOCODE_COUNT): List<GeoPlace>? =
-        places.peek(placeKey(name, language, count))
-
     /** Places called [name]; empty when there are none, null when the lookup failed. */
     suspend fun fetchPlaces(
         name: String,

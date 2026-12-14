@@ -54,16 +54,18 @@ class EverySettingBackupTest {
         SettingsManager.TODAY_LEAVE_BY,
         SettingsManager.CONTACT_DIRECT_CALL,
         SettingsManager.NOTIFICATION_SHORTCUT,
-        SettingsManager.FLOATING_SEARCH_BUTTON
+        SettingsManager.FLOATING_SEARCH_BUTTON,
+        SettingsManager.ASSISTANT_STARTS_WITH_VOICE
     )
 
     /**
      * These mean something only on this phone, so a restore keeps this phone's. Finish Setting Up's "I'm Done for Now"
-     * is one: a new phone needs its own permissions and folders, so its checklist shows again.
+     * is one: a new phone needs its own permissions and folders, so its checklist shows again; Open Files With app
+     * choices are also device-local so an untrusted backup cannot redirect private SAF file opens.
      */
     private val staysOnThisPhone = setOf<SettingKey<*>>(
         SettingsManager.FILES_EXCLUDED_FOLDERS, SettingsManager.SETUP_CHECKLIST_DISMISSED
-    )
+    ) + SettingsManager.FILES_OPEN_WITH.values
 
     /**
      * The file's older settings snapshot also holds these, read through the setting's range when the file is made. The

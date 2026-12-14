@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.profile
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -250,7 +251,7 @@ class MultiProfileManager @Inject constructor(
     private val pendingProfileEvent = AtomicReference<ProfileChangeEvent?>(null)
 
     init {
-        if (Build.FINGERPRINT != "robolectric" && Looper.myLooper() == Looper.getMainLooper()) {
+        if (!isRobolectricTest && Looper.myLooper() == Looper.getMainLooper()) {
             refreshScope.launch {
                 registerCallbackSafely()
                 registerProfileReceiverSafely()
@@ -727,10 +728,6 @@ class MultiProfileManager @Inject constructor(
         val locked = isProfileLockedLive(privateProfile)
         privateSpaceLockedCache.set(locked)
         return locked
-    }
-
-    fun hasPrivateSpace(): Boolean {
-        return _profilesState.value.any { it.profileType == ProfileType.PRIVATE }
     }
 
     fun requestUnlockProfile(userHandle: UserHandle) {

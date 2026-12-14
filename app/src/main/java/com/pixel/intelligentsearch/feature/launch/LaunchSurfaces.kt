@@ -1,8 +1,8 @@
 package com.pixel.intelligentsearch.feature.launch
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.content.Context
 import android.content.SharedPreferences
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.pixel.intelligentsearch.core.data.SettingsManager
@@ -77,7 +77,7 @@ object LaunchSurfaces {
         val wantNotification = prefs[SettingsManager.NOTIFICATION_SHORTCUT]
         val wantButton = prefs[SettingsManager.FLOATING_SEARCH_BUTTON]
         val needsWindowSync = wantButton || FloatingSearchOverlays.isButtonShowing
-        if (Build.FINGERPRINT != "robolectric") {
+        if (!isRobolectricTest) {
             NotificationShortcut.sync(app, wantNotification)
             if (needsWindowSync) {
                 onMain { FloatingSearchOverlays.sync(app) }

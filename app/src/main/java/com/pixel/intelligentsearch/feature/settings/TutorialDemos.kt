@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -255,6 +256,8 @@ private fun DiscoverDemo(seconds: () -> Float, animate: Boolean) {
             Words("Search…", 13.5f, scheme.onSurfaceVariant)
         }
         // The nudge (a ring leaving the button) and the tap on it.
+        val density = LocalDensity.current
+        val ringStroke = remember(density) { Stroke(with(density) { 1.5.dp.toPx() }) }
         Spacer(
             Modifier.fillMaxSize().drawBehind {
                 val t = seconds()
@@ -267,7 +270,7 @@ private fun DiscoverDemo(seconds: () -> Float, animate: Boolean) {
                         radius = reach * (1f + 0.9f * decelerate(ring)),
                         center = at,
                         alpha = 0.55f * (1f - ring),
-                        style = Stroke(1.5.dp.toPx())
+                        style = ringStroke
                     )
                 }
                 val tap = seg(t, 1.3f, 1.42f) * (1f - seg(t, 1.5f, 1.72f))
@@ -302,14 +305,13 @@ private fun DiscoverMiniPage(seconds: () -> Float, hour: Float, animate: Boolean
             }
             .background(scheme.surface)
             // The page's light, a little of the accent from its top corner.
-            .drawBehind {
-                drawRect(
-                    Brush.radialGradient(
-                        listOf(scheme.primaryContainer.copy(alpha = 0.55f), Color.Transparent),
-                        center = Offset.Zero,
-                        radius = size.width * 0.8f
-                    )
+            .drawWithCache {
+                val glow = Brush.radialGradient(
+                    listOf(scheme.primaryContainer.copy(alpha = 0.55f), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = (size.width * 0.8f).coerceAtLeast(1f)
                 )
+                onDrawBehind { drawRect(glow) }
             }
             .padding(12.dp)
     ) {
@@ -418,9 +420,6 @@ private fun QuickControls(seconds: () -> Float) {
  */
 @Composable
 private fun AnswersDemo(seconds: () -> Float) {
-    val scheme = MaterialTheme.colorScheme
-    // The words change a letter at a time, so only they recompose, and only when a letter arrives.
-    val typed by remember(seconds) { derivedStateOf { typedAt(seconds()) } }
     Box(Modifier.fillMaxSize()) {
         ANSWER_EXAMPLES.forEachIndexed { index, text ->
             Box(
@@ -455,25 +454,33 @@ private fun AnswersDemo(seconds: () -> Float) {
         MiniSearchBar(Modifier.align(Alignment.BottomCenter)) {
             SearchOverlayLensIcon(Modifier.size(BAR_ICON))
             Spacer(Modifier.width(10.dp))
-            val caret = Modifier
-                .size(width = 1.5.dp, height = 16.dp)
-                .drawBehind {
-                    val t = seconds()
-                    val local = t % ANSWER_EACH
-                    val typedBy = TYPE_START + ANSWER_EXAMPLES[(t / ANSWER_EACH).toInt() % ANSWER_EXAMPLES.size].length * TYPE_CHAR
-                    // Steady while letters arrive, blinking while it waits.
-                    if ((local > TYPE_START && local < typedBy + 0.1f) || t % 1f < 0.55f) drawRect(scheme.primary)
-                }
-            if (typed.isEmpty()) {
-                Spacer(caret)
-                Spacer(Modifier.width(1.dp))
-                Words("Search…", 13.5f, scheme.onSurfaceVariant)
-            } else {
-                Words(typed, 13.5f, scheme.onSurface)
-                Spacer(Modifier.width(1.dp))
-                Spacer(caret)
-            }
+            AnswersDemoTypedLine(seconds)
         }
+    }
+}
+
+/** Isolated leaf so typing one letter at a time never recomposes the four answer cards above the bar. */
+@Composable
+private fun AnswersDemoTypedLine(seconds: () -> Float) {
+    val scheme = MaterialTheme.colorScheme
+    val typed by remember(seconds) { derivedStateOf { typedAt(seconds()) } }
+    val caret = Modifier
+        .size(width = 1.5.dp, height = 16.dp)
+        .drawBehind {
+            val t = seconds()
+            val local = t % ANSWER_EACH
+            val typedBy = TYPE_START + ANSWER_EXAMPLES[(t / ANSWER_EACH).toInt() % ANSWER_EXAMPLES.size].length * TYPE_CHAR
+            // Steady while letters arrive, blinking while it waits.
+            if ((local > TYPE_START && local < typedBy + 0.1f) || t % 1f < 0.55f) drawRect(scheme.primary)
+        }
+    if (typed.isEmpty()) {
+        Spacer(caret)
+        Spacer(Modifier.width(1.dp))
+        Words("Search…", 13.5f, scheme.onSurfaceVariant)
+    } else {
+        Words(typed, 13.5f, scheme.onSurface)
+        Spacer(Modifier.width(1.dp))
+        Spacer(caret)
     }
 }
 

@@ -1,6 +1,8 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import com.pixel.intelligentsearch.core.answers.TemperatureChoice
+import com.pixel.intelligentsearch.core.answers.TemperatureUnit
 import kotlin.math.roundToInt
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.theme.ThemeMode
@@ -49,7 +51,7 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Visual theme, icons, overlay look & motion, and background styling.
+                // Theme, temperature, icons and vibration; then the overlay's look & motion, and background styling.
                 SettingsSectionHeader("App")
                 SegmentedSettingsCard {
                     item {
@@ -70,6 +72,24 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                                 // reschedule/cancel seasonal holiday theme expiration if needed.
                                 com.pixel.intelligentsearch.feature.widget.WidgetDoodles.onSettingsChanged(context)
                                 updateWidgets(context)
+                            },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        // Weather in search answers and on the Discover Overlay. Automatic names the scale it picked.
+                        var temperatureChoice by rememberSetting(SettingsManager.TEMPERATURE_UNIT)
+                        val temperature = TemperatureChoice.from(temperatureChoice)
+                        SettingsDropdownRow(
+                            title = "Temperature",
+                            subtitle = if (temperature == TemperatureChoice.AUTOMATIC) {
+                                "Automatic (${TemperatureUnit.forLocale(androidx.compose.ui.platform.LocalLocale.current.platformLocale).symbol}), From Your Region"
+                            } else temperature.label,
+                            icon = Symbols.Outlined.Thermostat,
+                            options = TemperatureChoice.entries.map { it.label },
+                            selectedOption = temperature.label,
+                            onOptionSelected = { label ->
+                                TemperatureChoice.entries.firstOrNull { it.label == label }?.let { temperatureChoice = it.storedValue }
                             },
                             showDivider = false
                         )
@@ -111,6 +131,18 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                             subtitle = activeIconPackLabel,
                             icon = Symbols.Outlined.Palette,
                             onClick = { onNavigate(Route.CustomIcons) },
+                            showDivider = false
+                        )
+                    }
+                    item {
+                        var vibrationEnabled by rememberSetting(SettingsManager.VIBRATION)
+                        SettingsRowToggle(
+                            title = "System Vibration",
+                            subtitle = "A Light Vibration as You Tap and Swipe in Intelligent Search.",
+                            icon = Symbols.Outlined.Vibration,
+                            isChecked = vibrationEnabled,
+                            // The haptic engines read this setting on every haptic, so saving it is enough.
+                            onCheckedChange = { vibrationEnabled = it },
                             showDivider = false
                         )
                     }

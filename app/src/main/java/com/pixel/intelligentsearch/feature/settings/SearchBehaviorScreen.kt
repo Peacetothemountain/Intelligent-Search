@@ -1,8 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import com.pixel.intelligentsearch.core.answers.TemperatureChoice
-import com.pixel.intelligentsearch.core.answers.TemperatureUnit
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.data.SettingsManager
@@ -133,8 +131,8 @@ internal fun SearchBehaviorScreen(
                 }
                 item {
                     SettingsRow(
-                        title = "Quick App Panel Settings",
-                        subtitle = "Manage Quick App Panel, Context-Aware Apps and App Count in App Search.",
+                        title = "Quick App Panel",
+                        subtitle = "Choose Its Apps, Let It Follow What You Use and Set How Many Show.",
                         icon = Symbols.Outlined.ViewCompact,
                         onClick = { onNavigate(Route.AppSearch) },
                         showDivider = false
@@ -168,36 +166,6 @@ internal fun SearchBehaviorScreen(
                         icon = Symbols.AutoMirrored.Outlined.ArrowBack,
                         isChecked = settingsBackToSearchOverlay,
                         onCheckedChange = { settingsBackToSearchOverlay = it },
-                        showDivider = false
-                    )
-                }
-                item {
-                    // Weather in search answers and on the Discover Overlay. Automatic names the scale it picked.
-                    var temperatureChoice by rememberSetting(SettingsManager.TEMPERATURE_UNIT)
-                    val temperature = TemperatureChoice.from(temperatureChoice)
-                    SettingsDropdownRow(
-                        title = "Temperature",
-                        subtitle = if (temperature == TemperatureChoice.AUTOMATIC) {
-                            "Automatic (${TemperatureUnit.forLocale(androidx.compose.ui.platform.LocalLocale.current.platformLocale).symbol}), From Your Region"
-                        } else temperature.label,
-                        icon = Symbols.Outlined.Thermostat,
-                        options = TemperatureChoice.entries.map { it.label },
-                        selectedOption = temperature.label,
-                        onOptionSelected = { label ->
-                            TemperatureChoice.entries.firstOrNull { it.label == label }?.let { temperatureChoice = it.storedValue }
-                        },
-                        showDivider = false
-                    )
-                }
-                item {
-                    var vibrationEnabled by rememberSetting(SettingsManager.VIBRATION)
-                    SettingsRowToggle(
-                        title = "System Vibration",
-                        subtitle = "A Light Vibration as You Tap and Swipe in Intelligent Search.",
-                        icon = Symbols.Outlined.Vibration,
-                        isChecked = vibrationEnabled,
-                        // The haptic engines read this setting on every haptic, so saving it is enough.
-                        onCheckedChange = { vibrationEnabled = it },
                         showDivider = false
                     )
                 }

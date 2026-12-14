@@ -19,6 +19,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,12 +33,16 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
 import com.pixel.intelligentsearch.core.security.AttestationResult
 import com.pixel.intelligentsearch.core.security.HardwareSecurityLevel
 import com.pixel.intelligentsearch.core.security.SecurityHardwareInfo
 import com.pixel.intelligentsearch.core.security.SecurityPosture
 import com.pixel.intelligentsearch.core.ui.expressive.MatteShell
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
 
 /**
  * The Developer Note's Hardware & Security page: where this app's keys are kept, the key attestation result, and the
@@ -55,6 +62,14 @@ internal fun HardwareSecurityPage(
 ) {
     val scheme = MaterialTheme.colorScheme
     val animationsEnabled by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    var isResumed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        isResumed = true
+        onPauseOrDispose { isResumed = false }
+    }
+    val animationsActive = animationsEnabled && isResumed && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val verified = !verifying && attestationResult?.isHardwareAttested == true
 
     Column(
@@ -76,7 +91,7 @@ internal fun HardwareSecurityPage(
                 SecureChipEmblem(
                     verified = verified,
                     verifying = verifying,
-                    animate = animationsEnabled,
+                    animate = animationsActive,
                     color = scheme.onPrimaryContainer,
                     modifier = Modifier.size(44.dp).testTag(SECURE_CHIP_TAG)
                 )
@@ -131,10 +146,11 @@ internal fun HardwareSecurityPage(
                     // TalkBack hears the result as it changes, from "Verifying…" to the answer.
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
-                CertificateChainRow(attestationResult, verified, verifying, animationsEnabled)
+                CertificateChainRow(attestationResult, verified, verifying, animationsActive)
             }
         }
         SecurityPostureCard(posture)
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 

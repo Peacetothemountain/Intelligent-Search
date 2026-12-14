@@ -224,7 +224,7 @@ internal fun AutoBackupCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Enter a passphrase (at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters) to encrypt weekly backups:",
+                        text = "Enter a Passphrase (at Least ${AutoBackup.MIN_PASSPHRASE_LENGTH} Characters) to Encrypt Weekly Backups.",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = GoogleSansFlex,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

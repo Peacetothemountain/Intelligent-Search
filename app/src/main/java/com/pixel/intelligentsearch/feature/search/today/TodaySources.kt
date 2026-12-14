@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.search.today
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -9,6 +10,7 @@ import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -24,11 +26,16 @@ import com.pixel.intelligentsearch.core.occasion.OccasionCalendar
 import com.pixel.intelligentsearch.core.system.DoNotDisturb
 import com.pixel.intelligentsearch.core.system.battery.BatteryReadings
 import com.pixel.intelligentsearch.di.appEntryPoint
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
@@ -149,18 +156,20 @@ internal fun nextCountdown(today: LocalDate, zone: ZoneId, region: String, name:
  * ([CameraCharacteristics.LENS_FACING_BACK]) with [CameraCharacteristics.FLASH_INFO_AVAILABLE], falling back to the
  * first flash-capable camera only when no back-facing camera has a flash unit.
  */
-internal fun selectFlashCameraId(manager: CameraManager): String? {
+internal fun selectFlashCameraId(manager: CameraManager): String? = selectFlashCamera(manager)?.first
+
+private fun selectFlashCamera(manager: CameraManager): Pair<String, Boolean>? {
     val ids = runCatching { manager.cameraIdList }.getOrNull() ?: return null
     var fallback: String? = null
     for (id in ids) {
         val characteristics = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: continue
         if (characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) != true) continue
         if (characteristics.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) {
-            return id
+            return id to true
         }
         if (fallback == null) fallback = id
     }
-    return fallback
+    return fallback?.let { it to false }
 }
 
 private fun isBackFlashCamera(manager: CameraManager, cameraId: String): Boolean = runCatching {
@@ -209,15 +218,20 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
 
     override suspend fun trip(event: com.pixel.intelligentsearch.core.data.CalendarEvent): TodayTrip? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         if (event.location.isBlank()) return@withContext null
+        // Gate before touching device location or cached coordinates: network location providers (Wi-Fi/cell) and
+        // Android's geocoder both reach clearnet servers, so Leave-by stays completely silent while Web is off or Tor is active.
+        if (com.pixel.intelligentsearch.core.security.NetworkPolicy.siteBlock(
+                com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(app)
+            ) != null
+        ) {
+            places.clear()
+            return@withContext null
+        }
         val here = com.pixel.intelligentsearch.core.answers.AndroidDeviceLocation(app)
         if (!here.permitted()) return@withContext null
         val from = here.approximate() ?: return@withContext null
-        // Android's geocoder asks a server: the address is sent only while Web is on and Tor isn't the engine.
-        val lookUp = com.pixel.intelligentsearch.core.security.NetworkPolicy.siteBlock(
-            com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(app)
-        ) == null
         val to = places[event.location]
-            ?: (if (lookUp) geocode(event.location)?.also { places[event.location] = it } else null)
+            ?: geocode(event.location)?.also { places[event.location] = it }
             ?: return@withContext null
         val minutes = driveMinutes(distanceKm(from.first, from.second, to.first, to.second)) ?: return@withContext null
         TodayTrip(event.beginMillis - minutes * 60_000L, minutes)
@@ -251,22 +265,33 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
     override fun countdown(today: LocalDate): TodayCountdown? =
         nextCountdown(today, ZoneId.systemDefault(), Locale.getDefault().country.uppercase(Locale.ROOT)) { app.getString(it.title) }
 
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override val controls: TodayControls by lazy {
         object : TodayControls {
             private val notifications = app.getSystemService(NotificationManager::class.java)
             private val cameras = app.getSystemService(CameraManager::class.java)
+            private val cameraFacingCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
             @Volatile
             private var flashCamera: String? = null
             @Volatile
+            private var flashCameraIsBack: Boolean = false
+            @Volatile
             private var flashCameraResolved = false
 
-            private fun resolveFlashCamera(manager: CameraManager): String? {
+            private fun resolveFlashCamera(manager: CameraManager): Pair<String?, Boolean> {
                 if (!flashCameraResolved) {
-                    flashCamera = selectFlashCameraId(manager)
+                    val found = selectFlashCamera(manager)
+                    flashCamera = found?.first
+                    flashCameraIsBack = found?.second == true
+                    if (found != null) cameraFacingCache[found.first] = found.second
                     flashCameraResolved = true
                 }
-                return flashCamera
+                return flashCamera to flashCameraIsBack
             }
+
+            private fun isBackCached(manager: CameraManager, cameraId: String): Boolean =
+                cameraFacingCache.getOrPut(cameraId) { isBackFlashCamera(manager, cameraId) }
 
             override fun doNotDisturb(): Flow<Boolean> = broadcastState(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED) {
                 DoNotDisturb.isOn(notifications)
@@ -277,19 +302,20 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
             override fun flashlight(): Flow<Boolean>? {
                 val manager = cameras ?: return null
                 if (!app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) return null
-                return callbackFlow {
-                    val resolved = withContext(Dispatchers.IO) { resolveFlashCamera(manager) }
+                val flow = callbackFlow {
+                    val (resolved, resolvedIsBack) = withContext(Dispatchers.IO) { resolveFlashCamera(manager) }
                     var selectedId = resolved
-                    var selectedIsBack = resolved != null && isBackFlashCamera(manager, resolved)
+                    var selectedIsBack = resolvedIsBack
                     // Android calls this at once for each camera with a flash unit, then again whenever one switches.
                     val callback = object : CameraManager.TorchCallback() {
                         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
                             if (resolved == null) {
-                                val back = isBackFlashCamera(manager, cameraId)
+                                val back = isBackCached(manager, cameraId)
                                 if (selectedId == null || (!selectedIsBack && back)) {
                                     selectedId = cameraId
                                     selectedIsBack = back
                                     flashCamera = cameraId
+                                    flashCameraIsBack = back
                                 }
                             }
                             if (cameraId == selectedId) trySend(enabled)
@@ -298,25 +324,40 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
                         // A flash camera that another app holds is named here instead.
                         override fun onTorchModeUnavailable(cameraId: String) {
                             if (resolved == null) {
-                                val back = isBackFlashCamera(manager, cameraId)
+                                val back = isBackCached(manager, cameraId)
                                 if (selectedId == null || (!selectedIsBack && back)) {
                                     selectedId = cameraId
                                     selectedIsBack = back
                                     flashCamera = cameraId
+                                    flashCameraIsBack = back
                                 }
                             }
                             if (cameraId == selectedId) trySend(false)
                         }
                     }
-                    manager.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
+                    if (isRobolectricTest) {
+                        manager.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
+                    } else {
+                        manager.registerTorchCallback(Dispatchers.IO.asExecutor(), callback)
+                    }
                     awaitClose { runCatching { manager.unregisterTorchCallback(callback) } }
                 }.distinctUntilChanged()
+                return if (isRobolectricTest) flow else flow.flowOn(Dispatchers.IO)
             }
 
             override fun setFlashlight(on: Boolean) {
                 val manager = cameras ?: return
-                val id = resolveFlashCamera(manager) ?: return
-                runCatching { manager.setTorchMode(id, on) }
+                val toggle = {
+                    val id = resolveFlashCamera(manager).first
+                    if (id != null) {
+                        runCatching { manager.setTorchMode(id, on) }
+                    }
+                }
+                if (isRobolectricTest) {
+                    toggle()
+                } else {
+                    ioScope.launch { toggle() }
+                }
             }
 
             override fun batterySaver(): Flow<Boolean> = broadcastState(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
@@ -326,17 +367,24 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
     }
 
     /** [read] now, and again each time Android broadcasts one of [actions], for as long as it is collected. */
-    private fun <T> broadcastState(vararg actions: String, read: () -> T): Flow<T> = callbackFlow {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                trySend(read())
+    private fun <T> broadcastState(vararg actions: String, read: () -> T): Flow<T> {
+        val flow = callbackFlow {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (isRobolectricTest) {
+                        trySend(read())
+                    } else {
+                        ioScope.launch { trySend(read()) }
+                    }
+                }
             }
-        }
-        val filter = IntentFilter().apply { actions.forEach(::addAction) }
-        ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        trySend(read())
-        awaitClose { runCatching { app.unregisterReceiver(receiver) } }
-    }.distinctUntilChanged()
+            val filter = IntentFilter().apply { actions.forEach(::addAction) }
+            ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            trySend(read())
+            awaitClose { runCatching { app.unregisterReceiver(receiver) } }
+        }.distinctUntilChanged()
+        return if (isRobolectricTest) flow else flow.flowOn(Dispatchers.IO)
+    }
 
     private companion object {
         /** Where each event address is, kept while the app runs: an address doesn't move between openings of the page. */

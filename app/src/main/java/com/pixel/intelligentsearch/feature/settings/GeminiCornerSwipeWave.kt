@@ -1,7 +1,11 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.isActive
 import org.intellij.lang.annotations.Language
 import androidx.compose.animation.*
@@ -12,7 +16,14 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
+import com.pixel.intelligentsearch.core.ui.RuntimeShaderPool
+import com.pixel.intelligentsearch.core.ui.rememberPooledRuntimeShader
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
+import com.pixel.intelligentsearch.feature.search.today.isInViewport
 
 @Language("AGSL")
 private const val GEMINI_CORNER_SWIPE_SHADER = """
@@ -71,6 +82,11 @@ private const val GEMINI_CORNER_SWIPE_SHADER = """
     }
 """
 
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object GeminiCornerSwipeShaders {
+    val pool = RuntimeShaderPool(GEMINI_CORNER_SWIPE_SHADER, maxSize = 2)
+}
+
 @Composable
 fun GeminiCornerSwipeWaveLayer(
     modifier: Modifier = Modifier,
@@ -83,58 +99,90 @@ fun GeminiCornerSwipeWaveLayer(
     val animationsEnabled by com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled()
     if (!animationsEnabled) return
 
-    val shader = remember {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            try {
-                android.graphics.RuntimeShader(GEMINI_CORNER_SWIPE_SHADER)
-            } catch (_: Throwable) {
-                null
-            }
-        } else null
-    }
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val windowInfo = LocalWindowInfo.current
+    var inViewport by remember { mutableStateOf(true) }
+    val shouldTick = inViewport && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
 
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && shader != null) {
-        val brush = remember(shader) { androidx.compose.ui.graphics.ShaderBrush(shader) }
-        var time by remember { mutableFloatStateOf(0f) }
+    val pooled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        rememberPooledRuntimeShader(GeminiCornerSwipeShaders.pool)
+    } else null
+    val shader = pooled?.shader
+    val brush = pooled?.brush
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && brush != null) {
+        val timeState = remember { mutableFloatStateOf(0f) }
         val lifecycleOwner = LocalLifecycleOwner.current
-        LaunchedEffect(lifecycleOwner) {
+        LaunchedEffect(lifecycleOwner, shouldTick) {
+            if (!shouldTick) return@LaunchedEffect
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                var lastFrame = androidx.compose.runtime.withFrameNanos { it }
+                var lastFrame = withFrameNanos { it }
                 while (isActive) {
-                    androidx.compose.runtime.withFrameNanos { frameTime ->
-                        time += (frameTime - lastFrame) / 1_000_000_000f
+                    withFrameNanos { frameTime ->
+                        timeState.floatValue += (frameTime - lastFrame) / 1_000_000_000f
                         lastFrame = frameTime
                     }
                 }
             }
         }
-        androidx.compose.foundation.Canvas(modifier = modifier) {
-            if (size.width <= 0f || size.height <= 0f) return@Canvas
-            shader.setFloatUniform("resolution", size.width, size.height)
-            shader.setFloatUniform("time", time)
-            shader.setFloatUniform("colorPrimary", colorPrimary.red, colorPrimary.green, colorPrimary.blue, colorPrimary.alpha)
-            shader.setFloatUniform("colorSecondary", colorSecondary.red, colorSecondary.green, colorSecondary.blue, colorSecondary.alpha)
-            shader.setFloatUniform("colorTertiary", colorTertiary.red, colorTertiary.green, colorTertiary.blue, colorTertiary.alpha)
-            shader.setFloatUniform("colorAccent", colorAccent.red, colorAccent.green, colorAccent.blue, colorAccent.alpha)
-            drawRect(brush = brush)
-        }
-    } else {
-        val infiniteTransition = rememberInfiniteTransition(label = "geminiWaveFallback")
-        val phase = infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2f * Math.PI).toFloat(),
-            animationSpec = infiniteRepeatable(tween(2500, easing = LinearEasing), RepeatMode.Restart),
-            label = "wavePhase"
+        Spacer(
+            modifier = modifier
+                .onGloballyPositioned { coords ->
+                    val shows = coords.isInViewport(windowInfo.containerSize)
+                    if (shows != inViewport) inViewport = shows
+                }
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    if (w > 0f && h > 0f) {
+                        shader.setFloatUniform("resolution", w, h)
+                        shader.setFloatUniform("colorPrimary", colorPrimary.red, colorPrimary.green, colorPrimary.blue, colorPrimary.alpha)
+                        shader.setFloatUniform("colorSecondary", colorSecondary.red, colorSecondary.green, colorSecondary.blue, colorSecondary.alpha)
+                        shader.setFloatUniform("colorTertiary", colorTertiary.red, colorTertiary.green, colorTertiary.blue, colorTertiary.alpha)
+                        shader.setFloatUniform("colorAccent", colorAccent.red, colorAccent.green, colorAccent.blue, colorAccent.alpha)
+                    }
+                    onDrawBehind {
+                        if (w <= 0f || h <= 0f) return@onDrawBehind
+                        shader.setFloatUniform("time", timeState.floatValue)
+                        drawRect(brush = brush)
+                    }
+                }
         )
+    } else {
+        var isResumed by remember { mutableStateOf(true) }
+        LifecycleResumeEffect(Unit) {
+            isResumed = true
+            onPauseOrDispose { isResumed = false }
+        }
+        val phase: State<Float> = if (shouldTick && isResumed) {
+            val infiniteTransition = rememberInfiniteTransition(label = "geminiWaveFallback")
+            infiniteTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = (2f * Math.PI).toFloat(),
+                animationSpec = infiniteRepeatable(tween(2500, easing = LinearEasing), RepeatMode.Restart),
+                label = "wavePhase"
+            )
+        } else {
+            remember { mutableFloatStateOf(0f) }
+        }
+        val gradientColors = remember(colorPrimary, colorSecondary, colorTertiary, colorAccent) {
+            listOf(colorPrimary, colorSecondary, colorTertiary, colorAccent, colorPrimary)
+        }
         val path = remember { androidx.compose.ui.graphics.Path() }
-        androidx.compose.foundation.Canvas(modifier = modifier) {
+        androidx.compose.foundation.Canvas(
+            modifier = modifier.onGloballyPositioned { coords ->
+                val shows = coords.isInViewport(windowInfo.containerSize)
+                if (shows != inViewport) inViewport = shows
+            }
+        ) {
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
             val currentPhase = phase.value
             val offset = (currentPhase / (2f * Math.PI.toFloat())) * w
             val gradientBrush = androidx.compose.ui.graphics.Brush.horizontalGradient(
-                colors = listOf(colorPrimary, colorSecondary, colorTertiary, colorAccent, colorPrimary),
+                colors = gradientColors,
                 startX = offset,
                 endX = offset + w,
                 tileMode = androidx.compose.ui.graphics.TileMode.Repeated

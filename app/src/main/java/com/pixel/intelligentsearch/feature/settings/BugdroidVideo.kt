@@ -7,11 +7,12 @@ import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.Handler
-import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import androidx.annotation.RawRes
+import com.pixel.intelligentsearch.core.util.AsyncHandlerWorker
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -172,15 +173,14 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
     }
 
     /**
-     * One active playback session owning its dedicated [HandlerThread], [MediaExtractor], [MediaCodec], and [Surface].
+     * One active playback session owning its dedicated worker thread, [MediaExtractor], [MediaCodec], and [Surface].
      * Stopping tears down the codec and extractor and quits the thread cleanly without blocking the main thread.
      */
     private inner class DecoderSession(
         val texture: SurfaceTexture,
         private val waitFor: CountDownLatch?
     ) {
-        private val thread = HandlerThread("BugdroidVideo").apply { start() }
-        private val handler = Handler(thread.looper)
+        private val worker = AsyncHandlerWorker("BugdroidVideo")
         private val pendingReleaseTexture = AtomicReference<SurfaceTexture?>(null)
         private val stopPosted = AtomicBoolean(false)
         val stopped = CountDownLatch(1)
@@ -188,7 +188,7 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
             private set
         @Volatile private var stopRequested = false
 
-        // Owned exclusively by [thread].
+        // Owned exclusively by [worker].
         private var surface: Surface? = null
         private var extractor: MediaExtractor? = null
         private var codec: MediaCodec? = null
@@ -206,7 +206,7 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
         private val drain = Runnable { releaseDueFrames() }
 
         fun start() {
-            handler.post {
+            worker.post {
                 if (waitFor != null) {
                     try {
                         waitFor.await()
@@ -229,18 +229,18 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
                 }
                 return
             }
-            val posted = handler.post {
+            val posted = worker.post {
                 stopDecoder()
                 finished = true
                 pendingReleaseTexture.getAndSet(null)?.let { runCatching { it.release() } }
                 stopped.countDown()
-                thread.quitSafely()
+                worker.quitSafely()
             }
             if (!posted) {
                 finished = true
                 pendingReleaseTexture.getAndSet(null)?.let { runCatching { it.release() } }
                 stopped.countDown()
-                thread.quitSafely()
+                worker.quitSafely()
             }
         }
 
@@ -301,7 +301,7 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
             anchorNanos = System.nanoTime()
             val codec = (decoders.getOrNull(decoderIndex)?.let { MediaCodec.createByCodecName(it) }
                 ?: MediaCodec.createDecoderByType(mime)).also { this.codec = it }
-            codec.setCallback(callback, handler)
+            codec.setCallback(callback, worker.readyHandlerOrNull() ?: Handler(Looper.myLooper()!!))
             codec.configure(format, surface, null, 0)
             codec.start()
         }
@@ -319,7 +319,7 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
         }
 
         private fun closeCodec() {
-            handler.removeCallbacks(drain)
+            worker.removeCallbacks(drain)
             readyIndex.clear()
             ready.clear()
             codec?.let { runCatching { it.stop() }; runCatching { it.release() } }
@@ -390,7 +390,7 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
         /** Hands each decoded frame to the surface at its time, and waits for the next one's. */
         private fun releaseDueFrames() {
             if (stopRequested) return
-            handler.removeCallbacks(drain)
+            worker.removeCallbacks(drain)
             val codec = codec ?: return
             while (ready.isNotEmpty()) {
                 val frameUs = ready.peekFirst()!!
@@ -399,7 +399,7 @@ class BugdroidVideo(context: Context, @param:RawRes private val rawRes: Int) {
                 val early = dueNanos - now
                 if (early > HAND_OVER_AHEAD_NANOS) {
                     // Rounded up: rounded down, the last millisecond's wait was 0 and the thread spun until the frame was due.
-                    handler.postAtTime(drain, SystemClock.uptimeMillis() + (early - HAND_OVER_AHEAD_NANOS + 999_999L) / 1_000_000L)
+                    worker.postAtTime(drain, SystemClock.uptimeMillis() + (early - HAND_OVER_AHEAD_NANOS + 999_999L) / 1_000_000L)
                     return
                 }
                 releaseFrame(codec, maxOf(dueNanos, now))

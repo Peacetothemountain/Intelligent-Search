@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.offset
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -686,7 +685,7 @@ internal fun RecapEntry(m: WellbeingModel, weekStart: LocalDate? = null, onOpen:
     val baseLine = if (r.cmp.dir == Dir.None) "${Fmt.dur(r.avgSec)} a day." else "${Fmt.dur(r.avgSec)} a day, ${if (r.cmp.dir == Dir.Same) "about the same as the week before" else "${Fmt.durMin(abs(r.cmp.diffMin).toDouble())} ${if (r.cmp.dir == Dir.Less) "less" else "more"} than the week before"}."
     val goalNote = if (r.goalSec != null && r.underGoalDays != null) " ${r.underGoalDays} of 7 days under goal." else ""
     val line = baseLine + goalNote
-    val eyebrow = if (targetWeek != null) "View Recap" else "Your Week in Review"
+    val eyebrow = if (targetWeek != null) "Week in Review" else "Your Week in Review"
     val shape = RoundedCornerShape(28.dp)
     Row(
         Modifier.fillMaxWidth().matteCard(shape)

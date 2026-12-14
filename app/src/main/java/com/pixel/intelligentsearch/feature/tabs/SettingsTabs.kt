@@ -3,6 +3,7 @@ package com.pixel.intelligentsearch.feature.tabs
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -237,9 +239,21 @@ fun SettingsTabs(
             )
         }
         // While the system blurs, each page blurs what passes behind the pill, from 24 dp above it to the bottom of the
-        // screen; the band goes with the pill as it slides away.
+        // screen; the band goes with the pill as it slides away. On real devices, fade the blur in right after Frame 0
+        // (while the activity slides in) so Frame 0 skips compiling the 11-stop BlurRadiusSpec pipeline.
+        val blurEnter = remember { Animatable(if (com.pixel.intelligentsearch.core.util.isRobolectricTest) 1f else 0f) }
+        LaunchedEffect(Unit) {
+            if (!com.pixel.intelligentsearch.core.util.isRobolectricTest) {
+                withFrameNanos { }
+                blurEnter.animateTo(1f, tween(140))
+            }
+        }
         val pillBlur = if (rememberProgressiveBlurOn()) {
-            remember(navigationBottom) { PillBlur(navigationBottom + PILL_BOTTOM_GAP + PILL_HEIGHT + BLUR_SHARP_GAP) { 1f - hide.value } }
+            remember(navigationBottom) {
+                PillBlur(navigationBottom + PILL_BOTTOM_GAP + PILL_HEIGHT + BLUR_SHARP_GAP) {
+                    (1f - hide.value) * blurEnter.value
+                }
+            }
         } else null
         CompositionLocalProvider(LocalPillBlur provides pillBlur) {
             PageSwapHost(swap, Modifier.fillMaxSize().nestedScroll(hideOnScroll)) { page ->

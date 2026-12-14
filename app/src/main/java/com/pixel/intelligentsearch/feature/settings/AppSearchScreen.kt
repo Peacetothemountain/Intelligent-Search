@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -40,7 +42,7 @@ import kotlinx.coroutines.withContext
 fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val ioDispatcher = if (android.os.Build.FINGERPRINT == "robolectric") Dispatchers.Unconfined else Dispatchers.IO
+    val ioDispatcher = if (isRobolectricTest) Dispatchers.Unconfined else Dispatchers.IO
     var searchApps by rememberSetting(SettingsManager.SEARCH_APPS)
     Scaffold(containerColor = Color.Transparent, topBar = {
             SettingsTopBar("App Search", onBack)
@@ -185,53 +187,62 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                     }
                 }
                 item {
-                    Column(
+                    Row(
                         modifier = Modifier
+                            .fillMaxWidth()
                             .settingHighlightPulse("Max Quick Panel Apps")
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TitleWithTrailing {
-                            Text(
-                                "Max Quick Panel Apps",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        // The rows above's icon column, so the title and slider start under their titles.
+                        SliderLeadingIcon(Symbols.Outlined.Apps)
+                        Column(modifier = Modifier.weight(1f)) {
+                            TitleWithTrailing {
                                 Text(
-                                    text = "$sliderMax",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
+                                    "Max Quick Panel Apps",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                ResetSettingIconButton(
-                                    contentDescription = "Reset Max Quick Panel Apps",
-                                    onClick = { requestMax(SettingsManager.SHORTCUT_RESULTS_COUNT.default) }
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "$sliderMax",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                    ResetSettingIconButton(
+                                        contentDescription = "Reset Max Quick Panel Apps",
+                                        onClick = { requestMax(SettingsManager.SHORTCUT_RESULTS_COUNT.default) }
+                                    )
+                                }
                             }
+                            // 1 to 20, the most apps Application Search lets you choose: past six the pills shrink to fit,
+                            // and the panel scrolls for the rest. 16dp top keeps the reset button's 48dp touch area clear
+                            // of the slider.
+                            Android17Slider(
+                                label = "Max Quick Panel Apps",
+                                valueDescription = if (sliderMax == 1) "1 app" else "$sliderMax apps",
+                                value = sliderMax.toFloat(),
+                                onValueChange = { newValue ->
+                                    sliderMax = newValue.toInt().coerceIn(1, SearchPillProfiles.MAX_PILLS)
+                                },
+                                onValueChangeFinished = { requestMax(sliderMax) },
+                                valueRange = 1f..SearchPillProfiles.MAX_PILLS.toFloat(),
+                                steps = SearchPillProfiles.MAX_PILLS - 2,
+                                isSquiggly = false,
+                                modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
+                            )
                         }
-                        // 1 to 20, the most apps Application Search lets you choose: past six the pills shrink to fit, and
-                        // the panel scrolls for the rest. 16dp top keeps the reset button's 48dp touch area clear of the slider.
-                        Android17Slider(
-                            label = "Max Quick Panel Apps",
-                            valueDescription = if (sliderMax == 1) "1 app" else "$sliderMax apps",
-                            value = sliderMax.toFloat(),
-                            onValueChange = { newValue ->
-                                sliderMax = newValue.toInt().coerceIn(1, SearchPillProfiles.MAX_PILLS)
-                            },
-                            onValueChangeFinished = { requestMax(sliderMax) },
-                            valueRange = 1f..SearchPillProfiles.MAX_PILLS.toFloat(),
-                            steps = SearchPillProfiles.MAX_PILLS - 2,
-                            isSquiggly = false,
-                            modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
-                        )
                     }
                 }
             }
 
             SettingsSectionHeader("Results Preferences")
-            SettingsCard {
-                PrioritySetting(SettingsManager.SEARCH_WEIGHT_APPS, "App")
+            SegmentedSettingsCard {
+                item {
+                    PrioritySetting(SettingsManager.SEARCH_WEIGHT_APPS, "App")
+                }
             }
         }
     }

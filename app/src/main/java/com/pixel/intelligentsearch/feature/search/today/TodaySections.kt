@@ -12,7 +12,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,7 +41,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +48,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -117,19 +116,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import kotlin.math.ceil
-
-/**
- * The notification index while [enabled]: Catch Up and the delivery tile read it. Read while [active]; the last reading
- * stays while the page closes, so Catch Up doesn't fall back to its empty light as it leaves.
- */
-@Composable
-internal fun rememberNotifications(sources: TodaySources, active: Boolean, enabled: Boolean): List<IndexedNotification> {
-    val flow = remember(sources, active && enabled) {
-        if (active && enabled) sources.notifications() else kotlinx.coroutines.flow.emptyFlow()
-    }
-    val entries by flow.collectAsState(initial = emptyList())
-    return if (enabled) entries else emptyList()
-}
 
 /** A package on its way, read from a shipping notification: how far along it is (1 on the way, 2 out for delivery, 3 delivered) and what it said. */
 @Immutable
@@ -462,7 +448,7 @@ internal fun WeatherRetryCard(onRetry: () -> Unit, modifier: Modifier = Modifier
             .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
             .padding(14.dp)
     ) {
-        CardLabel(Symbols.Outlined.ErrorOutline, "Weather ahead", detail = "Offline")
+        CardLabel(Symbols.Outlined.ErrorOutline, "Weather ahead", detail = "Unavailable")
         Row(
             Modifier
                 .fillMaxWidth()
@@ -486,8 +472,8 @@ internal fun WeatherRetryCard(onRetry: () -> Unit, modifier: Modifier = Modifier
 }
 
 /**
- * The next hours' temperatures as an interactive smooth curve: shows the active location name, adapts label spacing so
- * labels never collide, supports touch-scrubbing to inspect any forecast hour, and opens Weather on header tap.
+ * The next hours' temperatures as an interactive smooth curve: adapts label spacing so labels never collide,
+ * supports touch-scrubbing to inspect any forecast hour, and opens Weather on tap.
  */
 @Composable
 internal fun WeatherAhead(report: WeatherReport) {
@@ -540,6 +526,7 @@ internal fun WeatherAhead(report: WeatherReport) {
             .fillMaxWidth()
             .clip(CardShape)
             .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
+            .bouncyClickable(shape = CardShape) { openWeather(context) }
             .onFirstSeen { seen = true }
             .then(
                 if (animate) {
@@ -552,12 +539,7 @@ internal fun WeatherAhead(report: WeatherReport) {
             .padding(14.dp)
     ) {
         val wet = RainAhead.hour(hours)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .bouncyClickable(shape = RoundedCornerShape(12.dp)) { openWeather(context) }
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             if (scrubbedHour != null) {
                 val atTime = scrubbedHour.time.withZoneSameInstant(zone).format(spokenHourFmt)
                 val desc = WeatherCodes.describe(scrubbedHour.code)
@@ -584,35 +566,12 @@ internal fun WeatherAhead(report: WeatherReport) {
                     spokenDetail = HighLow.spoken(report.high, report.low)
                 )
             }
-            if (report.placeName.isNotBlank()) {
-                Row(
-                    Modifier.padding(top = 3.dp, start = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(Symbols.Outlined.LocationOn, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
-                    Text(
-                        report.placeName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
         }
         Box(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 118.dp)
                 .padding(top = 6.dp)
-                .pointerInput(hours) {
-                    detectTapGestures { tap ->
-                        val pad = 16.dp.toPx()
-                        val idx = nearestWeatherHourIndex(tap.x, pad, (size.width - pad).coerceAtLeast(pad + 1f), hours.size)
-                        scrubbedIndex = if (scrubbedIndex == idx) -1 else idx
-                    }
-                }
                 .pointerInput(hours, overlayLock) {
                     detectHorizontalDragGestures(
                         onDragStart = { start ->
@@ -620,7 +579,10 @@ internal fun WeatherAhead(report: WeatherReport) {
                             val pad = 16.dp.toPx()
                             scrubbedIndex = nearestWeatherHourIndex(start.x, pad, (size.width - pad).coerceAtLeast(pad + 1f), hours.size)
                         },
-                        onDragEnd = { overlayLock?.releaseScrubber() },
+                        onDragEnd = {
+                            overlayLock?.releaseScrubber()
+                            scrubbedIndex = -1
+                        },
                         onDragCancel = {
                             overlayLock?.releaseScrubber()
                             scrubbedIndex = -1
@@ -922,12 +884,22 @@ private data class UsageLoadState(
  * [BatteryTile] never jumps width across two stages.
  */
 @Composable
-internal fun PhoneToday(sources: TodaySources, active: Boolean, refreshToken: Int = 0) {
+internal fun PhoneToday(
+    sources: TodaySources,
+    active: Boolean,
+    refreshToken: Int = 0,
+    preloadedBattery: TodayBattery? = null,
+    usePreloadedBattery: Boolean = false
+) {
     val context = LocalContext.current
     val phoneSeen = remember { mutableStateOf(false) }
-    val battery = remember(sources, active) { if (active) sources.battery() else kotlinx.coroutines.flow.emptyFlow() }
-        .collectAsState(initial = null).value
-    val usage by produceState(UsageLoadState(loading = true, allowed = true, report = null), sources, active, refreshToken) {
+    val battery = if (usePreloadedBattery) {
+        preloadedBattery
+    } else {
+        remember(sources, active) { if (active) sources.battery() else kotlinx.coroutines.flow.emptyFlow() }
+            .collectAsStateWithLifecycle(initialValue = null).value
+    }
+    val usage by produceState(UsageLoadState(loading = true, allowed = false, report = null), sources, active, refreshToken) {
         if (!active) return@produceState
         value = value.copy(loading = true)
         val allowed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sources.screenTimeAllowed() }

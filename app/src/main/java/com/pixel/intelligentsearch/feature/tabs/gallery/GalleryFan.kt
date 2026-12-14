@@ -40,6 +40,7 @@ import kotlin.math.tan
  */
 
 /** A kind of look and the looks filed under it, in the order they sit in the fan. */
+@androidx.compose.runtime.Immutable
 internal class FanGroup(val f: String, val name: String, val icon: ImageVector, val ids: List<String>)
 
 internal val FAN_GROUPS: List<FanGroup> by lazy {

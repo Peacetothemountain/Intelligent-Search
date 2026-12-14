@@ -1,12 +1,12 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.util.LruCache
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -42,15 +42,24 @@ import androidx.compose.foundation.Image
 // SEARCH APP COLORFUL ICON HELPERS
 // -----------------------------------------------------------------------------------------
 
+private class CachedAppIcon(val bitmap: ImageBitmap?)
+
 private val searchEngineIconCache = LruCache<String, ImageBitmap>(16)
+private val customEngineIconCache = LruCache<String, CachedAppIcon>(24)
+
+/** Releases cached search-engine app icons under memory pressure or hidden-UI cleanup. */
+internal fun clearSearchEngineIconCache() {
+    synchronized(searchEngineIconCache) { searchEngineIconCache.evictAll() }
+    synchronized(customEngineIconCache) { customEngineIconCache.evictAll() }
+}
 
 @Composable
 private fun rememberInstalledAppIcon(vararg packages: String): ImageBitmap? {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext ?: context }
     val cacheKey = remember(packages.contentHashCode()) { packages.joinToString("|") }
-    val ioDispatcher = remember { if (Build.FINGERPRINT == "robolectric") Dispatchers.Unconfined else Dispatchers.IO }
-    val cached = remember(cacheKey) { searchEngineIconCache.get(cacheKey) }
+    val ioDispatcher = remember { if (isRobolectricTest) Dispatchers.Unconfined else Dispatchers.IO }
+    val cached = remember(cacheKey) { synchronized(searchEngineIconCache) { searchEngineIconCache.get(cacheKey) } }
     val bitmap by produceState<ImageBitmap?>(initialValue = cached, appContext, cacheKey) {
         if (value != null) return@produceState
         val loaded = withContext(ioDispatcher) {
@@ -63,7 +72,7 @@ private fun rememberInstalledAppIcon(vararg packages: String): ImageBitmap? {
             }
         }
         if (loaded != null) {
-            searchEngineIconCache.put(cacheKey, loaded)
+            synchronized(searchEngineIconCache) { searchEngineIconCache.put(cacheKey, loaded) }
         }
         value = loaded
     }
@@ -267,11 +276,19 @@ fun SearchAppColorfulIcon(
             CustomSearchAppIcon(modifier = modifier)
         }
         else -> {
-            // Matching a typed name means scanning installed apps: do it off the main thread, and only once
-            // typing pauses (a new name cancels the pending lookup).
-            val bitmap by produceState<ImageBitmap?>(initialValue = null, normalized) {
+            // Matching a typed name means scanning installed apps: check the LRU cache (hits & misses) first,
+            // and only scan off-main once typing pauses (a new name cancels the pending lookup).
+            val cacheKey = normalized.lowercase(java.util.Locale.ROOT)
+            val cachedEntry = remember(cacheKey) { synchronized(customEngineIconCache) { customEngineIconCache.get(cacheKey) } }
+            val bitmap by produceState<ImageBitmap?>(initialValue = cachedEntry?.bitmap, cacheKey) {
+                if (cachedEntry != null) {
+                    value = cachedEntry.bitmap
+                    return@produceState
+                }
                 delay(300)
-                value = withContext(Dispatchers.IO) { resolveAppIconBitmap(context, normalized) }
+                val resolved = withContext(Dispatchers.IO) { resolveAppIconBitmap(context, normalized) }
+                synchronized(customEngineIconCache) { customEngineIconCache.put(cacheKey, CachedAppIcon(resolved)) }
+                value = resolved
             }
             bitmap?.let {
                 Image(bitmap = it, contentDescription = appName, modifier = modifier.clip(RoundedCornerShape(6.dp)))

@@ -532,7 +532,9 @@ internal object LookCode {
             var stored = 0L
             for (i in 0 until 4) stored = (stored shl 8) or (b[n + i].toLong() and 0xFF)
             if (crc != stored) return null
-            val o = JSONObject(String(json, Charsets.UTF_8))
+            val jsonText = String(json, Charsets.UTF_8)
+            if (exceedsJsonDepth(jsonText)) return null
+            val o = JSONObject(jsonText)
             val design = when (o.optString("design")) { "SYSTEM" -> Design.SYSTEM; "MATERIAL" -> Design.MATERIAL; else -> return null }
             val name = shortName(o.optString("name")) ?: "Shared look"
             val system = o.optJSONObject("SYSTEM").style()
@@ -557,7 +559,36 @@ internal object LookCode {
             )
         } catch (_: Exception) {
             null
+        } catch (_: StackOverflowError) {
+            null
         }
+    }
+
+    private fun exceedsJsonDepth(text: String, maxDepth: Int = 16): Boolean {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (c in text) {
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == '"') {
+                    inString = false
+                }
+            } else {
+                when (c) {
+                    '"' -> inString = true
+                    '{', '[' -> {
+                        depth++
+                        if (depth > maxDepth) return true
+                    }
+                    '}', ']' -> if (depth > 0) depth--
+                }
+            }
+        }
+        return false
     }
 
     /**

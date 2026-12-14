@@ -4,7 +4,6 @@ import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.view.View
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -119,9 +118,6 @@ internal enum class CardAccess(val shows: String) {
 /** One edit of a card: its [label], [icon], whether it can be done now ([enabled]), and doing it ([run]). */
 internal class CardAction(val label: String, val icon: ImageVector, val enabled: Boolean, val run: () -> Unit)
 
-/** Settling: quick out, a touch of overshoot. */
-internal val SettleEasing = CubicBezierEasing(0.2f, 0.9f, 0.3f, 1.05f)
-
 /** How a pinch began: the card's place then, how far apart the fingers were across and down, and between them. */
 internal class PinchStart(val rect: Rect, val across: Float, val down: Float, val distance: Float, val middle: Offset) {
     /** Which ways the pinch sizes: fingers set side by side size the width only, one above the other the height only. */
@@ -202,6 +198,8 @@ internal class DiscoverEditState(
 
     // What the grid and chrome keep current, read by the gestures and edits (never drawn from).
     internal var layout: DiscoverLayout = DiscoverLayout.DEFAULT
+    /** The user's saved layout captured when entering Edit Mode, so Reset restores their own style instead of wiping it. */
+    private var savedOnEnter: DiscoverLayout? = null
     internal var onLayoutChange: (DiscoverLayout) -> Unit = {}
     internal var shown: (CardSpec) -> Boolean = { true }
 
@@ -303,9 +301,10 @@ internal class DiscoverEditState(
      * press or pinch plays one as it takes the card ([beginMove], [beginPinch]).
      */
     fun enter(id: String?) {
+        if (!editing) savedOnEnter = layout
         editing = true
         selectedId = id
-        announce("Editing Discover. Drag a card to move it, or pinch it to resize it.")
+        announce("Editing Discover. Drag a selected card to move it, or pinch it to resize it.")
     }
 
     /** Stops editing: the selection, any sheet and any card held let go. */
@@ -313,6 +312,7 @@ internal class DiscoverEditState(
         if (!editing) return
         if (active != null) end()
         editing = false
+        savedOnEnter = null
         selectedId = null
         strip = null
         sheet = null
@@ -723,13 +723,6 @@ internal class DiscoverEditState(
         announce(if (form == CardForm.SHAPE) "${shapeName(shape ?: spec.shape)} shape" else "Full card")
     }
 
-    /** Toggles [id] between [CardForm.SHAPE] and [CardForm.CARD]. */
-    internal fun toggleForm(id: String) {
-        val spec = spec(id) ?: return
-        if (!spec.kind.shaped) return
-        setForm(id, if (spec.form == CardForm.SHAPE) CardForm.CARD else CardForm.SHAPE)
-    }
-
     /** Quickly toggles [id] between half-width (50%) and full-width (100%). */
     internal fun toggleHalfFull(id: String) {
         val spec = spec(id) ?: return
@@ -756,6 +749,7 @@ internal class DiscoverEditState(
             val restoredHeight = if (spec.form == CardForm.SHAPE) fullFrames.remove(id)?.height ?: spec.frame.height else spec.frame.height
             reframe(id) { card ->
                 card.copy(
+                    form = if (card.form == CardForm.SHAPE) CardForm.CARD else card.form,
                     frame = card.frame.copy(x = 0f, width = 1f, height = restoredHeight)
                 )
             }
@@ -778,18 +772,21 @@ internal class DiscoverEditState(
         }
     }
 
-    /** Resets Discover back to the curated default Bento layout while preserving custom cards, with Undo. */
+    /**
+     * Reverts Discover back to the layout the user had saved when they entered Edit Mode, so trying out Bento,
+     * Classic, or Compact presets never throws away their custom arrangement.
+     */
     internal fun resetLayout() {
         val previous = layout
-        val next = DiscoverLayout.applyPreset(previous, DiscoverLayoutPreset.BENTO)
-        if (next == previous) {
-            say("Already using default layout")
+        val target = savedOnEnter ?: previous
+        if (target == previous) {
+            say("Already at your saved layout")
             return
         }
         select(null)
-        commit(next)
+        commit(target)
         haptic(EditHaptic.TICK)
-        say("Layout reset to default") {
+        say("Reverted to your saved layout") {
             commit(previous)
             announce("Previous layout restored")
         }

@@ -17,6 +17,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
+import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -24,10 +25,13 @@ import androidx.annotation.VisibleForTesting
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "IntelligentRecognition"
 private const val SUPPORT_CHECK_TIMEOUT_MS = 10_000L
 private const val MODEL_DOWNLOAD_TIMEOUT_MS = 30_000L
+private const val AUDIO_SOURCE_SESSION_TIMEOUT_MS = 60_000L
+private const val MAX_CONCURRENT_SUPPORT_CHECKS = 4
 
 /**
  * The speech recognizer named in voice_interaction.xml.
@@ -44,6 +48,7 @@ class IntelligentRecognitionService : RecognitionService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var delegate: SpeechRecognizer? = null
+    private var sessionTimeoutCleanup: Runnable? = null
     /** The caller whose recognition session currently owns [delegate]; notified with ERROR_CLIENT if preempted. */
     private var activeCallback: Callback? = null
     /** Set once the caller has said it is done speaking, so a session it ended isn't started again elsewhere. */
@@ -115,6 +120,7 @@ class IntelligentRecognitionService : RecognitionService() {
         )
         try {
             recognizer.startListening(recognizerIntent)
+            armAudioSourceWatchdogIfNeeded(recognizerIntent, listener, recognizer)
         } catch (e: Exception) {
             Log.w(TAG, "Delegate recognizer failed to start", e)
             activeCallback = null
@@ -143,12 +149,52 @@ class IntelligentRecognitionService : RecognitionService() {
     /** Lets apps ask whether a language is supported, answered by the same delegate recognizer. */
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun onCheckRecognitionSupport(recognizerIntent: Intent, supportCallback: SupportCallback) {
-        val recognizer = createDelegate(this)?.recognizer
+        handleCheckRecognitionSupport(recognizerIntent, attributionSource = null, supportCallback = supportCallback)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onCheckRecognitionSupport(
+        recognizerIntent: Intent,
+        attributionSource: AttributionSource,
+        supportCallback: SupportCallback
+    ) {
+        handleCheckRecognitionSupport(recognizerIntent, attributionSource = attributionSource, supportCallback = supportCallback)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun handleCheckRecognitionSupport(
+        recognizerIntent: Intent,
+        attributionSource: AttributionSource?,
+        supportCallback: SupportCallback
+    ) {
+        val atCapacity = synchronized(supportDelegates) { supportDelegates.size >= MAX_CONCURRENT_SUPPORT_CHECKS }
+        if (atCapacity) {
+            relay { supportCallback.onError(SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) }
+            return
+        }
+        val context = attributedContext(attributionSource)
+        if (context == null) {
+            relay { supportCallback.onError(SpeechRecognizer.ERROR_CLIENT) }
+            return
+        }
+        val recognizer = createDelegate(context)?.recognizer
         if (recognizer == null) {
             relay { supportCallback.onError(SpeechRecognizer.ERROR_CLIENT) }
             return
         }
-        supportDelegates.add(recognizer)
+        val added = synchronized(supportDelegates) {
+            if (supportDelegates.size >= MAX_CONCURRENT_SUPPORT_CHECKS) {
+                false
+            } else {
+                supportDelegates.add(recognizer)
+                true
+            }
+        }
+        if (!added) {
+            runCatching { recognizer.destroy() }
+            relay { supportCallback.onError(SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) }
+            return
+        }
         var timeout: Runnable? = null
         fun releaseSupport() {
             timeout?.let(mainHandler::removeCallbacks)
@@ -180,44 +226,127 @@ class IntelligentRecognitionService : RecognitionService() {
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun onTriggerModelDownload(recognizerIntent: Intent) {
-        if (torActive()) return
-        destroyDownloadDelegate()
-        val recognizer = createDelegate(this)?.recognizer ?: return
-        downloadDelegate = recognizer
-        val cleanup = Runnable { destroyDownloadDelegate(expected = recognizer) }
-        downloadCleanup = cleanup
-        mainHandler.postDelayed(cleanup, MODEL_DOWNLOAD_TIMEOUT_MS)
-        try {
+        handleTriggerModelDownload(
+            recognizerIntent = recognizerIntent,
+            attributionSource = null,
+            onCallerError = null
+        ) { recognizer, finished ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                triggerModelDownloadWithListener(recognizer, recognizerIntent)
+                triggerModelDownloadWithListener(recognizer, recognizerIntent, null, finished)
             } else {
                 recognizer.triggerModelDownload(recognizerIntent)
             }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onTriggerModelDownload(recognizerIntent: Intent, attributionSource: AttributionSource) {
+        handleTriggerModelDownload(
+            recognizerIntent = recognizerIntent,
+            attributionSource = attributionSource,
+            onCallerError = null
+        ) { recognizer, finished ->
+            triggerModelDownloadWithListener(recognizer, recognizerIntent, null, finished)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onTriggerModelDownload(
+        recognizerIntent: Intent,
+        attributionSource: AttributionSource,
+        listener: ModelDownloadListener
+    ) {
+        handleTriggerModelDownload(
+            recognizerIntent = recognizerIntent,
+            attributionSource = attributionSource,
+            onCallerError = { err -> relay { listener.onError(err) } }
+        ) { recognizer, finished ->
+            triggerModelDownloadWithListener(recognizer, recognizerIntent, listener, finished)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun handleTriggerModelDownload(
+        recognizerIntent: Intent,
+        attributionSource: AttributionSource?,
+        onCallerError: ((Int) -> Unit)?,
+        startDownload: (SpeechRecognizer, AtomicBoolean) -> Unit
+    ) {
+        if (torActive()) {
+            onCallerError?.invoke(SpeechRecognizer.ERROR_NETWORK)
+            return
+        }
+        if (downloadDelegate != null) {
+            onCallerError?.invoke(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+            return
+        }
+        val context = attributedContext(attributionSource)
+        if (context == null) {
+            onCallerError?.invoke(SpeechRecognizer.ERROR_CLIENT)
+            return
+        }
+        val recognizer = createDelegate(context)?.recognizer
+        if (recognizer == null) {
+            onCallerError?.invoke(SpeechRecognizer.ERROR_CLIENT)
+            return
+        }
+        downloadDelegate = recognizer
+        val finished = AtomicBoolean(false)
+        val cleanup = Runnable {
+            if (finished.compareAndSet(false, true)) {
+                onCallerError?.invoke(SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
+            }
+            destroyDownloadDelegate(expected = recognizer)
+        }
+        downloadCleanup = cleanup
+        mainHandler.postDelayed(cleanup, MODEL_DOWNLOAD_TIMEOUT_MS)
+        try {
+            startDownload(recognizer, finished)
         } catch (e: Exception) {
             Log.w(TAG, "Model download request failed", e)
+            if (finished.compareAndSet(false, true)) {
+                onCallerError?.invoke(SpeechRecognizer.ERROR_CLIENT)
+            }
             destroyDownloadDelegate(expected = recognizer)
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun triggerModelDownloadWithListener(recognizer: SpeechRecognizer, recognizerIntent: Intent) {
+    private fun triggerModelDownloadWithListener(
+        recognizer: SpeechRecognizer,
+        recognizerIntent: Intent,
+        callerListener: ModelDownloadListener?,
+        finished: AtomicBoolean
+    ) {
         val listener = object : ModelDownloadListener {
             override fun onProgress(completedPercent: Int) {
                 downloadCleanup?.let {
                     mainHandler.removeCallbacks(it)
                     mainHandler.postDelayed(it, MODEL_DOWNLOAD_TIMEOUT_MS)
                 }
+                if (!finished.get()) {
+                    callerListener?.let { l -> relay { l.onProgress(completedPercent) } }
+                }
             }
 
             override fun onSuccess() {
+                if (finished.compareAndSet(false, true)) {
+                    callerListener?.let { l -> relay { l.onSuccess() } }
+                }
                 destroyDownloadDelegate(expected = recognizer)
             }
 
             override fun onScheduled() {
+                if (finished.compareAndSet(false, true)) {
+                    callerListener?.let { l -> relay { l.onScheduled() } }
+                }
                 destroyDownloadDelegate(expected = recognizer)
             }
 
             override fun onError(error: Int) {
+                if (finished.compareAndSet(false, true)) {
+                    callerListener?.let { l -> relay { l.onError(error) } }
+                }
                 destroyDownloadDelegate(expected = recognizer)
             }
         }
@@ -310,6 +439,7 @@ class IntelligentRecognitionService : RecognitionService() {
                 )
             )
             recognizer.startListening(intent)
+            armAudioSourceWatchdogIfNeeded(intent, listener, recognizer)
             true
         } catch (e: Exception) {
             invalidateOtherRecognitionServiceCache()
@@ -319,9 +449,33 @@ class IntelligentRecognitionService : RecognitionService() {
         }
     }
 
+    private fun armAudioSourceWatchdogIfNeeded(
+        recognizerIntent: Intent,
+        listener: Callback,
+        recognizer: SpeechRecognizer
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            recognizerIntent.hasExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE)
+        ) {
+            sessionTimeoutCleanup?.let(mainHandler::removeCallbacks)
+            val watchdog = Runnable {
+                if (activeCallback === listener && delegate === recognizer) {
+                    activeCallback = null
+                    runCatching { recognizer.cancel() }
+                    destroyDelegate()
+                    safeError(listener, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                }
+            }
+            sessionTimeoutCleanup = watchdog
+            mainHandler.postDelayed(watchdog, AUDIO_SOURCE_SESSION_TIMEOUT_MS)
+        }
+    }
+
     private fun safeError(listener: Callback, error: Int) = relay { listener.error(error) }
 
     private fun destroyDelegate() {
+        sessionTimeoutCleanup?.let(mainHandler::removeCallbacks)
+        sessionTimeoutCleanup = null
         try {
             delegate?.destroy()
         } catch (_: Exception) {}

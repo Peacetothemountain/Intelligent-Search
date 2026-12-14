@@ -318,7 +318,7 @@ internal fun WidgetColorStudioTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Switch G Icon Style to Custom to tint the G icon, shortcuts, and action button independently.",
+                    text = "Switch G Icon Style to Custom to Tint the G Icon, Shortcuts and Action Button Independently.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -473,7 +473,7 @@ private fun SearchBarPalette(
             Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
 
             // 6. Hex Color Pill Bar (pill bar under custom color pallet sliders in the same container)
-            val customColorHex = String.format("#%06X", (0xFFFFFF and computedCustomColorInt))
+            val customColorHex = formatRgbHex(computedCustomColorInt)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -537,12 +537,12 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
     }
     var showHex by remember { mutableStateOf(false) }
     val hexInputState = rememberTextFieldState()
-    val hex = String.format("#%06X", 0xFFFFFF and opaque)
+    val hex = formatRgbHex(opaque)
 
-    SettingsCard(lit = false, title = "Inner Pill & Circle Color Palette") {
+    SettingsCard(lit = false, title = "Inner Pill and Circle Color") {
         SettingsRowToggle(
-            title = "Inner Pill & Circle State",
-            subtitle = "Paint the Inner Pill and Circle in the Color Below.",
+            title = "Solid Inner Pill and Circle",
+            subtitle = "Paint Both in the Color Below.",
             isChecked = lockBlack,
             onCheckedChange = { lockBlack = it },
             showDivider = false
@@ -607,7 +607,7 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
                     detail = null,
                     selected = false,
                     trailing = Symbols.Filled.Edit,
-                    trailingDescription = "Edit Inner Pill & Circle Hex",
+                    trailingDescription = "Edit Inner Pill and Circle Hex",
                     onClick = {
                         hexInputState.setTextAndPlaceCursorAtEnd(hex)
                         showHex = true
@@ -623,7 +623,7 @@ private fun InnerPillPalette(fields: WidgetDraftFields) {
         AlertDialog(
             onDismissRequest = { showHex = false },
             properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),
-            title = { Text("Inner Pill & Circle Hex") },
+            title = { Text("Inner Pill and Circle Hex") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(

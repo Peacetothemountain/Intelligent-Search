@@ -30,8 +30,11 @@ class SystemActionRouter @Inject constructor(
      */
     private val systemToggleManager: SystemToggleManager get() = toggles.get()
 
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val audioManager: AudioManager? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
 
+    @androidx.compose.runtime.Immutable
     sealed class ActionResult {
         data class Toggle(val toggleUiState: SystemToggleUiState) : ActionResult()
         data class VolumeSlider(
@@ -60,6 +63,11 @@ class SystemActionRouter @Inject constructor(
         return ActionResult.VolumeSlider(stream, title, current, max) { setStreamVolume(stream, it) }
     }
 
+    private enum class ActionKind {
+        MEDIA_VOLUME, RING_VOLUME, ALARM_VOLUME, TORCH, BLUETOOTH, WIFI, HOTSPOT,
+        BATTERY, DND, AIRPLANE, ROTATE, DARK_MODE, NFC, LOCATION, CAST, BRIGHTNESS, PRIVACY
+    }
+
     companion object {
         internal val KEYWORDS_MEDIA_VOLUME = setOf("volume", "media volume", "music volume", "sound slider", "audio")
         internal val KEYWORDS_RING_VOLUME = setOf("ring volume", "ringtone volume", "call volume", "ring")
@@ -83,25 +91,45 @@ class SystemActionRouter @Inject constructor(
         internal val KEYWORDS_CAST = setOf("cast", "screen cast", "screen mirroring", "chromecast")
         internal val KEYWORDS_BRIGHTNESS = setOf("brightness", "auto brightness", "screen brightness")
         internal val KEYWORDS_PRIVACY = setOf("privacy", "camera access", "mic access", "sensor privacy")
+
+        private val KEYWORD_DISPATCH: Map<String, ActionKind> = HashMap<String, ActionKind>(128).apply {
+            fun register(words: Set<String>, kind: ActionKind) {
+                for (w in words) put(w, kind)
+            }
+            register(KEYWORDS_MEDIA_VOLUME, ActionKind.MEDIA_VOLUME)
+            register(KEYWORDS_RING_VOLUME, ActionKind.RING_VOLUME)
+            register(KEYWORDS_ALARM_VOLUME, ActionKind.ALARM_VOLUME)
+            register(KEYWORDS_TORCH, ActionKind.TORCH)
+            register(KEYWORDS_BLUETOOTH, ActionKind.BLUETOOTH)
+            register(KEYWORDS_WIFI, ActionKind.WIFI)
+            register(KEYWORDS_HOTSPOT, ActionKind.HOTSPOT)
+            register(KEYWORDS_BATTERY, ActionKind.BATTERY)
+            register(KEYWORDS_DND, ActionKind.DND)
+            register(KEYWORDS_AIRPLANE, ActionKind.AIRPLANE)
+            register(KEYWORDS_ROTATE, ActionKind.ROTATE)
+            register(KEYWORDS_DARK_MODE, ActionKind.DARK_MODE)
+            register(KEYWORDS_NFC, ActionKind.NFC)
+            register(KEYWORDS_LOCATION, ActionKind.LOCATION)
+            register(KEYWORDS_CAST, ActionKind.CAST)
+            register(KEYWORDS_BRIGHTNESS, ActionKind.BRIGHTNESS)
+            register(KEYWORDS_PRIVACY, ActionKind.PRIVACY)
+        }
     }
 
     /**
-     * Matches a query string against known system toggles, settings, and volume slider actions.
+     * Matches a query string against known system toggles, settings, and volume slider actions in O(1).
      */
     fun matchAction(rawQuery: String): ActionResult? {
         val q = rawQuery.trim().lowercase(java.util.Locale.ROOT)
         if (q.isEmpty()) return null
+        val kind = KEYWORD_DISPATCH[q] ?: return null
 
-        // 1. Volume sliders
-        when (q) {
-            in KEYWORDS_MEDIA_VOLUME -> return volumeSlider(AudioManager.STREAM_MUSIC, "Media Volume", fallbackMax = 15)
-            in KEYWORDS_RING_VOLUME -> return volumeSlider(AudioManager.STREAM_RING, "Ringtone Volume", fallbackMax = 7)
-            in KEYWORDS_ALARM_VOLUME -> return volumeSlider(AudioManager.STREAM_ALARM, "Alarm Volume", fallbackMax = 7)
-        }
+        return when (kind) {
+            ActionKind.MEDIA_VOLUME -> volumeSlider(AudioManager.STREAM_MUSIC, "Media Volume", fallbackMax = 15)
+            ActionKind.RING_VOLUME -> volumeSlider(AudioManager.STREAM_RING, "Ringtone Volume", fallbackMax = 7)
+            ActionKind.ALARM_VOLUME -> volumeSlider(AudioManager.STREAM_ALARM, "Alarm Volume", fallbackMax = 7)
 
-        // 2. Binary System Toggles
-        return when {
-            q in KEYWORDS_TORCH -> {
+            ActionKind.TORCH -> {
                 val isTorch = systemToggleManager.isTorchEnabled()
                 ActionResult.Toggle(
                     SystemToggleUiState(
@@ -120,7 +148,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_BLUETOOTH -> {
+            ActionKind.BLUETOOTH -> {
                 val isBt = systemToggleManager.isBluetoothEnabled()
                 ActionResult.Toggle(
                     SystemToggleUiState(
@@ -140,7 +168,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_WIFI -> {
+            ActionKind.WIFI -> {
                 val (isWifi, statusText) = systemToggleManager.refreshWifiState()
                 ActionResult.Toggle(
                     SystemToggleUiState(
@@ -156,7 +184,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_HOTSPOT -> {
+            ActionKind.HOTSPOT -> {
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "hotspot",
@@ -171,7 +199,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_BATTERY -> {
+            ActionKind.BATTERY -> {
                 val isBat = systemToggleManager.isBatterySaverEnabled()
                 ActionResult.Toggle(
                     SystemToggleUiState(
@@ -187,7 +215,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_DND -> {
+            ActionKind.DND -> {
                 val isDnd = systemToggleManager.isDndEnabled()
                 ActionResult.Toggle(
                     SystemToggleUiState(
@@ -206,7 +234,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_AIRPLANE -> {
+            ActionKind.AIRPLANE -> {
                 val isAir = systemToggleManager.isAirplaneModeEnabled()
                 ActionResult.Toggle(
                     SystemToggleUiState(
@@ -226,7 +254,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_ROTATE -> {
+            ActionKind.ROTATE -> {
                 val isRotate = systemToggleManager.isAutoRotateEnabled()
                 ActionResult.Toggle(
                     SystemToggleUiState(
@@ -245,7 +273,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_DARK_MODE -> {
+            ActionKind.DARK_MODE -> {
                 val isDark = systemToggleManager.isDarkModeEnabled()
                 ActionResult.Toggle(
                     SystemToggleUiState(
@@ -261,7 +289,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_NFC -> {
+            ActionKind.NFC -> {
                 val isNfc = systemToggleManager.isNfcEnabled()
                 ActionResult.Toggle(
                     SystemToggleUiState(
@@ -277,7 +305,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_LOCATION -> {
+            ActionKind.LOCATION -> {
                 val isLoc = systemToggleManager.isLocationEnabled()
                 ActionResult.Toggle(
                     SystemToggleUiState(
@@ -293,7 +321,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_CAST -> {
+            ActionKind.CAST -> {
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "cast",
@@ -308,7 +336,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_BRIGHTNESS -> {
+            ActionKind.BRIGHTNESS -> {
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "brightness",
@@ -323,7 +351,7 @@ class SystemActionRouter @Inject constructor(
                 )
             }
 
-            q in KEYWORDS_PRIVACY -> {
+            ActionKind.PRIVACY -> {
                 ActionResult.Toggle(
                     SystemToggleUiState(
                         id = "privacy",
@@ -337,8 +365,6 @@ class SystemActionRouter @Inject constructor(
                     )
                 )
             }
-
-            else -> null
         }
     }
 }

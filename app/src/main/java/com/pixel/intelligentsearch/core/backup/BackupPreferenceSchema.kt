@@ -21,12 +21,15 @@ internal object BackupPreferenceSchema {
 
     /**
      * Settings that only mean something on this phone, so backups leave them out and a restore keeps this phone's
-     * own: the folders and photos granted to it, and Finish Setting Up's "I'm Done for Now" (a new phone still needs
-     * its own permissions and folders, so its checklist shows again).
+     * own: the folders and photos granted to it, per-type "Open Files With" app picks (installed packages are
+     * device-local and an untrusted backup must not redirect private SAF file read grants to an attacker-picked
+     * package), and Finish Setting Up's "I'm Done for Now" (a new phone still needs its own permissions and folders,
+     * so its checklist shows again).
      */
     val DEVICE_LOCAL_KEYS: Set<String> =
         com.pixel.intelligentsearch.core.data.UserGrantedFiles.DEVICE_LOCAL_KEYS +
-            SettingsManager.SETUP_CHECKLIST_DISMISSED.name
+            SettingsManager.SETUP_CHECKLIST_DISMISSED.name +
+            SettingsManager.FILES_OPEN_WITH.values.map { it.name }
     const val MAX_STRING_LENGTH = 64 * 1024
     const val MAX_STRING_SET_SIZE = 1_000
 

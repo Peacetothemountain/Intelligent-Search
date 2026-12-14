@@ -8,10 +8,10 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.theme.SearchIconColors
 import com.pixel.intelligentsearch.core.occasion.Occasion
 import com.pixel.intelligentsearch.feature.search.SearchIconPaths
-import com.pixel.intelligentsearch.feature.search.SearchLensDrawing
 import com.pixel.intelligentsearch.feature.widget.DISCOVER_STROKE_WIDTH
 import com.pixel.intelligentsearch.feature.widget.PATH_DATA_DISCOVER_ARC
 import com.pixel.intelligentsearch.feature.widget.PATH_DATA_DISCOVER_DOT_1
@@ -31,7 +30,6 @@ import com.pixel.intelligentsearch.feature.widget.PATH_DATA_VOICE_NEBULA_CENTER
 import com.pixel.intelligentsearch.feature.widget.PATH_DATA_VOICE_NEBULA_LEFT
 import com.pixel.intelligentsearch.feature.widget.PATH_DATA_VOICE_NEBULA_RIGHT
 import com.pixel.intelligentsearch.feature.widget.PATH_DATA_VOICE_NEBULA_SPARKLE
-import androidx.core.net.toUri
 
 internal val PACKAGE_NAME_REGEX = com.pixel.intelligentsearch.core.security.CustomSearchUrl.PACKAGE_NAME_REGEX
 
@@ -79,40 +77,12 @@ private val nowPlayingStroke = androidx.compose.ui.graphics.drawscope.Stroke(wid
 private val shortcutMusicStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
 private val discoverStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = DISCOVER_STROKE_WIDTH, cap = androidx.compose.ui.graphics.StrokeCap.Round)
 
-/** Gentle sunrise lift & sparkle pop for the Material Circle Action "Discover Page" picker animation. */
-internal fun applyDiscoverIconPose(progress: Float, pose: ActionIconPose) {
-    pose.body.reset()
-    pose.accentA.reset()
-    pose.accentB.reset()
-    if (progress <= 0f || progress >= 1f) return
-    val rise = ActionIconMotion.bell(progress)
-    pose.body.pivot(12f, 15.5f)
-    pose.body.dy = -0.5f * rise
-    pose.accentA.pivot(12f, 11.2f)
-    pose.accentA.dy = -1.2f * rise
-    val sunScale = 1f + 0.14f * rise
-    pose.accentA.scaleX = sunScale
-    pose.accentA.scaleY = sunScale
-    val dotPulse = ActionIconMotion.bell(ActionIconMotion.segment(progress, 0.2f, 0.9f))
-    pose.accentB.pivot(12f, 7.2f)
-    val dotScale = 1f + 0.12f * dotPulse
-    pose.accentB.scaleX = dotScale
-    pose.accentB.scaleY = dotScale
-}
-
 /** The search overlay's icon colours ([SearchIconColors]) from [primary], [secondary] and [tertiary] on a light or dark pill. */
 @Composable
 private fun rememberSearchIconColors(primary: Color, secondary: Color, tertiary: Color, isPillLight: Boolean): SearchIconColors =
     remember(primary, secondary, tertiary, isPillLight) {
         SearchIconColors.of(SearchIconColors.Accents(primary.toArgb(), secondary.toArgb(), tertiary.toArgb()), isPillLight)
     }
-
-/** The search overlay's lens in its colours. */
-@Composable
-private fun OverlayLens(colors: SearchIconColors, modifier: Modifier) = SearchLensDrawing(
-    rim = Color(colors.lensRim), top = Color(colors.lensTop), handle = Color(colors.lensHandle),
-    sparkle = Color(colors.lensSparkle), modifier = modifier
-)
 
 /**
  * The widget's mic, as the widget draws it: the search overlay's mic in its colours, centred and without the
@@ -133,8 +103,7 @@ private fun WidgetMic(colors: SearchIconColors, modifier: Modifier) {
 /**
  * The widget's action icon, [iconType], as the widget preview and the pickers draw it. [motion], where given, is
  * the progress (0 to 1) of the icon's selection animation ([ActionIconMotion]), read only while drawing so it plays
- * without recomposing; without it, or at rest, the icon is drawn exactly as it always is. The Material style's
- * Search lens is the overlay's own drawing and doesn't animate.
+ * without recomposing; without it, or at rest, the icon is drawn exactly as it always is.
  */
 @Composable
 fun ComposeActionIcon(
@@ -154,29 +123,25 @@ fun ComposeActionIcon(
     val sLighter = remember(colors) { androidx.compose.ui.graphics.Color(colors.tiers.secondLighter) }
     val tLighter = remember(colors) { androidx.compose.ui.graphics.Color(colors.tiers.thirdLighter) }
 
-    if (isMaterialTheme && iconType == "Search") {
-        OverlayLens(colors, modifier)
-        return
-    }
     val pose = remember { ActionIconPose() }
     androidx.compose.foundation.Canvas(modifier = modifier) {
-        if (iconType == "Discover Page") {
-            applyDiscoverIconPose(motion?.invoke() ?: 1f, pose)
-        } else {
-            ActionIconMotion.pose(iconType, motion?.invoke() ?: 1f, pose)
-        }
+        ActionIconMotion.pose(iconType, motion?.invoke() ?: 1f, pose)
         val scaleX = size.width / 24f
         val scaleY = size.height / 24f
         scale(scaleX, scaleY, pivot = androidx.compose.ui.geometry.Offset.Zero) {
             when (iconType) {
                 "Search" -> {
+                    val rimColor = if (isMaterialTheme) Color(colors.lensRim) else primaryColor
+                    val topColor = if (isMaterialTheme) Color(colors.lensTop) else tertiaryColor
+                    val handleColor = if (isMaterialTheme) Color(colors.lensHandle) else secondaryColor
+                    val sparkleColor = if (isMaterialTheme) Color(colors.lensSparkle) else primaryColor
                     withPart(pose.body) {
-                        drawPath(path = searchActionPath1, color = primaryColor, style = lensRimStroke)
-                        drawPath(path = searchActionPath2, color = tertiaryColor, style = lensRimStroke)
-                        drawPath(path = searchActionPath3, color = secondaryColor, style = lensHandleStroke)
+                        drawPath(path = searchActionPath1, color = rimColor, style = lensRimStroke)
+                        drawPath(path = searchActionPath2, color = topColor, style = lensRimStroke)
+                        drawPath(path = searchActionPath3, color = handleColor, style = lensHandleStroke)
                     }
                     withPart(pose.accentA) {
-                        drawPath(path = searchActionPath4, color = primaryColor)
+                        drawPath(path = searchActionPath4, color = sparkleColor)
                     }
                 }
                 "Assistant", "Gemini", "Voice" -> {
@@ -274,7 +239,16 @@ fun ComposeThemedShortcutIcon(
             }
         }
     } else if (isMaterialTheme && resId == com.pixel.intelligentsearch.R.drawable.ic_search_lens_expressive) {
-        OverlayLens(colors, modifier)
+        androidx.compose.foundation.Canvas(modifier = modifier) {
+            val scaleX = size.width / 24f
+            val scaleY = size.height / 24f
+            scale(scaleX, scaleY, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                drawPath(path = searchActionPath1, color = Color(colors.lensRim), style = lensRimStroke)
+                drawPath(path = searchActionPath2, color = Color(colors.lensTop), style = lensRimStroke)
+                drawPath(path = searchActionPath3, color = Color(colors.lensHandle), style = lensHandleStroke)
+                drawPath(path = searchActionPath4, color = Color(colors.lensSparkle))
+            }
+        }
     } else if (isMaterialTheme && resId == com.pixel.intelligentsearch.R.drawable.ic_music) {
         // The widget draws a Song Search shortcut's strokes 2.5 wide (createThemedShortcutBitmap); so does the preview.
         androidx.compose.foundation.Canvas(modifier = modifier) {
@@ -402,25 +376,26 @@ fun ComposeGIcon(
 
     val mainPath = remember { androidx.compose.ui.graphics.vector.PathParser().parsePathString("M12,18.63C15.23,18.63 17.45,16.79 17.92,14.26L20,12L22.409,14.26C21.604,19.462 17.649,23 12,23C5.92,23 1,18.08 1,12C1,5.92 5.92,1 12,1C14.97,1 17.45,2.09 19.36,3.87L16.21,7.02C15.06,5.94 13.62,5.38 12,5.38C8.41,5.38 5.49,8.43 5.49,12.01C5.49,15.59 8.41,18.63 12,18.63Z").toPath() }
     val coverPath = remember { androidx.compose.ui.graphics.vector.PathParser().parsePathString("M12,14.26V10H22.36C22.49,10.72 22.56,11.47 22.56,12.25C22.56,12.943 22.509,13.614 22.409,14.26H17.92H12Z").toPath() }
-    androidx.compose.foundation.Canvas(modifier = modifier) {
-        val scaleX = size.width / 24f
-        val scaleY = size.height / 24f
-        scale(scaleX, scaleY, pivot = androidx.compose.ui.geometry.Offset.Zero) {
-            drawPath(
-                path = mainPath,
-                brush = androidx.compose.ui.graphics.Brush.sweepGradient(
-                    0.0f to rightColor,
-                    0.25f to bottomColor,
-                    0.50f to leftColor,
-                    0.75f to topColor,
-                    1.0f to rightColor,
-                    center = androidx.compose.ui.geometry.Offset(12f, 12f)
-                )
-            )
-            drawPath(
-                path = coverPath,
-                color = rightColor
-            )
-        }
+    val sweepBrush = remember(rightColor, bottomColor, leftColor, topColor) {
+        androidx.compose.ui.graphics.Brush.sweepGradient(
+            0.0f to rightColor,
+            0.25f to bottomColor,
+            0.50f to leftColor,
+            0.75f to topColor,
+            1.0f to rightColor,
+            center = androidx.compose.ui.geometry.Offset(12f, 12f)
+        )
     }
+    androidx.compose.foundation.layout.Spacer(
+        modifier = modifier.drawWithCache {
+            val scaleX = size.width / 24f
+            val scaleY = size.height / 24f
+            onDrawBehind {
+                scale(scaleX, scaleY, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                    drawPath(path = mainPath, brush = sweepBrush)
+                    drawPath(path = coverPath, color = rightColor)
+                }
+            }
+        }
+    )
 }

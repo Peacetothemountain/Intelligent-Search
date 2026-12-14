@@ -4,7 +4,6 @@ import com.pixel.intelligentsearch.core.navigation.Route
 import com.pixel.intelligentsearch.core.theme.pageTrack
 import com.pixel.intelligentsearch.core.ui.expressive.MatteShell
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
@@ -51,7 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -502,6 +501,7 @@ internal fun BackupRestoreScreen(
                 )
             },
             title = {
+                ProtectedDialogWindowEffect(alwaysProtect = true)
                 Text(
                     "No Passphrase Set",
                     fontWeight = FontWeight.Bold,
@@ -595,7 +595,6 @@ internal fun BackupRestoreScreen(
                 keyHolder = keyHolder,
                 viewModel = viewModel,
                 onStatusMessage = showStatus,
-                onOpenHardwareSecurity = { onNavigate(Route.DeviceHealth(initialTab = DEVICE_HEALTH_TAB_SECURITY)) },
                 onPassphraseSavedOnChip = { isPassphraseSavedOnChip = true },
                 onAutoBackupRekeyed = { autoBackupRevision++ },
                 onPassphraseCleared = {
@@ -686,7 +685,6 @@ private fun PassphraseCard(
     keyHolder: String,
     viewModel: SettingsViewModel?,
     onStatusMessage: (String, Boolean) -> Unit,
-    onOpenHardwareSecurity: () -> Unit,
     onPassphraseSavedOnChip: () -> Unit,
     onAutoBackupRekeyed: () -> Unit,
     onPassphraseCleared: () -> Unit,
@@ -926,7 +924,6 @@ private fun PassphraseCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(role = Role.Button, onClick = onOpenHardwareSecurity)
                     .padding(horizontal = 20.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -940,17 +937,11 @@ private fun PassphraseCard(
                 val info = hardwareInfo
                 Text(
                     if (info != null) "Secured with ${info.keyHolderName} (${info.deviceDisplayName})"
-                    else "Secured with Hardware Keystore",
+                    else "Secured with Hardware Security",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
                     modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    imageVector = Symbols.Outlined.ChevronRight,
-                    contentDescription = "Open Hardware Security",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -979,6 +970,7 @@ private fun RestorePassphraseDialog(
             dismissOnClickOutside = !restoring
         ),
         title = {
+            ProtectedDialogWindowEffect(alwaysProtect = true)
             Text(
                 "Enter Backup Passphrase",
                 fontWeight = FontWeight.Bold,
@@ -1192,15 +1184,23 @@ internal fun encryptionCardDescription(passkeySupported: Boolean, passkeySetUp: 
     else -> "Set a Passphrase to Restore Your Backup on Any Phone. If Left Blank, the Backup Is Encrypted with a Key in This Phone's $keyHolder and Can Only Be Restored on This Phone."
 }
 
-/** The title of a card on this page, in the same style as the passphrase card's. */
+/**
+ * The title of a card on this page, in the style every card's own title uses ([SettingsCard]'s title: primary, bold
+ * titleMedium), so Encrypted Backup reads as part of the same app as Widget Customization. A heading, so TalkBack can
+ * jump from card to card. It sits 2dp above its [BackupCardDescription] (whose own 2dp makes a 4dp pair), which keeps
+ * the four cards and the whole bugdroid on one Pixel Pro XL screen with titleMedium's taller line.
+ */
 @Composable
 internal fun BackupCardTitle(text: String) {
     Text(
         text,
+        style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
-        fontSize = 15.sp,
+        color = MaterialTheme.colorScheme.primary,
         fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        modifier = Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)
+            .semantics { heading() }
     )
 }
 

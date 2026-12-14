@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import android.Manifest
 import android.app.role.RoleManager
@@ -142,7 +143,7 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext ?: context }
     val viewModel = LocalSettingsViewModel.current
-    val isRobolectric = android.os.Build.FINGERPRINT == "robolectric"
+    val isRobolectric = isRobolectricTest
     val ioDispatcher = if (isRobolectric) Dispatchers.Unconfined else Dispatchers.IO
     // Bumped whenever the user may have changed something (a permission dialog, or back from system settings).
     var revision by remember { mutableIntStateOf(0) }
@@ -278,29 +279,6 @@ fun SetupChecklistScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, 
                             showDivider = false
                         )
                     }
-                }
-            }
-            SegmentedSettingsCard {
-                item {
-                    SettingsRow(
-                        title = "Replay App Tour",
-                        subtitle = "Walk Through Search, Gallery and Wellbeing Again.",
-                        icon = Symbols.Outlined.Refresh,
-                        onClick = {
-                            if (viewModel != null) {
-                                viewModel.updateSetting(SettingsManager.TUTORIAL_STEP, 0)
-                                viewModel.updateSetting(SettingsManager.TUTORIAL_COMPLETED, false)
-                            } else {
-                                prefs.edit {
-                                    put(SettingsManager.TUTORIAL_STEP, 0)
-                                    put(SettingsManager.TUTORIAL_COMPLETED, false)
-                                }
-                            }
-                            Toast.makeText(context, "App tour reset. It will start next time you open Search.", Toast.LENGTH_SHORT).show()
-                        },
-                        showDivider = false,
-                        showChevron = false
-                    )
                 }
             }
             TextButton(

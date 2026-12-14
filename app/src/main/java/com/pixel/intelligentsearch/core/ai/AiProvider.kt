@@ -28,6 +28,7 @@ enum class AiReasoning(val id: String, val label: String, val hint: String) {
  * until the user picks another ([defaultReasoning], the least each model allows, so answers come quickly), and
  * whether it has a [fast] mode.
  */
+@androidx.compose.runtime.Immutable
 class AiModel(val id: String, val reasoning: List<AiReasoning>, val defaultReasoning: AiReasoning, val fast: Boolean) {
     init {
         require(defaultReasoning in reasoning) { "$id's default reasoning must be one it accepts" }

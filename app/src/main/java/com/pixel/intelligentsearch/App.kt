@@ -69,10 +69,14 @@ class App : Application() {
         const val WIDGET_REDRAW_DEBOUNCE_MS = 150L
         /** Delay after the last Activity stops before dropping hidden UI bitmap caches (avoids thrashing across activity switches). */
         const val HIDDEN_UI_RECLAIM_DELAY_MS = 1_500L
+        /** Delay after the first Activity's initial frame before kicking off background maintenance warmup. */
+        const val POST_FIRST_FRAME_WARMUP_DELAY_MS = 350L
         /** Tracks whether other apps' APK resources were opened since the last legacy GC reclaim. */
         private val externalAppResourcesLoaded = java.util.concurrent.atomic.AtomicBoolean(false)
         /** Started Activities in this process, paired with [visibleDiscoverOverlayCount] for ADPF and cache lifecycle. */
         private val startedActivityCount = java.util.concurrent.atomic.AtomicInteger(0)
+        /** Started search/voice/Gemini/Discover overlay activities, used to seed [FloatingSearchOverlays] on cold start. */
+        private val startedOverlayCount = java.util.concurrent.atomic.AtomicInteger(0)
         /** Live overlay activities in this process; lets WidgetLaunchReceiver skip appTasks IPC when zero. */
         private val liveOverlayCount = java.util.concurrent.atomic.AtomicInteger(0)
         /** Visible standalone `-1` Discover overlay windows so delayed Activity-stop cache reclaim won't clear active bitmaps. */
@@ -83,6 +87,9 @@ class App : Application() {
 
         val activeOverlayCount: Int
             get() = liveOverlayCount.get()
+
+        val startedOverlayActivityCount: Int
+            get() = startedOverlayCount.get()
 
         val hasVisibleDiscoverOverlay: Boolean
             get() = visibleDiscoverOverlayCount.get() > 0
@@ -102,11 +109,13 @@ class App : Application() {
                     ADPFThermalManager.getInstanceIfCreated()?.onAppBackground()
                 }
             }
+            com.pixel.intelligentsearch.feature.launch.FloatingSearchOverlays.onDiscoverOverlayVisibilityChanged()
         }
 
         @androidx.annotation.VisibleForTesting
         internal fun resetUiVisibilityCountsForTest() {
             startedActivityCount.set(0)
+            startedOverlayCount.set(0)
             visibleDiscoverOverlayCount.set(0)
         }
 
@@ -277,6 +286,8 @@ class App : Application() {
             com.pixel.intelligentsearch.feature.widget.clearBitmapCache()
         }
         com.pixel.intelligentsearch.feature.settings.clearNativeAppIconCache()
+        com.pixel.intelligentsearch.feature.settings.clearSearchEngineIconCache()
+        com.pixel.intelligentsearch.feature.settings.clearBugdroidPosterCache()
         com.pixel.intelligentsearch.feature.search.today.cards.widget.clearAppCardIconCache()
         com.pixel.intelligentsearch.feature.search.today.cards.site.clearSiteCardBitmaps()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -288,6 +299,10 @@ class App : Application() {
         }
         com.pixel.intelligentsearch.feature.tabs.wellbeing.ui.AppIcons.clear()
         com.pixel.intelligentsearch.feature.tabs.gallery.WallpaperStore.trimIdle()
+        if (includeWidgetBitmaps) {
+            com.pixel.intelligentsearch.core.data.UserGrantedFiles.clearCaches()
+            com.pixel.intelligentsearch.core.wellbeing.WellbeingRepository.trimMemory()
+        }
     }
 
     private var memoryBudgetThread: android.os.HandlerThread? = null
@@ -349,9 +364,12 @@ class App : Application() {
         val reclaim = Runnable {
             if (!hasVisibleUi) clearHiddenUiCaches()
         }
+        val deferredWarmup = Runnable { ensureFullWarmup() }
+        val warmupScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {
                 val prev = startedActivityCount.getAndIncrement()
+                if (isOverlayActivity(activity)) startedOverlayCount.incrementAndGet()
                 handler.removeCallbacks(reclaim)
                 if (prev == 0) {
                     ADPFThermalManager.getInstanceIfCreated()?.onAppForeground()
@@ -359,6 +377,11 @@ class App : Application() {
             }
             override fun onActivityStopped(activity: android.app.Activity) {
                 val remaining = startedActivityCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+                if (isOverlayActivity(activity)) startedOverlayCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+                if (!fullWarmupStarted.get() && remaining == 0 && !activity.isChangingConfigurations) {
+                    handler.removeCallbacks(deferredWarmup)
+                    ensureFullWarmup()
+                }
                 if (remaining == 0 && !activity.isChangingConfigurations) {
                     handler.removeCallbacks(reclaim)
                     handler.postDelayed(reclaim, HIDDEN_UI_RECLAIM_DELAY_MS)
@@ -368,7 +391,19 @@ class App : Application() {
                 }
             }
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {
-                ensureFullWarmup()
+                if (com.pixel.intelligentsearch.core.util.isRobolectricTest) {
+                    ensureFullWarmup()
+                } else if (!fullWarmupStarted.get() && warmupScheduled.compareAndSet(false, true)) {
+                    // Let Frame 0 and the opening animation own CPU, Binder, and Skia shader compilation first.
+                    val decor = activity.window?.decorView
+                    if (decor != null) {
+                        decor.post {
+                            handler.postDelayed(deferredWarmup, POST_FIRST_FRAME_WARMUP_DELAY_MS)
+                        }
+                    } else {
+                        handler.postDelayed(deferredWarmup, POST_FIRST_FRAME_WARMUP_DELAY_MS)
+                    }
+                }
                 if (isOverlayActivity(activity)) liveOverlayCount.incrementAndGet()
             }
             override fun onActivityResumed(activity: android.app.Activity) = Unit
@@ -511,46 +546,33 @@ class App : Application() {
         }
     }
 
-    private fun beginPaletteRedrawIfChangedLocked(): Pair<String, CompletableDeferred<Unit>>? {
-        if (!isMainProcess) return null
-        val palette = DynamicThemeDetector.paletteFingerprint(this)
-        widgetPalette = palette
-        val maintenance = getSharedPreferences(MAINTENANCE_PREFS, MODE_PRIVATE)
-        val drawn = maintenance.getString(KEY_WIDGET_PALETTE, null)
-        if (drawn == null) {
-            maintenance.edit { putString(KEY_WIDGET_PALETTE, palette) }
-            return null
-        }
-        if (drawn == palette) return null
-        val deferred = CompletableDeferred<Unit>()
-        inFlightPaletteRedraw = deferred
-        return palette to deferred
-    }
-
-    /**
-     * The palette may have changed while this process wasn't running (a new wallpaper overnight), and with the Pixel
-     * Launcher nothing else redraws the widgets as the process starts: they would keep the old colors for days. Run
-     * at every start, and by [WidgetPaletteWatch] when a new palette is set while the process isn't running.
-     */
-    internal fun redrawWidgetsIfPaletteChanged() {
-        appScope.get().launch(kotlinx.coroutines.Dispatchers.IO) {
-            redrawWidgetsIfPaletteChangedSuspend()
-        }
-    }
-
     /**
      * Suspend variant used by [WidgetPaletteWatch] and [warmupServices] so callers share any in-flight redraw
      * and wait until widgets finish redrawing before finishing the JobService.
      */
     internal suspend fun redrawWidgetsIfPaletteChangedSuspend() {
         repeat(2) {
+            if (!isMainProcess) return
+            // Read SharedPreferences & palette fingerprint outside paletteRedrawLock so Main-thread
+            // onConfigurationChanged never stalls behind Dispatchers.IO disk I/O.
+            val paletteNow = DynamicThemeDetector.paletteFingerprint(this)
+            val maintenance = getSharedPreferences(MAINTENANCE_PREFS, MODE_PRIVATE)
+            val persistedPalette = maintenance.getString(KEY_WIDGET_PALETTE, null)
+            if (persistedPalette == null) {
+                maintenance.edit { putString(KEY_WIDGET_PALETTE, paletteNow) }
+            }
             val (existing, started) = synchronized(paletteRedrawLock) {
                 if (!isMainProcess) return
+                widgetPalette = paletteNow
                 val inFlight = inFlightPaletteRedraw
                 if (inFlight != null) {
                     inFlight to null
+                } else if (persistedPalette == null || persistedPalette == paletteNow) {
+                    null to null
                 } else {
-                    null to beginPaletteRedrawIfChangedLocked()
+                    val deferred = CompletableDeferred<Unit>()
+                    inFlightPaletteRedraw = deferred
+                    null to (paletteNow to deferred)
                 }
             }
             if (existing != null) {
@@ -714,6 +736,7 @@ class App : Application() {
         appScope.get().launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 DynamicThemeDetector.ensureObserverRegistered(this@App)
+                DynamicThemeDetector.getThemeState(this@App)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     runCatching {
                         com.pixel.intelligentsearch.core.ui.prewarmGeminiPlateShader()
@@ -744,6 +767,8 @@ class App : Application() {
                 val settings = settingsManager.get()
                 settings.migrateToSingleStore()
                 settings.startDirectBootMirror()
+                // Warm calculator memory XML into ContextImpl's SharedPreferences cache off-main without building Hilt graph.
+                runCatching { getSharedPreferences(com.pixel.intelligentsearch.core.search.CalculatorMemory.FILE, MODE_PRIVATE) }
                 if (settings.prefs[SettingsManager.AI_ANSWERS_ENABLED]) {
                     runCatching { aiKeyVault.get().preload() }
                 }
@@ -756,6 +781,21 @@ class App : Application() {
                 removeRetiredSecretsOnce()
                 redrawWidgetsIfPaletteChangedSuspend()
                 WidgetPaletteWatch.sync(this@App, keepExisting = true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !com.pixel.intelligentsearch.core.util.isRobolectricTest) {
+                    val prewarmMatrix = settings.prefs[SettingsManager.MATRIX_ANIMATION_ENABLED]
+                    appScope.get().launch(kotlinx.coroutines.Dispatchers.Default) {
+                        delay(400L)
+                        runCatching {
+                            com.pixel.intelligentsearch.feature.search.prewarmListeningFieldShader()
+                            com.pixel.intelligentsearch.feature.search.today.prewarmIdleGlowShaders()
+                            com.pixel.intelligentsearch.feature.tabs.ui.prewarmProgressiveBlurShader()
+                            if (prewarmMatrix) {
+                                com.pixel.intelligentsearch.feature.search.prewarmMatrixSparkleShader()
+                            }
+                            com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.prewarm()
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 Log.w("AppWarmup", "Background service warm-up non-fatal error", e)
             }

@@ -157,7 +157,7 @@ class SettingsWave5UxTest {
     @Test
     fun searchIndexMatchesSynonymsMultiTokenAndGatesDebug() {
         val hapticsResults = SettingsSearchIndex.search("haptics")
-        assertTrue(hapticsResults.any { it.route == Route.SearchBehavior && it.title == "System Vibration" })
+        assertTrue(hapticsResults.any { it.route == Route.Appearance && it.title == "System Vibration" })
 
         val strongBoxResults = SettingsSearchIndex.search("strongbox")
         assertTrue(strongBoxResults.any { it.route == Route.DeviceHealth(DEVICE_HEALTH_TAB_SECURITY) })
@@ -200,7 +200,7 @@ class SettingsWave5UxTest {
         compose.onNodeWithText("System Vibration").assertExists().performClick()
         compose.waitForIdle()
 
-        assertEquals(listOf<Route>(Route.SearchBehavior), navigated)
+        assertEquals(listOf<Route>(Route.Appearance), navigated)
         assertEquals(listOf("System Vibration"), highlighted)
     }
 
@@ -224,8 +224,15 @@ class SettingsWave5UxTest {
         compose.waitForIdle()
 
         compose.onNodeWithText("Google Activity").assertExists()
-        compose.onNodeWithText("Device Health & Security").assertExists()
-        compose.onNodeWithText("Setup Checklist & Tutorial").assertExists().performClick()
+        compose.onNodeWithText("Device Health and Security").assertExists()
+        compose.onAllNodesWithText("Setup and App Tour").assertCountEquals(0)
+        compose.onAllNodesWithText("Finish Setting Up").assertCountEquals(0)
+
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("settings_search_input").performTextInput("setup")
+        compose.waitForIdle()
+        compose.onNodeWithText("Finish Setting Up").assertExists().performClick()
         compose.waitForIdle()
         assertEquals(Route.Setup, navigated.lastOrNull())
     }
@@ -245,7 +252,7 @@ class SettingsWave5UxTest {
         }
         compose.waitForIdle()
         compose.onAllNodesWithText("Google Activity").assertCountEquals(0)
-        compose.onNodeWithText("Device Health & Security").assertExists()
+        compose.onNodeWithText("Device Health and Security").assertExists()
     }
 
     // -----------------------------------------------------------------------------------------
@@ -253,7 +260,7 @@ class SettingsWave5UxTest {
     // -----------------------------------------------------------------------------------------
 
     @Test
-    fun settingsRowToggleShowsSplitDividerAndChevronOnlyWhenClickable() {
+    fun settingsRowToggleShowsSplitDividerWithoutRedundantChevronOnlyWhenClickable() {
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
                 SegmentedSettingsCard {
@@ -282,7 +289,7 @@ class SettingsWave5UxTest {
         compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "settings_row_toggle_divider"), useUnmergedTree = true)
             .assertCountEquals(1)
         compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "settings_row_toggle_chevron"), useUnmergedTree = true)
-            .assertCountEquals(1)
+            .assertCountEquals(0)
     }
 
     @Test
@@ -319,7 +326,7 @@ class SettingsWave5UxTest {
     }
 
     @Test
-    fun appearanceScreenDropsNonVisualSwitches() {
+    fun appearanceScreenKeepsAppWideChoicesAndDropsOverlaySwitches() {
         prefs.edit().put(SettingsManager.MORPH_ANIMATION_ENABLED, false).commit()
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
@@ -327,14 +334,15 @@ class SettingsWave5UxTest {
             }
         }
         compose.waitForIdle()
-        compose.onAllNodesWithText("System Vibration").assertCountEquals(0)
-        compose.onAllNodesWithText("Temperature").assertCountEquals(0)
+        // Temperature and vibration are app-wide, so they sit with the theme, not under the overlay's navigation.
+        compose.onNodeWithText("System Vibration").assertExists()
+        compose.onNodeWithText("Temperature").assertExists()
         compose.onAllNodesWithText("Enable Search Overlay Page").assertCountEquals(0)
         compose.onAllNodesWithText("Discover Overlay").assertCountEquals(0)
     }
 
     @Test
-    fun searchBehaviorHostsOverlayDiscoverHapticsCrossLinkAndGatesBottomResults() {
+    fun searchBehaviorHostsOverlayDiscoverCrossLinkAndGatesBottomResults() {
         prefs.edit()
             .put(SettingsManager.MORPH_ANIMATION_ENABLED, false)
             .put(SettingsManager.BOTTOM_SEARCH, false)
@@ -347,10 +355,11 @@ class SettingsWave5UxTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Overlay and Navigation").assertExists()
-        compose.onNodeWithText("System Vibration").assertExists()
+        compose.onAllNodesWithText("System Vibration").assertCountEquals(0)
+        compose.onAllNodesWithText("Temperature").assertCountEquals(0)
         compose.onAllNodesWithText("Discover Overlay").assertCountEquals(2)
         compose.onAllNodesWithText("Bottom Search Results").assertCountEquals(0)
-        compose.onNodeWithText("Quick App Panel Settings").performScrollTo().performClick()
+        compose.onNodeWithText("Quick App Panel").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(listOf<Route>(Route.AppSearch), navigated)
     }
@@ -367,6 +376,12 @@ class SettingsWave5UxTest {
         assertEquals(Route.DeviceHealth(1), Route.fromKey("hardware_security"))
         assertEquals("device_health:1", Route.DeviceHealth(1).key)
 
+        org.robolectric.shadows.ShadowStatFs.registerStats(
+            android.os.Environment.getDataDirectory().path,
+            64_000,
+            24_000,
+            24_000
+        )
         compose.mainClock.autoAdvance = false
         compose.setContent {
             IntelligentSearchTheme(darkTheme = false) {
@@ -374,11 +389,15 @@ class SettingsWave5UxTest {
             }
         }
         compose.settle(steps = 5)
-        compose.onNodeWithText("Device Health & Security").assertExists()
+        compose.onNodeWithText("Device Health and Security").assertExists()
         compose.onNodeWithText("Hardware Security").assertIsSelected()
         compose.onNodeWithText("Diagnostics").performClick()
         compose.settle(steps = 5)
         compose.onNodeWithText("Diagnostics").assertIsSelected()
+        // Diagnostics tab populates Battery Health, System RAM, and Internal Storage cards.
+        compose.onNodeWithText("Battery Health").assertExists()
+        compose.onNodeWithText("System RAM").assertExists()
+        compose.onNodeWithText("Internal Storage").assertExists()
     }
 
     // -----------------------------------------------------------------------------------------
@@ -464,13 +483,13 @@ class SettingsWave5UxTest {
         advanceWindows()
         compose.onNodeWithTag("widget_save_button").assertIsEnabled()
 
-        // Overflow menu houses Share Setup Code & checkpoint actions.
+        // Overflow menu houses Share Setup Code & profile-state actions.
         compose.onNodeWithTag("widget_overflow_button").performClick()
         advanceWindows()
         compose.onNodeWithText("Share Setup Code").assertExists()
-        compose.onNodeWithText("Save Reset Checkpoint").assertExists()
-        compose.onNodeWithText("Reset to Checkpoint").assertExists()
-        compose.onNodeWithText("Reset to Checkpoint").performClick()
+        compose.onNodeWithText("Save Profile State").assertExists()
+        compose.onNodeWithText("Reset to Saved State").assertExists()
+        compose.onNodeWithText("Reset to Saved State").performClick()
         advanceWindows()
 
         // Editing an already-configured custom URL prefills the saved URL instead of blanking it.
@@ -506,11 +525,11 @@ class SettingsWave5UxTest {
         compose.onNodeWithTag("backup_locked_state").assertExists()
         compose.onNodeWithText("Unlock Encrypted Backup").assertExists()
 
-        // Unlocking reveals the full backup page, hardware-security cross-link, and AutoBackup inline passphrase prompt.
+        // Unlocking reveals the full backup page, top-bar Hardware Security shield action, and AutoBackup inline passphrase prompt.
         HoldableBiometricGateShadow.approveHeld()
         compose.settle(steps = 6)
 
-        compose.onNodeWithTag("backup_hardware_security_link").assertExists().performClick()
+        compose.onNodeWithContentDescription("Hardware Security").assertExists().performClick()
         compose.settle(steps = 2)
         assertEquals(listOf<Route>(Route.DeviceHealth(DEVICE_HEALTH_TAB_SECURITY)), navigated)
 
@@ -532,9 +551,9 @@ class SettingsWave5UxTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Tutorial & Cache").assertExists()
-        compose.onNodeWithText("Seasonal Themes & Doodle Previews").assertExists()
-        compose.onNodeWithText("Search Fault Injection & HUD").assertExists()
+        compose.onNodeWithText("Tutorial and Cache").assertExists()
+        compose.onNodeWithText("Seasonal Themes and Doodle Previews").assertExists()
+        compose.onNodeWithText("Search Fault Injection and HUD").assertExists()
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.pixel.intelligentsearch.feature.search.today
 
-import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -25,7 +24,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,7 +37,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -46,7 +46,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
@@ -73,7 +72,7 @@ import kotlinx.coroutines.delay
  * NG Designs
  */
 
-/** How long the first-run bar stays wide before morphing down to Back and Settings. */
+/** How long the bar stays full before it goes down to Back and Settings. */
 private const val BAR_SHRINK_DELAY_MS = 1_500L
 
 /** The compact bar: Back and Settings, each a 48 dp button 12 dp in from its end. */
@@ -81,50 +80,24 @@ private val BAR_COMPACT_WIDTH = 120.dp
 private val BAR_BUTTON_INSET = 12.dp
 private val BAR_BUTTON = 48.dp
 
-/** Space kept clear at the trailing edge so the immediately-visible [EditButton] never overlaps the first-run bar. */
-private val EDIT_BUTTON_RESERVE = 68.dp
-
-private const val BAR_PREFS = "discover_cards"
-private const val KEY_BAR_HINT_SHOWN = "bar_hint_shown"
-
-/** Whether the user has already seen the first-run `"Back to Search"` morph on Discover. */
-internal fun hasSeenTodayBarHint(context: Context): Boolean =
-    context.applicationContext.getSharedPreferences(BAR_PREFS, Context.MODE_PRIVATE)
-        .getBoolean(KEY_BAR_HINT_SHOWN, false)
-
-/** Records that the first-run `"Back to Search"` morph has been shown. */
-internal fun markTodayBarHintSeen(context: Context) {
-    context.applicationContext.getSharedPreferences(BAR_PREFS, Context.MODE_PRIVATE)
-        .edit { putBoolean(KEY_BAR_HINT_SHOWN, true) }
-}
-
 /**
- * Today's bar at the bottom start: Back and Settings in a compact 120 dp pill immediately on returning visits. On the
- * very first open (tracked in prefs, or overridden via [firstRunMorph]), it briefly introduces `"Back to Search"` for
- * [BAR_SHRINK_DELAY_MS] while staying clear of [EditButton], then morphs cleanly into the compact pill.
+ * Today's bar, in the look of the search pill on Manage Hidden Apps and Add Applications ([BottomSearchPill]): the
+ * same body color, 72 dp, 14 dp from the sides, 20 sp text, no shadow. It is there as the page opens ("Back to
+ * Search", the back arrow and the Settings bars), then after a moment goes down the way that pill closes: its right
+ * end dissolves back toward the left, the light leading it and Settings riding it, until only Back and Settings are
+ * left, where it flashes again. Same timing and curve as the search pill; at once with animations off. A tap on it
+ * while full, or on Back, returns to the search; Settings opens Today's settings.
  */
 @Composable
-internal fun TodayBar(
-    onBack: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-    firstRunMorph: Boolean? = null
-) {
+internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
     val view = LocalView.current
     val animate by rememberAnimationsEnabled()
-    val shouldMorph = remember(context, firstRunMorph) { firstRunMorph ?: !hasSeenTodayBarHint(context) }
-    val shrink = remember(shouldMorph) { Animatable(if (shouldMorph) 0f else 1f) }
+    val shrink = remember { Animatable(0f) }
     val landing = remember { Animatable(0f) }
     val tappable by remember(shrink) { derivedStateOf { shrink.value < 0.5f } }
-    LaunchedEffect(shouldMorph, animate) {
-        if (!shouldMorph) {
-            shrink.snapTo(1f)
-            return@LaunchedEffect
-        }
+    LaunchedEffect(animate) {
         delay(BAR_SHRINK_DELAY_MS)
-        markTodayBarHintSeen(context)
         if (!animate) {
             shrink.snapTo(1f)
             return@LaunchedEffect
@@ -140,7 +113,7 @@ internal fun TodayBar(
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .padding(start = PILL_SIDE, end = PILL_SIDE + EDIT_BUTTON_RESERVE, bottom = PILL_MARGIN)
+            .padding(start = PILL_SIDE, end = PILL_SIDE, bottom = PILL_MARGIN)
             .height(PILL_HEIGHT)
     ) {
         val compactPx = with(density) { BAR_COMPACT_WIDTH.toPx() }
@@ -221,20 +194,27 @@ internal fun TodayBar(
 }
 
 /**
- * Edit Discover: a compact round button at the bottom right shown immediately on open (no 1.5s delay) and stepping
- * aside while editing.
+ * Edit Discover: a round button at the bottom right, in the bar's body color, that comes in as the bar goes down to
+ * Back and Settings (with animations off, when the bar does: sooner it would sit on the full bar's Settings button)
+ * and steps aside while editing.
  */
 @Composable
 internal fun EditButton(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val animate by rememberAnimationsEnabled()
+    var ready by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(BAR_SHRINK_DELAY_MS + if (animate) SEARCH_MILLIS / 2 else 0)
+        ready = true
+    }
+    val targetVisible = visible && ready
     val shownState = animateFloatAsState(
-        if (visible) 1f else 0f,
+        if (targetVisible) 1f else 0f,
         if (animate) spring(dampingRatio = 0.7f, stiffness = 500f) else snap(),
         label = "edit button"
     )
-    val mounted by remember(visible, shownState) {
-        derivedStateOf { shownState.value > 0f || visible }
+    val mounted by remember(targetVisible, shownState) {
+        derivedStateOf { shownState.value > 0f || targetVisible }
     }
     if (!mounted) return
     Box(

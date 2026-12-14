@@ -50,10 +50,6 @@ data class IntelligentSearchSettings(
     val filesThumbnails: Boolean = SettingsManager.FILES_THUMBNAILS.default,
     val bottomSearch: Boolean = SettingsManager.BOTTOM_SEARCH.default,
     val bottomSearchResult: Boolean = SettingsManager.BOTTOM_SEARCH_RESULT.default,
-    val tutorialCompleted: Boolean = SettingsManager.TUTORIAL_COMPLETED.default,
-    val forceTutorial: Boolean = SettingsManager.FORCE_TUTORIAL.default,
-    val tutorialStep: Int = SettingsManager.TUTORIAL_STEP.default,
-    val widgetShowVoice: Boolean = SettingsManager.WIDGET_SHOW_VOICE.default,
     val searchPills: String = SettingsManager.SEARCH_PILLS.default,
     val widgetThemeStyle: String = SettingsManager.WIDGET_THEME_STYLE.default,
     val hiddenApps: Set<String> = SettingsManager.HIDDEN_APPS.default,
@@ -68,16 +64,12 @@ data class IntelligentSearchSettings(
     val contextAwareQuickApps: Boolean = SettingsManager.CONTEXT_AWARE_QUICK_APPS.default,
     val smartClipboardSuggestions: Boolean = SettingsManager.SMART_CLIPBOARD_SUGGESTIONS.default,
     val activeIconPack: String = SettingsManager.ACTIVE_ICON_PACK.default,
-    val searchOverlayEnabled: Boolean = SettingsManager.SEARCH_OVERLAY_ENABLED.default,
     val customIconPills: String = SettingsManager.CUSTOM_ICON_PILLS.default,
-    val neverShowIconPackWarning: Boolean = SettingsManager.NEVER_SHOW_ICON_PACK_WARNING.default,
     val searchPreviousSearches: Boolean = SettingsManager.SEARCH_PREVIOUS_SEARCHES.default,
     val customBangsJson: String = SettingsManager.CUSTOM_BANGS_JSON.default,
     val webShortcutTriggerSymbol: String = SettingsManager.WEB_SHORTCUT_TRIGGER_SYMBOL.default,
     val matrixAnimationEnabled: Boolean = SettingsManager.MATRIX_ANIMATION_ENABLED.default,
-    val backToSearchOverlay: Boolean = SettingsManager.BACK_TO_SEARCH_OVERLAY.default,
-    val disabledWebShortcuts: Set<String> = SettingsManager.DISABLED_WEB_SHORTCUTS.default,
-    val vibrationEnabled: Boolean = SettingsManager.VIBRATION.default
+    val disabledWebShortcuts: Set<String> = SettingsManager.DISABLED_WEB_SHORTCUTS.default
 )
 
 /**
@@ -378,19 +370,17 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         /** The declared setting stored under [storedName] (canonical or legacy spelling), if any. */
         fun keyFor(storedName: String): SettingKey<*>? = BY_STORED_NAME[storedName]
 
-        /** Stored names (canonical + legacy) of the 44 keys read by [snapshotOf]. */
+        /** Stored names (canonical + legacy) of the 36 keys read by [snapshotOf]. */
         private val SNAPSHOT_STORED_NAMES: Set<String> = listOf<SettingKey<*>>(
             THEME, SEARCH_APPS, SEARCH_CONTACTS, SEARCH_FILES, SEARCH_WEB, SEARCH_CALCULATOR,
             BACKGROUND_BLUR, SHOW_WALLPAPER, BACKGROUND_TRANSPARENCY, PILL_OPACITY, SEARCH_ENGINE,
             CUSTOM_SEARCH_ENGINE_URL, FILES_HIDDEN_FILES, FILES_THUMBNAILS, BOTTOM_SEARCH,
-            BOTTOM_SEARCH_RESULT, TUTORIAL_COMPLETED, FORCE_TUTORIAL, TUTORIAL_STEP,
-            WIDGET_SHOW_VOICE, SEARCH_PILLS, WIDGET_THEME_STYLE, HIDDEN_APPS, APP_QUICK_LAUNCH,
+            BOTTOM_SEARCH_RESULT, SEARCH_PILLS, WIDGET_THEME_STYLE, HIDDEN_APPS, APP_QUICK_LAUNCH,
             CONTACT_DIRECT_CALL, APP_FUZZY_SEARCH, QUICK_SEARCH_HORIZONTAL, WEB_RESULTS_COUNT,
             CONTACT_RESULTS_COUNT, FILE_RESULTS_COUNT, SHORTCUT_RESULTS_COUNT,
             CONTEXT_AWARE_QUICK_APPS, SMART_CLIPBOARD_SUGGESTIONS, ACTIVE_ICON_PACK,
-            SEARCH_OVERLAY_ENABLED, CUSTOM_ICON_PILLS, NEVER_SHOW_ICON_PACK_WARNING,
-            SEARCH_PREVIOUS_SEARCHES, CUSTOM_BANGS_JSON, WEB_SHORTCUT_TRIGGER_SYMBOL,
-            MATRIX_ANIMATION_ENABLED, BACK_TO_SEARCH_OVERLAY, DISABLED_WEB_SHORTCUTS, VIBRATION
+            CUSTOM_ICON_PILLS, SEARCH_PREVIOUS_SEARCHES, CUSTOM_BANGS_JSON,
+            WEB_SHORTCUT_TRIGGER_SYMBOL, MATRIX_ANIMATION_ENABLED, DISABLED_WEB_SHORTCUTS
         ).flatMapTo(HashSet(64)) { it.allNames }
 
         /**
@@ -657,10 +647,6 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         filesThumbnails = sp[FILES_THUMBNAILS],
         bottomSearch = sp[BOTTOM_SEARCH],
         bottomSearchResult = sp[BOTTOM_SEARCH_RESULT],
-        tutorialCompleted = sp[TUTORIAL_COMPLETED],
-        forceTutorial = sp[FORCE_TUTORIAL],
-        tutorialStep = sp[TUTORIAL_STEP],
-        widgetShowVoice = sp[WIDGET_SHOW_VOICE],
         searchPills = sp[SEARCH_PILLS],
         widgetThemeStyle = sp[WIDGET_THEME_STYLE],
         hiddenApps = sp[HIDDEN_APPS],
@@ -675,16 +661,12 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         contextAwareQuickApps = sp[CONTEXT_AWARE_QUICK_APPS],
         smartClipboardSuggestions = sp[SMART_CLIPBOARD_SUGGESTIONS],
         activeIconPack = sp[ACTIVE_ICON_PACK],
-        searchOverlayEnabled = sp[SEARCH_OVERLAY_ENABLED],
         customIconPills = sp[CUSTOM_ICON_PILLS],
-        neverShowIconPackWarning = sp[NEVER_SHOW_ICON_PACK_WARNING],
         searchPreviousSearches = sp[SEARCH_PREVIOUS_SEARCHES],
         customBangsJson = sp[CUSTOM_BANGS_JSON],
         webShortcutTriggerSymbol = sp[WEB_SHORTCUT_TRIGGER_SYMBOL],
         matrixAnimationEnabled = sp[MATRIX_ANIMATION_ENABLED],
-        backToSearchOverlay = sp[BACK_TO_SEARCH_OVERLAY],
-        disabledWebShortcuts = sp[DISABLED_WEB_SHORTCUTS],
-        vibrationEnabled = sp[VIBRATION]
+        disabledWebShortcuts = sp[DISABLED_WEB_SHORTCUTS]
     )
 
     private class DirectBootMirror(
@@ -761,8 +743,29 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         }
     }
 
+    private val declaredKeysByName: Map<String, SettingKey<*>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ALL.associateBy { it.name }
+    }
+
+    @Suppress("UNCHECKED_CAST")
     private fun copyEntry(from: SharedPreferences, to: SharedPreferences, name: String) {
-        to.edit { if (from.contains(name)) putEntry(this, name, from.all[name]) else remove(name) }
+        to.edit {
+            if (!from.contains(name)) {
+                remove(name)
+                return@edit
+            }
+            val typedKey = declaredKeysByName[name]
+            if (typedKey != null) {
+                val value = typedKey.readRaw(from, name)
+                if (value != null) {
+                    (typedKey as SettingKey<Any>).writeRaw(this, value)
+                } else {
+                    remove(name)
+                }
+            } else {
+                putEntry(this, name, from.all[name])
+            }
+        }
     }
 
     private fun putEntry(editor: SharedPreferences.Editor, name: String, value: Any?) {

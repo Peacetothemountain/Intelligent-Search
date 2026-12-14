@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import android.content.SharedPreferences
@@ -39,7 +40,7 @@ fun WebSearchScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val ioDispatcher = if (android.os.Build.FINGERPRINT == "robolectric") Dispatchers.Unconfined else Dispatchers.IO
+    val ioDispatcher = if (isRobolectricTest) Dispatchers.Unconfined else Dispatchers.IO
     val density = LocalDensity.current
     val imeInsets = WindowInsets.ime
     val blurOn = rememberProgressiveBlurOn()

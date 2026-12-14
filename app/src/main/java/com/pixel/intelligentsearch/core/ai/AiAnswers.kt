@@ -84,13 +84,13 @@ class AiAnswers internal constructor(
 
     val provider: AiProvider get() = AiProvider.fromId(settings[SettingsManager.AI_PROVIDER])
 
-    /** Why asking isn't possible right now, or null when it is. */
-    fun unavailableReason(): AiProblem? {
+    /** Why asking isn't possible right now for [targetProvider], or null when it is. */
+    fun unavailableReason(targetProvider: AiProvider = provider): AiProblem? {
         if (!settings[SettingsManager.AI_ANSWERS_ENABLED]) return AiProblem.OFF
         return when (NetworkPolicy.aiBlock(settings.prefs)) {
             NetworkPolicy.Block.TOR -> AiProblem.TOR
             NetworkPolicy.Block.WEB_OFF, NetworkPolicy.Block.WEB_SUGGESTIONS_OFF -> AiProblem.WEB_OFF
-            null -> AiProblem.NO_KEY.takeUnless { vault.has(provider) }
+            null -> AiProblem.NO_KEY.takeUnless { vault.has(targetProvider) }
         }
     }
 
@@ -101,11 +101,12 @@ class AiAnswers internal constructor(
     /**
      * Asks [query]'s question (see [questionIn]): only ever called from the user's tap. Emits [AiAnswerState.Asking],
      * then the answer as it streams in, ending done or failed. Runs on the IO dispatcher; cancelling stops the request.
+     * Passing [providerOverride] routes this single request without mutating the user's preferred provider setting.
      */
-    fun ask(query: String): Flow<AiAnswerState> = channelFlow {
-        val provider = provider
+    fun ask(query: String, providerOverride: AiProvider? = null): Flow<AiAnswerState> = channelFlow {
+        val provider = providerOverride ?: provider
         val question = questionIn(query)
-        val blocked = unavailableReason()
+        val blocked = unavailableReason(provider)
         if (question == null || blocked != null) {
             send(AiAnswerState.Failed(provider, query.trim(), blocked ?: AiProblem.OFF))
             return@channelFlow

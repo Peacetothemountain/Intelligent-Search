@@ -93,7 +93,7 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                         item {
                             SettingsRowToggle(
                                 title = "Apps",
-                                subtitle = "Search Installed Applications.",
+                                subtitle = "Search the Apps on Your Phone.",
                                 icon = Symbols.Outlined.Apps,
                                 isChecked = searchApps,
                                 onCheckedChange = { searchApps = it },

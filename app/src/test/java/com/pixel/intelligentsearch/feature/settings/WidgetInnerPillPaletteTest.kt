@@ -40,7 +40,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 
 /**
- * Color Studio's Inner Pill & Circle palette: shown only for the Material design, under the search bar's own palette.
+ * Color Studio's Inner Pill and Circle palette: shown only for the Material design, under the search bar's own palette.
  * Its switch forces the pill and circle to one color, the default #121212 until another is picked or typed.
  */
 @HiltAndroidTest
@@ -102,7 +102,7 @@ class WidgetInnerPillPaletteTest {
     }
 
     private fun typeHex(hex: String) {
-        compose.onNodeWithContentDescription("Edit Inner Pill & Circle Hex").performClick()
+        compose.onNodeWithContentDescription("Edit Inner Pill and Circle Hex").performClick()
         advance()
         compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement(hex)
         advance()
@@ -121,14 +121,14 @@ class WidgetInnerPillPaletteTest {
         openEditor()
         tap("Colors")
         compose.onNodeWithText("Search Bar Color Palette").assertExists()
-        compose.onNodeWithText("Inner Pill & Circle Color Palette").assertDoesNotExist()
-        compose.onNodeWithText("Inner Pill & Circle State").assertDoesNotExist()
+        compose.onNodeWithText("Inner Pill and Circle Color").assertDoesNotExist()
+        compose.onNodeWithText("Solid Inner Pill and Circle").assertDoesNotExist()
 
         tap("Material Design")
         tap("Colors")
         compose.onNodeWithText("Search Bar Color Palette").assertExists()
-        compose.onNodeWithText("Inner Pill & Circle Color Palette").assertExists()
-        compose.onNodeWithText("Inner Pill & Circle State").assertExists()
+        compose.onNodeWithText("Inner Pill and Circle Color").assertExists()
+        compose.onNodeWithText("Solid Inner Pill and Circle").assertExists()
     }
 
     /** TalkBack reads the hex row, which opens an editor, as a button, not as an unchosen radio button. */
@@ -137,7 +137,7 @@ class WidgetInnerPillPaletteTest {
         materialCustom().commit()
         openEditor()
         tap("Colors")
-        val hexRow = compose.onNodeWithContentDescription("Edit Inner Pill & Circle Hex").fetchSemanticsNode()
+        val hexRow = compose.onNodeWithContentDescription("Edit Inner Pill and Circle Hex").fetchSemanticsNode()
         var node: androidx.compose.ui.semantics.SemanticsNode? = hexRow
         var role: androidx.compose.ui.semantics.Role? = null
         var selectable = false
@@ -189,7 +189,7 @@ class WidgetInnerPillPaletteTest {
         tap("Colors")
         compose.onNodeWithText("Default").assertExists()
 
-        tap("Inner Pill & Circle State")
+        tap("Solid Inner Pill and Circle")
         compose.onNodeWithText("Default").assertDoesNotExist()
         compose.onNodeWithText("Save").performClick()
         advance()

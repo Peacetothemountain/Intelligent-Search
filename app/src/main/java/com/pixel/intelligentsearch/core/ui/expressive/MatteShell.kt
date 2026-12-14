@@ -362,7 +362,11 @@ object MatteGrain {
      * about 1 MB. `MatteShellGoldenTest` turns it back on to pin the grain itself.
      */
     @Volatile
-    var drawn: Boolean = System.getProperty("intelligentsearch.matteGrain") != "off"
+    var drawn: Boolean = if (com.pixel.intelligentsearch.BuildConfig.DEBUG) {
+        System.getProperty("intelligentsearch.matteGrain") != "off"
+    } else {
+        true
+    }
 
     /** One screen pixel per grain cell, too fine to see as specks on any screen: a matte finish, not a texture. */
     @Suppress("UNUSED_PARAMETER")

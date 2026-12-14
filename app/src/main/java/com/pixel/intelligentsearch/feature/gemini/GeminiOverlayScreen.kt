@@ -1,76 +1,33 @@
 package com.pixel.intelligentsearch.feature.gemini
 
 import android.net.Uri
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.InputTransformation
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.maxLengthTrim
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,61 +35,34 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.intelligentsearch.core.ai.AiAnswerState
-import com.pixel.intelligentsearch.core.ai.AiAnswers
 import com.pixel.intelligentsearch.core.haptics.PixelHapticEngine
-import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
-import com.pixel.intelligentsearch.core.ui.symbols.Symbols
-import com.pixel.intelligentsearch.feature.settings.TextButton
-import com.pixel.intelligentsearch.feature.settings.bouncyClickable
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -152,15 +82,28 @@ internal const val GEMINI_OVERLAY_CLOSE_TAG = "gemini_overlay_close"
 internal val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 internal val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
 
-/** How long the screen squeezes in before the pill bursts out of it (the squeeze peaks at ~100ms). */
-private const val OPENING_SQUEEZE_LEAD_MS = 70L
+// Material 3 Expressive motion specs (aligned with AndroidX ExpressiveMotionTokens):
+// Effects springs are strictly critically damped (dampingRatio = 1.0f) so opacity never overshoots,
+// while spatial springs carry weighted expressive bounce (0.72..0.80 damping) for tactile emergence.
+private val ExpressiveEffectsAppearSpec = spring<Float>(dampingRatio = 1.0f, stiffness = 1600f)
+private val ExpressiveOrbBloomSpec = spring<Float>(dampingRatio = 0.72f, stiffness = 560f)
+private val ExpressiveTrackUnfurlSpec = spring<Float>(dampingRatio = 0.80f, stiffness = 480f)
+private val ExpressiveInnerButtonsSpec = spring<Float>(dampingRatio = 0.76f, stiffness = 580f)
+private val ExpressiveOuterButtonsSpec = spring<Float>(dampingRatio = 0.74f, stiffness = 540f)
 
 /**
- * Suspends until two frames have been presented: the overlay window's first frames carry the activity
- * launch and the shaders' compile, and an animation clock started before them loses its opening.
+ * Brief optical squeeze lead before the center orb blooms out of the rising aurora cradle.
+ * Paired with single-frame presentation sync and the 85ms squeeze peak so the haptic click lands
+ * directly on hero orb emergence without perceived cold-launch lag.
  */
-private suspend fun awaitFirstPresentedFrames() {
-    withFrameNanos { }
+private const val OPENING_SQUEEZE_LEAD_MS = 28L
+private const val OPENING_SQUEEZE_HELD_LEAD_MS = 12L
+
+/**
+ * Suspends until the overlay window's first frame is presented so the opening clock begins cleanly
+ * at t = 0 without losing its opening frames while avoiding unnecessary multi-frame launch latency.
+ */
+private suspend fun awaitFirstPresentedFrame() {
     withFrameNanos { }
 }
 
@@ -347,6 +290,10 @@ internal fun GeminiOverlayScreen(
     val scheme = MaterialTheme.colorScheme
     val palette = remember(scheme) { geminiOverlayPalette(scheme) }
     val animationsEnabled by rememberAnimationsEnabled()
+    val powerSaveMode by rememberPowerSaveMode()
+    val thermalThrottle by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val lowPowerShaders = previewBurst == null &&
+        (powerSaveMode || thermalThrottle >= ADPFThermalManager.ThermalThrottleLevel.MODERATE)
     val context = LocalContext.current
     val view = LocalView.current
     val playTapHaptic = remember(context, view) {
@@ -367,20 +314,24 @@ internal fun GeminiOverlayScreen(
         onImeDismissedEmpty = onImeDismissedEmpty
     )
 
-    // Center-out staggered opening clocks (`0..295ms`), synchronized with the unified 1250ms opening wave.
+    // Center-out Material 3 Expressive spatial & effects clocks, synchronized with the 1200ms opening wave.
+    // waveDismissFade stays 1.0 during open so the conformal bezel squeeze + aurora ignite immediately on frame 1
+    // (never choked by the pill's 28ms emergence lead) and smoothly fades any in-flight wave on dismiss.
     val scrimAppear = remember { Animatable(if (animationsEnabled || holdOpening) 0f else 1f) }
+    val waveDismissFade = remember { Animatable(1f) }
     val orbBloom = remember { Animatable(if (animationsEnabled || holdOpening) 0f else 1f) }
     val trackUnfurl = remember { Animatable(if (animationsEnabled || holdOpening) 0f else 1f) }
     val innerButtons = remember { Animatable(if (animationsEnabled || holdOpening) 0f else 1f) }
     val outerButtons = remember { Animatable(if (animationsEnabled || holdOpening) 0f else 1f) }
 
-    // If holdOpening already paused the window while prefetching a clean screen, first frames were already presented.
+    // If holdOpening already paused the window while prefetching a clean screen, first frame was already presented.
     var heldBeforeOpen by remember(rippleTrigger) { mutableStateOf(holdOpening) }
     if (holdOpening) heldBeforeOpen = true
 
     LaunchedEffect(closing, rippleTrigger, animationsEnabled, holdOpening) {
         if (holdOpening && !closing) {
             scrimAppear.snapTo(0f)
+            waveDismissFade.snapTo(1f)
             orbBloom.snapTo(0f)
             trackUnfurl.snapTo(0f)
             innerButtons.snapTo(0f)
@@ -390,6 +341,7 @@ internal fun GeminiOverlayScreen(
         if (!animationsEnabled) {
             val target = if (closing) 0f else 1f
             scrimAppear.snapTo(target)
+            waveDismissFade.snapTo(target)
             orbBloom.snapTo(target)
             trackUnfurl.snapTo(target)
             innerButtons.snapTo(target)
@@ -397,48 +349,62 @@ internal fun GeminiOverlayScreen(
             return@LaunchedEffect
         }
         if (closing) {
+            // Reverse-choreographed collapse finishing within DISMISS_MS (210ms):
+            // outer buttons tuck -> inner buttons -> track folds into orb -> orb & aurora exhale.
             coroutineScope {
-                val spec = tween<Float>(durationMillis = 190, easing = EmphasizedAccelerate)
-                launch { scrimAppear.animateTo(0f, spec) }
-                launch { orbBloom.animateTo(0f, spec) }
-                launch { trackUnfurl.animateTo(0f, spec) }
-                launch { innerButtons.animateTo(0f, spec) }
-                launch { outerButtons.animateTo(0f, spec) }
+                launch { outerButtons.animateTo(0f, tween(130, easing = EmphasizedAccelerate)) }
+                launch {
+                    delay(18L)
+                    innerButtons.animateTo(0f, tween(130, easing = EmphasizedAccelerate))
+                }
+                launch {
+                    delay(34L)
+                    trackUnfurl.animateTo(0f, tween(140, easing = EmphasizedAccelerate))
+                }
+                launch {
+                    delay(48L)
+                    orbBloom.animateTo(0f, tween(145, easing = EmphasizedAccelerate))
+                }
+                launch {
+                    delay(48L)
+                    scrimAppear.animateTo(0f, tween(145, easing = EmphasizedAccelerate))
+                }
+                launch { waveDismissFade.animateTo(0f, tween(160, easing = EmphasizedAccelerate)) }
             }
         } else {
             scrimAppear.snapTo(0f)
+            waveDismissFade.snapTo(1f)
             orbBloom.snapTo(0f)
             trackUnfurl.snapTo(0f)
             innerButtons.snapTo(0f)
             outerButtons.snapTo(0f)
-            // Start on the first frame actually on screen (the window's first frames carry the launch and
-            // shader-compile hitch), unless holdOpening already waited for those frames.
-            if (!heldBeforeOpen) awaitFirstPresentedFrames()
-            // The screen squeezes in first (see GeminiOpeningEdgeWave); when prefetch already held opening,
-            // trim the lead so the pill pops out crisply without feeling sluggish.
-            delay(if (heldBeforeOpen) 25L else OPENING_SQUEEZE_LEAD_MS)
+            // Start cleanly on the first presented frame unless holdOpening already waited for it.
+            if (!heldBeforeOpen) awaitFirstPresentedFrame()
+            // Conformal bezel squeeze and aurora ignite immediately on frame 1; after a crisp optical lead,
+            // the orb blooms out of the rising cradle followed by a tight 16/32/64ms spatial spring cascade.
+            delay(if (heldBeforeOpen) OPENING_SQUEEZE_HELD_LEAD_MS else OPENING_SQUEEZE_LEAD_MS)
             coroutineScope {
-                launch { scrimAppear.animateTo(1f, tween(240, easing = EmphasizedDecelerate)) }
-                launch { orbBloom.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 380f)) }
+                launch { scrimAppear.animateTo(1f, ExpressiveEffectsAppearSpec) }
+                launch { orbBloom.animateTo(1f, ExpressiveOrbBloomSpec) }
                 launch {
-                    delay(20L)
-                    trackUnfurl.animateTo(1f, tween(220, easing = EmphasizedDecelerate))
+                    delay(16L)
+                    trackUnfurl.animateTo(1f, ExpressiveTrackUnfurlSpec)
                 }
                 launch {
-                    delay(40L)
-                    innerButtons.animateTo(1f, tween(210, easing = EmphasizedDecelerate))
+                    delay(32L)
+                    innerButtons.animateTo(1f, ExpressiveInnerButtonsSpec)
                 }
                 launch {
-                    delay(75L)
-                    outerButtons.animateTo(1f, tween(220, easing = EmphasizedDecelerate))
+                    delay(64L)
+                    outerButtons.animateTo(1f, ExpressiveOuterButtonsSpec)
                 }
             }
         }
     }
 
-    // Single authoritative opening timeline (`0..OPENING_WAVE_SECONDS` = 1250ms): drives BOTH the
-    // full-screen official Google wave AND the bubble sparkle wave in exact lockstep, then rests
-    // cleanly on Pill without automatically opening AskBar.
+    // Single authoritative opening timeline (`0..OPENING_WAVE_SECONDS` = 1200ms): drives BOTH the
+    // full-screen volumetric aurora + bezel squeeze AND the orb starlight crown in exact lockstep,
+    // then rests cleanly on Pill without automatically opening AskBar.
     val burstProgress = remember { Animatable(previewBurst?.first ?: 0f) }
     val burstStrength = remember { Animatable(previewBurst?.second ?: 0f) }
     val latestOnOpeningSqueeze by rememberUpdatedState(onOpeningSqueeze)
@@ -450,7 +416,7 @@ internal fun GeminiOverlayScreen(
             return@LaunchedEffect
         }
         if (closing) {
-            // Stop advancing the opening wave; visibilityAlpha fades any in-flight wave cleanly with scrimAppear.
+            // Stop advancing the opening wave; waveDismissFade fades any in-flight wave cleanly to zero.
             return@LaunchedEffect
         }
         if (holdOpening) {
@@ -469,9 +435,9 @@ internal fun GeminiOverlayScreen(
         }
         burstProgress.snapTo(0f)
         burstStrength.snapTo(0f)
-        if (!heldBeforeOpen) awaitFirstPresentedFrames()
+        if (!heldBeforeOpen) awaitFirstPresentedFrame()
         burstStrength.snapTo(1f)
-        // The squeeze haptic swells as the screen pinches in and clicks at its peak.
+        // The squeeze haptic swells as the screen pinches in and clicks right as the hero orb blooms.
         if (!squeezePlayedForTrigger) {
             squeezePlayedForTrigger = true
             latestOnOpeningSqueeze()
@@ -571,16 +537,17 @@ internal fun GeminiOverlayScreen(
                 }
             }
     ) {
-        // Full-screen conformal hardware-bezel opening aurora + curved-row bottom sparkle matrix.
+        // Full-screen conformal hardware-bezel opening aurora + turbulent bottom sparkle cradle.
         // Kept mounted while active so tapping '+' or dismissing mid-wave fades gracefully via visibilityAlpha,
         // and unmounted once the opening wave finishes (>= 0.998f) to free the full-screen draw node.
-        if (showOpeningWave) {
+        if (showOpeningWave && (animationsEnabled || previewBurst != null)) {
             GeminiOpeningEdgeWave(
                 palette = palette,
                 burstProgress = { burstProgress.value },
                 burstStrength = { burstStrength.value },
-                visibilityAlpha = { layerAAlphaState.value * scrimAppear.value.coerceIn(0f, 1f) },
-                allowPreview = previewBurst != null
+                visibilityAlpha = { (layerAAlphaState.value * waveDismissFade.value).coerceIn(0f, 1f) },
+                allowPreview = previewBurst != null,
+                lowPower = lowPowerShaders
             )
         }
 
@@ -648,7 +615,7 @@ internal fun GeminiOverlayScreen(
                         pillToBarMorph.animateTo(
                             targetValue = target,
                             animationSpec = tween(
-                                durationMillis = if (isPillBase) 260 else 340,
+                                durationMillis = if (isPillBase) 240 else 310,
                                 easing = LinearEasing
                             )
                         )
@@ -722,7 +689,9 @@ internal fun GeminiOverlayScreen(
                                     onDismiss()
                                 },
                                 floatingLiveAvailable = floatingLiveAvailableProvider(),
-                                onOpenCamera = onOpenCamera
+                                onOpenCamera = onOpenCamera,
+                                effectsAlpha = { scrimAppear.value },
+                                lowPower = lowPowerShaders
                             )
                         }
                     }

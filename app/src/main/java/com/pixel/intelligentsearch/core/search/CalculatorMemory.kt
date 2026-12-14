@@ -31,13 +31,17 @@ class CalculatorMemory internal constructor(private val storeProvider: () -> Sha
     @Volatile
     private var loaded: List<Entry>? = null
 
+    /** True once saved results have been loaded into memory (or updated in-process). */
+    val isLoaded: Boolean get() = loaded != null
+
     /** Warms the in-memory cache off the main thread so the first calculation doesn't touch disk on Main. */
     fun preload() {
         entries()
     }
 
-    private fun entries(): List<Entry> {
+    private fun entries(allowDiskRead: Boolean = true): List<Entry> {
         loaded?.let { return it }
+        if (!allowDiskRead) return emptyList()
         synchronized(lock) {
             loaded?.let { return it }
             return read().also { loaded = it }
@@ -60,8 +64,14 @@ class CalculatorMemory internal constructor(private val storeProvider: () -> Sha
     /** The kept results, newest first. */
     val earlier: List<Entry> get() = entries()
 
+    /** The kept results when already loaded or when [allowDiskRead] permits synchronous SharedPreferences load. */
+    fun earlier(allowDiskRead: Boolean): List<Entry> = entries(allowDiskRead)
+
     /** The last result, which "ans" stands for. */
     val ans: Entry? get() = entries().firstOrNull()
+
+    /** The last result when already loaded or when [allowDiskRead] permits synchronous SharedPreferences load. */
+    fun ans(allowDiskRead: Boolean): Entry? = entries(allowDiskRead).firstOrNull()
 
     /** Keeps a result as the newest. The same result again moves to the front rather than being listed twice. */
     fun keep(shown: String, value: Double) {
@@ -77,13 +87,17 @@ class CalculatorMemory internal constructor(private val storeProvider: () -> Sha
         }
     }
 
+    /** Whether [query] mentions "ans" as a standalone word regardless of whether memory is loaded. */
+    fun mentionsAns(query: String): Boolean = ANS.containsMatchIn(query)
+
     /** Whether [query] has "ans" in it as a word of its own ("answer" and "cans" do not). */
-    fun usesAns(query: String): Boolean = ANS.containsMatchIn(query) && ans != null
+    fun usesAns(query: String, allowDiskRead: Boolean = true): Boolean =
+        ANS.containsMatchIn(query) && ans(allowDiskRead) != null
 
     /** [query] with each "ans" replaced by the last result, or null when it has none or nothing has been kept. */
-    fun withAns(query: String): String? {
+    fun withAns(query: String, allowDiskRead: Boolean = true): String? {
         if (!ANS.containsMatchIn(query)) return null
-        val last = ans ?: return null
+        val last = ans(allowDiskRead) ?: return null
         return ANS.replace(query) { "(${last.typed})" }
     }
 

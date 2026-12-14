@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.heading
@@ -42,6 +41,20 @@ internal val LocalSettingsSegmentShape = compositionLocalOf<Shape?> { null }
 /** Outer and inner corner radii of Material 3 1.5 segmented settings tiles. */
 private val SEGMENT_OUTER_RADIUS = 24.dp
 private val SEGMENT_INNER_RADIUS = 4.dp
+private val SEGMENT_SHAPE_SINGLE = RoundedCornerShape(SEGMENT_OUTER_RADIUS)
+private val SEGMENT_SHAPE_TOP = RoundedCornerShape(
+    topStart = SEGMENT_OUTER_RADIUS,
+    topEnd = SEGMENT_OUTER_RADIUS,
+    bottomEnd = SEGMENT_INNER_RADIUS,
+    bottomStart = SEGMENT_INNER_RADIUS
+)
+private val SEGMENT_SHAPE_MIDDLE = RoundedCornerShape(SEGMENT_INNER_RADIUS)
+private val SEGMENT_SHAPE_BOTTOM = RoundedCornerShape(
+    topStart = SEGMENT_INNER_RADIUS,
+    topEnd = SEGMENT_INNER_RADIUS,
+    bottomEnd = SEGMENT_OUTER_RADIUS,
+    bottomStart = SEGMENT_OUTER_RADIUS
+)
 
 /** A single segment inside [SegmentedSettingsCard], optionally revealed under a parent switch. */
 internal class SettingsSegmentEntry(
@@ -83,8 +96,9 @@ fun SegmentedSettingsCard(
     content: SettingsSegmentScope.() -> Unit
 ) {
     val entries = SettingsSegmentScope().apply(content).entries
-    val animationsOn by rememberAnimationsEnabled()
-    val cornerSpec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
+    val hasAnimatedEntries = entries.any { it.animated }
+    val animationsOn = if (hasAnimatedEntries) rememberAnimationsEnabled().value else false
+    val cornerSpec = if (animationsOn) MaterialTheme.motionScheme.fastSpatialSpec<Dp>() else null
 
     val firstVisible = entries.indexOfFirst { it.visible }
     val lastVisible = entries.indexOfLast { it.visible }
@@ -101,24 +115,25 @@ fun SegmentedSettingsCard(
             val hasVisibleAbove = firstVisible != -1 && index > firstVisible
             val gapAtTop = if (entry.visible) hasVisibleAbove else (firstVisible != -1 && index > firstVisible)
             val gapAtBottom = !entry.visible && firstVisible != -1 && index < firstVisible
-            val targetTop = if (isFirst) SEGMENT_OUTER_RADIUS else SEGMENT_INNER_RADIUS
-            val targetBottom = if (isLast) SEGMENT_OUTER_RADIUS else SEGMENT_INNER_RADIUS
-            val topRadius by if (animationsOn) {
-                animateDpAsState(targetValue = targetTop, animationSpec = cornerSpec, label = "seg_top_$index")
+            val tileShape = if (animationsOn && cornerSpec != null) {
+                val targetTop = if (isFirst) SEGMENT_OUTER_RADIUS else SEGMENT_INNER_RADIUS
+                val targetBottom = if (isLast) SEGMENT_OUTER_RADIUS else SEGMENT_INNER_RADIUS
+                val topRadius by animateDpAsState(targetValue = targetTop, animationSpec = cornerSpec, label = "seg_top_$index")
+                val bottomRadius by animateDpAsState(targetValue = targetBottom, animationSpec = cornerSpec, label = "seg_bot_$index")
+                RoundedCornerShape(
+                    topStart = topRadius.coerceAtLeast(0.dp),
+                    topEnd = topRadius.coerceAtLeast(0.dp),
+                    bottomEnd = bottomRadius.coerceAtLeast(0.dp),
+                    bottomStart = bottomRadius.coerceAtLeast(0.dp)
+                )
             } else {
-                rememberUpdatedState(targetTop)
+                when {
+                    isFirst && isLast -> SEGMENT_SHAPE_SINGLE
+                    isFirst -> SEGMENT_SHAPE_TOP
+                    isLast -> SEGMENT_SHAPE_BOTTOM
+                    else -> SEGMENT_SHAPE_MIDDLE
+                }
             }
-            val bottomRadius by if (animationsOn) {
-                animateDpAsState(targetValue = targetBottom, animationSpec = cornerSpec, label = "seg_bot_$index")
-            } else {
-                rememberUpdatedState(targetBottom)
-            }
-            val tileShape = RoundedCornerShape(
-                topStart = topRadius.coerceAtLeast(0.dp),
-                topEnd = topRadius.coerceAtLeast(0.dp),
-                bottomEnd = bottomRadius.coerceAtLeast(0.dp),
-                bottomStart = bottomRadius.coerceAtLeast(0.dp)
-            )
 
             @Composable
             fun Tile() {
@@ -183,7 +198,8 @@ fun SettingsCard(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
-                        .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
+                        // 16dp: the title starts on the same line as the row icons below it and the section headers.
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
                         .semantics { heading() }
                 )
             }

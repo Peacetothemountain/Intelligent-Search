@@ -17,7 +17,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -134,9 +133,9 @@ class VoiceNebulaWave6Test {
     }
 
     @Test
-    fun transcriptStateTransitionsCleanlyBetweenPlaceholderAndPartialWords() {
+    fun transcriptStateTransitionsCleanlyBetweenEmptyAndPartialWords() {
         val listeningBlank = voiceNebulaTranscriptState(heard = "   ", isListening = true)
-        assertEquals(VOICE_NEBULA_LISTENING_LABEL, listeningBlank.displayText)
+        assertEquals("", listeningBlank.displayText)
         assertFalse(listeningBlank.isPartialTranscript)
         assertFalse(listeningBlank.canTapToSubmit)
 
@@ -152,7 +151,7 @@ class VoiceNebulaWave6Test {
     }
 
     @Test
-    fun transcriptPillOmitsLiveRegionWhileListeningAndSubmitsOnTapWhenWordsArrive() {
+    fun transcriptPillStaysHiddenUntilWordsArriveAndSubmitsOnTapWithoutLiveRegion() {
         var pillState by mutableStateOf(voiceNebulaTranscriptState(heard = "", isListening = true))
         var submitCount = 0
 
@@ -167,13 +166,8 @@ class VoiceNebulaWave6Test {
         }
         compose.waitForIdle()
 
-        val initialNode = compose.onNodeWithTag(VOICE_NEBULA_TRANSCRIPT_PILL_TAG)
-        initialNode.assertTextContains(VOICE_NEBULA_LISTENING_LABEL)
-        initialNode.assertHasNoClickAction()
-        assertFalse(
-            "Transcript pill must not set liveRegion while listening so TalkBack never talks into the mic",
-            initialNode.fetchSemanticsNode().config.contains(SemanticsProperties.LiveRegion)
-        )
+        // Empty listening state leaves the glowing nebula unobstructed with no floating placeholder pill.
+        compose.onNodeWithTag(VOICE_NEBULA_TRANSCRIPT_PILL_TAG).assertDoesNotExist()
 
         pillState = voiceNebulaTranscriptState(heard = "nearest coffee shop", isListening = true)
         compose.waitForIdle()

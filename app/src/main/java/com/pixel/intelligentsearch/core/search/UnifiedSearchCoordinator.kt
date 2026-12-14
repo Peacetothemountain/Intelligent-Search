@@ -60,10 +60,10 @@ class UnifiedSearchCoordinator @Inject constructor(
         CurrencyRateRepository(context, settingsManager), ResultShortcutStore(settingsManager), selectionMemory
     )
 
-    private val dateMath = DateMathEngine()
-    private val worldClock = com.pixel.intelligentsearch.core.answers.WorldClock()
-    private val randomAnswers = com.pixel.intelligentsearch.core.answers.RandomAnswers()
-    private val phoneAnswers = com.pixel.intelligentsearch.core.answers.PhoneAnswers(context)
+    private val dateMath by lazy(LazyThreadSafetyMode.PUBLICATION) { DateMathEngine() }
+    private val worldClock by lazy(LazyThreadSafetyMode.PUBLICATION) { com.pixel.intelligentsearch.core.answers.WorldClock() }
+    private val randomAnswers by lazy(LazyThreadSafetyMode.PUBLICATION) { com.pixel.intelligentsearch.core.answers.RandomAnswers() }
+    private val phoneAnswers by lazy(LazyThreadSafetyMode.PUBLICATION) { com.pixel.intelligentsearch.core.answers.PhoneAnswers(context) }
 
     /** The last few calculations, which "ans" and the calculator card's Earlier row read. */
     val calculatorMemory = CalculatorMemory {
@@ -324,13 +324,16 @@ class UnifiedSearchCoordinator @Inject constructor(
         }
     }
 
+    @androidx.compose.runtime.Immutable
     data class Tier0SearchResults(
         val query: String,
         val mathResult: MathematicalExpressionEngine.MathEvaluationResult? = null,
+        val mathComplete: Boolean = true,
         val systemAction: SystemActionRouter.ActionResult? = null,
         val apps: List<AppItem> = emptyList()
     )
 
+    @androidx.compose.runtime.Immutable
     data class UnifiedSearchResults(
         val query: String,
         val mathResult: MathematicalExpressionEngine.MathEvaluationResult? = null,
@@ -401,14 +404,57 @@ class UnifiedSearchCoordinator @Inject constructor(
     fun calculatorMemoryInUse(): Boolean =
         prefs[SettingsManager.SEARCH_PREVIOUS_SEARCHES] && !com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(prefs)
 
-    private fun evaluateMath(query: String, memory: Boolean = calculatorMemoryInUse()): MathematicalExpressionEngine.MathEvaluationResult? {
+    private data class MathEvalOutcome(
+        val result: MathematicalExpressionEngine.MathEvaluationResult?,
+        val complete: Boolean
+    )
+
+    private fun evaluateMath(
+        query: String,
+        memory: Boolean = calculatorMemoryInUse(),
+        allowDiskRead: Boolean = true
+    ): MathematicalExpressionEngine.MathEvaluationResult? =
+        evaluateMathWithStatus(query, memory = memory, allowDiskRead = allowDiskRead).result
+
+    private fun evaluateMathWithStatus(
+        query: String,
+        memory: Boolean = calculatorMemoryInUse(),
+        allowDiskRead: Boolean = true
+    ): MathEvalOutcome {
+        var currencyConsultedWhileUnloaded = false
+        val ratesProvider: () -> com.pixel.intelligentsearch.core.currency.CurrencyRates = {
+            if (!allowDiskRead && !currencyRates.isLoaded) {
+                currencyConsultedWhileUnloaded = true
+            }
+            currencyRates.current()
+        }
+        val memoryUnloaded = memory && !allowDiskRead && !calculatorMemory.isLoaded
+        var memoryNeededWhileUnloaded = memoryUnloaded && calculatorMemory.mentionsAns(query)
         // "ans" stands for the last result kept; with none kept (or none to be kept) it is just a word, and no sum.
-        val ans = if (memory) calculatorMemory.withAns(query) else null
-        val result = MathematicalExpressionEngine.evaluate(ans ?: query, currencyRates::current)
-            ?: runningTotal(query, memory)
+        val ans = if (memory) calculatorMemory.withAns(query, allowDiskRead = allowDiskRead) else null
+        var result = MathematicalExpressionEngine.evaluate(ans ?: query, ratesProvider)
+        if (result == null) {
+            val part = CalculatorMemory.finishedPart(query)
+            if (part != null && memoryUnloaded &&
+                (CalculatorMemory.isPlainNumber(part) || calculatorMemory.mentionsAns(part))
+            ) {
+                memoryNeededWhileUnloaded = true
+            }
+            result = runningTotal(query, memory, allowDiskRead, ratesProvider)
+        }
         (result as? MathematicalExpressionEngine.MathEvaluationResult.UnitConversion)?.currencyRates
             ?.let(currencyRates::onCurrencyConverted)
-        return result
+        return MathEvalOutcome(
+            result = result,
+            complete = !currencyConsultedWhileUnloaded && !memoryNeededWhileUnloaded
+        )
+    }
+
+    /** Evaluates math/unit conversions without calculator memory (for system GlobalSearchProvider). */
+    fun evaluateMathSync(rawQuery: String): MathematicalExpressionEngine.MathEvaluationResult? {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return null
+        return evaluateMath(query, memory = false)
     }
 
     /**
@@ -416,14 +462,22 @@ class UnifiedSearchCoordinator @Inject constructor(
      * while the next number is chosen. A bare number counts only once there are earlier results to add to it, so
      * "5-" alone stays a search.
      */
-    private fun runningTotal(query: String, memory: Boolean): MathematicalExpressionEngine.MathEvaluationResult? {
+    private fun runningTotal(
+        query: String,
+        memory: Boolean,
+        allowDiskRead: Boolean = true,
+        ratesProvider: () -> com.pixel.intelligentsearch.core.currency.CurrencyRates = currencyRates::current
+    ): MathematicalExpressionEngine.MathEvaluationResult? {
         val part = CalculatorMemory.finishedPart(query) ?: return null
         if (CalculatorMemory.isPlainNumber(part)) {
-            if (!memory || calculatorMemory.earlier.isEmpty()) return null
+            if (!memory || calculatorMemory.earlier(allowDiskRead).isEmpty()) return null
             val value = CalculatorMemory.plainValue(part) ?: return null
             return MathematicalExpressionEngine.MathEvaluationResult.Computation(part, part, value)
         }
-        val total = MathematicalExpressionEngine.evaluate((if (memory) calculatorMemory.withAns(part) else null) ?: part, currencyRates::current)
+        val total = MathematicalExpressionEngine.evaluate(
+            (if (memory) calculatorMemory.withAns(part, allowDiskRead = allowDiskRead) else null) ?: part,
+            ratesProvider
+        )
         return total as? MathematicalExpressionEngine.MathEvaluationResult.Computation
     }
 
@@ -519,7 +573,14 @@ class UnifiedSearchCoordinator @Inject constructor(
         )
         replaceShortcutItems(SearchScoringEngine.EntityDomain.FILE, items)
         filesByType = byType
+        filesIndexPopulated = true
     }
+
+    /** True once [replaceFiles] has been populated at least once for this process. */
+    @Volatile
+    private var filesIndexPopulated: Boolean = false
+
+    fun hasIndexedFiles(): Boolean = filesIndexPopulated || fileRadixTree.size > 0
 
     /** Every indexed file grouped by its type, for O(1) lookup in [searchFilesOfType]. */
     @Volatile
@@ -615,7 +676,7 @@ class UnifiedSearchCoordinator @Inject constructor(
             val item = ofType[i]
             if (!item.containsAllFoldedTokens(tokens)) continue
             val file = item.payload as? FileItem ?: continue
-            val totalScore = scoreItem(preparedQuery, item, shortcuts, now, learnedQuery).totalScore
+            val totalScore = scoreItemTotal(preparedQuery, item, shortcuts, now, learnedQuery)
             scored.add(ScoredCandidate(file, totalScore))
         }
         scored.sortByDescending { it.score }
@@ -825,20 +886,18 @@ class UnifiedSearchCoordinator @Inject constructor(
     }
 
     /**
-     * Scores [item] for [preparedQuery] using its precomputed fields, short-circuiting zero-score misses and
-     * computing usage, recency, learned picks, and pin fields once without chaining
-     * [SearchScoringEngine.ScoringMetadata.copy].
+     * Zero-allocation scalar scoring path used across all hot ranking loops (Tier 0, full search, apps, contacts).
      */
-    private fun scoreItem(
+    private fun scoreItemTotal(
         preparedQuery: SearchScoringEngine.PreparedQuery,
         item: SearchItem,
         shortcuts: ResultShortcuts,
         now: Long,
         learnedQuery: String,
         nonBlocking: Boolean = false
-    ): SearchScoringEngine.ScoreBreakdown {
+    ): Float {
         val signedScore = SearchScoringEngine.computeItemMatchScore(preparedQuery, item)
-        if (signedScore == 0.0f) return SearchScoringEngine.ScoreBreakdown.ZERO
+        if (signedScore == 0.0f) return 0.0f
         val subtitleOnly = signedScore < 0.0f
         val matchScore = if (subtitleOnly) -signedScore else signedScore
 
@@ -852,8 +911,6 @@ class UnifiedSearchCoordinator @Inject constructor(
             launchCount = appUsageNow.daysUsed
             lastUsedMs = maxOf(appUsageNow.lastUsedMs, memoryEntry?.lastMs ?: 0L)
         } else if (memoryEntry != null) {
-            // Without Usage Access (and for contacts/files), fall back to SelectionMemory's decayed open count
-            // and last-opened timestamp so frequently launched apps still rank reliably.
             launchCount = kotlin.math.round(SelectionMemory.decayed(memoryEntry.opens, memoryEntry.lastMs, now)).toInt()
             lastUsedMs = maxOf(lastUsedMs, memoryEntry.lastMs)
         }
@@ -864,7 +921,7 @@ class UnifiedSearchCoordinator @Inject constructor(
         }
         val learned = if (learnedFromMemory > 0f) learnedFromMemory else base.learnedWeight
         val isPinned = base.isPinned || shortcuts.isPinned(item.shortcutKey)
-        return SearchScoringEngine.finalizeScore(
+        return SearchScoringEngine.finalizeTotalScore(
             matchScore = matchScore,
             launchCount = launchCount,
             lastUsedTimestampMs = lastUsedMs,
@@ -1428,20 +1485,22 @@ class UnifiedSearchCoordinator @Inject constructor(
         // 1. Instant System Action / Slider Router (skipped on main-thread keystrokes so Tier 1 handles Binder IPC once off Main)
         val systemAction = if (includeSystemActions) systemActionRouter.matchAction(query) else null
 
-        // 2. Instant Math, Scientific, & Unit Evaluator
-        val mathResult = if (includeMath) evaluateMath(query) else null
+        // 2. Instant Math, Scientific, & Unit Evaluator (non-blocking disk guard keeps Main-thread keystrokes free of disk I/O)
+        val mathOutcome = if (includeMath) evaluateMathWithStatus(query, allowDiskRead = false) else MathEvalOutcome(null, complete = true)
+        val mathResult = mathOutcome.result
 
         // 3. Fast Radix prefix search for apps only
         if (!includeApps) {
             return Tier0SearchResults(
                 query = query,
                 mathResult = mathResult,
+                mathComplete = mathOutcome.complete,
                 systemAction = systemAction,
                 apps = emptyList()
             )
         }
 
-        val candidates = mutableSetOf<SearchItem>()
+        val candidates = LinkedHashSet<SearchItem>(32)
         addAppPrefixMatches(query, packageLimit = 20, candidates)
 
         val normalized = QueryNormalizer.normalize(query)
@@ -1469,9 +1528,9 @@ class UnifiedSearchCoordinator @Inject constructor(
         val scoredApps = ArrayList<ScoredCandidate<AppItem>>(candidates.size)
         for (item in candidates) {
             if (isPrivateSpaceItemBlocked(item, isPrivateLocked)) continue
-            val score = scoreItem(preparedQuery, item, shortcuts, now, learnedQuery, nonBlocking = true)
-            if (score.totalScore > 0f) {
-                scoredApps.add(ScoredCandidate(item.payload as AppItem, score.totalScore))
+            val totalScore = scoreItemTotal(preparedQuery, item, shortcuts, now, learnedQuery, nonBlocking = true)
+            if (totalScore > 0f) {
+                scoredApps.add(ScoredCandidate(item.payload as AppItem, totalScore))
             }
         }
         scoredApps.sortByDescending { it.score }
@@ -1484,6 +1543,7 @@ class UnifiedSearchCoordinator @Inject constructor(
         return Tier0SearchResults(
             query = query,
             mathResult = mathResult,
+            mathComplete = mathOutcome.complete,
             systemAction = systemAction,
             apps = matchedApps
         )
@@ -1498,7 +1558,7 @@ class UnifiedSearchCoordinator @Inject constructor(
     fun searchApps(query: String, limit: Int = 12): List<AppItem> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        val candidates = mutableSetOf<SearchItem>()
+        val candidates = LinkedHashSet<SearchItem>(32)
         addAppPrefixMatches(q, packageLimit = limit * 3, candidates)
 
         val normalized = QueryNormalizer.normalize(q)
@@ -1515,9 +1575,9 @@ class UnifiedSearchCoordinator @Inject constructor(
         for (item in candidates) {
             if (item.domain != SearchScoringEngine.EntityDomain.APPLICATION) continue
             if (isPrivateSpaceItemBlocked(item, isPrivateLocked)) continue
-            val score = scoreItem(preparedQuery, item, shortcuts, now, learnedQuery)
-            if (score.totalScore > 0f) {
-                scoredApps.add(ScoredCandidate(item.payload as AppItem, score.totalScore))
+            val totalScore = scoreItemTotal(preparedQuery, item, shortcuts, now, learnedQuery)
+            if (totalScore > 0f) {
+                scoredApps.add(ScoredCandidate(item.payload as AppItem, totalScore))
             }
         }
         scoredApps.sortByDescending { it.score }
@@ -1617,9 +1677,9 @@ class UnifiedSearchCoordinator @Inject constructor(
         for (item in candidates) {
             val contact = item.payload as ContactItem
             if (!keep(contact)) continue
-            val score = scoreItem(preparedQuery, item, shortcuts, now, learnedQuery)
-            if (score.totalScore > 0f) {
-                scoredContacts.add(ScoredCandidate(contact, score.totalScore))
+            val totalScore = scoreItemTotal(preparedQuery, item, shortcuts, now, learnedQuery)
+            if (totalScore > 0f) {
+                scoredContacts.add(ScoredCandidate(contact, totalScore))
             }
         }
         scoredContacts.sortWith(
@@ -1705,6 +1765,7 @@ class UnifiedSearchCoordinator @Inject constructor(
         includeApps: Boolean = true,
         includeContacts: Boolean = true,
         includeFiles: Boolean = true,
+        normalizedQuery: String? = null,
         isActiveCheck: (() -> Boolean)? = null
     ): UnifiedSearchResults = withContext(Dispatchers.Default) {
         val activeCheck: () -> Boolean = if (isActiveCheck != null) {
@@ -1721,6 +1782,7 @@ class UnifiedSearchCoordinator @Inject constructor(
             includeApps = includeApps,
             includeContacts = includeContacts,
             includeFiles = includeFiles,
+            precomputedNormalized = normalizedQuery,
             isActiveCheck = activeCheck,
             cancellationCheck = { ensureActive() }
         )
@@ -1729,6 +1791,25 @@ class UnifiedSearchCoordinator @Inject constructor(
     /** For the phone's own search: no earlier result of this app's calculator is ever shown there. */
     fun executeSearchSync(rawQuery: String): UnifiedSearchResults {
         return executeSearchInternal(rawQuery, cancellationCheck = null, forSystemSearch = true)
+    }
+
+    /** Synchronous results-only lookup for GlobalSearchProvider (skips NL intent/date/clock/system-action parsers). */
+    fun searchResultsOnlySync(
+        rawQuery: String,
+        includeApps: Boolean = true,
+        includeContacts: Boolean = true,
+        includeFiles: Boolean = false
+    ): UnifiedSearchResults {
+        if (rawQuery.isBlank()) return UnifiedSearchResults(query = "")
+        return executeSearchInternal(
+            rawQuery = rawQuery,
+            resultsOnly = true,
+            forSystemSearch = true,
+            includeApps = includeApps,
+            includeContacts = includeContacts,
+            includeFiles = includeFiles,
+            cancellationCheck = null
+        )
     }
 
     /**
@@ -1773,6 +1854,7 @@ class UnifiedSearchCoordinator @Inject constructor(
         includeApps: Boolean = true,
         includeContacts: Boolean = true,
         includeFiles: Boolean = true,
+        precomputedNormalized: String? = null,
         isActiveCheck: (() -> Boolean)? = null,
         cancellationCheck: (() -> Unit)? = null
     ): UnifiedSearchResults {
@@ -1847,12 +1929,12 @@ class UnifiedSearchCoordinator @Inject constructor(
         }
 
         val shortcuts = resultShortcuts.current
-        val candidates = mutableSetOf<SearchItem>()
+        val candidates = LinkedHashSet<SearchItem>(64)
         if (searchApps) addAppPrefixMatches(query, packageLimit = 40, candidates)
         if (searchContacts) addContactPrefixMatches(query, primaryLimit = RadixTreeIndex.DEFAULT_TOP_K_CAPACITY, secondaryLimit = 20, candidates)
         if (searchFiles) addFilePrefixMatches(query, primaryLimit = RadixTreeIndex.DEFAULT_TOP_K_CAPACITY, secondaryLimit = 20, candidates)
 
-        val normalized = QueryNormalizer.normalize(query)
+        val normalized = precomputedNormalized ?: QueryNormalizer.normalize(query)
         if (normalized.isNotEmpty() && !normalized.equals(query, ignoreCase = true)) {
             if (searchApps) addAppPrefixMatches(normalized, packageLimit = 40, candidates)
             if (searchContacts) addContactPrefixMatches(normalized, primaryLimit = RadixTreeIndex.DEFAULT_TOP_K_CAPACITY, secondaryLimit = 20, candidates)
@@ -1948,8 +2030,18 @@ class UnifiedSearchCoordinator @Inject constructor(
                 } else {
                     null
                 }
+                var appCandidateCount = 0
+                var contactCandidateCount = 0
+                var fileCandidateCount = 0
+                for (item in candidates) {
+                    when (item.domain) {
+                        SearchScoringEngine.EntityDomain.APPLICATION -> appCandidateCount++
+                        SearchScoringEngine.EntityDomain.CONTACT -> contactCandidateCount++
+                        SearchScoringEngine.EntityDomain.FILE -> fileCandidateCount++
+                        else -> {}
+                    }
+                }
                 if (searchApps) {
-                    val appCandidateCount = candidates.count { it.domain == SearchScoringEngine.EntityDomain.APPLICATION }
                     if (prefs[SettingsManager.APP_FUZZY_SEARCH] && appCandidateCount < FUZZY_CANDIDATE_THRESHOLD) {
                         cancellationCheck?.invoke()
                         if (isActiveCheck != null && !isActiveCheck()) return UnifiedSearchResults(query = query)
@@ -1965,7 +2057,6 @@ class UnifiedSearchCoordinator @Inject constructor(
                     }
                 }
                 if (searchContacts) {
-                    val contactCandidateCount = candidates.count { it.domain == SearchScoringEngine.EntityDomain.CONTACT }
                     if (contactCandidateCount < FUZZY_CANDIDATE_THRESHOLD) {
                         cancellationCheck?.invoke()
                         if (isActiveCheck != null && !isActiveCheck()) return UnifiedSearchResults(query = query)
@@ -1973,7 +2064,6 @@ class UnifiedSearchCoordinator @Inject constructor(
                     }
                 }
                 if (searchFiles) {
-                    val fileCandidateCount = candidates.count { it.domain == SearchScoringEngine.EntityDomain.FILE }
                     if (fileCandidateCount < FUZZY_CANDIDATE_THRESHOLD) {
                         cancellationCheck?.invoke()
                         if (isActiveCheck != null && !isActiveCheck()) return UnifiedSearchResults(query = query)
@@ -2011,7 +2101,7 @@ class UnifiedSearchCoordinator @Inject constructor(
         val now = System.currentTimeMillis()
         val isPrivateLocked = multiProfileManager.isPrivateSpaceLocked()
 
-        val rankedResults = ArrayList<RankedSearchResult>(candidates.size)
+        val rankedResults = ArrayList<ScoredCandidate<SearchItem>>(candidates.size)
         var scoredCount = 0
         for (item in candidates) {
             if ((++scoredCount and 15) == 0) {
@@ -2019,14 +2109,14 @@ class UnifiedSearchCoordinator @Inject constructor(
                 if (isActiveCheck != null && !isActiveCheck()) return UnifiedSearchResults(query = query)
             }
             if (isPrivateSpaceItemBlocked(item, isPrivateLocked)) continue
-            val scoreBreakdown = scoreItem(preparedQuery, item, shortcuts, now, learnedQuery)
-            if (scoreBreakdown.totalScore > 0f) {
-                rankedResults.add(RankedSearchResult(item, scoreBreakdown))
+            val totalScore = scoreItemTotal(preparedQuery, item, shortcuts, now, learnedQuery)
+            if (totalScore > 0f) {
+                rankedResults.add(ScoredCandidate(item, totalScore))
             }
         }
         cancellationCheck?.invoke()
         if (isActiveCheck != null && !isActiveCheck()) return UnifiedSearchResults(query = query)
-        rankedResults.sortByDescending { it.scoreBreakdown.totalScore }
+        rankedResults.sortByDescending { it.score }
 
         // 8. Domain Separation & Output Filtering
         val computedApps = if (searchApps) mutableListOf<AppItem>() else null

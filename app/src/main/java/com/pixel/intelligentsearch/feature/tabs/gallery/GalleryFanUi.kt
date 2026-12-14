@@ -69,7 +69,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -170,6 +169,7 @@ internal fun stripPicture(wallRatio: Float, focus: Float): FloatArray {
 }
 
 /** What the page does when the fan is tapped. */
+@androidx.compose.runtime.Stable
 internal class FanActions(
     val onOpen: (Look, Rect, Rect?) -> Unit,
     val isRaisedHidden: (Int) -> Boolean,

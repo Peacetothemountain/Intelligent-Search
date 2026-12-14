@@ -20,7 +20,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -67,10 +66,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
@@ -119,7 +116,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import com.pixel.intelligentsearch.core.ui.wheelSteps
 
 /** What a card draws in its window besides the bar, which the full preview carries while it grows and shrinks. */
-internal enum class Decor { None, Badge, SmallBadge, Hero, HeroOn }
+internal enum class Decor { None, Badge, SmallBadge }
 
 /** Where the preview shrinks back to: the card's window and its bar (page coordinates), and what that window holds. */
 internal class PreviewTarget(val scene: Rect, val bar: Rect?, val decor: Decor)
@@ -252,10 +249,25 @@ internal interface PreviewHost {
     suspend fun target(look: Look, context: String): PreviewTarget?
 }
 
-/** A rounded rectangle at [rect] (page coordinates) with [radius] px corners: the window as it grows. */
-private class WindowShape(val rect: Rect, val radius: Float) : Shape {
+/** Reusable rounded-rectangle [Shape] updated in-place via a ping-pong pair to avoid per-frame allocations. */
+private class MutableWindowShape : Shape {
+    var left: Float = 0f
+    var top: Float = 0f
+    var right: Float = 0f
+    var bottom: Float = 0f
+    var radius: Float = 0f
+
+    fun set(left: Float, top: Float, right: Float, bottom: Float, radius: Float): MutableWindowShape {
+        this.left = left
+        this.top = top
+        this.right = right
+        this.bottom = bottom
+        this.radius = radius
+        return this
+    }
+
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
-        Outline.Rounded(RoundRect(rect, CornerRadius(radius)))
+        Outline.Rounded(RoundRect(left, top, right, bottom, CornerRadius(radius)))
 }
 
 /**
@@ -440,10 +452,15 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     }
 
     fun apply() {
+        val chosenLook = if (pv.designOverride != null && pv.designOverride != look.hero) {
+            look.copy(hero = effectiveDesign)
+        } else {
+            look
+        }
         val asBefore = pv.context == "yours" && state.before?.id == look.id
-        if (state.isOn(look)) return host.customize()
+        if (state.isOn(chosenLook)) return host.customize()
         if (pv.applied) return
-        host.apply(look, asBefore) { result ->
+        host.apply(chosenLook, asBefore) { result ->
             if (result !is Commit.Done) return@apply
             pv.applied = true
             scope.launch {
@@ -561,13 +578,13 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         if (!dragging) pv.bareShift.animateTo(shift, Springs.spatial())
     }
 
-    // The looks on the pager now: this one and, while it is moved, the one coming in beside it.
-    fun pages(): List<Pair<Look, Float>> {
+    // Zero-allocation iteration over visible pager looks (current + adjacent incoming look during swipe).
+    fun forEachVisiblePage(block: (Look, Float) -> Unit) {
         val off = pv.pageOffset.value
-        return (-1..1).mapNotNull { d ->
-            val l = pv.list.getOrNull(pv.index + d) ?: return@mapNotNull null
+        for (d in -1..1) {
+            val l = pv.list.getOrNull(pv.index + d) ?: continue
             val x = d * pageWidth + off
-            if (abs(x) < pageWidth - 0.5f) l to x else null
+            if (abs(x) < pageWidth - 0.5f) block(l, x)
         }
     }
     // Discrete visible neighbor offsets so horizontal swipes don't recompose GalleryPreview per pixel.
@@ -587,6 +604,10 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
     val searchVisible by remember(pv) { derivedStateOf { pv.searchReveal.value > 0f } }
     val barVisible by remember(pv) { derivedStateOf { pv.searchReveal.value == 0f && pv.stack.isEmpty() } }
 
+    val windowShapeA = remember { MutableWindowShape() }
+    val windowShapeB = remember { MutableWindowShape() }
+    val shapeToggle = remember { booleanArrayOf(false) }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -599,11 +620,13 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                 shape = if (t >= 0.999f && !pv.closing) {
                     RectangleShape
                 } else {
-                    WindowShape(
-                        Rect(
-                            lerp(pv.from.left, full.left, t), lerp(pv.from.top, full.top, t),
-                            lerp(pv.from.right, full.right, t), lerp(pv.from.bottom, full.bottom, t)
-                        ),
+                    shapeToggle[0] = !shapeToggle[0]
+                    val target = if (shapeToggle[0]) windowShapeA else windowShapeB
+                    target.set(
+                        lerp(pv.from.left, full.left, t),
+                        lerp(pv.from.top, full.top, t),
+                        lerp(pv.from.right, full.right, t),
+                        lerp(pv.from.bottom, full.bottom, t),
                         lerp(pv.fromRadius, screenRadius, t)
                     )
                 }
@@ -699,7 +722,8 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                     }
                     .drawBehind {
                         val grow = pv.bounds.value
-                        for ((of, dx) in pages()) clipRect(left = dx, right = dx + size.width) {
+                        forEachVisiblePage { of, dx ->
+                            clipRect(left = dx, right = dx + size.width) {
                             translate(left = dx) {
                                 val isCurrent = of.id == look.id
                                 val drawLook = if (isCurrent) activeLook else of
@@ -721,6 +745,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                                     )
                                 }
                             }
+                            }
                         }
                     }
             )
@@ -730,7 +755,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         // carried in the window as it grows: they keep to its top corners and slide up out of it as it fills the
         // screen, and back down into place as it shrinks into the card.
         if (showDecor) {
-            CardDecor(pv.decor, look, host.phoneDark, meshColors[0], pv, full)
+            CardDecor(pv.decor, pv, full)
         }
 
         // The search page: its dimming and stars rise from the bottom edge, never faded in. Each look's on its page.
@@ -787,8 +812,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                     .offset { IntOffset(0, (tbTop - 8.dp.toPx() - noteMax).roundToInt()) }
                     .graphicsLayer { translationY = hide() * (pageHeight - tbTop + noteMax + 40.dp.toPx()) }
                     .padding(horizontal = 16.dp)
-                    .onSizeChanged { if (it.height > noteMax) noteMax = it.height.toFloat() }
-                    .heightIn(min = with(density) { noteMax.toDp() }),
+                    .onSizeChanged { noteMax = it.height.toFloat() },
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -931,12 +955,17 @@ private fun SearchPagePane(
     val searchScheme = schemes.of(resolvedDark)
     val q = look.search
     val scrim = if (q.wallpaper) overlayScrimColor(searchScheme).copy(alpha = overlayScrimAlpha(q.transparency, q.blur, blurAvailable)) else searchScheme.background
+    val clipShapeA = remember { MutableWindowShape() }
+    val clipShapeB = remember { MutableWindowShape() }
+    val clipShapeToggle = remember { booleanArrayOf(false) }
     Box(
         Modifier.fillMaxSize().graphicsLayer {
             val dx = pageX()
             val r = reveal()
             clip = true
-            shape = WindowShape(Rect(dx, size.height * (1f - r), dx + size.width, size.height), 0f)
+            clipShapeToggle[0] = !clipShapeToggle[0]
+            val target = if (clipShapeToggle[0]) clipShapeA else clipShapeB
+            shape = target.set(dx, size.height * (1f - r), dx + size.width, size.height, 0f)
         }.background(scrim)
     ) {
         if (q.stars) MaterialTheme(colorScheme = searchScheme) {
@@ -978,14 +1007,13 @@ private fun SearchPagePane(
  * the card has them, sliding up out of the window as it opens ([pv.bounds] from 0 to 1). Never faded.
  */
 @Composable
-private fun CardDecor(decor: Decor, look: Look, phoneDark: Boolean, wallMain: Color, pv: PreviewController, full: Rect) {
+private fun CardDecor(decor: Decor, pv: PreviewController, full: Rect) {
     val density = LocalDensity.current
     val liftMax = with(density) { 200.dp.toPx() }
-    val on = decor == Decor.HeroOn
     // As the cards place it: 28 dp at 10 dp in from the corner; on a tile in Yours, 24 dp at 8 dp.
     val small = decor == Decor.SmallBadge
     val pad = with(density) { (if (small) 8.dp else 10.dp).toPx() }
-    if (decor == Decor.Badge || small || on) {
+    if (decor == Decor.Badge || small) {
         CheckBadge(
             if (small) 24.dp else 28.dp,
             Modifier.offset {
@@ -995,21 +1023,6 @@ private fun CardDecor(decor: Decor, look: Look, phoneDark: Boolean, wallMain: Co
                 IntOffset((left + pad).roundToInt(), (top + pad - liftMax * t).roundToInt())
             }
         )
-    }
-    if (decor == Decor.Hero || on) {
-        val t = pv.bounds.value
-        val left = lerp(pv.from.left, full.left, t)
-        val top = lerp(pv.from.top, full.top, t)
-        val right = lerp(pv.from.right, full.right, t)
-        val lift = liftMax * t
-        val eyebrowMax = with(density) { (right - left).toDp() } - 136.dp
-        Box(Modifier.offset { IntOffset(left.roundToInt(), (top - lift).roundToInt()) }) {
-            HeroEyebrow(on, eyebrowMax)
-        }
-        val tileW = with(density) { (88.dp + 12.dp).toPx() }
-        Box(Modifier.offset { IntOffset((right - tileW).roundToInt(), (top - lift).roundToInt()) }) {
-            SearchTile(look, phoneDark, wallMain, big = true, modifier = Modifier.padding(top = 12.dp))
-        }
     }
 }
 
@@ -1058,14 +1071,14 @@ private fun PreviewControlsStrip(
                     else RoundedCornerShape(inner, 21.dp, 21.dp, inner)
                     Box(
                         Modifier
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 42.dp)
                             .bouncyClickable(shape, role = Role.RadioButton) { onSelectDesign(design) }
                             .background(if (on) scheme.secondaryContainer else Color.Transparent, shape)
                             .semantics {
                                 selected = on
                                 contentDescription = "$label widget design"
                             }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1113,7 +1126,7 @@ private fun PreviewControlsStrip(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(Symbols.Visibility, null, tint = compareFg, modifier = Modifier.size(18.dp))
-                Text("Compare", style = MaterialTheme.typography.labelLarge, color = compareFg)
+                Text("Hold to Compare", style = MaterialTheme.typography.labelLarge, color = compareFg)
             }
         }
         if (showThemePeek) {
@@ -1133,7 +1146,7 @@ private fun PreviewControlsStrip(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(if (isDark) Symbols.LightMode else Symbols.DarkMode, null, tint = peekFg, modifier = Modifier.size(18.dp))
-                Text(if (isDark) "Light" else "Dark", style = MaterialTheme.typography.labelLarge, color = peekFg)
+                Text(if (isDark) "Peek Light" else "Peek Dark", style = MaterialTheme.typography.labelLarge, color = peekFg)
             }
         }
         if (showWallpaper) {
@@ -1460,4 +1473,4 @@ private val INLINE_LARGE_TEXT_WIDTH = 480.dp
 private const val MIN_SAMPLE_SCALE = 0.6f
 
 /** Below this page width the preview's top row and bottom bar stack their parts, as they do with large text. */
-private val STACKED_BELOW_WIDTH = 400.dp
+private val STACKED_BELOW_WIDTH = 360.dp

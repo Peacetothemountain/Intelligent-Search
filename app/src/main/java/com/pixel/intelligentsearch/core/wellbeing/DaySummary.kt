@@ -3,6 +3,7 @@ package com.pixel.intelligentsearch.core.wellbeing
 import java.time.LocalDate
 
 /** One app on one day. Times in seconds. */
+@androidx.compose.runtime.Immutable
 class AppDay(
     val totalSec: Int,
     /** Seconds on screen in each hour of the day. */
@@ -22,6 +23,7 @@ class AppDay(
  * One day of Wellbeing: what the page keeps for it in its own daily summary (see [HistoryStore]). Times of day are
  * minutes from that day's midnight ([phoneDownStartMin] is negative when the phone went down the evening before).
  */
+@androidx.compose.runtime.Immutable
 class DaySummary(
     val date: LocalDate,
     /** Time any counted app was on screen: split screen counts once. */

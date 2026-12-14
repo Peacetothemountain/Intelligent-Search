@@ -584,6 +584,16 @@ class WellbeingRepository(context: Context) {
 
         private class CountedCache(val app: WeakReference<Context>, val predicate: (String) -> Boolean)
 
+        /**
+         * Drops volatile in-memory usage event caches under system memory pressure so the OS can reclaim
+         * several megabytes of cached [UsageEvent]s without discarding persisted [HistoryStore] summaries.
+         */
+        internal fun trimMemory() {
+            cache = null
+            phoneFilesCache = null
+            synchronized(countedLock) { countedCache = null }
+        }
+
         // One copy per process: the page opens and closes many times; the records are read once.
         @Volatile private var cache: EventCache? = null
         @Volatile private var stored: HistoryStore.Contents? = null

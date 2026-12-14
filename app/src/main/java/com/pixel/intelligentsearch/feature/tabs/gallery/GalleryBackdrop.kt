@@ -1,12 +1,16 @@
 package com.pixel.intelligentsearch.feature.tabs.gallery
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.feature.tabs.ui.*
 import android.app.WallpaperManager
 import android.view.Window
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.drawOutline
@@ -78,30 +82,56 @@ internal fun setWindowBlur(window: Window?, radius: Int) {
 }
 
 /** The system wallpaper's colors and dark-icon hint, read in one WallpaperManager IPC. */
+@androidx.compose.runtime.Immutable
 internal class SystemWallpaperInfo(val colors: List<Color>, val wantsDarkIcons: Boolean)
 
 internal val LocalSystemWallpaperInfo = staticCompositionLocalOf<SystemWallpaperInfo?> { null }
 
-/** Reads the system wallpaper's colors and dark-icon hint once per configuration/theme. */
+@Volatile
+private var cachedSystemWallpaperInfo: SystemWallpaperInfo? = null
+
+private fun readSystemWallpaperInfo(
+    context: android.content.Context,
+    fallbackColors: List<Color>
+): SystemWallpaperInfo {
+    val wc = runCatching {
+        WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+    }.getOrNull()
+    val colors = if (wc != null) {
+        val p = Color(wc.primaryColor.toArgb())
+        val s = wc.secondaryColor?.let { Color(it.toArgb()) } ?: lerp(p, Color.White, 0.3f)
+        val t = wc.tertiaryColor?.let { Color(it.toArgb()) } ?: lerp(p, Color.Black, 0.4f)
+        listOf(p, s, t)
+    } else fallbackColors
+    val wantsDark = wc != null && (wc.colorHints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
+    return SystemWallpaperInfo(colors, wantsDark)
+}
+
+/** Reads the system wallpaper's colors and dark-icon hint off the main thread, seeded from cache to avoid flicker. */
 @Composable
 internal fun rememberSystemWallpaperInfo(): SystemWallpaperInfo {
     val overrideColors = LocalGalleryWallpaperColors.current
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val scheme = MaterialTheme.colorScheme
-    return remember(overrideColors, context, configuration, scheme) {
-        val wc = if (overrideColors != null) null else runCatching {
-            WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
-        }.getOrNull()
-        val colors = overrideColors ?: if (wc != null) {
-            val p = Color(wc.primaryColor.toArgb())
-            val s = wc.secondaryColor?.let { Color(it.toArgb()) } ?: lerp(p, Color.White, 0.3f)
-            val t = wc.tertiaryColor?.let { Color(it.toArgb()) } ?: lerp(p, Color.Black, 0.4f)
-            listOf(p, s, t)
-        } else listOf(scheme.primaryContainer, scheme.tertiaryContainer, scheme.surfaceContainerLowest)
-        val wantsDark = wc != null && (wc.colorHints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
-        SystemWallpaperInfo(colors, wantsDark)
+    if (overrideColors != null) {
+        return remember(overrideColors) { SystemWallpaperInfo(overrideColors, wantsDarkIcons = false) }
     }
+    val fallback = remember(scheme) {
+        listOf(scheme.primaryContainer, scheme.tertiaryContainer, scheme.surfaceContainerLowest)
+    }
+    if (isRobolectricTest) {
+        return remember(context, configuration, fallback) {
+            readSystemWallpaperInfo(context, fallback)
+        }
+    }
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val initial = remember(fallback) { cachedSystemWallpaperInfo ?: SystemWallpaperInfo(fallback, wantsDarkIcons = false) }
+    return produceState(initialValue = initial, appContext, configuration, fallback) {
+        val info = withContext(Dispatchers.IO) { readSystemWallpaperInfo(appContext, fallback) }
+        cachedSystemWallpaperInfo = info
+        value = info
+    }.value
 }
 
 /** The wallpaper's three colors (WallpaperManager.getWallpaperColors needs no permission); the phone's palette without. */

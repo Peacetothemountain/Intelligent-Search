@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLocale
@@ -160,18 +161,19 @@ internal fun rememberCalendarAllowed(): Boolean {
  * calendar events and Contacts for birthdays.
  */
 @Composable
-private fun rememberGlanceToggles(): GlanceToggles {
+private fun rememberGlanceToggles(
+    notificationAccessGranted: Boolean
+): GlanceToggles {
     val enabled by rememberSetting(SettingsManager.GLANCE_ENABLED)
     val alarm by rememberSetting(SettingsManager.GLANCE_ALARM)
     val timers by rememberSetting(SettingsManager.GLANCE_TIMERS)
     val media by rememberSetting(SettingsManager.GLANCE_MEDIA)
     val calendar by rememberSetting(SettingsManager.GLANCE_CALENDAR)
     val birthdays by rememberSetting(SettingsManager.GLANCE_BIRTHDAYS)
-    val notifications = rememberNotificationAccessGranted()
     val contacts by rememberSetting(SettingsManager.SEARCH_CONTACTS)
     val calendarAccess = rememberCalendarAllowed()
-    return remember(enabled, alarm, timers, media, calendar, birthdays, notifications, contacts, calendarAccess) {
-        GlanceToggles(enabled, alarm, timers, media, calendar, birthdays, notifications, contacts, calendarAccess)
+    return remember(enabled, alarm, timers, media, calendar, birthdays, notificationAccessGranted, contacts, calendarAccess) {
+        GlanceToggles(enabled, alarm, timers, media, calendar, birthdays, notificationAccessGranted, contacts, calendarAccess)
     }
 }
 
@@ -182,8 +184,12 @@ private fun rememberGlanceToggles(): GlanceToggles {
  * clock; timers tick in their own rows.
  */
 @Composable
-internal fun rememberGlanceItems(hiddenApps: Set<String>, active: Boolean): List<GlanceItem> {
-    val toggles = rememberGlanceToggles()
+internal fun rememberGlanceItems(
+    hiddenApps: Set<String>,
+    active: Boolean,
+    notificationAccessGranted: Boolean = rememberNotificationAccessGranted()
+): List<GlanceItem> {
+    val toggles = rememberGlanceToggles(notificationAccessGranted)
     val context = LocalContext.current
     val source = LocalGlanceSource.current ?: remember(context) {
         AndroidGlanceSource(context.applicationContext, context.appEntryPoint.notificationIndex())
@@ -225,8 +231,34 @@ internal val GLANCE_TWO_COLUMN_MIN_WIDTH = 600.dp
 internal fun glanceUsesTwoColumns(availableWidthDp: Float): Boolean =
     availableWidthDp >= GLANCE_TWO_COLUMN_MIN_WIDTH.value
 
+/** The card's share of the list's width on phones, and the narrowest and widest it is drawn at ordinary text sizes. */
+private const val GLANCE_WIDTH_FRACTION = 0.62f
+private val GLANCE_MIN_WIDTH = 232.dp
+private val GLANCE_MAX_WIDTH = 340.dp
+
 /**
- * The At a Glance section of the empty search: one full-width card aligned to the overlay's grid holding every item.
+ * How wide the At a Glance corner card is in a list [available] wide (inside its margins) at [fontScale]: about 62%
+ * of it, between 232 dp and 340 dp, so it sits as a signature squarish card in the top start corner on phones.
+ */
+internal fun glanceCardWidth(available: Dp, fontScale: Float): Dp {
+    val min = GLANCE_MIN_WIDTH * fontScale.coerceAtLeast(1f)
+    if (min >= available) return available
+    return (available * GLANCE_WIDTH_FRACTION).coerceIn(min, maxOf(GLANCE_MAX_WIDTH, min))
+}
+
+/** Measures the card at [glanceCardWidth] of the width it is offered. */
+private fun Modifier.glanceCardWidth(): Modifier = layout { measurable, constraints ->
+    if (!constraints.hasBoundedWidth) {
+        val placeable = measurable.measure(constraints)
+        return@layout layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+    val width = glanceCardWidth(constraints.maxWidth.toDp(), fontScale).roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
+/**
+ * The At a Glance section of the empty search: one card in the top start corner holding every item.
  * It is one list item ([ResultListKeys.GLANCE]), so the keyboard's stop on any of its items scrolls the card into view.
  * [highlight] is the keyboard's ring for the item under a key; [onOpened] runs as an item opens something.
  */
@@ -239,18 +271,16 @@ internal fun LazyListScope.atAGlanceItems(items: List<GlanceItem>, highlight: @C
 
 /**
  * The At a Glance card, in the search bar's own design: the same Gemini plate (deep Material You interior, light
- * pooling and gently flowing along the bottom edge, rim glow) at the bar's opacity (Search Pill Opacity), aligned
- * full-width to the overlay's grid with an adaptive 2-column interior on wide screens (`>= 600dp`). "At a Glance"
- * sits in its top start corner in the theme's accent and a small clock in the top end corner, then its items.
- * Items coming and going resize the card with the spatial spring (at once with animations off). A tap on a row
- * (or Enter on it, [highlight] being the keyboard's ring) runs [onOpened], hides the IME, then opens what the row
- * is about ([openGlanceItem]).
+ * pooling and gently flowing along the bottom edge, rim glow) at the bar's opacity (Search Pill Opacity), sitting as
+ * a squarish corner card on phones ([glanceCardWidth]) or full-width (`fullWidth = true`, with an adaptive 2-column
+ * interior on `>= 600dp` detail panes).
  */
 @Composable
 internal fun GlanceCard(
     items: List<GlanceItem>,
     onOpened: () -> Unit,
     modifier: Modifier = Modifier,
+    fullWidth: Boolean = false,
     horizontalPadding: Dp = 16.dp,
     isPaused: Boolean = LocalOverlayPaused.current,
     highlight: @Composable (key: String) -> Modifier = { Modifier }
@@ -259,11 +289,16 @@ internal fun GlanceCard(
     // The search bar's own design and opacity, so the two read as one family.
     val pillOpacity by rememberSetting(SettingsManager.PILL_OPACITY)
     val plateAlpha = pillAlpha(pillOpacity)
-    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = 4.dp)) {
-        val twoColumns = glanceUsesTwoColumns(maxWidth.value) && items.size >= 2
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = 4.dp),
+        contentAlignment = Alignment.TopStart
+    ) {
+        val twoColumns = fullWidth && glanceUsesTwoColumns(maxWidth.value) && items.size >= 2
+        val cardWidthModifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier.glanceCardWidth()
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
+            modifier = cardWidthModifier
                 .clip(GlanceCardShape)
                 .materialYouGeminiPlate(cornerRadius = GLANCE_CARD_RADIUS, alpha = plateAlpha)
                 .geminiPlateIdleFlow(idle = !isPaused, alpha = plateAlpha)

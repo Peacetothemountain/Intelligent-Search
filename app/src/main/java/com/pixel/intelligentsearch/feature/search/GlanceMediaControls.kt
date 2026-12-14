@@ -55,9 +55,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.glance.GlanceMedia
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
 import com.pixel.intelligentsearch.core.system.MediaSessionAccess
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
 import com.pixel.intelligentsearch.core.ui.expressive.matteShell
 import com.pixel.intelligentsearch.core.ui.expressive.rememberMatteShellLook
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
@@ -108,7 +111,7 @@ private fun rememberElapsedNow(periodMs: Long, enabled: Boolean): State<Long> {
     return produceState(clock.elapsed(), clock, periodMs, enabled, lifecycle) {
         value = clock.elapsed()
         if (!clock.ticks || !enabled) return@produceState
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 value = clock.elapsed()
                 delay(periodMs)
@@ -158,10 +161,13 @@ internal fun SquigglySeekBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val animate by rememberAnimationsEnabled()
+    val powerSave by rememberPowerSaveMode()
+    val thermal by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
+    val waveMotion = animate && !powerSave && thermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val moving = playing && progress.speed != 0f
     // Kept as State<Long> read inside Canvas draw and derivedStateOf so ticks never recompose SquigglySeekBar.
-    val nowElapsedState = rememberElapsedNow(if (animate) 250L else 1_000L, enabled = moving && !isPaused)
+    val nowElapsedState = rememberElapsedNow(if (waveMotion) 250L else 1_000L, enabled = moving && !isPaused)
     // Where a drag has the thumb, and where it was let go until the player reports the new position.
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     var heldFraction by remember(progress) { mutableStateOf<Float?>(null) }
@@ -204,8 +210,8 @@ internal fun SquigglySeekBar(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // The wave's phase, read only while drawing, so its flow redraws the bar without recomposing it.
     val phase = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(moving, animate, isPaused, lifecycle) {
-        if (!moving || !animate || isPaused) return@LaunchedEffect
+    LaunchedEffect(moving, waveMotion, isPaused, lifecycle) {
+        if (!moving || !waveMotion || isPaused) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val startPhase = phase.floatValue
             val startNanos = withFrameNanos { it }

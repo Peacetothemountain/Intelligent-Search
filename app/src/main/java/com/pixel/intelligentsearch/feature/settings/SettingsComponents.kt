@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
@@ -103,10 +104,13 @@ internal fun Modifier.settingHighlightPulse(title: String): Modifier {
             alpha.snapTo(0f)
         }
     }
-    return this.drawBehind {
-        val a = alpha.value
-        if (a > 0f) drawRect(pulseColor.copy(alpha = a))
-    }
+    val segmentShape = LocalSettingsSegmentShape.current ?: RoundedCornerShape(20.dp)
+    return this
+        .clip(segmentShape)
+        .drawBehind {
+            val a = alpha.value
+            if (a > 0f) drawRect(pulseColor.copy(alpha = a))
+        }
 }
 
 /** Inline top banner shown on a search-source config page while that source is switched off. */
@@ -124,7 +128,8 @@ internal fun PausedSourceBanner(
         ) {
             SettingsRowToggle(
                 title = "$sourceName Search Is Off",
-                subtitle = "You Can Still Edit Settings Here. Turn On to Show $sourceName in Search Results.",
+                // One line for every source: "$sourceName" is singular ("Contact", "File") and read wrong after "Show".
+                subtitle = "Its Results Stay Out of Search Until You Turn It On. You Can Still Change Settings Here.",
                 icon = Symbols.Outlined.Info,
                 isChecked = false,
                 onCheckedChange = onCheckedChange,
@@ -207,12 +212,16 @@ fun SettingsRow(
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = GoogleSansFlex,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                // The same 2dp title-to-subtitle step as the switch and app rows, so mixed cards keep one rhythm.
+                if (subtitle.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = GoogleSansFlex,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             val effectiveTrailing = trailingIcon ?: if (showChevron) Symbols.AutoMirrored.Outlined.KeyboardArrowRight else null
             if (effectiveTrailing != null) {
@@ -311,6 +320,7 @@ fun SettingsDropdownRow(
                             )
                         }
                     } else {
+                        Spacer(modifier = Modifier.height(2.dp))
                         StableSubtitleText(
                             text = subtitle,
                             candidates = subtitleCandidates,
@@ -325,7 +335,8 @@ fun SettingsDropdownRow(
             Icon(
                 imageVector = Symbols.Outlined.ArrowDropDown,
                 contentDescription = null, // the row's DropdownList role already says it opens a menu
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                // A step quieter than the title, like the chevrons on navigation rows beside it.
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
             )
 
             DropdownMenuPopup(
@@ -503,16 +514,7 @@ fun SettingsRowToggle(
                 }
             }
             if (!isPlainToggle) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = Symbols.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 0.55f else 0.3f),
-                    modifier = Modifier
-                        .size(20.dp)
-                        .testTag("settings_row_toggle_chevron")
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Box(
                     modifier = Modifier
                         .width(1.dp)

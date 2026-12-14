@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.backup.AutoBackup
@@ -93,6 +94,7 @@ internal fun PasskeyRow(
                 )
             },
             title = {
+                ProtectedDialogWindowEffect(alwaysProtect = true)
                 Text(
                     "Remove Passkey from This Phone?",
                     fontWeight = FontWeight.Bold,
@@ -148,7 +150,7 @@ internal fun PasskeyRow(
                     Text(
                         when {
                             removing -> "Removing…"
-                            autoBackupDependsOnPasskey -> "Remove & Turn Off"
+                            autoBackupDependsOnPasskey -> "Remove and Turn Off"
                             else -> "Remove Passkey"
                         },
                         fontFamily = GoogleSansFlex
@@ -203,7 +205,9 @@ internal fun PasskeyRow(
                         if (creating) "Creating…" else "Create Passkey",
                         fontFamily = GoogleSansFlex,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 OutlinedButton(
@@ -231,7 +235,9 @@ internal fun PasskeyRow(
                         if (linking) "Linking…" else "Use Existing",
                         fontFamily = GoogleSansFlex,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

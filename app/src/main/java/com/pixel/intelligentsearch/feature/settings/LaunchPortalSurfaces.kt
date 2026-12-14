@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.util.findActivity
@@ -47,8 +49,13 @@ fun AlwaysWithinReachSection() {
     val context = LocalContext.current
     var notification by rememberSetting(SettingsManager.NOTIFICATION_SHORTCUT)
     var button by rememberSetting(SettingsManager.FLOATING_SEARCH_BUTTON)
-    var canPost by remember { mutableStateOf(NotificationShortcut.canPost(context)) }
-    var canDraw by remember { mutableStateOf(FloatingSearchOverlays.canDraw(context)) }
+    val appContext = remember(context) { context.applicationContext ?: context }
+    var canPost by remember {
+        mutableStateOf(if (isRobolectricTest) NotificationShortcut.canPost(context) else notification)
+    }
+    var canDraw by remember {
+        mutableStateOf(if (isRobolectricTest) FloatingSearchOverlays.canDraw(context) else button)
+    }
     // Sent to Android's "Display over other apps" page for the button, so coming back with it granted switches it on.
     var pendingOverlay by rememberSaveable { mutableStateOf(false) }
     // The same for the Notification Shortcut, sent to the app's notification settings after notifications were declined.
@@ -63,23 +70,42 @@ fun AlwaysWithinReachSection() {
     LaunchedEffect(Unit) { LaunchSurfaces.start(context) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event != Lifecycle.Event.ON_RESUME) return@LifecycleEventObserver
-            canPost = NotificationShortcut.canPost(context)
-            canDraw = FloatingSearchOverlays.canDraw(context)
-            // Back from Android's "Display over other apps" page: switch the button on, if it was allowed.
-            if (pendingOverlay && canDraw) button = true
-            pendingOverlay = false
-            if (pendingNotification && canPost) notification = true
-            pendingNotification = false
-            // Follow a revoked permission downward, as Search Sources does, so it can't come back on unasked.
-            if (!canPost && notification) notification = false
-            if (!canDraw && button) button = false
-            LaunchSurfaces.sync(context)
+    if (isRobolectricTest) {
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event != Lifecycle.Event.ON_RESUME) return@LifecycleEventObserver
+                canPost = NotificationShortcut.canPost(context)
+                canDraw = FloatingSearchOverlays.canDraw(context)
+                if (pendingOverlay && canDraw) button = true
+                pendingOverlay = false
+                if (pendingNotification && canPost) notification = true
+                pendingNotification = false
+                if (!canPost && notification) notification = false
+                if (!canDraw && button) button = false
+                LaunchSurfaces.sync(context)
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    } else {
+        LaunchedEffect(lifecycleOwner, appContext) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val (postAllowed, drawAllowed) = withContext(Dispatchers.IO) {
+                    NotificationShortcut.canPost(appContext) to FloatingSearchOverlays.canDraw(appContext)
+                }
+                canPost = postAllowed
+                canDraw = drawAllowed
+                // Back from Android's "Display over other apps" page: switch the button on, if it was allowed.
+                if (pendingOverlay && canDraw) button = true
+                pendingOverlay = false
+                if (pendingNotification && canPost) notification = true
+                pendingNotification = false
+                // Follow a revoked permission downward, as Search Sources does, so it can't come back on unasked.
+                if (!canPost && notification) notification = false
+                if (!canDraw && button) button = false
+                LaunchSurfaces.sync(context)
+            }
+        }
     }
 
     // Android's reason flag as the request starts, so only a decline for good, not a closed prompt, says it's off.

@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.currency
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.app.job.JobInfo
 import android.content.Context
 import android.net.NetworkCapabilities
@@ -70,7 +71,7 @@ class CurrencyRateRepository internal constructor(
         HttpsClient(reuseConnections = true),
         onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
         scheduler = Executor { task ->
-            if (android.os.Build.FINGERPRINT != "robolectric" && Looper.myLooper() == Looper.getMainLooper()) {
+            if (!isRobolectricTest && Looper.myLooper() == Looper.getMainLooper()) {
                 Dispatchers.IO.asExecutor().execute(task)
             } else {
                 task.run()
@@ -81,6 +82,8 @@ class CurrencyRateRepository internal constructor(
     enum class RefreshResult { UPDATED, UNCHANGED, SKIPPED_OFF, SKIPPED_TOR, FAILED }
 
     @Volatile private var cached: CurrencyRates? = null
+    /** True once saved rates (or the built-in fallback when none are saved) have been loaded into memory. */
+    val isLoaded: Boolean get() = cached != null
     private val _rates = MutableStateFlow<CurrencyRates?>(null)
     /** Reactive stream of loaded and refreshed currency rates; null until loaded from disk or fetched. */
     val rates: StateFlow<CurrencyRates?> = _rates.asStateFlow()

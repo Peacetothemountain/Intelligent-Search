@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.feature.settings
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -117,7 +118,7 @@ internal fun AiAnswersScreen(onBack: () -> Unit, vaultOverride: AiKeyVault?) {
     val block = NetworkPolicy.aiBlock(web, engine)
     // Bumped by Save, Remove, and Clear Key so each provider's key state is verified again.
     var keyVersion by remember { mutableIntStateOf(0) }
-    val isRobolectric = android.os.Build.FINGERPRINT == "robolectric"
+    val isRobolectric = isRobolectricTest
     // Load verified key states for every provider off the main thread once per vault/version so provider switches
     // are instant, never block the main thread on Keystore IPC, and surface KeyState.UNREADABLE explicitly.
     val keyStates by produceState(
@@ -337,10 +338,13 @@ private const val DEFAULT_AI_ANSWERS_SUBTITLE =
 private const val SAVED_KEY_SUPPORTING_TEXT = "Encrypted on This Phone and Never Backed Up."
 
 private const val UNREADABLE_KEY_TOGGLE_SUBTITLE =
-    "Saved API Key Can't Be Read — Clear or Enter a New Key Below."
+    "Saved API Key Can't Be Read. Clear or Enter a New Key Below."
 
-internal const val UNREADABLE_KEY_WARNING_TEXT =
-    "Your saved API key can't be read by this phone's Keystore — clear or enter a new key to restore AI Answers"
+/**
+ * The unreadable key's own warning, one short line beside Clear Key and Save; the AI Answers toggle's subtitle above
+ * ([UNREADABLE_KEY_TOGGLE_SUBTITLE]) already says what to do.
+ */
+internal const val UNREADABLE_KEY_WARNING_TEXT = "Key Can't Be Read."
 
 private const val MASKED_KEY_PLACEHOLDER = "••••••••••••"
 
@@ -373,6 +377,8 @@ private fun speedSubtitle(provider: AiProvider, fast: Boolean): String = when {
 /**
  * Single API key tile covering unsaved entry (`Save`), saved masked key (`Remove`), and Keystore-unreadable
  * recovery (`Clear Key` / replace and `Save`), while keeping `VALID` and `ABSENT` states at identical height.
+ * Unreadable recovery is compact: the field carries only its error outline, and the short warning shares one line with
+ * Clear Key and Save, so the recovery actions stay on screen on a Pixel Pro XL instead of falling below the fold.
  */
 @Composable
 private fun ApiKeySlotRow(
@@ -388,7 +394,7 @@ private fun ApiKeySlotRow(
     val typed = remember(provider) { TextFieldState() }
     var saved by remember(provider) { mutableStateOf<String?>(null) }
     var isBusy by remember(provider) { mutableStateOf(false) }
-    val isRobolectric = android.os.Build.FINGERPRINT == "robolectric"
+    val isRobolectric = isRobolectricTest
     LaunchedEffect(provider, keyState, keyVersion) {
         saved = if (keyState == AiKeyVault.KeyState.VALID) {
             if (isRobolectric) vault.masked(provider) else withContext(Dispatchers.IO) { vault.masked(provider) }
@@ -455,13 +461,7 @@ private fun ApiKeySlotRow(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    supportingText = {
-                        Text(
-                            text = UNREADABLE_KEY_WARNING_TEXT,
-                            style = supportingStyle,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    },
+                    // The warning sits beside Clear Key and Save (below), not under the field, to keep the row short.
                     textObfuscationMode = TextObfuscationMode.Hidden,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     shape = RoundedCornerShape(24.dp),
@@ -625,8 +625,28 @@ private fun ApiKeySlotRow(
         if (stackActionBelow || keyState == AiKeyVault.KeyState.UNREADABLE) {
             Column(modifier = Modifier.weight(1f)) {
                 fieldContent(Modifier.fillMaxWidth())
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    actionButton()
+                val unreadableWarning: @Composable (Modifier) -> Unit = { warningModifier ->
+                    Text(
+                        text = UNREADABLE_KEY_WARNING_TEXT,
+                        style = supportingStyle,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = warningModifier
+                    )
+                }
+                if (keyState == AiKeyVault.KeyState.UNREADABLE && !stackActionBelow) {
+                    // Inset 16dp like a field's supporting text, on the same line as Clear Key and Save.
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        unreadableWarning(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp))
+                        actionButton()
+                    }
+                } else {
+                    // Large text: the warning takes its own line so the two buttons never squeeze it.
+                    if (keyState == AiKeyVault.KeyState.UNREADABLE) {
+                        unreadableWarning(Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp))
+                    }
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        actionButton()
+                    }
                 }
             }
         } else {

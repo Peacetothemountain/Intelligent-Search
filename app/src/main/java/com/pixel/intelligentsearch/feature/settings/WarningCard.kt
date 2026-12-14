@@ -50,6 +50,7 @@ internal fun WarningCard(
         onDismissRequest = onDismissRequest,
         properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties()
     ) {
+        ProtectedDialogWindowEffect(alwaysProtect = false)
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,

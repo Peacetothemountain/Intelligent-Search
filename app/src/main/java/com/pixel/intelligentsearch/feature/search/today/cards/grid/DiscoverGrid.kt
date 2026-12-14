@@ -224,7 +224,6 @@ internal fun DiscoverGrid(
     Layout(
         modifier = modifier
             .fillMaxWidth()
-            .editDotGrid(editing)
             .onGloballyPositioned { state.gridCoords = it }
             .semantics { isTraversalGroup = true }
             .pointerInput(state) { cardGestures(state) },
@@ -678,8 +677,8 @@ private suspend fun PointerInputScope.cardGestures(state: DiscoverEditState) {
                 }
             }
         }
-        // In Edit Mode, dragging any card (selected or unselected) moves it immediately without a 220ms hold barrier.
-        val immediate = editing
+        // While editing, only the already-selected card moves on drag so vertical scrolling stays effortless on every other card.
+        val immediate = editing && state.selectedId == id
         var last = down.position
         val press = withTimeoutOrNull(if (editing) EDIT_HOLD_MS else LONG_PRESS_MS) {
             while (true) {
@@ -879,7 +878,6 @@ private fun CardHost(
             }
             // Lifted over other cards, it is solid: the page's see-through cards would show what is under it.
             .then(if (showLiftedBg) Modifier.background(page, outline) else Modifier)
-            .then(if (editing && !selected && !lifted) Modifier.unselectedEditOutline(spec) else Modifier)
             .then(
                 if (editing) {
                     Modifier
@@ -966,51 +964,6 @@ private fun FitHeight(onCut: (Int) -> Unit, content: @Composable () -> Unit) {
         if (cut.value != short) cut.value = short
         if (short) onCut(placeable.height)
         layout(constraints.maxWidth, height) { placeable.place(0, 0) }
-    }
-}
-
-/** Faint alignment dot-grid drawn behind cards in Edit Mode so column fractions and edges read at a glance. */
-@Composable
-private fun Modifier.editDotGrid(editing: Boolean): Modifier {
-    if (!editing) return this
-    val dotColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
-    return drawWithCache {
-        val radius = 1.5.dp.toPx()
-        val stepY = 24.dp.toPx()
-        val columns = floatArrayOf(0.25f, 0.5f, 0.75f)
-        onDrawBehind {
-            var y = stepY * 0.5f
-            while (y < size.height) {
-                for (frac in columns) {
-                    drawCircle(dotColor, radius, Offset(size.width * frac, y))
-                }
-                y += stepY
-            }
-        }
-    }
-}
-
-/** Subtle outline drawn around unselected cards in Edit Mode so every card visibly affords dragging and tapping. */
-@Composable
-private fun Modifier.unselectedEditOutline(spec: CardSpec): Modifier {
-    val line = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-    val shaped = spec.mode == CardMode.SHAPED
-    val name = spec.shape
-    return drawWithCache {
-        val stroke = 1.dp.toPx()
-        val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
-        val style = Stroke(stroke, pathEffect = dash)
-        if (shaped) {
-            val side = min(size.width, size.height) - stroke
-            val path = Path()
-            CardShapes.outline(name).addTo(path, side, (size.width - side) / 2f, (size.height - side) / 2f)
-            onDrawBehind { drawPath(path, line, style = style) }
-        } else {
-            val corner = CornerRadius(24.dp.toPx())
-            val topLeft = Offset(stroke / 2f, stroke / 2f)
-            val rectSize = Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f))
-            onDrawBehind { drawRoundRect(line, topLeft, rectSize, corner, style = style) }
-        }
     }
 }
 

@@ -4,10 +4,8 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
 import android.graphics.Shader
-import android.view.WindowManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
@@ -33,96 +31,27 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import java.util.WeakHashMap
-import java.util.concurrent.Executor
-import java.util.function.Consumer
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 
 /**
- * Shared ref-counted cross-window blur observer per [WindowManager], so every floating glass and progressive-blur
- * consumer across tabs shares a single system listener with zero `produceState` coroutines.
- */
-private object SharedSystemBlurObserver {
-    private class Entry(initialEnabled: Boolean) {
-        val state = mutableStateOf(initialEnabled)
-        var refCount = 0
-        var listener: Consumer<Boolean>? = null
-
-        fun attach(windowManager: WindowManager, executor: Executor) {
-            if (refCount++ > 0) return
-            val current = windowManager.isCrossWindowBlurEnabled
-            if (state.value != current) state.value = current
-            val blurListener = Consumer<Boolean> { enabled -> state.value = enabled }
-            listener = blurListener
-            runCatching { windowManager.addCrossWindowBlurEnabledListener(executor, blurListener) }
-        }
-
-        fun detach(windowManager: WindowManager) {
-            if (--refCount > 0) return
-            refCount = 0
-            val blurListener = listener
-            listener = null
-            if (blurListener != null) {
-                runCatching { windowManager.removeCrossWindowBlurEnabledListener(blurListener) }
-            }
-        }
-    }
-
-    private val entries = WeakHashMap<WindowManager, Entry>()
-
-    fun stateFor(windowManager: WindowManager): State<Boolean> = synchronized(entries) {
-        val entry = entries.getOrPut(windowManager) { Entry(windowManager.isCrossWindowBlurEnabled) }
-        if (entry.refCount == 0) {
-            val current = windowManager.isCrossWindowBlurEnabled
-            if (entry.state.value != current) entry.state.value = current
-        }
-        entry.state
-    }
-
-    fun acquire(windowManager: WindowManager, executor: Executor) {
-        synchronized(entries) {
-            val entry = entries.getOrPut(windowManager) { Entry(windowManager.isCrossWindowBlurEnabled) }
-            entry.attach(windowManager, executor)
-        }
-    }
-
-    fun release(windowManager: WindowManager) {
-        synchronized(entries) {
-            val entry = entries[windowManager] ?: return
-            entry.detach(windowManager)
-        }
-    }
-}
-
-/**
- * Whether the system blurs right now, as Intelligent Search's CrossWindowBlur.kt reads it: the one check every piece of
- * glass in the preview follows. It turns off with Battery Saver, Reduce blur (Accessibility > Color and motion), on
- * phones that can't afford it, and back on later, so this follows it as it changes. While it is off, glass is a solid
- * tonal container, as Android's own surfaces are then.
+ * Whether the system blurs right now, sharing [com.pixel.intelligentsearch.core.ui.rememberCrossWindowBlurEnabled]
+ * so tabs and overlays reuse a single system cross-window-blur listener.
  *
  * Screenshot tests set the system property `intelligentsearch.test.systemBlur` (Robolectric can't blur behind windows); it is
  * never set on a phone.
  */
 @Composable
 internal fun rememberSystemBlurEnabled(): State<Boolean> {
-    val inTests = System.getProperty("intelligentsearch.test.systemBlur")?.toBooleanStrictOrNull()
-    if (inTests != null) return remember(inTests) { mutableStateOf(inTests) }
-    val context = LocalContext.current
-    val appContext = remember(context) { context.applicationContext ?: context }
-    val windowManager = remember(appContext) { appContext.getSystemService(WindowManager::class.java) }
-        ?: return remember { mutableStateOf(false) }
-    val entryState = remember(windowManager) { SharedSystemBlurObserver.stateFor(windowManager) }
-    DisposableEffect(windowManager, appContext) {
-        SharedSystemBlurObserver.acquire(windowManager, appContext.mainExecutor)
-        onDispose { SharedSystemBlurObserver.release(windowManager) }
+    if (com.pixel.intelligentsearch.BuildConfig.DEBUG) {
+        val inTests = System.getProperty("intelligentsearch.test.systemBlur")?.toBooleanStrictOrNull()
+        if (inTests != null) return remember(inTests) { mutableStateOf(inTests) }
     }
-    return entryState
+    return com.pixel.intelligentsearch.core.ui.rememberRawCrossWindowBlurEnabled()
 }
 
 /**

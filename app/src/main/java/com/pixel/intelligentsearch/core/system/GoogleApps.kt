@@ -1,8 +1,8 @@
 package com.pixel.intelligentsearch.core.system
 
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 
 /**
@@ -51,7 +51,7 @@ object GoogleApps {
     }
 
     private fun resolveLensTemplate(context: Context): Intent? {
-        val useCache = Build.FINGERPRINT != "robolectric"
+        val useCache = !isRobolectricTest
         val gen = cacheGeneration
         if (useCache) {
             val entry = cachedLens
@@ -81,7 +81,7 @@ object GoogleApps {
     fun isLensAvailable(context: Context): Boolean = resolveLensTemplate(context) != null
 
     private fun resolveWeatherTemplate(context: Context): Intent? {
-        val useCache = Build.FINGERPRINT != "robolectric"
+        val useCache = !isRobolectricTest
         val gen = cacheGeneration
         if (useCache) {
             val entry = cachedWeather

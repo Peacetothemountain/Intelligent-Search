@@ -120,6 +120,19 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
                         showDivider = false
                     )
                 }
+                item {
+                    SettingsRow(
+                        title = "Reset Christmas Theme Prompt",
+                        subtitle = "Show the One-Time Seasonal Theme Card Again in At a Glance and Settings.",
+                        icon = Symbols.Outlined.Refresh,
+                        onClick = {
+                            prefs.edit { put(SettingsManager.HOLIDAY_THEME_PROMPT_DISMISSED_YEAR, 0) }
+                            android.widget.Toast.makeText(context, "Christmas theme prompt reset.", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        showDivider = false,
+                        showChevron = false
+                    )
+                }
             }
 
             SettingsSectionHeader("Search Fault Injection and HUD")

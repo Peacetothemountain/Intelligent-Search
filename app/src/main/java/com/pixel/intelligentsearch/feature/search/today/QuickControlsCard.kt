@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.key
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -98,6 +99,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.pixel.intelligentsearch.R
 import com.pixel.intelligentsearch.core.system.DoNotDisturb
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.EditIcons
@@ -344,6 +346,20 @@ private fun panelIntents(control: QuickControl): List<Intent> = when (control) {
 private fun openFirst(context: Context, intents: List<Intent>): Boolean =
     intents.any { launchSafeIntent(context, it) }
 
+private fun animatedIcon(control: QuickControl): AnimatedQsIcon? = when (control) {
+    QuickControl.DND -> AnimatedQsIcon(R.drawable.qs_dnd_icon_on, R.drawable.qs_dnd_icon_off)
+    QuickControl.FLASHLIGHT -> AnimatedQsIcon(R.drawable.qs_flashlight_icon_on, R.drawable.qs_flashlight_icon_off)
+    QuickControl.WIFI -> AnimatedQsIcon(R.drawable.qs_wifi_icon_on, R.drawable.qs_wifi_icon_off)
+    QuickControl.BLUETOOTH -> AnimatedQsIcon(R.drawable.qs_bluetooth_icon_on, R.drawable.qs_bluetooth_icon_off)
+    QuickControl.HOTSPOT -> AnimatedQsIcon(R.drawable.qs_hotspot_icon_on, R.drawable.qs_hotspot_icon_off, defaultToOnGlyph = true)
+    QuickControl.SAVER -> AnimatedQsIcon(R.drawable.qs_battery_saver_icon_on, R.drawable.qs_battery_saver_icon_off)
+    QuickControl.AIRPLANE -> AnimatedQsIcon(R.drawable.qs_airplane_icon_on, R.drawable.qs_airplane_icon_off)
+    QuickControl.LOCATION -> AnimatedQsIcon(R.drawable.qs_location_icon_on, R.drawable.qs_location_icon_off)
+    QuickControl.ROTATION -> AnimatedQsIcon(R.drawable.qs_auto_rotate_icon_on, R.drawable.qs_auto_rotate_icon_off)
+    QuickControl.DARK -> AnimatedQsIcon(R.drawable.qs_light_dark_theme_icon_on, R.drawable.qs_light_dark_theme_icon_off)
+    else -> null
+}
+
 private fun icon(control: QuickControl): ImageVector = when (control) {
     QuickControl.DND -> Symbols.Outlined.DoNotDisturbOn
     QuickControl.FLASHLIGHT -> Symbols.Outlined.FlashlightOn
@@ -372,21 +388,27 @@ internal val LIVE_CONTROL_BROADCAST_ACTIONS = listOf(
     NfcAdapter.ACTION_ADAPTER_STATE_CHANGED
 )
 
+private data class ControlReading(val value: Boolean?, val loaded: Boolean)
+
 /**
  * Collects a live control state [flow] only while [active] and the host lifecycle is at least [Lifecycle.State.STARTED],
  * ensuring underlying broadcast receivers and camera torch callbacks unregister immediately when paused or inactive.
  */
 @Composable
-private fun rememberControlState(active: Boolean, flow: Flow<Boolean>?): Boolean? {
+private fun rememberControlReading(active: Boolean, flow: Flow<Boolean>?): ControlReading {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var value by remember(flow) { mutableStateOf(false) }
+    var loaded by remember(flow) { mutableStateOf(flow == null) }
     LaunchedEffect(active, flow, lifecycle) {
         if (!active || flow == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            flow.collect { value = it }
+            flow.collect {
+                value = it
+                loaded = true
+            }
         }
     }
-    return if (flow != null) value else null
+    return ControlReading(value = if (flow != null) value else null, loaded = loaded)
 }
 
 /**
@@ -404,9 +426,12 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
     val dndFlow = remember(controls) { controls.doNotDisturb() }
     val flashlight = remember(controls) { controls.flashlight() }
     val saverFlow = remember(controls) { controls.batterySaver() }
-    val dnd = rememberControlState(active, dndFlow) == true
-    val torch = rememberControlState(active, flashlight)
-    val saver = rememberControlState(active, saverFlow) == true
+    val dndReading = rememberControlReading(active, dndFlow)
+    val torchReading = rememberControlReading(active, flashlight)
+    val saverReading = rememberControlReading(active, saverFlow)
+    val dnd = dndReading.value == true
+    val torch = torchReading.value
+    val saver = saverReading.value == true
     val resumes = rememberResumes()
     val uiMode = LocalConfiguration.current.uiMode
     var flips by remember { mutableIntStateOf(0) }
@@ -485,10 +510,12 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
             unregister()
         }
     }
+    val statesLoaded = remember { mutableStateOf(false) }
     val states by produceState(emptyMap<QuickControl, Boolean?>(), shown, resumes, flips, focused, liveTicks, uiMode, active, lifecycle, appContext) {
         if (!active) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             value = withContext(Dispatchers.IO) { shown.associateWith { readState(appContext, it) } }
+            statesLoaded.value = true
         }
     }
 
@@ -497,6 +524,16 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
         QuickControl.FLASHLIGHT -> torch
         QuickControl.SAVER -> saver
         else -> states[control]
+    }
+
+    fun stateLoaded(control: QuickControl): Boolean = when (control) {
+        QuickControl.DND -> dndReading.loaded
+        QuickControl.FLASHLIGHT -> torchReading.loaded
+        QuickControl.SAVER -> saverReading.loaded
+        QuickControl.WIFI, QuickControl.BLUETOOTH, QuickControl.AIRPLANE,
+        QuickControl.LOCATION, QuickControl.ROTATION, QuickControl.DARK,
+        QuickControl.NFC -> statesLoaded.value
+        else -> true
     }
 
     // Which of the controls this app can switch directly right now: Do Not Disturb once granted policy access,
@@ -629,6 +666,7 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
     ) {
         CardLabel(Symbols.Outlined.Tune, "Quick controls", modifier = Modifier.padding(bottom = 12.dp))
         val tiles: List<QuickControl?> = remember(shown) { shown + listOf(null) }
+        val bounceStates = remember(tiles) { List(tiles.size) { QuickControlBounceState() } }
         // As many to a row as fit at a readable size, up to four, so a narrow card keeps its controls full size.
         val fontScale = LocalDensity.current.fontScale
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -636,12 +674,22 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
             val least = CONTROL_MIN_WIDTH * fontScale.coerceAtLeast(1f)
             val columns = ((maxWidth + TILE_GAP) / (least + TILE_GAP)).toInt().coerceIn(1, 4)
             Column {
-                tiles.chunked(columns).forEachIndexed { i, row ->
-                    if (i > 0) Spacer(Modifier.height(12.dp))
+                tiles.chunked(columns).forEachIndexed { rowIdx, row ->
+                    if (rowIdx > 0) Spacer(Modifier.height(12.dp))
+                    val rowStart = rowIdx * columns
                     Row(horizontalArrangement = Arrangement.spacedBy(TILE_GAP)) {
-                        for (control in row) {
+                        row.forEachIndexed { colIdx, control ->
+                            val idx = rowStart + colIdx
+                            val currentBounce = bounceStates[idx]
+                            val prevBounce = if (colIdx > 0) bounceStates[idx - 1] else null
+                            val nextBounce = if (colIdx < row.lastIndex) bounceStates[idx + 1] else null
                             if (control == null) {
-                                AddControlTile(Modifier.weight(1f)) { picking = true }
+                                AddControlTile(
+                                    modifier = Modifier.weight(1f),
+                                    bounceState = currentBounce,
+                                    previousBounce = prevBounce,
+                                    nextBounce = nextBounce
+                                ) { picking = true }
                             } else {
                                 ControlTile(
                                     label = control.label,
@@ -649,6 +697,11 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
                                     state = state(control),
                                     opens = opens(control),
                                     modifier = Modifier.weight(1f),
+                                    animatedIcon = animatedIcon(control),
+                                    stateLoaded = stateLoaded(control),
+                                    bounceState = currentBounce,
+                                    previousBounce = prevBounce,
+                                    nextBounce = nextBounce,
                                     onLongClick = { longPress(control) },
                                     onClick = { tap(control) }
                                 )
@@ -772,16 +825,33 @@ internal fun ChooseControlsSheet(controls: TodayControls, onDismiss: () -> Unit)
 
 /** The last tile: an outlined control with a pencil, which opens the list of controls. */
 @Composable
-private fun AddControlTile(modifier: Modifier, onClick: () -> Unit) {
+private fun AddControlTile(
+    modifier: Modifier,
+    bounceState: QuickControlBounceState? = null,
+    previousBounce: QuickControlBounceState? = null,
+    nextBounce: QuickControlBounceState? = null,
+    onClick: () -> Unit
+) {
     val scheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(CONTROL_ASPECT)
+                .then(
+                    if (bounceState != null) {
+                        Modifier.quickControlBounceable(
+                            current = bounceState,
+                            previous = previousBounce,
+                            next = nextBounce,
+                            interactionSource = interactionSource
+                        )
+                    } else Modifier
+                )
                 .clip(ControlShape)
                 .border(BorderStroke(1.5.dp, scheme.outlineVariant), ControlShape)
-                .bouncyClickable(shape = ControlShape, onClick = onClick)
+                .bouncyClickable(shape = ControlShape, interactionSource = interactionSource, onClick = onClick)
                 .semantics { contentDescription = "Edit controls" },
             contentAlignment = Alignment.Center
         ) {

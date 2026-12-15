@@ -3,11 +3,15 @@ package com.pixel.intelligentsearch.feature.search.today
 import android.app.Notification
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -15,6 +19,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -34,6 +40,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.ui.semantics.heading
@@ -43,11 +50,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,7 +72,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalConfiguration
@@ -118,6 +129,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import kotlin.math.ceil
+import kotlinx.coroutines.launch
 
 /** A package on its way, read from a shipping notification: how far along it is (1 on the way, 2 out for delivery, 3 delivered) and what it said. */
 @Immutable
@@ -815,10 +827,27 @@ internal fun CatchUp(entries: List<IndexedNotification>, now: Long) {
 
 /**
  * A quick control's shape: an oval, 1.8 times as wide as it is tall (Android 17's Quick Settings tile's proportions,
- * measured on a Pixel 11 at 130 by 72 dp), its ends fully round.
+ * measured on a Pixel 11 at 130 by 72 dp), its ends fully round when off and tightened to [CONTROL_ACTIVE_CORNER]
+ * when on (Android 17/18 Quick Settings shape morph).
  */
 internal val ControlShape = RoundedCornerShape(percent = 50)
 internal const val CONTROL_ASPECT = 1.8f
+private val CONTROL_ACTIVE_CORNER = 13.dp
+private val CONTROL_COLOR_SPRING = spring<Color>(dampingRatio = 1f, stiffness = 1200f)
+private val CONTROL_CORNER_SPRING = spring<Float>(dampingRatio = 0.72f, stiffness = 520f)
+
+private data class QuickControlCornerSize(val pillFraction: Float) : CornerSize {
+    override fun toPx(shapeSize: Size, density: Density): Float {
+        val halfMin = minOf(shapeSize.width, shapeSize.height) / 2f
+        val activePx = with(density) { CONTROL_ACTIVE_CORNER.toPx() }.coerceAtMost(halfMin)
+        val raw = if (pillFraction >= 0f) {
+            activePx + (halfMin - activePx) * pillFraction
+        } else {
+            activePx * (1f + pillFraction)
+        }
+        return raw.coerceIn(0f, halfMin)
+    }
+}
 
 /**
  * A quick control, shaped as Android's own Quick Settings tiles are, on or off; [state] is null for one the app can't
@@ -833,12 +862,51 @@ internal fun ControlTile(
     state: Boolean?,
     opens: Boolean,
     modifier: Modifier,
+    animatedIcon: AnimatedQsIcon? = null,
+    stateLoaded: Boolean = true,
+    bounceState: QuickControlBounceState? = null,
+    previousBounce: QuickControlBounceState? = null,
+    nextBounce: QuickControlBounceState? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val on = state == true
     val scheme = MaterialTheme.colorScheme
-    val ink = if (on) scheme.onPrimary else scheme.onSurface
+    val animate = rememberAnimationsEnabled().value && !com.pixel.intelligentsearch.core.util.isRobolectricTest
+    var wasStateLoaded by remember { mutableStateOf(stateLoaded) }
+    SideEffect {
+        if (stateLoaded && !wasStateLoaded) wasStateLoaded = true
+    }
+    val allowStateAnim = animate && wasStateLoaded
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scope = rememberCoroutineScope()
+    var replayTick by remember { mutableIntStateOf(0) }
+
+    val targetBg = if (on) scheme.primary else scheme.surfaceContainerHigh
+    val targetInk = if (on) scheme.onPrimary else scheme.onSurface
+    val animatedBg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = if (allowStateAnim) CONTROL_COLOR_SPRING else snap(),
+        label = "quickControlBg"
+    )
+    val animatedInk by animateColorAsState(
+        targetValue = targetInk,
+        animationSpec = if (allowStateAnim) CONTROL_COLOR_SPRING else snap(),
+        label = "quickControlInk"
+    )
+    val targetPillFraction = when {
+        on && pressed -> -0.24f
+        on -> 0f
+        pressed -> 0.40f
+        else -> 1f
+    }
+    val pillFraction by animateFloatAsState(
+        targetValue = targetPillFraction,
+        animationSpec = if (animate && (wasStateLoaded || pressed)) CONTROL_CORNER_SPRING else snap(),
+        label = "quickControlCorner"
+    )
+    val tileShape = RoundedCornerShape(QuickControlCornerSize(pillFraction))
     val suppressor = com.pixel.intelligentsearch.feature.search.today.cards.grid.LocalCardLongPressSuppressor.current
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         // The button TalkBack lands on says its name and what a tap does: a switch the app flips says it is a switch
@@ -848,8 +916,18 @@ internal fun ControlTile(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(CONTROL_ASPECT)
-                .clip(ControlShape)
-                .background(if (on) scheme.primary else scheme.surfaceContainerHigh)
+                .then(
+                    if (bounceState != null) {
+                        Modifier.quickControlBounceable(
+                            current = bounceState,
+                            previous = previousBounce,
+                            next = nextBounce,
+                            interactionSource = interactionSource
+                        )
+                    } else Modifier
+                )
+                .clip(tileShape)
+                .background(animatedBg)
                 .then(
                     if (onLongClick != null && suppressor != null) {
                         Modifier.pointerInput(suppressor) {
@@ -868,11 +946,18 @@ internal fun ControlTile(
                     } else Modifier
                 )
                 .bouncyClickable(
-                    shape = ControlShape,
+                    shape = tileShape,
+                    interactionSource = interactionSource,
                     role = if (state != null && !opens) Role.Switch else Role.Button,
                     onClickLabel = if (opens) "Open $label" else null,
                     onLongClick = onLongClick,
-                    onClick = onClick
+                    onClick = {
+                        if (animate) {
+                            bounceState?.let { scope.launch { it.animateIconBounce() } }
+                            if (animatedIcon?.defaultToOnGlyph == true) replayTick++
+                        }
+                        onClick()
+                    }
                 )
                 .semantics {
                     if (state != null) {
@@ -881,13 +966,37 @@ internal fun ControlTile(
                 },
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = label, tint = ink, modifier = Modifier.size(24.dp))
+            if (animatedIcon != null) {
+                AnimatedQsControlIcon(
+                    icon = animatedIcon,
+                    isOn = on,
+                    stateLoaded = stateLoaded,
+                    tint = animatedInk,
+                    animate = animate,
+                    replayTick = replayTick,
+                    scale = { bounceState?.iconScale ?: 1f },
+                    modifier = Modifier.semantics { contentDescription = label }
+                )
+            } else {
+                Icon(
+                    icon,
+                    contentDescription = label,
+                    tint = animatedInk,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .graphicsLayer {
+                            val s = bounceState?.iconScale ?: 1f
+                            scaleX = s
+                            scaleY = s
+                        }
+                )
+            }
             // A control that opens a page shows it as Quick Settings does: a chevron at its end.
             if (opens) {
                 Icon(
                     Symbols.Outlined.ChevronRight,
                     contentDescription = null,
-                    tint = ink.copy(alpha = 0.7f),
+                    tint = animatedInk.copy(alpha = 0.7f),
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).size(16.dp)
                 )
             }

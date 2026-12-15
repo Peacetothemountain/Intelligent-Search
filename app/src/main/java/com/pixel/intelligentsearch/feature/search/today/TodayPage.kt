@@ -1095,7 +1095,7 @@ internal fun TodayPage(
                             if (themeMode.isFestive) {
                                 val confettiFooter = LocalConfetti.current
                                 FestiveNordicCabinDiorama(
-                                    height = if (themeMode.isFullChristmas) 156.dp else 132.dp,
+                                    height = if (themeMode.isFullChristmas) 184.dp else 152.dp,
                                     isPaused = !active,
                                     onTreeTap = { pos -> confettiFooter.burst(pos) },
                                     modifier = Modifier

@@ -108,7 +108,7 @@ fun DebugScreen(prefs: SharedPreferences, onBack: () -> Unit, onDisableDebug: ()
                         subtitle = if (includeHolidayThemes) {
                             "Festive and Tis the Season Are Always Selectable in Appearance."
                         } else {
-                            "Off. Holiday Themes Appear Day After Thanksgiving Until Jan 1 (EST)."
+                            "Off. Holiday Themes Appear Day After Thanksgiving Until Jan 2 (EST)."
                         },
                         icon = Symbols.Outlined.Palette,
                         isChecked = includeHolidayThemes,

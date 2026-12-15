@@ -102,11 +102,16 @@ private const val BAND_SHARP = 0.96f
  * page's background, so a window cleared through the page (Gallery's) stays clear in the bands.
  */
 @Composable
-internal fun Modifier.blurBands(top: Dp? = null, topStrength: () -> Float = { 1f }, bottom: PillBlur? = null): Modifier {
+internal fun Modifier.blurBands(
+    top: Dp? = null,
+    topStrength: () -> Float = { 1f },
+    bottom: PillBlur? = null,
+    fadeTopEdge: Boolean = false
+): Modifier {
     if (top == null && bottom == null) return this
     val page = rememberGraphicsLayer()
-    val topBand = if (top != null) rememberBand(TOP_SIGMA, fromTop = true) else null
-    val bottomBand = if (bottom != null) rememberBand(BOTTOM_SIGMA, fromTop = false) else null
+    val topBand = if (top != null) rememberBand(TOP_SIGMA, fromTop = true, fadeEdge = fadeTopEdge) else null
+    val bottomBand = if (bottom != null) rememberBand(BOTTOM_SIGMA, fromTop = false, fadeEdge = false) else null
     val bottomHeight = bottom?.height
     return drawWithCache {
         val h = size.height
@@ -144,6 +149,7 @@ internal fun Modifier.blurBands(top: Dp? = null, topStrength: () -> Float = { 1f
 private class Band(
     val sigma: FloatArray,
     val fromTop: Boolean,
+    val fadeEdge: Boolean,
     val blurred: GraphicsLayer,
     val faded: GraphicsLayer?,
     val finishShaderLease: LazyBandFinishShader?
@@ -182,7 +188,8 @@ private class Band(
                 blur = blur,
                 pooled = finishShader,
                 bandLowH = (h / k).coerceAtLeast(1f),
-                fromTop = fromTop
+                fromTop = fromTop,
+                fadeEdge = fadeEdge
             )
             usesShaderFade = true
             fade = null
@@ -192,10 +199,21 @@ private class Band(
             faded?.compositingStrategy = CompositingStrategy.Offscreen
             val edge = if (fromTop) 0f else h
             fun at(f: Float) = if (fromTop) f * h else h - f * h
-            fade = Brush.verticalGradient(
-                0f to Color.Black, BAND_FULL to Color.Black, (BAND_FULL + BAND_SHARP) / 2f to Color.Black.copy(alpha = 0.5f), BAND_SHARP to Color.Transparent,
-                startY = edge, endY = at(1f)
-            )
+            fade = if (fadeEdge) {
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.28f to Color.Transparent,
+                    BAND_FULL to Color.Black,
+                    (BAND_FULL + BAND_SHARP) / 2f to Color.Black.copy(alpha = 0.5f),
+                    BAND_SHARP to Color.Transparent,
+                    startY = edge, endY = at(1f)
+                )
+            } else {
+                Brush.verticalGradient(
+                    0f to Color.Black, BAND_FULL to Color.Black, (BAND_FULL + BAND_SHARP) / 2f to Color.Black.copy(alpha = 0.5f), BAND_SHARP to Color.Transparent,
+                    startY = edge, endY = at(1f)
+                )
+            }
         }
         return true
     }
@@ -258,7 +276,7 @@ private class LazyBandFinishShader : RememberObserver {
 }
 
 @Composable
-private fun rememberBand(sigma: FloatArray, fromTop: Boolean): Band {
+private fun rememberBand(sigma: FloatArray, fromTop: Boolean, fadeEdge: Boolean): Band {
     val blurred = rememberGraphicsLayer()
     val finishShaderLease = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         remember { LazyBandFinishShader() }
@@ -266,7 +284,7 @@ private fun rememberBand(sigma: FloatArray, fromTop: Boolean): Band {
         null
     }
     val faded = if (finishShaderLease == null) rememberGraphicsLayer() else null
-    return remember(blurred, faded, finishShaderLease) { Band(sigma, fromTop, blurred, faded, finishShaderLease) }
+    return remember(blurred, faded, finishShaderLease, fadeEdge) { Band(sigma, fromTop, fadeEdge, blurred, faded, finishShaderLease) }
 }
 
 /** A band's gradient blur: [sigma] from the screen's edge to the sharp end, the top or the bottom of the band. */
@@ -297,13 +315,15 @@ private fun finishBandEffect(
     blur: RenderEffect,
     pooled: PooledRuntimeShader,
     bandLowH: Float,
-    fromTop: Boolean
+    fromTop: Boolean,
+    fadeEdge: Boolean
 ): RenderEffect {
     val shader = pooled.shader
     shader.setFloatUniform("reach", (bandLowH * TOP_SATURATION_REACH).coerceAtLeast(1f))
     shader.setFloatUniform("amount", if (fromTop) TOP_SATURATION - 1f else 0f)
     shader.setFloatUniform("bandH", bandLowH)
     shader.setFloatUniform("fromTop", if (fromTop) 1f else 0f)
+    shader.setFloatUniform("fadeEdge", if (fadeEdge) 1f else 0f)
     return android.graphics.RenderEffect.createChainEffect(
         android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content"),
         blur.asAndroidRenderEffect()
@@ -312,6 +332,8 @@ private fun finishBandEffect(
 
 /**
  * Combines top-band CSS saturate() ramp with the vertical [BAND_FULL]..[BAND_SHARP] alpha mask in one half-res AGSL pass.
+ * When [fadeEdge] is enabled, scrolled content smoothly dissolves to transparent across the top bar so the page glow
+ * remains bright and unbroken without needing an opaque background tint over the header.
  */
 private const val BAND_FINISH_SHADER = """
 uniform shader content;
@@ -319,6 +341,7 @@ uniform float reach;
 uniform float amount;
 uniform float bandH;
 uniform float fromTop;
+uniform float fadeEdge;
 half4 main(float2 p) {
     half4 c = content.eval(p);
     if (amount > 0.0) {
@@ -329,6 +352,10 @@ half4 main(float2 p) {
     }
     float f = fromTop > 0.5 ? (p.y / bandH) : (1.0 - p.y / bandH);
     half mask = half(clamp((0.96 - f) / (0.96 - 0.72), 0.0, 1.0));
+    if (fadeEdge > 0.5) {
+        float u = clamp((f - 0.28) / (0.72 - 0.28), 0.0, 1.0);
+        mask *= half(u * u);
+    }
     return c * mask;
 }
 """

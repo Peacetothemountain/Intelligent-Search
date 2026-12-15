@@ -40,7 +40,7 @@ enum class ThemeMode(val storedValue: String) {
     }
 
     companion object {
-        /** Eastern Time zone used for seasonal holiday theme availability (day after Thanksgiving until Jan 1 EST). */
+        /** Eastern Time zone used for seasonal holiday theme availability (day after Thanksgiving until Jan 2 EST). */
         val HOLIDAY_THEME_ZONE: ZoneId = ZoneId.of("America/New_York")
 
         /**
@@ -65,20 +65,31 @@ enum class ThemeMode(val storedValue: String) {
                 .plusDays(1)
 
         /**
-         * Whether the seasonal holiday window is active at [now] in Eastern Time ([HOLIDAY_THEME_ZONE]):
-         * starts at 00:00 EST on the day after US Thanksgiving and ends at 00:00 EST on January 1st of the next year.
+         * The Thanksgiving year of the active holiday season at [now] in Eastern Time ([HOLIDAY_THEME_ZONE]), or null
+         * outside the season. The season runs from 00:00 EST on the day after US Thanksgiving through all of January 1st
+         * (ending at 00:00 EST on January 2nd), so January 1st belongs to the preceding year's season (e.g. Jan 1, 2027
+         * returns 2026).
          */
-        fun isHolidaySeason(now: Instant = holidayNow()): Boolean {
+        fun holidaySeasonYear(now: Instant = holidayNow()): Int? {
             val estDate = now.atZone(HOLIDAY_THEME_ZONE).toLocalDate()
-            return estDate.month == Month.DECEMBER ||
-                (estDate.month == Month.NOVEMBER && !estDate.isBefore(holidaySeasonStart(estDate.year)))
+            return when {
+                estDate.month == Month.DECEMBER -> estDate.year
+                estDate.month == Month.NOVEMBER && !estDate.isBefore(holidaySeasonStart(estDate.year)) -> estDate.year
+                estDate.month == Month.JANUARY && estDate.dayOfMonth == 1 -> estDate.year - 1
+                else -> null
+            }
         }
 
-        /** When the active holiday season ends (Jan 1 00:00 EST of the following year), or null outside the season. */
+        /**
+         * Whether the seasonal holiday window is active at [now] in Eastern Time ([HOLIDAY_THEME_ZONE]):
+         * starts at 00:00 EST on the day after US Thanksgiving and ends at 00:00 EST on January 2nd of the next year.
+         */
+        fun isHolidaySeason(now: Instant = holidayNow()): Boolean = holidaySeasonYear(now) != null
+
+        /** When the active holiday season ends (Jan 2 00:00 EST of the following year), or null outside the season. */
         fun nextHolidaySeasonEnd(now: Instant = holidayNow()): Instant? {
-            if (!isHolidaySeason(now)) return null
-            val estYear = now.atZone(HOLIDAY_THEME_ZONE).year
-            return LocalDate.of(estYear + 1, Month.JANUARY, 1).atStartOfDay(HOLIDAY_THEME_ZONE).toInstant()
+            val seasonYear = holidaySeasonYear(now) ?: return null
+            return LocalDate.of(seasonYear + 1, Month.JANUARY, 2).atStartOfDay(HOLIDAY_THEME_ZONE).toInstant()
         }
 
         /** Whether holiday themes ([FESTIVE], [TIS_THE_SEASON]) can be selected and rendered right now. */
@@ -101,7 +112,7 @@ enum class ThemeMode(val storedValue: String) {
 
         /**
          * Resolves the active [ThemeMode] from stored [value], falling back to [SYSTEM] when a holiday theme is
-         * stored outside the seasonal window (after Jan 1 00:00 EST) and the Developer Settings override is off.
+         * stored outside the seasonal window (after Jan 2 00:00 EST) and the Developer Settings override is off.
          */
         fun resolve(value: String?, debugIncludeHolidayThemes: Boolean, now: Instant = holidayNow()): ThemeMode {
             val parsed = from(value)

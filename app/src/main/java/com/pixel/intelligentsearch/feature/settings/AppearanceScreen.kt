@@ -68,6 +68,9 @@ fun AppearanceScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBa
                             selectedOption = themeMode,
                             onOptionSelected = {
                                 rawThemeMode = it
+                                if (ThemeMode.from(it).isFestive) {
+                                    HolidayThemePrompt.dismiss(context)
+                                }
                                 // The widgets follow the app theme, so redraw them all (both designs) and
                                 // reschedule/cancel seasonal holiday theme expiration if needed.
                                 com.pixel.intelligentsearch.feature.widget.WidgetDoodles.onSettingsChanged(context)

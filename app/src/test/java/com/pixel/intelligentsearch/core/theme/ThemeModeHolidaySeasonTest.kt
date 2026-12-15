@@ -30,19 +30,30 @@ class ThemeModeHolidaySeasonTest {
     }
 
     @Test
-    fun unlocksAtMidnightEstTheDayAfterThanksgivingAndEndsAtJan1Est() {
+    fun unlocksAtMidnightEstTheDayAfterThanksgivingAndEndsAtJan2Est() {
         // One second before day after Thanksgiving (EST) -> still locked
         assertFalse(ThemeMode.isHolidaySeason(estInstant(2026, 11, 26, 23, 59, 59)))
+        assertNull(ThemeMode.holidaySeasonYear(estInstant(2026, 11, 26, 23, 59, 59)))
         // Exact midnight EST day after Thanksgiving -> unlocked
         assertTrue(ThemeMode.isHolidaySeason(estInstant(2026, 11, 27, 0, 0, 0)))
+        assertEquals(2026, ThemeMode.holidaySeasonYear(estInstant(2026, 11, 27, 0, 0, 0)))
         // Mid-December -> unlocked
         assertTrue(ThemeMode.isHolidaySeason(estInstant(2026, 12, 8, 23, 10, 0)))
+        assertEquals(2026, ThemeMode.holidaySeasonYear(estInstant(2026, 12, 8, 23, 10, 0)))
         // Final second of December (EST) -> still unlocked
         assertTrue(ThemeMode.isHolidaySeason(estInstant(2026, 12, 31, 23, 59, 59)))
-        // Exact midnight January 1st of the following year (EST) -> locked again
-        assertFalse(ThemeMode.isHolidaySeason(estInstant(2027, 1, 1, 0, 0, 0)))
+        assertEquals(2026, ThemeMode.holidaySeasonYear(estInstant(2026, 12, 31, 23, 59, 59)))
+        // All of New Year's Day (January 1st EST) -> still unlocked and belongs to the 2026 season
+        assertTrue(ThemeMode.isHolidaySeason(estInstant(2027, 1, 1, 0, 0, 0)))
+        assertEquals(2026, ThemeMode.holidaySeasonYear(estInstant(2027, 1, 1, 0, 0, 0)))
+        assertTrue(ThemeMode.isHolidaySeason(estInstant(2027, 1, 1, 23, 59, 59)))
+        assertEquals(2026, ThemeMode.holidaySeasonYear(estInstant(2027, 1, 1, 23, 59, 59)))
+        // Exact midnight January 2nd of the following year (EST) -> locked again
+        assertFalse(ThemeMode.isHolidaySeason(estInstant(2027, 1, 2, 0, 0, 0)))
+        assertNull(ThemeMode.holidaySeasonYear(estInstant(2027, 1, 2, 0, 0, 0)))
         // Summer -> locked
         assertFalse(ThemeMode.isHolidaySeason(estInstant(2027, 7, 4, 12, 0, 0)))
+        assertNull(ThemeMode.holidaySeasonYear(estInstant(2027, 7, 4, 12, 0, 0)))
     }
 
     @Test
@@ -54,28 +65,32 @@ class ThemeModeHolidaySeasonTest {
         val atStartPst = ZonedDateTime.of(2026, 11, 26, 21, 0, 0, 0, pst).toInstant()
         assertTrue(ThemeMode.isHolidaySeason(atStartPst))
 
-        // 8:59:59 PM PST on Dec 31 = 11:59:59 PM EST on Dec 31 -> unlocked
-        val beforeEndPst = ZonedDateTime.of(2026, 12, 31, 20, 59, 59, 0, pst).toInstant()
+        // 8:59:59 PM PST on Jan 1 = 11:59:59 PM EST on Jan 1 -> unlocked
+        val beforeEndPst = ZonedDateTime.of(2027, 1, 1, 20, 59, 59, 0, pst).toInstant()
         assertTrue(ThemeMode.isHolidaySeason(beforeEndPst))
-        // 9:00:00 PM PST on Dec 31 = 12:00:00 AM EST on Jan 1 -> locked
-        val atEndPst = ZonedDateTime.of(2026, 12, 31, 21, 0, 0, 0, pst).toInstant()
+        // 9:00:00 PM PST on Jan 1 = 12:00:00 AM EST on Jan 2 -> locked
+        val atEndPst = ZonedDateTime.of(2027, 1, 1, 21, 0, 0, 0, pst).toInstant()
         assertFalse(ThemeMode.isHolidaySeason(atEndPst))
     }
 
     @Test
-    fun nextHolidaySeasonEndReturnsJan1EstOnlyDuringSeason() {
+    fun nextHolidaySeasonEndReturnsJan2EstOnlyDuringSeason() {
         assertNull(ThemeMode.nextHolidaySeasonEnd(estInstant(2026, 11, 26, 23, 59, 59)))
         assertEquals(
-            estInstant(2027, 1, 1, 0, 0, 0),
+            estInstant(2027, 1, 2, 0, 0, 0),
             ThemeMode.nextHolidaySeasonEnd(estInstant(2026, 12, 8, 23, 10, 0))
         )
-        assertNull(ThemeMode.nextHolidaySeasonEnd(estInstant(2027, 1, 1, 0, 0, 0)))
+        assertEquals(
+            estInstant(2027, 1, 2, 0, 0, 0),
+            ThemeMode.nextHolidaySeasonEnd(estInstant(2027, 1, 1, 12, 0, 0))
+        )
+        assertNull(ThemeMode.nextHolidaySeasonEnd(estInstant(2027, 1, 2, 0, 0, 0)))
     }
 
     @Test
     fun selectableEntriesAndResolveRespectSeasonAndDebugOverride() {
-        val offSeason = estInstant(2027, 1, 1, 0, 0, 0)
-        val inSeason = estInstant(2026, 12, 8, 23, 10, 0)
+        val offSeason = estInstant(2027, 1, 2, 0, 0, 0)
+        val inSeason = estInstant(2027, 1, 1, 23, 59, 59)
 
         // Off-season with debug toggle off: holiday options hidden and stored holiday themes fall back to System
         assertEquals(

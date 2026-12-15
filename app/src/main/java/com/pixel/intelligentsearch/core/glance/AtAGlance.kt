@@ -141,6 +141,11 @@ sealed interface GlanceItem {
     data object RateAsk : GlanceItem {
         override val key get() = "glance_rate_ask"
     }
+
+    /** One-time seasonal card inviting users to try the Christmas themes during the holiday window. */
+    data object HolidayThemes : GlanceItem {
+        override val key get() = "glance_holiday_themes"
+    }
 }
 
 /** How far ahead the next alarm shows: half a day, as the Pixel's own At a Glance does. */

@@ -167,7 +167,7 @@ object WidgetDoodles {
         val store = WidgetSettingsStore(prefs)
         val needsDoodle = placedDesigns(context, placed, prefs).any { store.showsDoodle(it) }
         val now = OccasionCalendar.now()
-        // If a seasonal holiday theme is active without the debug override, also wake right after Jan 1 00:00 EST
+        // If a seasonal holiday theme is active without the debug override, also wake right after Jan 2 00:00 EST
         // so users in timezones west of EST revert cleanly on schedule without needing to open the app.
         val debugHoliday = prefs.getBoolean(SettingsManager.DEBUG_INCLUDE_HOLIDAY_THEMES.name, false)
         val seasonEnd = if (!debugHoliday && ThemeMode.from(prefs.getString(SettingsManager.THEME.name, null)).isFestive) {

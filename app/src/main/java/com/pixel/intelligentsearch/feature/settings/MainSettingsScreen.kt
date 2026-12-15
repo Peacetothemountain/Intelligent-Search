@@ -32,7 +32,6 @@ import androidx.compose.ui.semantics.semantics
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import androidx.core.net.toUri
 import com.pixel.intelligentsearch.feature.tabs.ui.blurBands
-import com.pixel.intelligentsearch.feature.tabs.ui.topBarTint
 import kotlin.math.ceil
 
 // -----------------------------------------------------------------------------------------
@@ -124,14 +123,13 @@ fun MainSettingsScreen(
             )
         }
 
-        // While the system blurs, the page scrolls on under the top bar and the pill, and softens into a blur there
-        // (the top one comes in over the first 40 dp of scroll, under a tint of the page's color); otherwise it stops
-        // at the bar, as it always did.
+        // While the system blurs, cards scroll under the top bar and the pill, softening into a blur that dissolves
+        // cleanly into the page glow (no dark top scrim/shadow); otherwise content stops below the bar.
         val blurOn = com.pixel.intelligentsearch.feature.tabs.ui.rememberProgressiveBlurOn()
         val density = LocalDensity.current
         val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
         val topRoom = padding.calculateTopPadding()
-        val topBlurRampPx = with(density) { com.pixel.intelligentsearch.feature.tabs.ui.TOP_BLUR_RAMP.toPx() }
+        val topBlurRampPx = with(density) { 16.dp.toPx() }
         val topBlur = remember(scrollState, topBlurRampPx) {
             { (scrollState.value / topBlurRampPx).coerceIn(0f, 1f) }
         }
@@ -214,11 +212,11 @@ fun MainSettingsScreen(
                         if (!blurOn) Modifier.padding(padding)
                         else Modifier
                             .padding(start = padding.calculateStartPadding(layoutDirection), end = padding.calculateEndPadding(layoutDirection))
-                            .topBarTint(topRoom, topRoom + com.pixel.intelligentsearch.feature.tabs.ui.BLUR_SHARP_GAP, topBlur)
                             .blurBands(
                                 top = topRoom + com.pixel.intelligentsearch.feature.tabs.ui.BLUR_SHARP_GAP,
                                 topStrength = topBlur,
-                                bottom = if (isSearching) null else gatedPillBlur
+                                bottom = if (isSearching) null else gatedPillBlur,
+                                fadeTopEdge = true
                             )
                     )
                     // Layout-phase IME inset (above nav bar) avoids recomposing all of MainSettingsScreen on every IME frame.
@@ -271,6 +269,9 @@ fun MainSettingsScreen(
                         showDivider = false
                     )
                 }
+            }
+            if (rememberHolidayThemePromptDue()) {
+                HolidayThemeSettingsCard()
             }
             SegmentedSettingsCard {
                 item {

@@ -207,9 +207,18 @@ internal fun rememberGlanceItems(
     }
     val now = rememberGlanceNow(GLANCE_COARSE_TICK_MS, enabled = active && (snapshot.alarm != null || snapshot.events.isNotEmpty()))
     val items = remember(snapshot, toggles, now) { glanceItems(snapshot, toggles, now) }
+    // Once per holiday season until picked or dismissed: invite users to try the Christmas themes.
+    // Never stack with the one-time rating card.
+    val showHolidayPrompt = toggles.enabled && com.pixel.intelligentsearch.feature.settings.rememberHolidayThemePromptDue()
     // Once, a week in and after enough use: one line asking for a rating, ahead of the rest.
-    val askForRating = rememberRatingAskDue() && toggles.enabled
-    return remember(items, askForRating) { if (askForRating) listOf(GlanceItem.RateAsk) + items else items }
+    val askForRating = toggles.enabled && !showHolidayPrompt && rememberRatingAskDue()
+    return remember(items, showHolidayPrompt, askForRating) {
+        when {
+            showHolidayPrompt -> listOf(GlanceItem.HolidayThemes) + items
+            askForRating -> listOf(GlanceItem.RateAsk) + items
+            else -> items
+        }
+    }
 }
 
 /** The At a Glance card's corner radius: the recent-search pill's 28 dp, on a squarer card. */
@@ -405,6 +414,53 @@ private fun GlanceItemRow(item: GlanceItem, onOpened: () -> Unit, modifier: Modi
         is GlanceItem.Event -> EventRow(item.event, open, modifier, isPaused = isPaused)
         is GlanceItem.Birthday -> BirthdayRow(item.birthday, open, modifier)
         GlanceItem.RateAsk -> RateAskRow(hideImeAndOpen, open, modifier)
+        GlanceItem.HolidayThemes -> HolidayThemesRow(modifier)
+    }
+}
+
+/**
+ * One-time seasonal row inviting users to try the Christmas themes with instant 1-tap switching.
+ * Picking either theme or tapping Not Now hides the card until the next holiday season.
+ */
+@Composable
+private fun HolidayThemesRow(modifier: Modifier) {
+    val context = LocalContext.current
+    val applyFull = {
+        com.pixel.intelligentsearch.feature.settings.HolidayThemePrompt.applyTheme(
+            context,
+            com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON
+        )
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        GlanceRow(
+            leading = { com.pixel.intelligentsearch.feature.settings.HolidayThemeBadge() },
+            title = "Christmas Themes Are Here",
+            subtitle = "Try Festive lights or full winter scenes until Jan 2",
+            onClick = applyFull,
+            modifier = modifier
+        )
+        // The card is narrow: the main button takes a line of its own, the two quieter ones share the next.
+        Column(modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 8.dp, bottom = 6.dp)) {
+            com.pixel.intelligentsearch.feature.settings.Button(
+                onClick = applyFull,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Tis the Season", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.pixel.intelligentsearch.feature.settings.OutlinedButton(
+                    onClick = {
+                        com.pixel.intelligentsearch.feature.settings.HolidayThemePrompt.applyTheme(
+                            context,
+                            com.pixel.intelligentsearch.core.theme.ThemeMode.FESTIVE
+                        )
+                    }
+                ) { Text("Festive") }
+                com.pixel.intelligentsearch.feature.settings.TextButton(
+                    onClick = { com.pixel.intelligentsearch.feature.settings.HolidayThemePrompt.dismiss(context) }
+                ) { Text("Not Now") }
+            }
+        }
     }
 }
 
@@ -459,6 +515,10 @@ internal fun openGlanceItem(context: Context, item: GlanceItem) {
         }
         is GlanceItem.Media -> item.media.controls.open(context)
         GlanceItem.RateAsk -> RatingAsk.rate(context)
+        GlanceItem.HolidayThemes -> com.pixel.intelligentsearch.feature.settings.HolidayThemePrompt.applyTheme(
+            context,
+            com.pixel.intelligentsearch.core.theme.ThemeMode.TIS_THE_SEASON
+        )
         is GlanceItem.Event -> launchSafeIntent(context, calendarEventIntent(item.event))
         is GlanceItem.Birthday -> item.birthday.lookupUri.takeIf { it.isNotEmpty() }
             ?.let { launchSafeIntent(context, Intent(Intent.ACTION_VIEW, it.toUri())) }

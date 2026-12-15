@@ -77,10 +77,23 @@ class TodayGoldenTest(private val dark: Boolean) {
         hilt.inject()
         disableHandRolledAnimations()
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
-        shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).grantPermissions(Manifest.permission.READ_CALENDAR)
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_CALENDAR)
+        // Leave-By Time is opt-in by default; opt in here so the golden covers the Leave-By UI row.
+        app.getSharedPreferences(com.pixel.intelligentsearch.core.data.SettingsManager.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(com.pixel.intelligentsearch.core.data.SettingsManager.TODAY_LEAVE_BY.name, true)
+            .commit()
     }
 
-    @After fun tearDown() = TimeZone.setDefault(zone)
+    @After fun tearDown() {
+        ApplicationProvider.getApplicationContext<android.app.Application>()
+            .getSharedPreferences(com.pixel.intelligentsearch.core.data.SettingsManager.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .remove(com.pixel.intelligentsearch.core.data.SettingsManager.TODAY_LEAVE_BY.name)
+            .commit()
+        TimeZone.setDefault(zone)
+    }
 
     private object StillControls : MediaControls {
         override fun play() {}

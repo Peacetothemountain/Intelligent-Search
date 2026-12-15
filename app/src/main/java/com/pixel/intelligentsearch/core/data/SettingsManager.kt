@@ -264,8 +264,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         val TODAY_LEFT_OFF = BooleanSetting("today.left_off", true)
         /** Today's Word of the Day and holiday countdown. */
         val TODAY_EXTRAS = BooleanSetting("today.extras", true)
-        /** Up Next's leave-by time, from the phone's approximate location (shown only while location is allowed). */
-        val TODAY_LEAVE_BY = BooleanSetting("today.leave_by", true)
+        /** Up Next's leave-by time, from the phone's approximate location (opt-in; off by default). */
+        val TODAY_LEAVE_BY = BooleanSetting("today.leave_by", false)
         /** No longer read: On This Day was taken off the page. Kept so saved settings and backups that hold it still load. */
         val TODAY_MEMORIES = BooleanSetting("today.memories", true)
         /**

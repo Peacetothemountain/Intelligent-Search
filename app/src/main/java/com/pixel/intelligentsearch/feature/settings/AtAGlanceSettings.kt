@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,7 +23,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,14 +45,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.glance.NotificationAccess
-import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.feature.search.ClockFaceMotion
 import com.pixel.intelligentsearch.feature.search.GlanceClock
 import com.pixel.intelligentsearch.feature.search.GlanceClockFace
 import com.pixel.intelligentsearch.feature.search.GlanceClockStyle
 import com.pixel.intelligentsearch.feature.search.LocalGlanceClock
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -80,14 +77,13 @@ internal data class GlancePrerequisites(
 /**
  * Search Behavior's At a Glance card: the section's own switch, then one per item in the order they show, then Show
  * Clock and, while the clock shows, its Clock Style. A switch shows as on only when its item can show
- * ([GlancePrerequisites]); turning one on without what it needs asks for it the app's usual way (notification
- * access, the calendar, the contacts) and switches on what that needs too.
+ * ([GlancePrerequisites]); Timers, Media Controls and Calendar Events ask for their permissions when turned on,
+ * while Birthdays never requests broad Contacts access itself and reuses Contact Search only when already enabled.
  */
 @Composable
 internal fun AtAGlanceSettingsCard() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var searchContacts by rememberSetting(SettingsManager.SEARCH_CONTACTS)
+    val searchContacts by rememberSetting(SettingsManager.SEARCH_CONTACTS)
     // Granted or revoked in Android's settings while away: read again on the way back.
     var notificationAccess by remember { mutableStateOf(NotificationAccess.isGranted(context)) }
     var contactsPermission by remember { mutableStateOf(contactsAllowed(context)) }
@@ -209,14 +205,20 @@ internal fun AtAGlanceSettingsCard() {
             }
             item {
                 var birthdays by rememberSetting(SettingsManager.GLANCE_BIRTHDAYS)
-                val contactsRequest = rememberContactsRequest { granted ->
-                    contactsPermission = contactsAllowed(context)
-                    if (granted) {
-                        searchContacts = true
-                        birthdays = true
-                        val index = context.appEntryPoint.corpusIndexManager()
-                        scope.launch(Dispatchers.IO) { index.reindexContacts() }
-                    }
+                var showContactsNeeded by remember { mutableStateOf(false) }
+                if (showContactsNeeded) {
+                    AlertDialog(
+                        onDismissRequest = { showContactsNeeded = false },
+                        title = { Text("Turn On Contact Search First") },
+                        text = {
+                            Text(
+                                "Birthdays uses your contacts from Contact Search. Turn on Contacts in Settings \u2192 Search Sources first to show birthdays in At a Glance."
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showContactsNeeded = false }) { Text("Got It") }
+                        }
+                    )
                 }
                 SettingsRowToggle(
                     title = "Birthdays",
@@ -227,7 +229,7 @@ internal fun AtAGlanceSettingsCard() {
                         when {
                             !on -> birthdays = false
                             ready.birthdays -> birthdays = true
-                            else -> contactsRequest.request()
+                            else -> showContactsNeeded = true
                         }
                     },
                     showDivider = false

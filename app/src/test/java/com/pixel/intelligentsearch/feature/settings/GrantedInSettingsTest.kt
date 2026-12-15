@@ -233,18 +233,18 @@ class GrantedInSettingsTest {
     }
 
     @Test
-    fun contactsAllowedOnAppInfoTurnAtAGlanceBirthdaysOnInAndroidsOrder() {
+    fun atAGlanceBirthdaysDoesNotRequestContactsPermissionDirectly() {
         inAndroidsOrder = true
         declinedBefore(Manifest.permission.READ_CONTACTS)
         show { Column { AtAGlanceSettingsCard() } }
         compose.onNode(isToggleable() and hasText("Birthdays")).performClick()
         compose.waitForIdle()
-        tap("Allow")
+        compose.onNodeWithText("Turn On Contact Search First").assertExists()
+        compose.onNodeWithText("Allow Contacts Access?").assertDoesNotExist()
         assertFalse(prefs[SettingsManager.GLANCE_BIRTHDAYS])
-
-        openSettingsAndComeBack(Manifest.permission.READ_CONTACTS, allow = true)
-        assertTrue("the birthdays the user turned on show", prefs[SettingsManager.GLANCE_BIRTHDAYS])
-        assertTrue("with the contact search they need", prefs[SettingsManager.SEARCH_CONTACTS])
+        assertFalse(prefs[SettingsManager.SEARCH_CONTACTS])
+        tap("Got It")
+        compose.onNodeWithText("Turn On Contact Search First").assertDoesNotExist()
     }
 
     @Test

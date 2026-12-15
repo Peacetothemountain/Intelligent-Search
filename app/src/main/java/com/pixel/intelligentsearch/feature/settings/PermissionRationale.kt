@@ -196,7 +196,7 @@ internal fun noteDecline(context: Context, permission: String) {
 internal fun rationaleShown(context: Context, permission: String): Boolean =
     context.findActivity()?.shouldShowRequestPermissionRationale(permission) == true
 
-/** What contact search says before Android asks for the contacts; At a Glance's birthdays ask the same way. */
+/** What contact search says before Android asks for the contacts. */
 internal const val CONTACTS_RATIONALE =
     "Intelligent Search needs your contacts so you can search, call, message and see contact details from the " +
         "search bar. At a Glance can also show their birthdays once you turn them on there. Your contacts stay on " +
@@ -304,8 +304,8 @@ internal fun contactsAllowed(context: android.content.Context): Boolean =
 /** What At a Glance's Calendar Events and Discover's event cards say before Android asks for the calendar. */
 internal const val CALENDAR_RATIONALE =
     "Intelligent Search needs your calendar to show your upcoming events in At a Glance and on Discover. Your " +
-        "calendar stays on your phone, except your next event's address, which Android's own map lookup finds to " +
-        "tell you when to leave."
+        "calendar stays on your phone, except your next event's address if you turn on Leave-By Time, which " +
+        "Android's own map lookup finds to tell you when to leave."
 
 private val CALENDAR_PROMPT = PermissionPrompt(
     permission = Manifest.permission.READ_CALENDAR,
@@ -350,8 +350,9 @@ internal fun rememberPhoneCallsRequest(onResult: () -> Unit = {}): PermissionReq
 
 /** What weather answers say before Android asks for approximate location. */
 internal const val LOCATION_RATIONALE =
-    "The weather can use your phone's approximate location, never its precise one. Only rounded coordinates " +
-        "are sent to Open-Meteo for the forecast, and only when you ask for the weather."
+    "Weather answers, Discover weather, and Discover Leave-By travel times can use your phone's approximate " +
+        "location, never its precise one. Rounded coordinates are sent to Open-Meteo for forecasts, and when " +
+        "Leave-By Time is on, Android's own map lookup finds your next event's address. Nothing is kept."
 
 private val LOCATION_PROMPT = PermissionPrompt(
     permission = Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -370,9 +371,9 @@ internal fun rememberApproximateLocationRequest(onGranted: () -> Unit): Permissi
 
 /** What Discover says before Android asks for approximate location, for its weather and its leave-by time. */
 internal const val TODAY_LOCATION_RATIONALE =
-    "Discover can show the weather where you are and tell you when to leave for your next event. It uses your " +
-        "phone's approximate location, never its precise one. Rounded coordinates are sent to Open-Meteo for the " +
-        "forecast, and Android's own map lookup finds the event's address. Nothing is kept."
+    "Discover weather, weather answers, and Leave-By travel times can use your phone's approximate location, " +
+        "never its precise one. Rounded coordinates are sent to Open-Meteo for forecasts, and when Leave-By Time " +
+        "is on, Android's own map lookup finds your next event's address. Nothing is kept."
 
 private val TODAY_LOCATION_PROMPT = PermissionPrompt(
     permission = Manifest.permission.ACCESS_COARSE_LOCATION,

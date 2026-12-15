@@ -1,7 +1,7 @@
 # Privacy Policy & Privacy Governance
 
 **Effective Date:** November 11, 2026  
-**Last Updated:** December 11, 2026  
+**Last Updated:** December 14, 2026  
 **Application:** Intelligent Search (`com.pixel.intelligentsearch`)  
 **Developer / Publisher:** NG Designs  
 **Contact:** [support.ngdesigns@gmail.com](mailto:support.ngdesigns@gmail.com)  
@@ -23,7 +23,7 @@ We believe that your personal device search queries, contacts, schedule, files, 
 
 ## 2. On-Device Data Processing & Android Permissions
 
-Intelligent Search requires certain Android platform permissions solely to enable search and device-management functionality on your local device. Every permission is handled with minimal privilege and strict user transparency, and what each one reads stays on your device, with two exceptions you control: if you let the weather use your approximate location, the rounded coordinates go to Open-Meteo for the forecast (Section 2.J); and when **Leave-by** time is on for Discover while **Web** is on and Tor is not your search engine, your next calendar event's address is sent to Android's Geocoder to look up its location (Section 2.B):
+Intelligent Search requires certain Android platform permissions solely to enable search and device-management functionality on your local device. Every permission is handled with minimal privilege and strict user transparency, and what each one reads stays on your device, with two exceptions you control: if you let the weather use your approximate location, the rounded coordinates go to Open-Meteo for the forecast (Section 2.J); and if you opt in to **Leave-by** time for Discover (off by default) while **Web** is on and Tor is not your search engine, your next calendar event's address is sent to Android's Geocoder to look up its location (Section 2.B):
 
 ### A. Contacts (`android.permission.READ_CONTACTS`)
 * **Purpose**: Allows you to search your contacts by name, display phone numbers, and trigger one-tap calls or SMS messages directly from the search bar. With the same permission, **At a Glance** shows contacts' birthdays in the coming week above the empty search while contact search is on (turn At a Glance off in **Settings -> Search Behavior -> At a Glance**).
@@ -32,8 +32,8 @@ Intelligent Search requires certain Android platform permissions solely to enabl
 
 ### B. Calendar (`android.permission.READ_CALENDAR`)
 * **Purpose**: Displays your upcoming agenda items, meetings, and events directly in the search overlay when you search for relevant terms.
-* **Processing & Security**: Queried strictly on-demand from the Android `CalendarContract` provider. Events are processed in ephemeral memory during the active search session and are **never** persisted to remote servers or transmitted off-device, with one exception you can turn off: **Leave-by** on Discover (on by default while Discover's Up Next is shown, and only if you allowed approximate location) looks up where your next event is, so it can say when to leave. The event's address goes to Android's own map lookup (the phone's geocoder, which may ask Google's servers), and only while **Web** is on and Tor is not your search engine. Nothing else about the event is sent, and the found place is kept in memory only.
-* **User Control**: Calendar access is requested at runtime only when Calendar search is toggled on in Settings.
+* **Processing & Security**: Queried strictly on-demand from the Android `CalendarContract` provider. Events are processed in ephemeral memory during the active search session and are **never** persisted to remote servers or transmitted off-device, with one optional exception you control: **Leave-by** on Discover (off by default; turn it on in **Settings -> Search Behavior -> Discover Overlay -> Leave-By Time**, and only if you allowed approximate location) looks up where your next event is, so it can say when to leave. The event's address goes to Android's own map lookup (the phone's geocoder, which may ask Google's servers), and only while **Web** is on and Tor is not your search engine. Nothing else about the event is sent, and the found place is kept in memory only.
+* **User Control**: Calendar access is requested at runtime only when you turn on **Calendar Events** in At a Glance or **Up Next** in Discover, preceded by an in-app explanation.
 
 ### C. Installed Applications & Shortcuts (`android.permission.QUERY_ALL_PACKAGES`)
 * **Purpose**: As a Pixel-inspired universal search launcher and indexer, the primary core functionality of Intelligent Search is locating, organizing, and launching installed applications and dynamic app shortcuts.
@@ -65,12 +65,12 @@ Intelligent Search requires certain Android platform permissions solely to enabl
 * **User Control**: The microphone permission is requested at runtime and can be revoked in Android System Settings.
 
 ### I. Secure Settings (`WRITE_SECURE_SETTINGS`)
-* **Purpose**: `WRITE_SECURE_SETTINGS` cannot be granted by installing the app; it only works if you grant it yourself over ADB, and is then used only to register Intelligent Search as the device's search engine choice. (The Bluetooth quick toggle needs no permission: it shows whether Bluetooth is on and opens Bluetooth settings to change it.)
+* **Purpose**: `WRITE_SECURE_SETTINGS` cannot be granted by installing the app; it only works if you grant it yourself over ADB, and is then used to register Intelligent Search as the device's search engine choice and to allow direct toggling of Battery Saver, Dark Theme, and Location in Discover's Quick Controls. (Wi-Fi, Bluetooth, and other restricted controls open Android's own panels or settings pages instead.)
 * **Processing & Security**: Read and applied locally only when you use these features.
 
 ### J. Approximate Location (`android.permission.ACCESS_COARSE_LOCATION`)
-* **Purpose**: Only if you tap **Use Approximate Location** on the weather card (shown when you search for the weather and have not set a location), the weather for "here" uses your phone's approximate location. Precise location is never requested.
-* **Processing & Security**: The permission is requested when you choose this, after an in-app explanation. The location is read only for the weather (when you search for it, or on Discover's Weather) and for Discover's **Leave-by** time, rounded to about a kilometer for the forecast and sent only to Open-Meteo (see Section 3). Leave-by uses it on the phone to estimate the drive to your next event and sends it nowhere. It is never stored.
+* **Purpose**: Optional foreground approximate location (precise location is never requested), asked only when you choose **Use Approximate Location** on the weather card, allow location on Discover, or turn on **Leave-By Time** in Discover settings.
+* **Processing & Security**: The permission is requested after an in-app explanation describing all uses. Once allowed, approximate location is used for weather answers, Discover Weather (rounded to about a kilometer and sent to Open-Meteo for the forecast; see Section 3), and—only if you turn on **Leave-By Time**—locally on your phone to estimate travel time to your next calendar event. It is never stored.
 * **User Control**: Choose **Set Location** or **Change Location** on the weather card to use a city you pick instead, or revoke the permission in Android System Settings.
 
 ### K. On-Device Assistants (Android App Functions)
@@ -85,7 +85,7 @@ Intelligent Search requires certain Android platform permissions solely to enabl
 
 ### M. At a Glance (Alarms, Media, Birthdays & Timers)
 * **Purpose**: Above the empty search, At a Glance can show your next alarm, what is playing, birthdays this week and running timers, with a clock you can hide. Turn it on or off in **Settings -> Search Behavior -> At a Glance**; each item shows only when it has something to show and what it reads from is already on.
-* **Processing & Security**: These are read from Android on the device, only while the search is empty and on screen, and are never stored or transmitted. No permission is needed for the alarm. Birthdays come from your contacts and show only while contact search (**Settings -> Search Sources -> Contacts**) is on and contacts access is allowed; timers come from notifications and need Notification Access (Section 2.L); what is playing needs Notification Access. Media from apps you hid is never shown. At a Glance never asks for a permission itself.
+* **Processing & Security**: These are read from Android on the device, only while the search is empty and on screen, and are never stored or transmitted. No permission is needed for the alarm. Birthdays come from your contacts and show only while contact search (**Settings -> Search Sources -> Contacts**) is on and contacts access is allowed; Birthdays never asks for contacts access itself. Timers, Media Controls, and Calendar Events ask for Notification Access or Calendar access only when you turn those switches on in At a Glance settings. Media from apps you hid is never shown.
 
 ### N. Clipboard (Smart Clipboard Suggestions)
 * **Purpose**: Only if you turn on **Settings -> Search Behavior -> Smart Clipboard Suggestions** (off by default), the empty search offers an action for what you copied: open a link, call a number, search the text, or **Search with Lens** for a copied image.

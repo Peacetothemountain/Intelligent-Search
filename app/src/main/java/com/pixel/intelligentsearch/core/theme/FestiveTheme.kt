@@ -8,8 +8,8 @@ import androidx.compose.ui.graphics.toArgb
 
 /**
  * Full Christmas Material 3 Expressive color schemes for [ThemeMode.TIS_THE_SEASON]:
- * - Dark ("Fireside Pine & Ruby Gold"): velvety midnight pine surfaces, rich holly crimson primary
- *   with crisp white foreground (WCAG AA), luminous evergreen secondary, and warm champagne gold tertiary.
+ * - Dark ("Fireside Pine & Ruby Gold"): velvety midnight pine surfaces, luminous ruby primary
+ *   with deep burgundy foreground (WCAG AA on surfaces and fills), vibrant evergreen secondary, and warm champagne gold tertiary.
  * - Light ("Crisp Alabaster & Holly Velvet"): clean winter alabaster canvas with pure snow-white cards,
  *   deep velvet crimson primary, alpine spruce secondary, and burnished amber gold tertiary.
  */
@@ -30,8 +30,8 @@ private val ChristmasOnTertiaryFixed = Color(0xFF281900)
 private val ChristmasOnTertiaryFixedVariant = Color(0xFF5D4200)
 
 private val ChristmasDarkColorScheme: ColorScheme = darkColorScheme(
-    primary = Color(0xFFD82939),
-    onPrimary = Color(0xFFFFFFFF),
+    primary = Color(0xFFFF7A80),
+    onPrimary = Color(0xFF410006),
     primaryContainer = Color(0xFF7B111C),
     onPrimaryContainer = Color(0xFFFFE8E8),
     secondary = Color(0xFF34C77A),

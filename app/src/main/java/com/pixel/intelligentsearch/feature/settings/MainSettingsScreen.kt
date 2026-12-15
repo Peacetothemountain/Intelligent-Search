@@ -271,7 +271,12 @@ fun MainSettingsScreen(
                 }
             }
             if (rememberHolidayThemePromptDue()) {
-                HolidayThemeSettingsCard()
+                HolidayThemeSettingsCard(
+                    onOpenThemeSettings = {
+                        onHighlightSetting(HolidayThemePrompt.APP_THEME_TITLE)
+                        onNavigate(Route.Appearance)
+                    }
+                )
             }
             SegmentedSettingsCard {
                 item {

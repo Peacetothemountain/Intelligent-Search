@@ -82,6 +82,7 @@ class SettingsActivity : ComponentActivity() {
         val fromSearchOverlay = isInternalLaunch && intent.getBooleanExtra("FROM_SEARCH_OVERLAY", false)
         // The debug page opens only from the overlay's debug code, which carries the launch token like every page.
         val sanitizedScreenKey = if (isInternalLaunch) intent.getStringExtra("extra_screen") else null
+        val sanitizedHighlightKey = if (isInternalLaunch) intent.getStringExtra(EXTRA_HIGHLIGHT) else null
 
         // A new user opening the app from the launcher starts on the search screen, where the tutorial begins; its
         // last steps bring them back here, and the Finish Setting Up card greets them once it ends.
@@ -158,6 +159,7 @@ class SettingsActivity : ComponentActivity() {
                         SettingsScreensHub(
                             initialRoute = initialRoute,
                             initialTab = initialTab,
+                            initialHighlight = sanitizedHighlightKey,
                             fromSearchOverlay = fromSearchOverlay,
                             prefs = prefs,
                             // The hub leaves through this activity itself; this is only its fallback.
@@ -239,6 +241,9 @@ class SettingsActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Internal-only intent extra carrying a setting title to highlight on the destination page. */
+        internal const val EXTRA_HIGHLIGHT = "extra_highlight"
+
         /** Whether [intent] is the launcher's request to set up a widget, which waits for this activity's answer. */
         internal fun isWidgetConfigure(intent: Intent?): Boolean =
             intent?.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE

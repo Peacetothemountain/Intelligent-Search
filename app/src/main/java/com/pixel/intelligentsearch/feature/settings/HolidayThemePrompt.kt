@@ -10,6 +10,7 @@
 package com.pixel.intelligentsearch.feature.settings
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,18 +48,24 @@ import androidx.core.content.edit
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.put
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
+import com.pixel.intelligentsearch.core.navigation.Route
+import com.pixel.intelligentsearch.core.security.InternalLaunchToken
+import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
 import com.pixel.intelligentsearch.core.theme.ThemeMode
-import com.pixel.intelligentsearch.feature.widget.WidgetDoodles
 import java.time.Instant
 
 /**
  * One-time seasonal discovery prompt for the Christmas themes ([ThemeMode.FESTIVE] and
  * [ThemeMode.TIS_THE_SEASON]). Shown once per holiday season (day after US Thanksgiving until
- * Jan 2 EST) in At a Glance and at the top of Settings until the user picks a Christmas theme
- * or taps "Not Now", then stays hidden until the next holiday season.
+ * Jan 2 EST) in At a Glance and at the top of Settings, routing directly to Appearance -> App Theme
+ * so users know where to pick or switch back anytime. Stays hidden until the next holiday season
+ * once opened, dismissed, or after selecting a Christmas theme manually.
  */
 internal object HolidayThemePrompt {
+
+    /** Exact setting row title highlighted on [Route.Appearance]. */
+    internal const val APP_THEME_TITLE = "App Theme"
 
     /** Whether the seasonal discovery card should show right now. */
     fun isDue(
@@ -67,17 +75,20 @@ internal object HolidayThemePrompt {
         dismissedSeasonYear: Int
     ): Boolean = seasonYear != null && tutorialDone && !currentTheme.isFestive && dismissedSeasonYear < seasonYear
 
-    /** Applies [theme] immediately, marks this season's prompt done, and refreshes widgets. */
-    fun applyTheme(context: Context, theme: ThemeMode, now: Instant = ThemeMode.holidayNow()) {
-        val seasonYear = ThemeMode.holidaySeasonYear(now)
-        SettingsManager.storedPrefs(context).edit {
-            put(SettingsManager.THEME, theme.storedValue)
-            if (seasonYear != null) {
-                put(SettingsManager.HOLIDAY_THEME_PROMPT_DISMISSED_YEAR, seasonYear)
-            }
-        }
-        WidgetDoodles.onSettingsChanged(context)
-        updateWidgets(context)
+    /** Authenticated intent opening Appearance with the App Theme row highlighted. */
+    internal fun themeSettingsIntent(context: Context): Intent =
+        InternalLaunchToken.stamp(
+            Intent(context, SettingsActivity::class.java)
+                .putExtra("extra_screen", Route.Appearance.key)
+                .putExtra(SettingsActivity.EXTRA_HIGHLIGHT, APP_THEME_TITLE)
+                .putExtra("FROM_SEARCH_OVERLAY", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+
+    /** Marks this season's prompt done and navigates straight to Appearance -> App Theme. */
+    fun openThemeSettings(context: Context, now: Instant = ThemeMode.holidayNow()) {
+        dismiss(context, now)
+        launchSafeIntent(context, themeSettingsIntent(context))
     }
 
     /** Hides the seasonal discovery card for the remainder of the active holiday season. */
@@ -197,20 +208,31 @@ internal fun HolidayThemeBadge(modifier: Modifier = Modifier) {
 }
 
 /**
- * One-time seasonal Settings card introducing the Christmas themes with 1-tap activation.
- * Styled to sit naturally alongside [SettingsCard] rows in [MainSettingsScreen].
+ * One-time seasonal Settings card introducing the Christmas themes and navigating directly to
+ * Appearance -> App Theme so users see where to change or revert themes anytime.
  */
 @Composable
-internal fun HolidayThemeSettingsCard(modifier: Modifier = Modifier) {
+internal fun HolidayThemeSettingsCard(
+    onOpenThemeSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
+    val openSettings = {
+        HolidayThemePrompt.dismiss(context)
+        onOpenThemeSettings()
+    }
     SettingsCard(modifier = modifier) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .padding(horizontal = 12.dp, vertical = 2.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .bouncyClickable(shape = RoundedCornerShape(16.dp), onClick = openSettings)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 HolidayThemeBadge()
@@ -225,27 +247,21 @@ internal fun HolidayThemeSettingsCard(modifier: Modifier = Modifier) {
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Try Festive lights or go all out with snowfall and winter scenes until Jan 2.",
+                        text = "Try Festive or Tis the Season in Appearance until Jan 2.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontFamily = GoogleSansFlex,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             FlowRow(
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
-                    onClick = { HolidayThemePrompt.applyTheme(context, ThemeMode.TIS_THE_SEASON) }
-                ) {
-                    Text("Tis the Season")
-                }
-                OutlinedButton(
-                    onClick = { HolidayThemePrompt.applyTheme(context, ThemeMode.FESTIVE) }
-                ) {
-                    Text("Festive")
+                Button(onClick = openSettings) {
+                    Text("Open App Theme")
                 }
                 TextButton(
                     onClick = { HolidayThemePrompt.dismiss(context) }

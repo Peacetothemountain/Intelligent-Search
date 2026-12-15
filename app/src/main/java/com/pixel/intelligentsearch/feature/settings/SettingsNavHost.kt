@@ -276,6 +276,8 @@ fun SettingsScreensHub(
     initialRoute: com.pixel.intelligentsearch.core.navigation.Route = com.pixel.intelligentsearch.core.navigation.Route.Main,
     /** The main page's tab to open on (Wellbeing, from the search's screen time). */
     initialTab: com.pixel.intelligentsearch.feature.tabs.SettingsTab = com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings,
+    /** Optional setting title to pulse-highlight when opening directly onto a sub-page. */
+    initialHighlight: String? = null,
     fromSearchOverlay: Boolean = false,
     prefs: SharedPreferences,
     onBackToLauncher: () -> Unit,
@@ -772,7 +774,7 @@ fun SettingsScreensHub(
             val latestOnBack = rememberUpdatedState(onBack)
             val stableOnNavigate = remember { { route: Route -> latestOnNavigate.value(route) } }
             val stableOnBack = remember { { latestOnBack.value() } }
-            var highlightedSetting by remember { mutableStateOf<String?>(null) }
+            var highlightedSetting by remember { mutableStateOf(initialHighlight) }
             LaunchedEffect(highlightedSetting) {
                 if (highlightedSetting != null) {
                     kotlinx.coroutines.delay(2_200L)

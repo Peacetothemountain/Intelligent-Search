@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -32,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -153,6 +155,19 @@ private val GRIP_INSET = 14.dp
  * selected card moves it at once, and two fingers pinch any card to size. [minShape] is the least side (dp) a card's
  * shape reads at, [label] names a card for TalkBack, and every change goes to [onLayoutChange].
  */
+/**
+ * Lets a child tile with its own long-press action (e.g., Quick Controls opening its Android
+ * settings menu) claim a press while browsing so [DiscoverGrid]'s card-edit hold does not hijack it.
+ */
+internal class CardLongPressSuppressor {
+    private var depth = 0
+    val suppressed: Boolean get() = depth > 0
+    fun acquire() { depth++ }
+    fun release() { if (depth > 0) depth-- }
+}
+
+internal val LocalCardLongPressSuppressor = staticCompositionLocalOf<CardLongPressSuppressor?> { null }
+
 /** Whether a full [CardMode.NATURAL] card at [widthDp] should smoothly transition to its shaped compact design instead of micro-scaling. */
 internal fun shouldUseCompactForm(spec: CardSpec, widthDp: Float): Boolean =
     spec.mode == CardMode.NATURAL && spec.kind.shaped && widthDp > 0f && widthDp < spec.kind.minCardDp
@@ -220,13 +235,15 @@ internal fun DiscoverGrid(
     }
     Reveal(state, scroll)
     AutoScroll(state, scroll)
+    val cardLongPressSuppressor = remember(state) { CardLongPressSuppressor() }
 
+    CompositionLocalProvider(LocalCardLongPressSuppressor provides cardLongPressSuppressor) {
     Layout(
         modifier = modifier
             .fillMaxWidth()
             .onGloballyPositioned { state.gridCoords = it }
             .semantics { isTraversalGroup = true }
-            .pointerInput(state) { cardGestures(state) },
+            .pointerInput(state, cardLongPressSuppressor) { cardGestures(state, cardLongPressSuppressor) },
         content = {
             if (active != null) {
                 val spec = onPage.firstOrNull { it.id == active.id }
@@ -497,6 +514,7 @@ internal fun DiscoverGrid(
             }
         }
     }
+    }
 }
 
 /**
@@ -651,7 +669,10 @@ private enum class Press { TAP, HOLD, MOVE, PINCH, OTHER }
  * - two fingers on a card pinch it to size (starting edit mode), the middle between them moving it too; lifting one
  *   goes on moving it with the other.
  */
-private suspend fun PointerInputScope.cardGestures(state: DiscoverEditState) {
+private suspend fun PointerInputScope.cardGestures(
+    state: DiscoverEditState,
+    suppressor: CardLongPressSuppressor
+) {
     val slop = viewConfiguration.touchSlop
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -711,6 +732,7 @@ private suspend fun PointerInputScope.cardGestures(state: DiscoverEditState) {
             }
             Press.OTHER -> return@awaitEachGesture
             Press.HOLD -> {
+                if (!state.editing && suppressor.suppressed) return@awaitEachGesture
                 if (!state.editing) state.enter(id)
                 state.beginMove(id, onPage(last))
             }

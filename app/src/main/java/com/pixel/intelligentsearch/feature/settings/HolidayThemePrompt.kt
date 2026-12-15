@@ -75,12 +75,13 @@ internal object HolidayThemePrompt {
         dismissedSeasonYear: Int
     ): Boolean = seasonYear != null && tutorialDone && !currentTheme.isFestive && dismissedSeasonYear < seasonYear
 
-    /** Authenticated intent opening Appearance with the App Theme row highlighted. */
+    /** Authenticated intent opening Appearance with App Theme highlighted and expanded. */
     internal fun themeSettingsIntent(context: Context): Intent =
         InternalLaunchToken.stamp(
             Intent(context, SettingsActivity::class.java)
                 .putExtra("extra_screen", Route.Appearance.key)
                 .putExtra(SettingsActivity.EXTRA_HIGHLIGHT, APP_THEME_TITLE)
+                .putExtra(SettingsActivity.EXTRA_AUTO_OPEN, APP_THEME_TITLE)
                 .putExtra("FROM_SEARCH_OVERLAY", true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )

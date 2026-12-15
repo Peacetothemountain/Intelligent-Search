@@ -278,6 +278,8 @@ fun SettingsScreensHub(
     initialTab: com.pixel.intelligentsearch.feature.tabs.SettingsTab = com.pixel.intelligentsearch.feature.tabs.SettingsTab.Settings,
     /** Optional setting title to pulse-highlight when opening directly onto a sub-page. */
     initialHighlight: String? = null,
+    /** Optional dropdown setting title to auto-open once after opening directly onto a sub-page. */
+    initialAutoOpen: String? = null,
     fromSearchOverlay: Boolean = false,
     prefs: SharedPreferences,
     onBackToLauncher: () -> Unit,
@@ -782,6 +784,11 @@ fun SettingsScreensHub(
                 }
             }
             val onHighlightSetting = remember { { key: String -> highlightedSetting = key } }
+            var autoOpenSetting by remember { mutableStateOf(initialAutoOpen) }
+            val onAutoOpenSetting = remember { { key: String -> autoOpenSetting = key } }
+            val autoOpenRequest = remember(autoOpenSetting) {
+                autoOpenSetting?.let { title -> AutoOpenSettingRequest(title) { autoOpenSetting = null } }
+            }
             val entryProvider = remember(backStack, prefs, context, bugdroidPlayer, mainTab, glowClock, visibleRoutes) {
                 { route: Route ->
                     NavEntry(key = route, contentKey = route.key) {
@@ -814,6 +821,7 @@ fun SettingsScreensHub(
                                         pillRoom = com.pixel.intelligentsearch.feature.tabs.PILL_HEIGHT + com.pixel.intelligentsearch.feature.tabs.PILL_BOTTOM_GAP,
                                         isActive = currentOnSettingsMain,
                                         onHighlightSetting = onHighlightSetting,
+                                        onAutoOpenSetting = onAutoOpenSetting,
                                         onSearchingChanged = { settingsSearching = it }
                                     )
                                 }
@@ -858,7 +866,8 @@ fun SettingsScreensHub(
                                         bugdroidPlayer = bugdroidPlayer,
                                         showTutorial = showSettingsTutorialState.value,
                                         isActive = currentOnSettingsMain,
-                                        onHighlightSetting = onHighlightSetting
+                                        onHighlightSetting = onHighlightSetting,
+                                        onAutoOpenSetting = onAutoOpenSetting
                                     )
                                 }
                             }
@@ -892,7 +901,10 @@ fun SettingsScreensHub(
                         .fillMaxSize()
                         .padding(top = festiveTopInset)
                 ) {
-                    CompositionLocalProvider(LocalHighlightedSetting provides highlightedSetting) {
+                    CompositionLocalProvider(
+                        LocalHighlightedSetting provides highlightedSetting,
+                        LocalAutoOpenSetting provides autoOpenRequest
+                    ) {
                         SettingsNavDisplay(
                             backStack = backStack,
                             animationsOn = animationsOnState,

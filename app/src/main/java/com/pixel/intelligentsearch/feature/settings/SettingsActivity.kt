@@ -83,6 +83,7 @@ class SettingsActivity : ComponentActivity() {
         // The debug page opens only from the overlay's debug code, which carries the launch token like every page.
         val sanitizedScreenKey = if (isInternalLaunch) intent.getStringExtra("extra_screen") else null
         val sanitizedHighlightKey = if (isInternalLaunch) intent.getStringExtra(EXTRA_HIGHLIGHT) else null
+        val sanitizedAutoOpenKey = if (isInternalLaunch) intent.getStringExtra(EXTRA_AUTO_OPEN) else null
 
         // A new user opening the app from the launcher starts on the search screen, where the tutorial begins; its
         // last steps bring them back here, and the Finish Setting Up card greets them once it ends.
@@ -160,6 +161,7 @@ class SettingsActivity : ComponentActivity() {
                             initialRoute = initialRoute,
                             initialTab = initialTab,
                             initialHighlight = sanitizedHighlightKey,
+                            initialAutoOpen = sanitizedAutoOpenKey,
                             fromSearchOverlay = fromSearchOverlay,
                             prefs = prefs,
                             // The hub leaves through this activity itself; this is only its fallback.
@@ -243,6 +245,8 @@ class SettingsActivity : ComponentActivity() {
     companion object {
         /** Internal-only intent extra carrying a setting title to highlight on the destination page. */
         internal const val EXTRA_HIGHLIGHT = "extra_highlight"
+        /** Internal-only intent extra carrying a dropdown setting title to auto-open on arrival. */
+        internal const val EXTRA_AUTO_OPEN = "extra_auto_open"
 
         /** Whether [intent] is the launcher's request to set up a widget, which waits for this activity's answer. */
         internal fun isWidgetConfigure(intent: Intent?): Boolean =

@@ -121,6 +121,12 @@ interface TodayControls {
     /** The flashlight's state, or null on a phone without one, which then has no Flashlight tile. */
     fun flashlight(): Flow<Boolean>?
     fun setFlashlight(on: Boolean)
+    /** Maximum torch brightness level (> 1 on Android 13+ phones with dimmable flashlights). */
+    fun flashlightMaxLevel(): Int = 1
+    /** Current torch brightness level (1..[flashlightMaxLevel]). */
+    fun flashlightLevel(): Int = 1
+    /** Turns on or adjusts the flashlight to [level] (1..[flashlightMaxLevel]) on Android 13+. */
+    fun setFlashlightLevel(level: Int) {}
     fun batterySaver(): Flow<Boolean>
 }
 
@@ -357,6 +363,54 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
                     toggle()
                 } else {
                     ioScope.launch { toggle() }
+                }
+            }
+
+            override fun flashlightMaxLevel(): Int {
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return 1
+                val manager = cameras ?: return 1
+                val id = resolveFlashCamera(manager).first ?: return 1
+                return runCatching {
+                    manager.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                }.getOrDefault(1).coerceAtLeast(1)
+            }
+
+            override fun flashlightLevel(): Int {
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return 1
+                val manager = cameras ?: return 1
+                val id = resolveFlashCamera(manager).first ?: return 1
+                return runCatching { manager.getTorchStrengthLevel(id) }.getOrDefault(1).coerceAtLeast(1)
+            }
+
+            override fun setFlashlightLevel(level: Int) {
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+                    setFlashlight(level > 0)
+                    return
+                }
+                val manager = cameras ?: return
+                val apply = {
+                    val id = resolveFlashCamera(manager).first
+                    if (id != null) {
+                        val max = runCatching {
+                            manager.getCameraCharacteristics(id)
+                                .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                        }.getOrDefault(1).coerceAtLeast(1)
+                        runCatching {
+                            if (level <= 0) {
+                                manager.setTorchMode(id, false)
+                            } else if (max > 1) {
+                                manager.turnOnTorchWithStrengthLevel(id, level.coerceIn(1, max))
+                            } else {
+                                manager.setTorchMode(id, true)
+                            }
+                        }
+                    }
+                }
+                if (isRobolectricTest) {
+                    apply()
+                } else {
+                    ioScope.launch { apply() }
                 }
             }
 

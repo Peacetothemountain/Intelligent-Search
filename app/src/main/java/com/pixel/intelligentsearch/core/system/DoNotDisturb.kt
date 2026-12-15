@@ -16,15 +16,20 @@ object DoNotDisturb {
         ?.let { it != NotificationManager.INTERRUPTION_FILTER_ALL && it != NotificationManager.INTERRUPTION_FILTER_UNKNOWN } == true
 
     /**
-     * Switches Do Not Disturb [on] or off. Null once it is as asked; otherwise the Android page where the user can do
-     * it: Do Not Disturb access while the app hasn't been allowed it, else Do Not Disturb itself.
+     * Switches Do Not Disturb [on] or off. Returns null when the request was accepted by Android; otherwise returns
+     * the Android page where the user can grant access or change it.
+     *
+     * On Android 15+, [NotificationManager.setInterruptionFilter] updates an app-owned Mode asynchronously over
+     * Binder, so checking [isOn] synchronously on the next line reads the stale prior filter and would falsely kick
+     * the user into Modes Settings even when the toggle succeeded.
      */
     fun switch(context: Context, on: Boolean): Intent? {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
         if (!manager.isNotificationPolicyAccessGranted) return Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-        runCatching {
+        val accepted = runCatching {
             manager.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL)
-        }
-        return if (isOn(manager) == on) null else Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
+            true
+        }.getOrDefault(false)
+        return if (accepted) null else Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
     }
 }

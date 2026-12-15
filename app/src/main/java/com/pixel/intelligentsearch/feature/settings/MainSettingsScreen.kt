@@ -51,6 +51,8 @@ fun MainSettingsScreen(
     isActive: Boolean = true,
     /** Called with a setting title before navigating from Search-in-Settings so the destination pulses it. */
     onHighlightSetting: (String) -> Unit = {},
+    /** Called with a dropdown setting title before navigating so the destination opens its menu on arrival. */
+    onAutoOpenSetting: (String) -> Unit = {},
     /** Reports whether the halftone bottom search bar is open so the floating tab pill steps aside. */
     onSearchingChanged: (Boolean) -> Unit = {}
 ) {
@@ -274,6 +276,7 @@ fun MainSettingsScreen(
                 HolidayThemeSettingsCard(
                     onOpenThemeSettings = {
                         onHighlightSetting(HolidayThemePrompt.APP_THEME_TITLE)
+                        onAutoOpenSetting(HolidayThemePrompt.APP_THEME_TITLE)
                         onNavigate(Route.Appearance)
                     }
                 )

@@ -84,6 +84,11 @@ import kotlinx.coroutines.delay
 /** Setting title currently highlighted after jumping from Search-in-Settings, or null. */
 internal val LocalHighlightedSetting = compositionLocalOf<String?> { null }
 
+/** One-shot request to expand a matching [SettingsDropdownRow] right after landing on its page. */
+internal data class AutoOpenSettingRequest(val title: String, val consume: () -> Unit)
+
+internal val LocalAutoOpenSetting = compositionLocalOf<AutoOpenSettingRequest?> { null }
+
 /** Briefly pulses a row's background when it matches [LocalHighlightedSetting]. */
 @Composable
 internal fun Modifier.settingHighlightPulse(title: String): Modifier {
@@ -266,6 +271,18 @@ fun SettingsDropdownRow(
     var expanded by remember { mutableStateOf(false) }
     // The order the menu opened with, kept until it has closed.
     var menuOptions by remember { mutableStateOf(options) }
+    val autoOpen = LocalAutoOpenSetting.current
+    val latestOptions by rememberUpdatedState(options)
+    LaunchedEffect(autoOpen, title) {
+        if (autoOpen != null && autoOpen.title.equals(title, ignoreCase = true)) {
+            if (!com.pixel.intelligentsearch.core.util.isRobolectricTest) {
+                delay(280L)
+            }
+            menuOptions = latestOptions
+            expanded = true
+            autoOpen.consume()
+        }
+    }
 
     val inSegmented = LocalInSegmentedCard.current
     val segmentShape = LocalSettingsSegmentShape.current

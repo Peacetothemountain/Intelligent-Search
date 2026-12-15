@@ -5,19 +5,25 @@ import android.app.NotificationManager
 import android.app.UiModeManager
 import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.ContentObserver
 import android.location.LocationManager
+import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.nfc.NfcAdapter
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.Settings
+import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.runtime.key
@@ -56,6 +62,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -64,16 +72,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -87,15 +98,20 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.pixel.intelligentsearch.core.system.DoNotDisturb
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.EditIcons
+import com.pixel.intelligentsearch.feature.settings.OutlinedButton
 import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /*
  * Quick controls: the switches the user keeps on Discover, as many as they like, chosen from a list. Each switches
@@ -249,22 +265,84 @@ private fun readState(context: Context, control: QuickControl): Boolean? = runCa
     }
 }.getOrNull()
 
-/** Where a tap on [control] goes when the app can't switch it itself. */
-private fun panel(control: QuickControl): Intent? = when (control) {
-    QuickControl.WIFI -> Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-    QuickControl.BLUETOOTH -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-    QuickControl.HOTSPOT -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
-    QuickControl.SAVER -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
-    QuickControl.AIRPLANE -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
-    QuickControl.LOCATION -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-    QuickControl.ROTATION, QuickControl.DARK -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
-    QuickControl.NFC -> Intent(Settings.Panel.ACTION_NFC)
-    QuickControl.CAST -> Intent(Settings.ACTION_CAST_SETTINGS)
-    QuickControl.VOLUME -> Intent(Settings.Panel.ACTION_VOLUME)
-    QuickControl.ALARM -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
-    QuickControl.TIMER -> Intent(AlarmClock.ACTION_SHOW_TIMERS)
-    QuickControl.DND, QuickControl.FLASHLIGHT -> null
+private fun hasWriteSecureSettings(context: Context): Boolean =
+    runCatching {
+        ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+/** Full Android settings page (with fallbacks) opened on long press for [control]. */
+private fun settingsIntents(control: QuickControl): List<Intent> = when (control) {
+    QuickControl.DND -> listOf(
+        Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS),
+        Intent(Settings.ACTION_SOUND_SETTINGS)
+    )
+    QuickControl.FLASHLIGHT -> listOf(Intent(Settings.ACTION_SETTINGS))
+    QuickControl.WIFI -> listOf(
+        Intent(Settings.ACTION_WIFI_SETTINGS),
+        Intent(Settings.ACTION_WIRELESS_SETTINGS)
+    )
+    QuickControl.BLUETOOTH -> listOf(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    QuickControl.HOTSPOT -> listOf(
+        Intent("android.settings.TETHER_SETTINGS"),
+        Intent().setComponent(ComponentName("com.android.settings", "com.android.settings.TetherSettings")),
+        Intent(Settings.ACTION_WIRELESS_SETTINGS)
+    )
+    QuickControl.SAVER -> listOf(
+        Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS),
+        Intent(Intent.ACTION_POWER_USAGE_SUMMARY),
+        Intent(Settings.ACTION_SETTINGS)
+    )
+    QuickControl.AIRPLANE -> listOf(
+        Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS),
+        Intent(Settings.ACTION_WIRELESS_SETTINGS)
+    )
+    QuickControl.LOCATION -> listOf(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+    QuickControl.ROTATION -> listOf(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+    QuickControl.DARK -> listOf(
+        Intent("android.settings.DARK_THEME_SETTINGS"),
+        Intent(Settings.ACTION_DISPLAY_SETTINGS)
+    )
+    QuickControl.NFC -> listOf(
+        Intent(Settings.ACTION_NFC_SETTINGS),
+        Intent(Settings.ACTION_WIRELESS_SETTINGS)
+    )
+    QuickControl.CAST -> listOf(
+        Intent(Settings.ACTION_CAST_SETTINGS),
+        Intent(Settings.ACTION_DISPLAY_SETTINGS)
+    )
+    QuickControl.VOLUME -> listOf(Intent(Settings.ACTION_SOUND_SETTINGS))
+    QuickControl.ALARM -> listOf(
+        Intent(AlarmClock.ACTION_SHOW_ALARMS),
+        Intent(AlarmClock.ACTION_SET_ALARM)
+    )
+    QuickControl.TIMER -> listOf(
+        Intent(AlarmClock.ACTION_SHOW_TIMERS),
+        Intent(AlarmClock.ACTION_SET_TIMER)
+    )
 }
+
+/** Quick toggle panel (with settings fallback) opened on single tap when Android restricts direct toggling. */
+private fun panelIntents(control: QuickControl): List<Intent> = when (control) {
+    QuickControl.WIFI -> listOf(
+        Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY),
+        Intent(Settings.Panel.ACTION_WIFI),
+        Intent(Settings.ACTION_WIFI_SETTINGS),
+        Intent(Settings.ACTION_WIRELESS_SETTINGS)
+    )
+    QuickControl.NFC -> listOf(
+        Intent(Settings.Panel.ACTION_NFC),
+        Intent(Settings.ACTION_NFC_SETTINGS)
+    )
+    QuickControl.VOLUME -> listOf(
+        Intent(Settings.Panel.ACTION_VOLUME),
+        Intent(Settings.ACTION_SOUND_SETTINGS)
+    )
+    else -> settingsIntents(control)
+}
+
+/** Launches the first intent in [intents] that resolves on this device. */
+private fun openFirst(context: Context, intents: List<Intent>): Boolean =
+    intents.any { launchSafeIntent(context, it) }
 
 private fun icon(control: QuickControl): ImageVector = when (control) {
     QuickControl.DND -> Symbols.Outlined.DoNotDisturbOn
@@ -319,8 +397,10 @@ private fun rememberControlState(active: Boolean, flow: Flow<Boolean>?): Boolean
 @Composable
 internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val (chosen, _) = rememberChosenControls(context)
     var picking by remember { mutableStateOf(false) }
+    var editingFlashBrightness by remember { mutableStateOf(false) }
     val dndFlow = remember(controls) { controls.doNotDisturb() }
     val flashlight = remember(controls) { controls.flashlight() }
     val saverFlow = remember(controls) { controls.batterySaver() }
@@ -328,8 +408,13 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
     val torch = rememberControlState(active, flashlight)
     val saver = rememberControlState(active, saverFlow) == true
     val resumes = rememberResumes()
+    val uiMode = LocalConfiguration.current.uiMode
     var flips by remember { mutableIntStateOf(0) }
     val hasFlash = flashlight != null
+    val flashMaxLevel by produceState(1, controls, hasFlash, active) {
+        if (!hasFlash || !active) return@produceState
+        value = withContext(Dispatchers.IO) { runCatching { controls.flashlightMaxLevel() }.getOrDefault(1) }
+    }
     val hasNfc = rememberHasNfc(context)
     val shown = remember(chosen, hasFlash, hasNfc) { chosen.filter { available(it, hasFlash, hasNfc) } }
     // Observe Wi-Fi, Bluetooth, Airplane, Location, NFC broadcasts and Auto-Rotate setting changes live while active and
@@ -400,7 +485,7 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
             unregister()
         }
     }
-    val states by produceState(emptyMap<QuickControl, Boolean?>(), shown, resumes, flips, focused, liveTicks, active, lifecycle, appContext) {
+    val states by produceState(emptyMap<QuickControl, Boolean?>(), shown, resumes, flips, focused, liveTicks, uiMode, active, lifecycle, appContext) {
         if (!active) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             value = withContext(Dispatchers.IO) { shown.associateWith { readState(appContext, it) } }
@@ -414,8 +499,9 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
         else -> states[control]
     }
 
-    // Which of the controls an app may switch it can switch now, read with the states: Do Not Disturb once the app has
-    // Do Not Disturb access, Auto-rotate once it may change system settings. Until then a tap opens Android's page.
+    // Which of the controls this app can switch directly right now: Do Not Disturb once granted policy access,
+    // Auto-Rotate once allowed Modify System Settings, plus Battery Saver / Dark Theme / Location when granted
+    // WRITE_SECURE_SETTINGS.
     val switchable by produceState<Set<QuickControl>?>(null, resumes, flips, focused, active, lifecycle) {
         if (!active) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -424,32 +510,114 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
                     val dndAccess = runCatching { context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted }
                     if (dndAccess.getOrNull() == true) add(QuickControl.DND)
                     if (runCatching { Settings.System.canWrite(context) }.getOrDefault(false)) add(QuickControl.ROTATION)
+                    if (hasWriteSecureSettings(context)) {
+                        add(QuickControl.SAVER)
+                        add(QuickControl.DARK)
+                        add(QuickControl.LOCATION)
+                    }
                 }
             }
         }
     }
 
-    // Whether a tap opens Android's panel or page rather than switching it here: everything but the few an app may switch.
+    // Whether a tap opens Android's panel or page rather than toggling/acting in place.
     fun opens(control: QuickControl): Boolean = when (control) {
-        QuickControl.FLASHLIGHT -> false
+        QuickControl.FLASHLIGHT, QuickControl.VOLUME -> false
         QuickControl.DND, QuickControl.ROTATION -> switchable?.let { control !in it } ?: false
+        QuickControl.SAVER, QuickControl.DARK, QuickControl.LOCATION -> switchable?.let { control !in it } ?: true
         else -> true
+    }
+
+    fun showToast(message: String) {
+        runCatching { Toast.makeText(appContext, message, Toast.LENGTH_LONG).show() }
     }
 
     fun tap(control: QuickControl) {
         when (control) {
-            QuickControl.DND -> controls.setDoNotDisturb(!dnd)?.let { launchSafeIntent(context, it) }
+            QuickControl.DND -> {
+                val turningOff = dnd
+                val fallback = controls.setDoNotDisturb(!dnd)
+                if (fallback != null) {
+                    if (fallback.action == Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS) {
+                        showToast("Allow Do Not Disturb access for Intelligent Search, then tap again.")
+                        openFirst(context, listOf(fallback) + settingsIntents(control))
+                    } else {
+                        openFirst(context, listOf(fallback) + settingsIntents(control))
+                    }
+                } else if (turningOff && Build.VERSION.SDK_INT >= 35) {
+                    // On Android 15+, a system-owned Mode (e.g. manual Quick Settings DND or Bedtime) cannot be
+                    // ended by a third-party app; verify after Binder settles and route to Modes only if still on.
+                    scope.launch {
+                        delay(220L)
+                        val stillOn = withContext(Dispatchers.IO) {
+                            DoNotDisturb.isOn(appContext.getSystemService(NotificationManager::class.java))
+                        }
+                        if (stillOn) {
+                            showToast("Turn off system Do Not Disturb in Modes.")
+                            openFirst(context, settingsIntents(QuickControl.DND))
+                        }
+                    }
+                }
+            }
             QuickControl.FLASHLIGHT -> torch?.let { controls.setFlashlight(!it) }
-            // Auto-rotate switches here once the app may change system settings; until then its page opens.
+            // Auto-Rotate switches in place once Modify system settings is granted; otherwise opens that permission directly.
             QuickControl.ROTATION -> if (Settings.System.canWrite(context)) {
                 val on = state(control) == true
-                runCatching { Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (on) 0 else 1) }
-                flips++
+                val wrote = runCatching {
+                    Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (on) 0 else 1)
+                }.getOrDefault(false)
+                if (wrote) {
+                    flips++
+                } else {
+                    openFirst(context, settingsIntents(control))
+                }
             } else {
-                panel(control)?.let { launchSafeIntent(context, it) }
+                showToast("Allow Modify system settings for Intelligent Search, then tap Auto-Rotate again.")
+                openFirst(
+                    context,
+                    listOf(
+                        Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:${context.packageName}".toUri()),
+                        Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS),
+                        Intent(Settings.ACTION_DISPLAY_SETTINGS)
+                    )
+                )
             }
-            else -> panel(control)?.let { launchSafeIntent(context, it) }
+            QuickControl.SAVER -> {
+                val toggled = hasWriteSecureSettings(context) && runCatching {
+                    Settings.Global.putInt(context.contentResolver, "low_power", if (saver) 0 else 1)
+                }.getOrDefault(false)
+                if (toggled) flips++ else openFirst(context, settingsIntents(control))
+            }
+            QuickControl.DARK -> {
+                val toggled = hasWriteSecureSettings(context) && runCatching {
+                    Settings.Secure.putInt(context.contentResolver, "ui_night_mode", if (state(control) == true) 1 else 2)
+                }.getOrDefault(false)
+                if (toggled) flips++ else openFirst(context, settingsIntents(control))
+            }
+            QuickControl.LOCATION -> {
+                val toggled = hasWriteSecureSettings(context) && runCatching {
+                    Settings.Secure.putInt(context.contentResolver, "location_mode", if (state(control) == true) 0 else 3)
+                }.getOrDefault(false)
+                if (toggled) flips++ else openFirst(context, settingsIntents(control))
+            }
+            QuickControl.VOLUME -> {
+                val shownOverlay = runCatching {
+                    val audio = context.getSystemService(AudioManager::class.java) ?: return@runCatching false
+                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+                    true
+                }.getOrDefault(false)
+                if (!shownOverlay) openFirst(context, panelIntents(control))
+            }
+            else -> openFirst(context, panelIntents(control))
         }
+    }
+
+    fun longPress(control: QuickControl) {
+        if (control == QuickControl.FLASHLIGHT && flashMaxLevel > 1) {
+            editingFlashBrightness = true
+            return
+        }
+        openFirst(context, settingsIntents(control))
     }
 
     Column(
@@ -475,7 +643,15 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
                             if (control == null) {
                                 AddControlTile(Modifier.weight(1f)) { picking = true }
                             } else {
-                                ControlTile(control.label, icon(control), state(control), opens(control), Modifier.weight(1f)) { tap(control) }
+                                ControlTile(
+                                    label = control.label,
+                                    icon = icon(control),
+                                    state = state(control),
+                                    opens = opens(control),
+                                    modifier = Modifier.weight(1f),
+                                    onLongClick = { longPress(control) },
+                                    onClick = { tap(control) }
+                                )
                             }
                         }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -485,6 +661,94 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
         }
     }
     if (picking) ChooseControlsSheet(controls) { picking = false }
+    if (editingFlashBrightness && flashMaxLevel > 1) {
+        FlashlightBrightnessSheet(
+            controls = controls,
+            isOn = torch == true,
+            maxLevel = flashMaxLevel,
+            onDismiss = { editingFlashBrightness = false }
+        )
+    }
+}
+
+/** Pixel-style brightness control opened by long-pressing Flashlight on devices with dimmable torches. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FlashlightBrightnessSheet(
+    controls: TodayControls,
+    isOn: Boolean,
+    maxLevel: Int,
+    onDismiss: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    var level by remember(maxLevel) {
+        mutableFloatStateOf(((maxLevel + 1) / 2).coerceIn(1, maxLevel).toFloat())
+    }
+    LaunchedEffect(maxLevel, isOn) {
+        if (isOn) {
+            level = withContext(Dispatchers.IO) { controls.flashlightLevel().coerceIn(1, maxLevel).toFloat() }
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
+        ) {
+            Text(
+                text = "Flashlight brightness",
+                style = MaterialTheme.typography.headlineSmall,
+                color = scheme.onSurface,
+                modifier = Modifier.semantics { heading() }
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Level ${level.roundToInt()} of $maxLevel",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(14.dp))
+            val sliderSteps = (maxLevel - 2).coerceAtLeast(0)
+            val sliderState = remember(sliderSteps, maxLevel) {
+                SliderState(level, sliderSteps, 1f..maxLevel.toFloat())
+            }
+            sliderState.value = level
+            Slider(
+                state = sliderState,
+                onValueChange = { next ->
+                    val stepped = next.roundToInt().coerceIn(1, maxLevel)
+                    level = stepped.toFloat()
+                    controls.setFlashlightLevel(stepped)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        if (isOn) {
+                            controls.setFlashlight(false)
+                            onDismiss()
+                        } else {
+                            controls.setFlashlightLevel(level.roundToInt().coerceIn(1, maxLevel))
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (isOn) "Turn off" else "Turn on")
+                }
+            }
+        }
+    }
 }
 
 /**

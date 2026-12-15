@@ -11,6 +11,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -820,13 +822,24 @@ internal const val CONTROL_ASPECT = 1.8f
 
 /**
  * A quick control, shaped as Android's own Quick Settings tiles are, on or off; [state] is null for one the app can't
- * read, which then claims neither on nor off.
+ * read, which then claims neither on nor off. A single tap toggles or opens its quick panel; when [onLongClick] is
+ * supplied, holding the tile claims the press from [com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverGrid]
+ * and opens that control's settings menu instead of entering card edit mode.
  */
 @Composable
-internal fun ControlTile(label: String, icon: ImageVector, state: Boolean?, opens: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun ControlTile(
+    label: String,
+    icon: ImageVector,
+    state: Boolean?,
+    opens: Boolean,
+    modifier: Modifier,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
     val on = state == true
     val scheme = MaterialTheme.colorScheme
     val ink = if (on) scheme.onPrimary else scheme.onSurface
+    val suppressor = com.pixel.intelligentsearch.feature.search.today.cards.grid.LocalCardLongPressSuppressor.current
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         // The button TalkBack lands on says its name and what a tap does: a switch the app flips says it is a switch
         // and whether it is on; one that [opens] Android's panel or page for it is a button that says so, with whether
@@ -837,10 +850,28 @@ internal fun ControlTile(label: String, icon: ImageVector, state: Boolean?, open
                 .aspectRatio(CONTROL_ASPECT)
                 .clip(ControlShape)
                 .background(if (on) scheme.primary else scheme.surfaceContainerHigh)
+                .then(
+                    if (onLongClick != null && suppressor != null) {
+                        Modifier.pointerInput(suppressor) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                suppressor.acquire()
+                                try {
+                                    do {
+                                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    } while (event.changes.any { it.pressed })
+                                } finally {
+                                    suppressor.release()
+                                }
+                            }
+                        }
+                    } else Modifier
+                )
                 .bouncyClickable(
                     shape = ControlShape,
                     role = if (state != null && !opens) Role.Switch else Role.Button,
                     onClickLabel = if (opens) "Open $label" else null,
+                    onLongClick = onLongClick,
                     onClick = onClick
                 )
                 .semantics {

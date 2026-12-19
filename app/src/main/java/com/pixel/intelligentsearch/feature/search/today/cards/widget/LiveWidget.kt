@@ -167,6 +167,7 @@ internal fun LiveWidget(
     private: Boolean = false,
     revealed: Boolean = false,
     active: Boolean = true,
+    editTitle: String? = null,
     onGone: @Composable (Modifier) -> Unit
 ) {
     val context = LocalContext.current
@@ -227,7 +228,7 @@ internal fun LiveWidget(
         runCatching { host.updateAppWidgetSize(Bundle(), listOf(SizeF(size.width / density.density, size.height / density.density))) }
     }
     // No backing of the page's own: a widget draws its own background and margins, as it does on the home screen.
-    CoveredBox(private && !revealed, LiveShape, modifier.clip(LiveShape)) {
+    CoveredBox(private && !revealed, LiveShape, modifier.clip(LiveShape), editTitle = editTitle) {
         if (!liveActive) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = CARD_ALPHA)))
         } else {

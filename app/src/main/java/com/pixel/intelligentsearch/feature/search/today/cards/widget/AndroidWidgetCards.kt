@@ -35,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -70,6 +71,11 @@ internal fun androidWidgetCards(context: Context): AndroidWidgetCards =
     instance ?: synchronized(AndroidWidgetCards::class.java) {
         instance ?: AndroidWidgetCards(context.applicationContext).also { instance = it }
     }
+
+/** Releases cached widget-picker app icons when Discover is hidden or under memory pressure. */
+internal fun clearWidgetChoicesCache() {
+    instance?.invalidateChoicesCache()
+}
 
 internal fun interface CaptureHandle {
     fun cancel()
@@ -348,8 +354,9 @@ internal class AndroidWidgetCards(
             val pm = app.packageManager
             val launchable = HashMap<String, Boolean>()
             val appLabels = HashMap<String, String>()
-            val looks = HashMap<String, Pair<Int, androidx.compose.ui.graphics.ImageBitmap?>>()
+            val icons = HashMap<String, androidx.compose.ui.graphics.ImageBitmap?>()
             val providers = runCatching { manager.getInstalledProvidersForProfile(Process.myUserHandle()) }.getOrDefault(emptyList())
+            if (providers.isNotEmpty()) com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
             val out = ArrayList<WidgetChoice>(providers.size)
             for (info in providers) {
                 val pkg = info.provider.packageName
@@ -362,17 +369,15 @@ internal class AndroidWidgetCards(
                 if (!launchable.getOrPut(pkg) { pm.getLaunchIntentForPackage(pkg) != null }) continue
                 val rawLabel = runCatching { info.loadLabel(pm) }.getOrNull().orEmpty()
                 if (SEARCH_OR_SHORTCUT_LABEL.containsMatchIn(rawLabel)) continue
-                val (accent, icon) = looks.getOrPut(pkg) {
-                    val bitmap = iconBitmap(app, pkg)
-                    (bitmap?.let(::iconAccent) ?: NEUTRAL_ACCENT) to bitmap?.asImageBitmap()
-                }
+                // Render directly at AppIcon's 36 dp size and skip per-app HSV accent extraction (AppIcon fills the circle).
+                val icon = icons.getOrPut(pkg) { iconBitmap(app, pkg, dp = 36)?.asImageBitmap() }
                 val appName = appLabels.getOrPut(pkg) { appLabel(pm, pkg) }
                 out += WidgetChoice(
                     provider = info.provider,
                     packageName = pkg,
                     appLabel = appName,
                     widgetLabel = cleanText(rawLabel),
-                    accent = accent,
+                    accent = NEUTRAL_ACCENT,
                     icon = icon,
                     providerInfo = info
                 )
@@ -393,6 +398,9 @@ internal class AndroidWidgetCards(
     /** Widget ids allocated for an add that hasn't finished: [keepOnly] leaves them be. */
     private val adding = java.util.Collections.synchronizedSet(HashSet<Int>())
 
+    /** Ref-counted widget ids held during an active Edit Mode session so Undo/Reset can never unbind them. */
+    private val sessionHeld = HashMap<Int, Int>()
+
     /** Allocates a widget id for an add, held from [keepOnly] until [added] or [remove]. Blocking. */
     fun allocateForAdd(): Int = host.allocateAppWidgetId().also { adding += it }
 
@@ -401,9 +409,33 @@ internal class AndroidWidgetCards(
         adding += widgetId
     }
 
+    /** Releases a pending add/configure hold on [widgetId] when the widget is already tracked in layout. */
+    fun releaseAddHold(widgetId: Int) {
+        adding -= widgetId
+    }
+
+    /** Protects [widgetId] from cross-host [keepOnly] cleanup while an Edit Mode session can still Undo/Reset it. */
+    fun holdForEditSession(widgetId: Int) {
+        if (widgetId == 0) return
+        synchronized(sessionHeld) {
+            sessionHeld[widgetId] = (sessionHeld[widgetId] ?: 0) + 1
+        }
+    }
+
+    /** Releases one Edit Mode session hold on [widgetId]. */
+    fun releaseEditSessionHold(widgetId: Int) {
+        if (widgetId == 0) return
+        synchronized(sessionHeld) {
+            val next = (sessionHeld[widgetId] ?: 0) - 1
+            if (next <= 0) sessionHeld.remove(widgetId) else sessionHeld[widgetId] = next
+        }
+    }
+
     override fun keepOnly(widgetIds: Set<Int>) {
         worker.post {
-            val held = synchronized(adding) { adding.toHashSet() }
+            val held = HashSet<Int>()
+            synchronized(adding) { held.addAll(adding) }
+            synchronized(sessionHeld) { held.addAll(sessionHeld.keys) }
             val bound = runCatching { host.appWidgetIds.toList() }.getOrDefault(emptyList())
             for (id in bound) {
                 if (id !in widgetIds && id !in held) runCatching { host.deleteAppWidgetId(id) }
@@ -422,7 +454,11 @@ internal class AndroidWidgetCards(
 
     override fun remove(widgetId: Int) {
         adding -= widgetId
+        val heldElsewhere = synchronized(sessionHeld) { (sessionHeld[widgetId] ?: 0) > 0 }
+        if (heldElsewhere) return
         worker.post {
+            val stillHeld = synchronized(sessionHeld) { (sessionHeld[widgetId] ?: 0) > 0 }
+            if (stillHeld) return@post
             records.remove(widgetId)
             awaiting.remove(widgetId)
             deferred.remove(widgetId)
@@ -436,11 +472,21 @@ internal class AndroidWidgetCards(
     }
 
     /**
-     * A card was just added for [widgetId]: shows it as updating (or waiting for setup when [needsSetup], when it isn't
-     * known whether its setup was finished) and reads it.
+     * A card was just added for [widgetId]: seeds an immediate placeholder into [cards] so shaped replacements never
+     * transiently disappear from the grid before the background worker reads the widget, then reads it off-main.
      */
     fun added(widgetId: Int, needsSetup: Boolean) {
-        adding -= widgetId
+        val placeholder = AppCardData(
+            widgetId = widgetId,
+            packageName = "",
+            appLabel = "",
+            widgetLabel = "",
+            accent = NEUTRAL_ACCENT,
+            state = if (needsSetup) AppCardState.SETUP else AppCardState.UPDATING,
+            model = null,
+            updatedAt = 0L
+        )
+        state.update { current -> if (widgetId in current) current else current + (widgetId to placeholder) }
         worker.post {
             runCatching { manager.getAppWidgetInfo(widgetId) }.getOrNull()?.let { info ->
                 records[widgetId] = newRecord(widgetId, info).let { r ->
@@ -448,6 +494,7 @@ internal class AndroidWidgetCards(
                 }
                 publish()
             }
+            adding -= widgetId
             refreshNow(listOf(widgetId))
         }
     }

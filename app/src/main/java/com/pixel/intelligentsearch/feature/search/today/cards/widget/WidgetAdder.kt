@@ -23,6 +23,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import com.pixel.intelligentsearch.core.system.ComesBackContext
 import com.pixel.intelligentsearch.core.system.WaitsForPermissionGrant
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
@@ -58,10 +60,10 @@ private const val REQUEST_HOST_SETUP = 0x15D1
  */
 @Composable
 internal fun rememberWidgetAdder(
-    onAdded: (widgetId: Int, provider: String) -> Unit,
+    onAdded: (widgetId: Int, provider: String, replaceCardId: String?) -> Unit,
     onFailed: (message: String) -> Unit,
     onSetupLaunched: () -> Unit = {}
-): (WidgetChoice) -> Unit {
+): (WidgetChoice, replaceCardId: String?, forceConfigure: Boolean) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val added = rememberUpdatedState(onAdded)
@@ -69,7 +71,11 @@ internal fun rememberWidgetAdder(
     val setupLaunched = rememberUpdatedState(onSetupLaunched)
     val pendingId = rememberSaveable { mutableIntStateOf(0) }
     val pendingProvider = rememberSaveable { mutableStateOf<String?>(null) }
-    val flow = remember(context) { AdderFlow(context, scope, added, failed, setupLaunched, pendingId, pendingProvider) }
+    val pendingReplaceCardId = rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingForceConfigure = rememberSaveable { mutableStateOf(false) }
+    val flow = remember(context) {
+        AdderFlow(context, scope, added, failed, setupLaunched, pendingId, pendingProvider, pendingReplaceCardId, pendingForceConfigure)
+    }
     flow.bindLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         flow.onBound(it.resultCode == Activity.RESULT_OK)
     }
@@ -78,8 +84,12 @@ internal fun rememberWidgetAdder(
     }
     DisposableEffect(flow) {
         onDispose {
-            // Keep pendingId across configuration-change recreations so the recreated screen finishes it; otherwise release it.
-            if (context.findActivity()?.isChangingConfigurations != true) flow.abandon()
+            // Keep pendingId across config-change and background Activity recreations while Android's bind/configure
+            // screen is open; abandon only when finishing or explicitly closing an active surface.
+            val activity = context.findActivity()
+            val stoppedOrDestroyed = (activity as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == false
+            val keepForRecreation = activity != null && !activity.isFinishing && (activity.isChangingConfigurations || stoppedOrDestroyed)
+            if (!keepForRecreation) flow.abandon()
         }
     }
     return flow::add
@@ -133,11 +143,13 @@ internal fun rememberWidgetSetup(onLaunched: () -> Unit = {}): (widgetId: Int) -
 private class AdderFlow(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val added: State<(Int, String) -> Unit>,
+    private val added: State<(Int, String, String?) -> Unit>,
     private val failed: State<(String) -> Unit>,
     private val setupLaunched: State<() -> Unit>,
     private val pendingId: MutableIntState,
-    private val pendingProvider: MutableState<String?>
+    private val pendingProvider: MutableState<String?>,
+    private val pendingReplaceCardId: MutableState<String?>,
+    private val pendingForceConfigure: MutableState<Boolean>
 ) {
     lateinit var bindLauncher: ActivityResultLauncher<Intent>
     lateinit var configureLauncher: ActivityResultLauncher<Intent>
@@ -152,7 +164,7 @@ private class AdderFlow(
         if (pendingId.intValue != 0) cards.holdForAdd(pendingId.intValue)
     }
 
-    fun add(choice: WidgetChoice) {
+    fun add(choice: WidgetChoice, replaceCardId: String? = null, forceConfigure: Boolean = false) {
         if (busy || pendingId.intValue != 0) return
         busy = true
         scope.launch {
@@ -168,6 +180,8 @@ private class AdderFlow(
                 }
                 pendingId.intValue = id
                 pendingProvider.value = choice.provider.flattenToString()
+                pendingReplaceCardId.value = replaceCardId
+                pendingForceConfigure.value = forceConfigure
                 val bound = withContext(Dispatchers.IO) {
                     runCatching { manager.bindAppWidgetIdIfAllowed(id, choice.provider) }.getOrDefault(false)
                 }
@@ -180,6 +194,20 @@ private class AdderFlow(
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, choice.provider)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, Process.myUserHandle())
+                if (context.findActivity() == null) {
+                    if (replaceCardId != null) {
+                        ask.putExtra(
+                            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_REPLACE_CARD_ID,
+                            replaceCardId
+                        )
+                    }
+                    if (forceConfigure) {
+                        ask.putExtra(
+                            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_FORCE_CONFIGURE,
+                            true
+                        )
+                    }
+                }
                 if (!launchWaiting(context, bindLauncher, ask)) {
                     fail(id, CANT_ADD)
                 } else if (context.findActivity() == null) {
@@ -245,11 +273,20 @@ private class AdderFlow(
         }
         val configure = info.configure
         val optional = info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0
-        if (configure == null || optional) {
+        if (configure == null || (optional && !pendingForceConfigure.value)) {
             finish(id, needsSetup = false)
             return
         }
-        if (launchWaiting(context, configureLauncher, configureIntent(id, configure))) {
+        val config = configureIntent(id, configure)
+        if (context.findActivity() == null) {
+            pendingReplaceCardId.value?.let {
+                config.putExtra(
+                    com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_REPLACE_CARD_ID,
+                    it
+                )
+            }
+        }
+        if (launchWaiting(context, configureLauncher, config)) {
             if (context.findActivity() == null) clear()
             return
         }
@@ -265,9 +302,10 @@ private class AdderFlow(
 
     private fun finish(id: Int, needsSetup: Boolean) {
         val provider = pendingProvider.value.orEmpty()
+        val replaceCardId = pendingReplaceCardId.value
         clear()
         cards.added(id, needsSetup)
-        added.value(id, provider)
+        added.value(id, provider, replaceCardId)
     }
 
     private fun fail(id: Int, message: String) {
@@ -280,6 +318,8 @@ private class AdderFlow(
         busy = false
         pendingId.intValue = 0
         pendingProvider.value = null
+        pendingReplaceCardId.value = null
+        pendingForceConfigure.value = false
     }
 }
 

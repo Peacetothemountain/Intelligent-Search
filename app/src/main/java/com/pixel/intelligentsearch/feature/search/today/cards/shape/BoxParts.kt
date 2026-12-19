@@ -105,13 +105,19 @@ internal fun rememberCoverFade(covered: Boolean): Animatable<Float, *> {
  * of the cover shows. Recomposes only as the cover starts or ends, never on each frame of its fade.
  */
 @Composable
-internal fun CoveredBox(covered: Boolean, shape: androidx.compose.ui.graphics.Shape, modifier: Modifier, content: @Composable () -> Unit) {
+internal fun CoveredBox(
+    covered: Boolean,
+    shape: androidx.compose.ui.graphics.Shape,
+    modifier: Modifier,
+    editTitle: String? = null,
+    content: @Composable () -> Unit
+) {
     val cover = rememberCoverFade(covered)
     val hidden by remember(cover) { derivedStateOf { cover.value >= 1f } }
     val showing by remember(cover) { derivedStateOf { cover.value > 0f } }
     Box(modifier) {
         if (!hidden) content()
-        if (showing) PrivateCover(shape, Modifier.matchParentSize().graphicsLayer { alpha = cover.value })
+        if (showing) PrivateCover(shape, Modifier.matchParentSize().graphicsLayer { alpha = cover.value }, editTitle = editTitle)
     }
 }
 
@@ -121,7 +127,13 @@ internal fun CoveredBox(covered: Boolean, shape: androidx.compose.ui.graphics.Sh
  * it, and no touch or key reaches it: a tap is the card's own, to show it.
  */
 @Composable
-internal fun CoveredCard(covered: Boolean, shape: androidx.compose.ui.graphics.Shape, modifier: Modifier, content: @Composable () -> Unit) {
+internal fun CoveredCard(
+    covered: Boolean,
+    shape: androidx.compose.ui.graphics.Shape,
+    modifier: Modifier,
+    editTitle: String? = null,
+    content: @Composable () -> Unit
+) {
     val cover = rememberCoverFade(covered)
     val hidden by remember(cover) { derivedStateOf { cover.value >= 1f } }
     val showing by remember(cover) { derivedStateOf { cover.value > 0f } }
@@ -137,7 +149,8 @@ internal fun CoveredCard(covered: Boolean, shape: androidx.compose.ui.graphics.S
                 Modifier
                     .matchParentSize()
                     .graphicsLayer { alpha = cover.value }
-                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+                editTitle = editTitle
             )
         }
     }

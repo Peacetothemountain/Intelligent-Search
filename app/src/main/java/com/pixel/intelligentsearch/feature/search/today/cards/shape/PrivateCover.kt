@@ -1,6 +1,7 @@
 package com.pixel.intelligentsearch.feature.search.today.cards.shape
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
@@ -32,12 +33,12 @@ import kotlin.math.hypot
 
 /**
  * Covers a card of [shape] with diagonal stripes, a lock, "Private" and "Tap to show", fully opaque. Lines that don't
- * fit the height step aside ("Tap to show" first, then the lock); "Private" always shows. For any card mode: shaped
- * cards draw the same cover in their own outline as they morph. Taps go to whatever is under it; it has no semantics,
- * the card's own description says it is private.
+ * fit the height step aside ("Tap to show" first, then the lock); the primary label always shows. When [editTitle] is
+ * provided (Edit Mode only), shows the card's title alongside "Private" so multiple private cards stay distinguishable
+ * while organizing; browsing leaves [editTitle] null so zero private info leaks.
  */
 @Composable
-internal fun PrivateCover(shape: Shape, modifier: Modifier) {
+internal fun PrivateCover(shape: Shape, modifier: Modifier, editTitle: String? = null) {
     val colors = rememberShapedColors()
     val typography = MaterialTheme.typography
     Box(
@@ -71,17 +72,20 @@ internal fun PrivateCover(shape: Shape, modifier: Modifier) {
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center
     ) {
+        val primary = editTitle ?: "Private"
+        val secondary = if (editTitle != null) "Private" else "Tap to show"
         Layout(
+            modifier = Modifier.padding(horizontal = 14.dp),
             content = {
                 Icon(Symbols.Filled.Lock, contentDescription = null, tint = colors.on, modifier = Modifier.size(22.dp))
-                Text("Private", style = typography.bodyMedium.copy(fontSize = 13.sp), color = colors.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Tap to show", style = typography.labelSmall, color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(primary, style = typography.bodyMedium.copy(fontSize = 13.sp), color = colors.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(secondary, style = typography.labelSmall, color = colors.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         ) { measurables, constraints ->
             val loose = Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight)
             val placeables = measurables.map { it.measure(loose) }
             val gap = 4.dp.roundToPx()
-            // "Private" first, then the lock, then "Tap to show", while they fit.
+            // Primary label first, then the lock, then the subtitle, while they fit.
             val shown = BooleanArray(3)
             var height = placeables[1].height
             shown[1] = true

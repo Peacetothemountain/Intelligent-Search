@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /*
  * Where Discover's layout is kept: an app-private preferences file of its own. The app's own backup carries it
@@ -54,7 +55,12 @@ internal class CardLayoutStore(context: Context) {
     private val state = MutableStateFlow(DiscoverLayout.DEFAULT)
     private val loadedState = MutableStateFlow(false)
     private val lock = Any()
+    private val writeLock = Any()
     private var loaded = false
+    @Volatile
+    internal var hasPersisted = false
+        private set
+    private val savePending = AtomicBoolean(false)
     private val waiting = ArrayList<(DiscoverLayout) -> DiscoverLayout>()
 
     /** The layout now: the default until the saved one has been read. */
@@ -65,13 +71,16 @@ internal class CardLayoutStore(context: Context) {
 
     init {
         scope.launch {
-            val saved = decodeLayout(prefs().getString(KEY, null))
+            val raw = prefs().getString(KEY, null)
+            val saved = decodeLayout(raw)
             val edited = synchronized(lock) {
+                if (loaded) return@synchronized false
                 var next = saved
                 for (change in waiting) next = change(next)
                 val any = waiting.isNotEmpty()
                 waiting.clear()
                 loaded = true
+                if (raw != null || any) hasPersisted = true
                 state.value = normalizedLayout(next)
                 loadedState.value = true
                 any
@@ -84,6 +93,7 @@ internal class CardLayoutStore(context: Context) {
     fun update(layout: DiscoverLayout) {
         synchronized(lock) {
             if (!loaded) return
+            hasPersisted = true
             state.value = normalizedLayout(layout)
         }
         save()
@@ -96,9 +106,70 @@ internal class CardLayoutStore(context: Context) {
                 waiting += change
                 return
             }
+            hasPersisted = true
             state.value = normalizedLayout(change(state.value))
         }
         save()
+    }
+
+    /**
+     * Applies [change] and commits synchronously to disk. Intended for off-main backup restore paths so returning
+     * `true` guarantees both in-memory state and preferences are durable before process death.
+     */
+    internal fun editAndCommit(change: (DiscoverLayout) -> DiscoverLayout): Pair<DiscoverLayout, DiscoverLayout> {
+        synchronized(writeLock) {
+            val (before, after) = synchronized(lock) {
+                val base = if (loaded) {
+                    state.value
+                } else {
+                    var initial = decodeLayout(prefs().getString(KEY, null))
+                    for (pending in waiting) initial = pending(initial)
+                    waiting.clear()
+                    loaded = true
+                    loadedState.value = true
+                    normalizedLayout(initial)
+                }
+                val next = normalizedLayout(change(base))
+                hasPersisted = true
+                state.value = next
+                base to next
+            }
+            prefs().edit(commit = true) { putString(KEY, encodeLayout(after)) }
+            return before to after
+        }
+    }
+
+    /** Ensures built-in [kinds] are no longer hidden in the layout (used when explicitly turned on in Settings). */
+    fun unhideKinds(kinds: Set<CardKind>) {
+        if (kinds.isEmpty()) return
+        val shouldSave = synchronized(lock) {
+            if (!loaded) {
+                waiting += { now -> unhideInLayout(now, kinds) }
+                return
+            }
+            val current = state.value
+            val updated = normalizedLayout(unhideInLayout(current, kinds))
+            if (updated == current) {
+                false
+            } else {
+                hasPersisted = true
+                state.value = updated
+                true
+            }
+        }
+        if (shouldSave) save()
+    }
+
+    private fun unhideInLayout(now: DiscoverLayout, kinds: Set<CardKind>): DiscoverLayout {
+        val remainingHidden = now.hidden - kinds
+        if (remainingHidden == now.hidden && kinds.all { k -> now.cards.any { it.kind == k } }) {
+            return now
+        }
+        val present = now.cards.mapTo(HashSet()) { it.kind }
+        val additions = CardKind.PAGE_ORDER.filter { it in kinds && it !in present }.map {
+            CardSpec(id = it.key, kind = it)
+        }
+        return now.copy(cards = now.cards + additions, hidden = remainingHidden)
     }
 
     /** Applies [preset] to the saved layout while keeping custom app and website cards intact. */
@@ -111,9 +182,19 @@ internal class CardLayoutStore(context: Context) {
         applyPreset(DiscoverLayoutPreset.CLASSIC)
     }
 
-    /** Writes run one at a time, in order, each saving the newest layout. */
+    /** Coalesced off-main writes serialized under [writeLock], always saving the latest layout snapshot. */
     private fun save() {
-        scope.launch { prefs().edit { putString(KEY, encodeLayout(state.value)) } }
+        if (!savePending.compareAndSet(false, true)) return
+        scope.launch {
+            while (true) {
+                savePending.set(false)
+                synchronized(writeLock) {
+                    val snapshot = encodeLayout(state.value)
+                    prefs().edit { putString(KEY, snapshot) }
+                }
+                if (!savePending.get()) break
+            }
+        }
     }
 
     private fun prefs() = app.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -138,10 +219,14 @@ private const val MAX_BACKUP_LAYOUT = 256 * 1024
  * has. Off the main thread.
  */
 internal fun layoutForBackup(context: Context): String? {
-    val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-    val saved = prefs.getString(KEY, null) ?: return null
-    // The store's own copy is newer than the file while a save is on its way.
-    val layout = instance?.takeIf { it.isLoaded.value }?.layout?.value ?: decodeLayout(saved)
+    val active = instance?.takeIf { it.isLoaded.value && it.hasPersisted }
+    val layout = if (active != null) {
+        active.layout.value
+    } else {
+        val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY, null) ?: return null
+        instance?.takeIf { it.isLoaded.value }?.layout?.value ?: decodeLayout(saved)
+    }
     return encodeLayout(layout.copy(cards = layout.cards.filter { it.kind != CardKind.APP }))
 }
 
@@ -181,7 +266,8 @@ internal fun restoreLayout(
         }
     }
     val sites = AndroidSiteCards.get(context)
-    cardLayoutStore(context).edit { current ->
+    val urlsToRemove = ArrayList<String>()
+    cardLayoutStore(context).editAndCommit { current ->
         val localSiteUrls = if (allowLocalSiteCards) {
             current.cards.mapNotNullTo(HashSet()) { card ->
                 if (card.kind == CardKind.SITE) {
@@ -200,11 +286,12 @@ internal fun restoreLayout(
         for (card in current.cards) {
             if (card.kind == CardKind.SITE && card.url != null) {
                 val normalized = (normalizeSiteAddress(card.url) as? SiteAddressResult.Ok)?.address?.url ?: card.url
-                if (normalized !in acceptedUrls) sites.remove(card.url)
+                if (normalized !in acceptedUrls) urlsToRemove += card.url
             }
         }
         DiscoverLayout(cards + current.cards.filter { it.kind == CardKind.APP }, restored.hidden)
     }
+    urlsToRemove.forEach(sites::remove)
     return true
 }
 

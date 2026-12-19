@@ -289,7 +289,9 @@ class App : Application() {
         com.pixel.intelligentsearch.feature.settings.clearSearchEngineIconCache()
         com.pixel.intelligentsearch.feature.settings.clearBugdroidPosterCache()
         com.pixel.intelligentsearch.feature.search.today.cards.widget.clearAppCardIconCache()
+        com.pixel.intelligentsearch.feature.search.today.cards.widget.clearWidgetChoicesCache()
         com.pixel.intelligentsearch.feature.search.today.cards.site.clearSiteCardBitmaps()
+        com.pixel.intelligentsearch.feature.search.today.cards.grid.clearWidgetPreviewCache()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (includeWidgetBitmaps) {
                 com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.clear()

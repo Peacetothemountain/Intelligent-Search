@@ -42,13 +42,19 @@ private const val IMAGE_SHARE = 0.44f
  * caller sets the card's content description.
  */
 @Composable
-internal fun SiteCardBox(data: SiteData, modifier: Modifier = Modifier, private: Boolean = false, revealed: Boolean = false) {
+internal fun SiteCardBox(
+    data: SiteData,
+    modifier: Modifier = Modifier,
+    private: Boolean = false,
+    revealed: Boolean = false,
+    editTitle: String? = null
+) {
     val colors = rememberShapedColors()
     val locale = LocalConfiguration.current.locales[0]
     val accent = Color(data.accent)
     val covered = private && !revealed
     val ago = rememberAgo(data.readAt)
-    CoveredBox(covered, CardShape, modifier.clip(CardShape).background(colors.card)) {
+    CoveredBox(covered, CardShape, modifier.clip(CardShape).background(colors.card), editTitle = editTitle) {
         Row(
             Modifier
                 .fillMaxSize()

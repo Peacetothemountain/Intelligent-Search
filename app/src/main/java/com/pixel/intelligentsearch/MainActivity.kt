@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.Modifier
@@ -372,6 +373,20 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
 
     override fun onDestroy() {
         pendingVoiceAfterUnlock = false
+        if (isFinishing && pendingDiscoverWidgetId != 0) {
+            val orphanId = pendingDiscoverWidgetId
+            pendingDiscoverWidgetId = 0
+            pendingDiscoverWidgetProvider = null
+            pendingDiscoverReplaceCardId = null
+            pendingDiscoverForceConfigure = false
+            val cards = com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this)
+            val store = com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
+            if (store.isLoaded.value && !isDiscoverWidgetInLayout(orphanId)) {
+                cards.remove(orphanId)
+            } else {
+                cards.releaseAddHold(orphanId)
+            }
+        }
         // Closed out of sight in the very moment a new search brought its task back (Home, then search again): Android
         // shows the task, but the search went down with this overlay. It opens afresh instead.
         if (closedOutOfSight && !backFromOpened() && canTellTaskInSight && ownTaskWhileInUse()?.isVisible == true) reopenFresh(intent)
@@ -410,14 +425,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         // is unlocked the wait is over, whether or not the lock screen said so.
         if (awaitingUnlock && phoneLocked()) return
         awaitingUnlock = false
-        if (byScreen && !awayInOwnSettings && !awaitingSpeech && !awayGrantingAccess) {
+        if (!startInDiscover && byScreen && !awayInOwnSettings && !awaitingSpeech && !awayGrantingAccess) {
             heldForScreen = true
             heldInUseSince = 0L
             waitWatch.removeCallbacks(heldOutOfSight)
             if (screenInUse() || !registerScreenWakeReceiver()) {
                 waitWatch.postDelayed(heldOutOfSight, HOLD_CHECK_MS)
             }
-        } else if (!isChangingConfigurations && !isFinishing && !awayInOwnSettings && !awaitingSpeech && !awayGrantingAccess) {
+        } else if (!startInDiscover && !isChangingConfigurations && !isFinishing && !awayInOwnSettings && !awaitingSpeech && !awayGrantingAccess) {
             // Straight after this stop, so nothing can bring back a stopped overlay and its black placeholder. Not
             // inside it: a search started just as this stop arrives (Home, then search again within a second or two)
             // has brought the same task back to the front, and its new intent is already queued behind this stop.
@@ -428,7 +443,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             closeChecks = 0
             waitWatch.removeCallbacks(closeAfterStop)
             waitWatch.post(closeAfterStop)
-        } else if (!isChangingConfigurations && !isFinishing && (awaitingSpeech || awayGrantingAccess)) {
+        } else if (!startInDiscover && !isChangingConfigurations && !isFinishing && (awaitingSpeech || awayGrantingAccess)) {
             waitWatch.removeCallbacks(leftWhileWaiting)
             lastWaitCheck = android.os.SystemClock.uptimeMillis()
             outOfSightFor = 0L
@@ -789,6 +804,8 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         keptOpenForLocalQuery = savedInstanceState?.getBoolean(STATE_KEPT_OPEN_FOR_LOCAL_QUERY) == true
         pendingDiscoverWidgetId = savedInstanceState?.getInt(STATE_PENDING_DISCOVER_WIDGET_ID, 0) ?: 0
         pendingDiscoverWidgetProvider = savedInstanceState?.getString(STATE_PENDING_DISCOVER_WIDGET_PROVIDER)
+        pendingDiscoverReplaceCardId = savedInstanceState?.getString(STATE_PENDING_DISCOVER_REPLACE_CARD_ID)
+        pendingDiscoverForceConfigure = savedInstanceState?.getBoolean(STATE_PENDING_DISCOVER_FORCE_CONFIGURE) == true
         if (startInDiscover && pendingDiscoverWidgetId != 0) {
             com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this)
                 .holdForAdd(pendingDiscoverWidgetId)
@@ -890,6 +907,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                                     active = pageActive,
                                     hiddenApps = settingsState.hiddenApps,
                                     recentSearches = discoverRecentSearches,
+                                    exitEditWhenInactive = false,
                                     onBack = { finish() },
                                     onSearch = { query ->
                                         val searchIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
@@ -1255,7 +1273,84 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
 
     private var pendingDiscoverWidgetId = 0
     private var pendingDiscoverWidgetProvider: String? = null
+    private var pendingDiscoverReplaceCardId: String? = null
+    private var pendingDiscoverForceConfigure = false
     private var keptOpenForLocalQuery = false
+
+    private fun commitDiscoverWidget(
+        cards: com.pixel.intelligentsearch.feature.search.today.cards.widget.AndroidWidgetCards,
+        store: com.pixel.intelligentsearch.feature.search.today.cards.grid.CardLayoutStore,
+        widgetId: Int,
+        resolvedProvider: String,
+        info: android.appwidget.AppWidgetProviderInfo?,
+        density: Float,
+        replaceCardId: String?
+    ) {
+        var removedOldWidgetId = 0
+        cards.added(widgetId, needsSetup = false)
+        store.edit { now ->
+            if (now.cards.any {
+                    it.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP && it.widgetId == widgetId
+                }
+            ) {
+                return@edit now
+            }
+            val newCard = com.pixel.intelligentsearch.feature.search.today.newAppCard(
+                widgetId = widgetId,
+                provider = resolvedProvider,
+                info = info,
+                density = density
+            )
+            val replaceIndex = replaceCardId?.let { target ->
+                now.cards.indexOfFirst { it.id == target }
+            } ?: -1
+            if (replaceIndex >= 0) {
+                val old = now.cards[replaceIndex]
+                val targetForm = old.form
+                val targetMode = if (targetForm == com.pixel.intelligentsearch.feature.search.today.cards.CardForm.SHAPE) {
+                    com.pixel.intelligentsearch.feature.search.today.cards.CardMode.SHAPED
+                } else {
+                    com.pixel.intelligentsearch.feature.search.today.cards.CardMode.BOX
+                }
+                val minWidthDp = (info?.minResizeWidth?.takeIf { it > 0 } ?: info?.minWidth ?: 0) / density.coerceAtLeast(1f)
+                val minHeightDp = (info?.minResizeHeight?.takeIf { it > 0 } ?: info?.minHeight ?: 0) / density.coerceAtLeast(1f)
+                val pageDp = (resources.displayMetrics.widthPixels / density.coerceAtLeast(1f) - 28f).coerceAtLeast(1f)
+                val minWidthFrac = if (minWidthDp > 0f) ((minWidthDp + 10f) / (pageDp + 10f)).coerceIn(0f, 1f) else 0f
+                val targetWidth = if (targetMode == com.pixel.intelligentsearch.feature.search.today.cards.CardMode.BOX) {
+                    kotlin.math.max(old.frame.width, minWidthFrac).coerceIn(0f, 1f)
+                } else {
+                    old.frame.width
+                }
+                val targetX = old.frame.x.coerceIn(0f, (1f - targetWidth).coerceAtLeast(0f))
+                val targetHeight = if (targetMode == com.pixel.intelligentsearch.feature.search.today.cards.CardMode.BOX) {
+                    kotlin.math.max(old.frame.height.takeIf { it > 0f } ?: newCard.frame.height, minHeightDp)
+                } else {
+                    0f
+                }
+                val replaced = old.copy(
+                    id = newCard.id,
+                    kind = com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP,
+                    widgetId = newCard.widgetId,
+                    provider = newCard.provider,
+                    url = null,
+                    form = targetForm,
+                    frame = old.frame.copy(x = targetX, width = targetWidth, height = targetHeight)
+                )
+                val updated = now.cards.toMutableList().apply { this[replaceIndex] = replaced }
+                if (old.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP &&
+                    old.widgetId != 0 &&
+                    updated.none { it.widgetId == old.widgetId }
+                ) {
+                    removedOldWidgetId = old.widgetId
+                }
+                val nextHidden = if (old.kind.builtIn) now.hidden + old.kind else now.hidden
+                now.copy(cards = updated, hidden = nextHidden)
+            } else {
+                now.copy(cards = now.cards + newCard)
+            }
+        }
+        if (removedOldWidgetId != 0) cards.remove(removedOldWidgetId)
+    }
 
     private fun isDiscoverWidgetInLayout(widgetId: Int): Boolean =
         com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
@@ -1278,15 +1373,17 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         awayGrantingAccess = false
         val widgetId = pendingDiscoverWidgetId
         val provider = pendingDiscoverWidgetProvider
+        val replaceCardId = pendingDiscoverReplaceCardId
+        val forceConfigure = pendingDiscoverForceConfigure
         if (widgetId == 0) return@registerForActivityResult
         if (result.resultCode == RESULT_OK) {
-            completeBoundDiscoverWidget(widgetId, provider)
+            completeBoundDiscoverWidget(widgetId, provider, replaceCardId, forceConfigure)
         } else {
             pendingDiscoverWidgetId = 0
             pendingDiscoverWidgetProvider = null
-            if (!isDiscoverWidgetInLayout(widgetId)) {
-                com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this).remove(widgetId)
-            }
+            pendingDiscoverReplaceCardId = null
+            pendingDiscoverForceConfigure = false
+            removeDiscoverWidgetIfUnused(widgetId)
         }
     }
 
@@ -1304,49 +1401,69 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         }
     }
 
+    private fun removeDiscoverWidgetIfUnused(widgetId: Int) {
+        if (widgetId == 0) return
+        val cards = com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this)
+        val store = com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
+        if (store.isLoaded.value) {
+            if (isDiscoverWidgetInLayout(widgetId)) cards.releaseAddHold(widgetId) else cards.remove(widgetId)
+            return
+        }
+        lifecycleScope.launch {
+            store.isLoaded.first { it }
+            if (isDiscoverWidgetInLayout(widgetId)) cards.releaseAddHold(widgetId) else cards.remove(widgetId)
+        }
+    }
+
     private fun handleDiscoverWidgetConfigureResult(resultCode: Int) {
         awayGrantingAccess = false
         val widgetId = pendingDiscoverWidgetId
         val provider = pendingDiscoverWidgetProvider
+        val replaceCardId = pendingDiscoverReplaceCardId
         pendingDiscoverWidgetId = 0
         pendingDiscoverWidgetProvider = null
+        pendingDiscoverReplaceCardId = null
+        pendingDiscoverForceConfigure = false
         if (widgetId == 0) return
         val cards = com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this)
         val store = com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
-        val alreadyInLayout = store.layout.value.cards.any {
-            it.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP && it.widgetId == widgetId
-        }
-        if (resultCode == RESULT_OK) {
-            if (alreadyInLayout) {
-                cards.setupDone(widgetId)
+        val density = resources.displayMetrics.density
+        val finish: () -> Unit = {
+            val alreadyInLayout = store.layout.value.cards.any {
+                it.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP && it.widgetId == widgetId
+            }
+            if (resultCode == RESULT_OK) {
+                if (alreadyInLayout) {
+                    cards.releaseAddHold(widgetId)
+                    cards.setupDone(widgetId)
+                } else {
+                    val info = runCatching {
+                        android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetInfo(widgetId)
+                    }.getOrNull()
+                    val resolvedProvider = provider?.takeIf { it.isNotBlank() }
+                        ?: info?.provider?.flattenToString().orEmpty()
+                    commitDiscoverWidget(cards, store, widgetId, resolvedProvider, info, density, replaceCardId)
+                }
             } else {
-                val info = runCatching {
-                    android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetInfo(widgetId)
-                }.getOrNull()
-                val resolvedProvider = provider?.takeIf { it.isNotBlank() }
-                    ?: info?.provider?.flattenToString().orEmpty()
-                cards.added(widgetId, needsSetup = false)
-                store.edit { now ->
-                    now.copy(
-                        cards = now.cards + com.pixel.intelligentsearch.feature.search.today.newAppCard(
-                            widgetId = widgetId,
-                            provider = resolvedProvider,
-                            info = info,
-                            density = resources.displayMetrics.density
-                        )
-                    )
+                if (alreadyInLayout) {
+                    cards.releaseAddHold(widgetId)
+                    cards.refresh(listOf(widgetId))
+                } else {
+                    cards.remove(widgetId)
                 }
             }
+        }
+        if (store.isLoaded.value) {
+            finish()
         } else {
-            if (alreadyInLayout) {
-                cards.refresh(listOf(widgetId))
-            } else {
-                cards.remove(widgetId)
+            lifecycleScope.launch {
+                store.isLoaded.first { it }
+                finish()
             }
         }
     }
 
-    private fun completeBoundDiscoverWidget(widgetId: Int, provider: String?) {
+    private fun completeBoundDiscoverWidget(widgetId: Int, provider: String?, replaceCardId: String?, forceConfigure: Boolean) {
         val cards = com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this)
         val info = runCatching {
             android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetInfo(widgetId)
@@ -1354,12 +1471,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         if (info == null) {
             pendingDiscoverWidgetId = 0
             pendingDiscoverWidgetProvider = null
-            if (!isDiscoverWidgetInLayout(widgetId)) cards.remove(widgetId)
+            pendingDiscoverReplaceCardId = null
+            pendingDiscoverForceConfigure = false
+            removeDiscoverWidgetIfUnused(widgetId)
             return
         }
         val configure = info.configure
         val optional = (info.widgetFeatures and android.appwidget.AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) != 0
-        if (configure != null && !optional) {
+        if (configure != null && (!optional || forceConfigure)) {
             val configIntent = Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
                 .setComponent(configure)
                 .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
@@ -1371,28 +1490,25 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             if (hostStarted) {
                 pendingDiscoverWidgetId = widgetId
                 pendingDiscoverWidgetProvider = provider?.takeIf { it.isNotBlank() } ?: info.provider.flattenToString()
+                pendingDiscoverReplaceCardId = replaceCardId
+                pendingDiscoverForceConfigure = forceConfigure
                 return
             }
             awayGrantingAccess = false
             pendingDiscoverWidgetId = 0
             pendingDiscoverWidgetProvider = null
-            if (!isDiscoverWidgetInLayout(widgetId)) cards.remove(widgetId)
+            pendingDiscoverReplaceCardId = null
+            pendingDiscoverForceConfigure = false
+            removeDiscoverWidgetIfUnused(widgetId)
             return
         }
         pendingDiscoverWidgetId = 0
         pendingDiscoverWidgetProvider = null
+        pendingDiscoverReplaceCardId = null
+        pendingDiscoverForceConfigure = false
         val resolvedProvider = provider?.takeIf { it.isNotBlank() } ?: info.provider.flattenToString()
-        cards.added(widgetId, needsSetup = false)
-        com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext).edit { now ->
-            now.copy(
-                cards = now.cards + com.pixel.intelligentsearch.feature.search.today.newAppCard(
-                    widgetId = widgetId,
-                    provider = resolvedProvider,
-                    info = info,
-                    density = resources.displayMetrics.density
-                )
-            )
-        }
+        val store = com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
+        commitDiscoverWidget(cards, store, widgetId, resolvedProvider, info, resources.displayMetrics.density, replaceCardId)
     }
 
     /**
@@ -1421,6 +1537,13 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         val configureStr = intent.getStringExtra(
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_CONFIGURE
         )
+        val replaceCardId = intent.getStringExtra(
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_REPLACE_CARD_ID
+        )?.takeIf { it.isNotBlank() }
+        val forceConfigure = intent.getBooleanExtra(
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_FORCE_CONFIGURE,
+            false
+        )
         clearDiscoverPendingActionExtras()
         when (action) {
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.ACTION_PENDING_PERMISSION -> {
@@ -1438,9 +1561,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.ACTION_PENDING_ADD_WIDGET -> {
                 val provider = providerStr?.let(android.content.ComponentName::unflattenFromString)
                 if (widgetId != 0 && provider != null) {
+                    if (pendingDiscoverWidgetId != 0 && pendingDiscoverWidgetId != widgetId) {
+                        removeDiscoverWidgetIfUnused(pendingDiscoverWidgetId)
+                    }
                     com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this).holdForAdd(widgetId)
                     pendingDiscoverWidgetId = widgetId
                     pendingDiscoverWidgetProvider = provider.flattenToString()
+                    pendingDiscoverReplaceCardId = replaceCardId
+                    pendingDiscoverForceConfigure = forceConfigure
                     val bindIntent = Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_BIND)
                         .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                         .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider)
@@ -1450,9 +1578,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                         awayGrantingAccess = false
                         pendingDiscoverWidgetId = 0
                         pendingDiscoverWidgetProvider = null
-                        if (!isDiscoverWidgetInLayout(widgetId)) {
-                            com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards(this).remove(widgetId)
-                        }
+                        pendingDiscoverReplaceCardId = null
+                        pendingDiscoverForceConfigure = false
+                        removeDiscoverWidgetIfUnused(widgetId)
                     }
                 }
             }
@@ -1469,8 +1597,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                         requestedConfigure == null || requestedConfigure == it
                     }
                     if (targetConfigure != null) {
+                        if (pendingDiscoverWidgetId != 0 && pendingDiscoverWidgetId != widgetId) {
+                            removeDiscoverWidgetIfUnused(pendingDiscoverWidgetId)
+                        }
+                        cards.holdForAdd(widgetId)
                         pendingDiscoverWidgetId = widgetId
                         pendingDiscoverWidgetProvider = info.provider?.flattenToString()
+                        pendingDiscoverReplaceCardId = replaceCardId
+                        pendingDiscoverForceConfigure = false
                         val configIntent = Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
                             .setComponent(targetConfigure)
                             .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
@@ -1483,8 +1617,19 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                                 awayGrantingAccess = false
                                 pendingDiscoverWidgetId = 0
                                 pendingDiscoverWidgetProvider = null
+                                pendingDiscoverReplaceCardId = null
+                                pendingDiscoverForceConfigure = false
+                                removeDiscoverWidgetIfUnused(widgetId)
                             }
                         }
+                    } else {
+                        if (pendingDiscoverWidgetId == widgetId) {
+                            pendingDiscoverWidgetId = 0
+                            pendingDiscoverWidgetProvider = null
+                            pendingDiscoverReplaceCardId = null
+                            pendingDiscoverForceConfigure = false
+                        }
+                        removeDiscoverWidgetIfUnused(widgetId)
                     }
                 }
             }
@@ -1504,6 +1649,8 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         if (pendingDiscoverWidgetId != 0) {
             outState.putInt(STATE_PENDING_DISCOVER_WIDGET_ID, pendingDiscoverWidgetId)
             pendingDiscoverWidgetProvider?.let { outState.putString(STATE_PENDING_DISCOVER_WIDGET_PROVIDER, it) }
+            pendingDiscoverReplaceCardId?.let { outState.putString(STATE_PENDING_DISCOVER_REPLACE_CARD_ID, it) }
+            if (pendingDiscoverForceConfigure) outState.putBoolean(STATE_PENDING_DISCOVER_FORCE_CONFIGURE, true)
         }
     }
 
@@ -1576,7 +1723,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_PERMISSIONS,
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_ID,
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_PROVIDER,
-            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_CONFIGURE
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_CONFIGURE,
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_REPLACE_CARD_ID,
+            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_FORCE_CONFIGURE
         )
 
         /** Every extra a query can arrive in ([SearchManager.QUERY] is also the plain "query" extra). */
@@ -1596,6 +1745,8 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         private const val STATE_KEPT_OPEN_FOR_LOCAL_QUERY = "kept_open_for_local_query"
         private const val STATE_PENDING_DISCOVER_WIDGET_ID = "pending_discover_widget_id"
         private const val STATE_PENDING_DISCOVER_WIDGET_PROVIDER = "pending_discover_widget_provider"
+        private const val STATE_PENDING_DISCOVER_REPLACE_CARD_ID = "pending_discover_replace_card_id"
+        private const val STATE_PENDING_DISCOVER_FORCE_CONFIGURE = "pending_discover_force_configure"
 
         /** How often a waiting overlay checks the user is still on the screen it waits for ([leftWhileWaiting]). */
         private const val WAIT_CHECK_MS = 1000L

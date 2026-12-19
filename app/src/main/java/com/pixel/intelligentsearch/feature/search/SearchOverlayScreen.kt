@@ -168,8 +168,9 @@ fun SearchOverlayScreen(
     val savedHasStartedTyping = rememberSaveable { mutableStateOf(false) }
     // With Show Keyboard When Search Opens off, the field waits for a tap.
     val savedKeyboardDismissed = rememberSaveable { mutableStateOf(!keyboardUpOnOpen(prefs)) }
+    val savedTodayOpen = rememberSaveable { mutableStateOf(false) }
     val ui = remember {
-        OverlayUiState(savedHasStartedTyping, savedKeyboardDismissed, initialQuery = uiState.query)
+        OverlayUiState(savedHasStartedTyping, savedKeyboardDismissed, initialQuery = uiState.query, todayOpenState = savedTodayOpen)
     }
 
     val density = LocalDensity.current

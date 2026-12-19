@@ -7,7 +7,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import kotlin.math.cos
 import kotlin.math.exp
@@ -23,13 +25,13 @@ private const val MORPH_MS = 600
 @Stable
 internal class MorphingOutline(name: String) {
     private var from: CardOutline = CardShapes.outline(name)
-    private var to: CardOutline = from
+    private var to by mutableStateOf(from)
     private var target = name
     private val progress = Animatable(1f)
     private var lastT = -1f
     private var morphed: CardOutline? = null
 
-    /** The outline now. Reading it in drawing redraws on every step of a morph. */
+    /** The outline now. Reading it in drawing redraws on every step of a morph (and on instant swaps with animations off). */
     val current: CardOutline
         get() {
             val t = progress.value
@@ -50,14 +52,16 @@ internal class MorphingOutline(name: String) {
         }
         val cur = current
         from = if (cur === morphed) cur.copy() else cur
-        to = CardShapes.outline(name)
+        val next = CardShapes.outline(name)
         target = name
         lastT = -1f
         if (!animate) {
+            to = next
             progress.snapTo(1f)
             return
         }
         progress.snapTo(0f)
+        to = next
         progress.animateTo(1f, tween(MORPH_MS, easing = LinearEasing))
     }
 

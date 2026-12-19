@@ -40,6 +40,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -51,6 +52,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.core.FloatSpringSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -77,6 +79,9 @@ import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
 import com.pixel.intelligentsearch.core.theme.ThemeMode
+import com.pixel.intelligentsearch.core.ui.LocalOverlayModalHost
+import com.pixel.intelligentsearch.core.ui.OverlayModalHost
+import com.pixel.intelligentsearch.core.ui.OverlayModalHostState
 import com.pixel.intelligentsearch.core.ui.WindowFramePacing
 import com.pixel.intelligentsearch.feature.launch.OverlayLifecycleOwner
 import com.pixel.intelligentsearch.feature.search.DiscoverActivity
@@ -109,6 +114,13 @@ import kotlinx.coroutines.withContext
 internal class OverlayGestureLock {
     @Volatile
     var editing: Boolean = false
+
+    @Volatile
+    var onExitEdit: (() -> Unit)? = null
+
+    fun exitEdit() {
+        onExitEdit?.invoke()
+    }
 
     private val activeScrubbers = AtomicInteger(0)
     private val horizontalRegions = CopyOnWriteArrayList<HorizontalScrollRegion>()
@@ -652,7 +664,13 @@ class DiscoverOverlayService : Service() {
         private val lifecycleOwner = OverlayLifecycleOwner()
         override val viewModelStore = ViewModelStore()
         private val gestureLock = OverlayGestureLock()
+        private val modalHost = OverlayModalHostState()
         private val backDispatcher = OnBackPressedDispatcher { closeOverlay(animated = true) }
+        private val closeOverlayBackCallback = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                closeOverlay(animated = true)
+            }
+        }
         private val backOwner = object : OnBackPressedDispatcherOwner {
             override val lifecycle: Lifecycle get() = lifecycleOwner.lifecycle
             override val onBackPressedDispatcher: OnBackPressedDispatcher get() = backDispatcher
@@ -674,7 +692,21 @@ class DiscoverOverlayService : Service() {
                     }
                     closeOverlay(animated = false)
                     runCatching { service.startActivity(handoff) }
-                        .onFailure { Log.w(TAG, "Failed to hand off overlay action to DiscoverActivity", it) }
+                        .onFailure {
+                            Log.w(TAG, "Failed to hand off overlay action to DiscoverActivity", it)
+                            if (handedWidgetId != 0) {
+                                val store = com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(service)
+                                val inLayout = store.isLoaded.value && store.layout.value.cards.any { card ->
+                                    card.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP &&
+                                        card.widgetId == handedWidgetId
+                                }
+                                if (inLayout) {
+                                    androidWidgetCards(service).releaseAddHold(handedWidgetId)
+                                } else {
+                                    androidWidgetCards(service).remove(handedWidgetId)
+                                }
+                            }
+                        }
                 }
             }
         }
@@ -707,6 +739,7 @@ class DiscoverOverlayService : Service() {
                 }
                 if (com.pixel.intelligentsearch.App.activeOverlayCount == 0) {
                     com.pixel.intelligentsearch.feature.search.today.cards.site.clearSiteCardBitmaps()
+                    com.pixel.intelligentsearch.feature.search.today.cards.widget.clearWidgetChoicesCache()
                     clearWidgetPreviewCache()
                 }
             }
@@ -727,7 +760,9 @@ class DiscoverOverlayService : Service() {
             val container = OverlayContainer(
                 context = themedContext,
                 isOpen = { progress >= OPEN_THRESHOLD },
-                isSwipeBackBlocked = { rawX, rawY, isRtl -> gestureLock.isBlockedAt(rawX, rawY, isRtl) },
+                isSwipeBackBlocked = { rawX, rawY, isRtl ->
+                    modalHost.entries.isNotEmpty() || gestureLock.isBlockedAt(rawX, rawY, isRtl)
+                },
                 onBackPressed = { backDispatcher.onBackPressed() },
                 onDragProgress = { p ->
                     setMotionPacing(true)
@@ -741,6 +776,16 @@ class DiscoverOverlayService : Service() {
 
             lifecycleOwner.attachTo(container)
             container.setViewTreeViewModelStoreOwner(this)
+            backDispatcher.addCallback(lifecycleOwner, closeOverlayBackCallback)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        v.findOnBackInvokedDispatcher()?.let(backDispatcher::setOnBackInvokedDispatcher)
+                    }
+
+                    override fun onViewDetachedFromWindow(v: View) = Unit
+                })
+            }
 
             val view = ComposeView(themedContext).apply {
                 setContent {
@@ -780,47 +825,51 @@ class DiscoverOverlayService : Service() {
                             LocalOnBackPressedDispatcherOwner provides backOwner,
                             LocalActivityResultRegistryOwner provides resultRegistryOwner,
                             LocalTodaySources provides sources,
-                            LocalOverlayGestureLock provides gestureLock
+                            LocalOverlayGestureLock provides gestureLock,
+                            LocalOverlayModalHost provides modalHost
                         ) {
                             IntelligentSearchTheme(darkTheme = darkTheme, themeMode = activeThemeMode) {
                                 Surface(
                                     modifier = Modifier.fillMaxSize(),
                                     color = MaterialTheme.colorScheme.surface
                                 ) {
-                                    SharedLoops(active = active) {
-                                        TodayPage(
-                                            active = active,
-                                            hiddenApps = hiddenApps,
-                                            recentSearches = recentSearches,
-                                            onBack = { closeOverlay(animated = true) },
-                                            onSearch = { query ->
-                                                closeOverlay(animated = false)
-                                                val searchIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
-                                                    Intent(service, SearchActivity::class.java).apply {
-                                                        action = Intent.ACTION_SEARCH
-                                                        if (query.isNotBlank()) {
-                                                            putExtra(SearchManager.QUERY, query)
-                                                            putExtra(com.pixel.intelligentsearch.MainActivity.EXTRA_CONFIRMED_QUERY, true)
+                                    Box(Modifier.fillMaxSize()) {
+                                        SharedLoops(active = active) {
+                                            TodayPage(
+                                                active = active,
+                                                hiddenApps = hiddenApps,
+                                                recentSearches = recentSearches,
+                                                onBack = { closeOverlay(animated = true) },
+                                                onSearch = { query ->
+                                                    closeOverlay(animated = false)
+                                                    val searchIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
+                                                        Intent(service, SearchActivity::class.java).apply {
+                                                            action = Intent.ACTION_SEARCH
+                                                            if (query.isNotBlank()) {
+                                                                putExtra(SearchManager.QUERY, query)
+                                                                putExtra(com.pixel.intelligentsearch.MainActivity.EXTRA_CONFIRMED_QUERY, true)
+                                                            }
+                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                                         }
-                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                                    }
-                                                )
-                                                runCatching { service.startActivity(searchIntent) }
-                                            },
-                                            onOpenSettings = {
-                                                closeOverlay(animated = false)
-                                                val settingsIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
-                                                    Intent(service, SettingsActivity::class.java).apply {
-                                                        putExtra("extra_screen", "search_behavior")
-                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                                    }
-                                                )
-                                                runCatching { service.startActivity(settingsIntent) }
-                                            },
-                                            weatherCache = weatherCache,
-                                            immediateEntrance = true,
-                                            onEditingChanged = { editing -> gestureLock.editing = editing }
-                                        )
+                                                    )
+                                                    runCatching { service.startActivity(searchIntent) }
+                                                },
+                                                onOpenSettings = {
+                                                    closeOverlay(animated = false)
+                                                    val settingsIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
+                                                        Intent(service, SettingsActivity::class.java).apply {
+                                                            putExtra("extra_screen", "search_behavior")
+                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                                        }
+                                                    )
+                                                    runCatching { service.startActivity(settingsIntent) }
+                                                },
+                                                weatherCache = weatherCache,
+                                                immediateEntrance = true,
+                                                onEditingChanged = { editing -> gestureLock.editing = editing }
+                                            )
+                                        }
+                                        OverlayModalHost(modalHost)
                                     }
                                 }
                             }
@@ -847,6 +896,9 @@ class DiscoverOverlayService : Service() {
 
             return try {
                 windowManager.addView(container, lp)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    container.findOnBackInvokedDispatcher()?.let(backDispatcher::setOnBackInvokedDispatcher)
+                }
                 root = container
                 layoutParams = lp
                 attached = true
@@ -881,6 +933,9 @@ class DiscoverOverlayService : Service() {
             }
             scrolling = false
             pageActive = false
+            closeOverlayBackCallback.isEnabled = false
+            gestureLock.exitEdit()
+            modalHost.clear()
             mounted = false
             composeView?.disposeComposition()
             composeView = null
@@ -900,6 +955,7 @@ class DiscoverOverlayService : Service() {
                 }
                 if (wasMounted && com.pixel.intelligentsearch.App.activeOverlayCount == 0) {
                     com.pixel.intelligentsearch.feature.search.today.cards.site.clearSiteCardBitmaps()
+                    com.pixel.intelligentsearch.feature.search.today.cards.widget.clearWidgetChoicesCache()
                     clearWidgetPreviewCache()
                 }
             }
@@ -1109,6 +1165,11 @@ class DiscoverOverlayService : Service() {
         }
 
         private fun updateInteractive(wantInteractive: Boolean) {
+            closeOverlayBackCallback.isEnabled = wantInteractive
+            if (!wantInteractive) {
+                modalHost.dismissAll()
+                gestureLock.exitEdit()
+            }
             if (interactive == wantInteractive) return
             interactive = wantInteractive
             val container = root ?: return
@@ -1137,6 +1198,10 @@ class DiscoverOverlayService : Service() {
                     cv.createComposition()
                 }
             } else {
+                // Exit Edit Mode and dismiss modals synchronously before pausing WindowRecomposer,
+                // because pausing the clock prevents Compose's LaunchedEffect(active) from running.
+                modalHost.dismissAll()
+                gestureLock.exitEdit()
                 lifecycleOwner.setActive(false)
                 if (attached && mounted && progress <= 0.001f) {
                     scheduleIdleUnmount()
@@ -1338,6 +1403,8 @@ class DiscoverOverlayService : Service() {
         const val EXTRA_PENDING_WIDGET_ID = "com.pixel.intelligentsearch.extra.PENDING_WIDGET_ID"
         const val EXTRA_PENDING_WIDGET_PROVIDER = "com.pixel.intelligentsearch.extra.PENDING_WIDGET_PROVIDER"
         const val EXTRA_PENDING_WIDGET_CONFIGURE = "com.pixel.intelligentsearch.extra.PENDING_WIDGET_CONFIGURE"
+        const val EXTRA_PENDING_REPLACE_CARD_ID = "com.pixel.intelligentsearch.extra.PENDING_REPLACE_CARD_ID"
+        const val EXTRA_PENDING_FORCE_CONFIGURE = "com.pixel.intelligentsearch.extra.PENDING_FORCE_CONFIGURE"
 
         internal const val INTERFACE_OVERLAY = "com.google.android.libraries.launcherclient.ILauncherOverlay"
         private const val INTERFACE_CALLBACK = "com.google.android.libraries.launcherclient.ILauncherOverlayCallback"
@@ -1405,6 +1472,12 @@ class DiscoverOverlayService : Service() {
                             putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_ADD_WIDGET)
                             val widgetId = input.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
                             if (widgetId != 0) putExtra(EXTRA_PENDING_WIDGET_ID, widgetId)
+                            input.getStringExtra(EXTRA_PENDING_REPLACE_CARD_ID)?.takeIf { it.isNotBlank() }?.let {
+                                putExtra(EXTRA_PENDING_REPLACE_CARD_ID, it)
+                            }
+                            if (input.getBooleanExtra(EXTRA_PENDING_FORCE_CONFIGURE, false)) {
+                                putExtra(EXTRA_PENDING_FORCE_CONFIGURE, true)
+                            }
                             val provider = input.getParcelableExtraCompat(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, ComponentName::class.java)
                             provider?.flattenToString()?.let { putExtra(EXTRA_PENDING_WIDGET_PROVIDER, it) }
                         }
@@ -1412,6 +1485,12 @@ class DiscoverOverlayService : Service() {
                             putExtra(EXTRA_PENDING_ACTION, ACTION_PENDING_CONFIGURE_WIDGET)
                             val widgetId = input.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
                             if (widgetId != 0) putExtra(EXTRA_PENDING_WIDGET_ID, widgetId)
+                            input.getStringExtra(EXTRA_PENDING_REPLACE_CARD_ID)?.takeIf { it.isNotBlank() }?.let {
+                                putExtra(EXTRA_PENDING_REPLACE_CARD_ID, it)
+                            }
+                            if (input.getBooleanExtra(EXTRA_PENDING_FORCE_CONFIGURE, false)) {
+                                putExtra(EXTRA_PENDING_FORCE_CONFIGURE, true)
+                            }
                             input.component?.flattenToString()?.let { putExtra(EXTRA_PENDING_WIDGET_CONFIGURE, it) }
                         }
                     }

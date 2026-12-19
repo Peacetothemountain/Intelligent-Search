@@ -62,7 +62,6 @@ import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
@@ -742,7 +741,7 @@ private fun FlashlightBrightnessSheet(
             level = withContext(Dispatchers.IO) { controls.flashlightLevel().coerceIn(1, maxLevel).toFloat() }
         }
     }
-    ModalBottomSheet(
+    com.pixel.intelligentsearch.core.ui.AdaptiveModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
@@ -882,7 +881,10 @@ private fun ControlsSheet(
     val scheme = MaterialTheme.colorScheme
     val yours = chosen.filter { it in available }
     val others = available.filter { it !in chosen }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))) {
+    com.pixel.intelligentsearch.core.ui.AdaptiveModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()

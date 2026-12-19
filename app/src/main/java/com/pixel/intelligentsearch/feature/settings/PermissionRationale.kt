@@ -44,6 +44,18 @@ internal fun PermissionRationaleDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val overlayHost = com.pixel.intelligentsearch.core.ui.LocalOverlayModalHost.current
+    if (overlayHost != null) {
+        com.pixel.intelligentsearch.core.ui.OverlayModalDialog(
+            overlayHost = overlayHost,
+            onDismissRequest = onDismiss,
+            title = { Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
+            text = { Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = onConfirm) { Text(confirm, style = MaterialTheme.typography.labelLarge) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Not Now", style = MaterialTheme.typography.labelLarge) } }
+        )
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = com.pixel.intelligentsearch.core.ui.rememberBlurredDialogProperties(),

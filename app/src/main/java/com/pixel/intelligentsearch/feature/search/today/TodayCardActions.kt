@@ -110,14 +110,20 @@ private fun hasSiteUrl(cards: List<CardSpec>, normalizedUrl: String): Boolean = 
 internal const val SITE_ALREADY_ADDED = "That page is already on Discover."
 
 /**
- * Lets go of what a removed custom card read: its widget is unbound, its website forgotten. Anything another card in
- * [layout] still uses is kept.
+ * Lets go of what a removed custom card read: its widget is unbound, its website forgotten. Anything still referenced
+ * in [layout] is kept (when [skipSelf] is false, even a restored card with the same [CardSpec.id] is protected).
  */
-internal fun forgetCard(spec: CardSpec, layout: DiscoverLayout, widgets: WidgetCards, sites: SiteCards) {
-    val others = layout.cards.filter { it.id != spec.id }
+internal fun forgetCard(
+    spec: CardSpec,
+    layout: DiscoverLayout,
+    widgets: WidgetCards,
+    sites: SiteCards,
+    skipSelf: Boolean = false
+) {
+    val active = if (skipSelf) layout.cards.filter { it.id != spec.id } else layout.cards
     when (spec.kind) {
-        CardKind.APP -> if (spec.widgetId != 0 && others.none { it.widgetId == spec.widgetId }) widgets.remove(spec.widgetId)
-        CardKind.SITE -> spec.url?.takeIf { url -> others.none { it.url == url } }?.let(sites::remove)
+        CardKind.APP -> if (spec.widgetId != 0 && active.none { it.widgetId == spec.widgetId }) widgets.remove(spec.widgetId)
+        CardKind.SITE -> spec.url?.takeIf { url -> active.none { it.url == url } }?.let(sites::remove)
         else -> Unit
     }
 }
@@ -223,6 +229,25 @@ internal fun leastShapeDp(content: ShapedContent?, fontScale: Float, emptyKind: 
     while (side < 400f && !com.pixel.intelligentsearch.feature.search.today.cards.shape.mainFits(units, side.dp, fontScale)) side += 4f
     return side
 }
+
+/**
+ * Human-readable title for [spec] inside Edit Mode chrome and the Organize list, always showing which card is being
+ * arranged even when marked private (never used for browsing semantics so private browsing text stays opaque).
+ */
+internal fun editCardTitle(spec: CardSpec, apps: Map<Int, AppCardData>, sites: Map<String, SiteData>): String =
+    when (spec.kind) {
+        CardKind.APP -> apps[spec.widgetId]?.let { data ->
+            listOfNotNull(
+                data.appLabel.takeIf { it.isNotBlank() },
+                data.widgetLabel.takeIf { it.isNotBlank() && it != data.appLabel }
+            ).joinToString(" · ").takeIf { it.isNotEmpty() }
+        } ?: "App card"
+        CardKind.SITE -> spec.url?.let { url ->
+            sites[url]?.let { it.title.takeIf(String::isNotBlank) ?: it.domain.takeIf(String::isNotBlank) }
+                ?: url.removePrefix("https://").removePrefix("http://").substringBefore('/')
+        } ?: "Website card"
+        else -> spec.kind.label
+    }
 
 /**
  * What TalkBack calls [spec]: the built-in part's name, the app and its widget (and its state when it isn't ready), or

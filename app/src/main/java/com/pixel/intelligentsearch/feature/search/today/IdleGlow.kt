@@ -11,15 +11,19 @@ import androidx.core.graphics.createBitmap
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.background
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.pixel.intelligentsearch.feature.settings.Button
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -213,18 +217,53 @@ internal fun IdleCard(kind: CardKind, status: PartStatus, time: LoopReader) {
 /**
  * A shaped card with nothing to show yet: the idle light inside its Material shape [shape], the largest square the
  * bounds hold, centered. When [action] is given (a card that needs something from the user, its tap asks), it says so
- * in the middle. The caller makes the tap and names the card.
+ * in the middle. When [editTitle] is provided (Edit Mode only), a compact high-contrast icon + label pill identifies
+ * the quiet card so users are never organizing unlabeled shapes; browsing leaves [editTitle] null.
  */
 @Composable
-internal fun IdleShapedCard(shape: String, kind: CardKind, time: LoopReader, action: String?, modifier: Modifier = Modifier) {
+internal fun IdleShapedCard(
+    shape: String,
+    kind: CardKind,
+    time: LoopReader,
+    action: String?,
+    modifier: Modifier = Modifier,
+    editTitle: String? = null
+) {
     val outline = rememberMorphingOutline(shape)
+    val scheme = MaterialTheme.colorScheme
     Box(modifier, contentAlignment = Alignment.Center) {
         IdleLight(time, seed = kind.ordinal * 1.37f, outline = { outline.current }, modifier = Modifier.fillMaxSize().clearAndSetSemantics { })
-        if (action != null) {
+        if (editTitle != null) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.88f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .clearAndSetSemantics { }
+            ) {
+                Icon(
+                    imageVector = if (kind == CardKind.YEAR) Symbols.Filled.Event else partIcon(kind),
+                    contentDescription = null,
+                    tint = scheme.onSurface,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    editTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else if (action != null) {
             Text(
                 action,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = scheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

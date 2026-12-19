@@ -89,13 +89,26 @@ private val BAR_BUTTON = 48.dp
  * while full, or on Back, returns to the search; Settings opens Today's settings.
  */
 @Composable
-internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
+internal fun TodayBar(
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    visible: Boolean = true
+) {
     val scheme = MaterialTheme.colorScheme
     val view = LocalView.current
     val animate by rememberAnimationsEnabled()
     val shrink = remember { Animatable(0f) }
     val landing = remember { Animatable(0f) }
-    val tappable by remember(shrink) { derivedStateOf { shrink.value < 0.5f } }
+    val tappable by remember(shrink, visible) { derivedStateOf { visible && shrink.value < 0.5f } }
+    val barVisibility = animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = if (animate) spring(dampingRatio = 0.8f, stiffness = 500f) else snap(),
+        label = "today bar visibility"
+    )
+    val mounted by remember(visible, barVisibility) {
+        derivedStateOf { visible || barVisibility.value > 0.01f }
+    }
     LaunchedEffect(animate) {
         delay(BAR_SHRINK_DELAY_MS)
         if (!animate) {
@@ -106,6 +119,7 @@ internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: 
         landing.snapTo(1f)
         landing.animateTo(0f, tween(FLASH_MILLIS, easing = FlashDecay))
     }
+    if (!mounted) return
     val body = scheme.surfaceVariant
     val light = scheme.primary
     val onPill = scheme.onSurfaceVariant
@@ -115,6 +129,11 @@ internal fun TodayBar(onBack: () -> Unit, onOpenSettings: () -> Unit, modifier: 
             .fillMaxWidth()
             .padding(start = PILL_SIDE, end = PILL_SIDE, bottom = PILL_MARGIN)
             .height(PILL_HEIGHT)
+            .graphicsLayer {
+                val p = barVisibility.value.coerceIn(0f, 1f)
+                alpha = p
+                translationY = (1f - p) * size.height * 0.6f
+            }
     ) {
         val compactPx = with(density) { BAR_COMPACT_WIDTH.toPx() }
         val fullPx = with(density) { maxWidth.toPx() }.coerceAtLeast(compactPx)

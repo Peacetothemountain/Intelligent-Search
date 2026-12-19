@@ -70,7 +70,8 @@ internal fun AppCardBox(
     icon: ImageBitmap?,
     modifier: Modifier = Modifier,
     private: Boolean = false,
-    revealed: Boolean = false
+    revealed: Boolean = false,
+    editTitle: String? = null
 ) {
     val colors = rememberShapedColors()
     val accent = Color(data.accent)
@@ -102,7 +103,8 @@ internal fun AppCardBox(
                         drawRect(lit, alpha = CARD_ALPHA)
                     }
                 }
-            }
+            },
+        editTitle = editTitle
     ) {
         Column(
             Modifier

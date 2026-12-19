@@ -43,10 +43,10 @@ internal suspend fun appCardIcon(context: Context, packageName: String): ImageBi
     }
 }
 
-/** [packageName]'s icon as a bitmap about [ICON_DP] across; null when the app is gone. Call off the main thread. */
-internal fun iconBitmap(context: Context, packageName: String): Bitmap? {
+/** [packageName]'s icon as a bitmap about [dp] across; null when the app is gone. Call off the main thread. */
+internal fun iconBitmap(context: Context, packageName: String, dp: Int = ICON_DP): Bitmap? {
     val drawable = runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull() ?: return null
-    val px = (ICON_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+    val px = (dp * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
     return draw(drawable, px)
 }
 

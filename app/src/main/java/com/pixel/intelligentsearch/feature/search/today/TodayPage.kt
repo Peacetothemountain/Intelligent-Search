@@ -8,9 +8,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +62,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -83,11 +86,14 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -153,6 +159,8 @@ import com.pixel.intelligentsearch.feature.search.today.cards.grid.CardAccess
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverEditChrome
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverEditState
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.DiscoverGrid
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.EditIcons
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.EditSheet
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.PartStatus
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.partIcon
@@ -166,11 +174,14 @@ import com.pixel.intelligentsearch.feature.search.today.cards.shape.ShapedCard
 import com.pixel.intelligentsearch.feature.search.today.cards.shape.SiteCardBox
 import com.pixel.intelligentsearch.feature.search.today.cards.site.siteCards
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.LiveWidget
+import com.pixel.intelligentsearch.feature.search.today.cards.widget.androidWidgetCards
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.appCardIcon
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.rememberWidgetAdder
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.rememberWidgetSetup
 import com.pixel.intelligentsearch.feature.search.today.cards.widget.widgetCards
+import com.pixel.intelligentsearch.feature.settings.Button
 import com.pixel.intelligentsearch.feature.settings.NotificationAccessDialog
+import com.pixel.intelligentsearch.feature.settings.OutlinedButton
 import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import com.pixel.intelligentsearch.feature.settings.rememberCalendarRequest
 import com.pixel.intelligentsearch.feature.settings.rememberNotificationAccessRequest
@@ -587,6 +598,7 @@ internal fun TodayPage(
     preloadedWeather: Pair<WeatherReport, WeatherReport?>? = null,
     weatherCache: TodayWeatherCache? = null,
     immediateEntrance: Boolean = false,
+    exitEditWhenInactive: Boolean = true,
     onEditingChanged: (Boolean) -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -672,9 +684,24 @@ internal fun TodayPage(
     val cardLayout by cardStore.layout.collectAsStateWithLifecycle()
     val cardsLoaded by cardStore.isLoaded.collectAsStateWithLifecycle()
     val editState = rememberDiscoverEditState()
+    val overlayGestureLock = LocalOverlayGestureLock.current
     val currentOnEditingChanged by rememberUpdatedState(onEditingChanged)
-    LaunchedEffect(editState.editing) {
-        currentOnEditingChanged(editState.editing)
+    val widgetHost = remember(context) { androidWidgetCards(context.applicationContext) }
+    editState.onEditingChanged = { editing -> currentOnEditingChanged(editing) }
+    editState.onHoldWidget = widgetHost::holdForEditSession
+    editState.onReleaseWidget = widgetHost::releaseEditSessionHold
+    DisposableEffect(editState, overlayGestureLock) {
+        overlayGestureLock?.onExitEdit = { if (editState.editing) editState.exit() }
+        onDispose {
+            overlayGestureLock?.onExitEdit = null
+            currentOnEditingChanged(false)
+        }
+    }
+    LaunchedEffect(active, exitEditWhenInactive) {
+        if (exitEditWhenInactive && !active && editState.editing) editState.exit()
+    }
+    LaunchedEffect(cardsLoaded) {
+        if (cardsLoaded) editState.syncLoadedLayout(cardStore.layout.value)
     }
 
     val widgets = remember(context) { widgetCards(context.applicationContext) }
@@ -725,6 +752,18 @@ internal fun TodayPage(
         if (!active) return@LaunchedEffect
         if (shapedWidgetIds.isNotEmpty()) widgets.refresh(shapedWidgetIds)
     }
+    // Pre-warm widget picker choices off-main on entering Edit Mode so Replace / Add -> Widgets opens immediately.
+    LaunchedEffect(editState.editing) {
+        if (editState.editing) {
+            try {
+                widgets.choices()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Picker will retry cleanly if opened.
+            }
+        }
+    }
     LaunchedEffect(active, siteUrls, lifecycleOwner) {
         if (!active || siteUrls.isEmpty()) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -734,7 +773,7 @@ internal fun TodayPage(
     LaunchedEffect(cardsLoaded, widgetIds) {
         if (!cardsLoaded) return@LaunchedEffect
         val saved = cardStore.layout.value.cards.filter { it.kind == CardKind.APP }.map { it.widgetId }.toSet()
-        widgets.keepOnly(saved + widgetIds + listOfNotNull(editState.pendingWidget))
+        widgets.keepOnly(saved + widgetIds + editState.pendingWidgets)
     }
 
     // Isolated observer for app card icons so widget map emissions never recompose TodayPage.
@@ -951,10 +990,69 @@ internal fun TodayPage(
     val density = LocalDensity.current
     val setUpWidget = rememberWidgetSetup(onLaunched = { setupLaunched = true })
     val addWidget = rememberWidgetAdder(
-        onAdded = { id, provider ->
+        onAdded = { id, provider, replaceCardId ->
             val info = runCatching { AppWidgetManager.getInstance(context).getAppWidgetInfo(id) }.getOrNull()
-            cardStore.edit { now -> now.copy(cards = now.cards + newAppCard(id, provider, info, density.density)) }
-            editState.announce("Card added")
+            val newCard = newAppCard(id, provider, info, density.density)
+            if (replaceCardId != null) {
+                val minWidthDp = (info?.minResizeWidth?.takeIf { it > 0 } ?: info?.minWidth ?: 0) / density.density
+                val minHeightDp = (info?.minResizeHeight?.takeIf { it > 0 } ?: info?.minHeight ?: 0) / density.density
+                val minWidthFrac = if (minWidthDp > 0f) {
+                    if (editState.page > 0) {
+                        ((minWidthDp * density.density + editState.gap) / editState.page).coerceIn(0f, 1f)
+                    } else {
+                        val pageDp = (context.resources.displayMetrics.widthPixels / density.density - 28f).coerceAtLeast(1f)
+                        ((minWidthDp + 10f) / (pageDp + 10f)).coerceIn(0f, 1f)
+                    }
+                } else {
+                    0f
+                }
+                if (editState.editing) {
+                    editState.replaceWidgetCard(replaceCardId, newCard, minWidthFrac = minWidthFrac, minHeightDp = minHeightDp)
+                } else {
+                    cardStore.edit { now ->
+                        val idx = now.cards.indexOfFirst { it.id == replaceCardId }
+                        if (idx >= 0) {
+                            val old = now.cards[idx]
+                            val targetForm = old.form
+                            val targetMode = if (targetForm == CardForm.SHAPE) CardMode.SHAPED else CardMode.BOX
+                            val targetWidth = if (targetMode == CardMode.BOX) {
+                                maxOf(old.frame.width, minWidthFrac).coerceIn(0f, 1f)
+                            } else {
+                                old.frame.width
+                            }
+                            val targetX = old.frame.x.coerceIn(0f, (1f - targetWidth).coerceAtLeast(0f))
+                            val targetHeight = if (targetMode == CardMode.BOX) {
+                                maxOf(old.frame.height.takeIf { it > 0f } ?: newCard.frame.height, minHeightDp)
+                            } else {
+                                0f
+                            }
+                            val updated = now.cards.toMutableList().apply {
+                                this[idx] = old.copy(
+                                    id = newCard.id,
+                                    kind = CardKind.APP,
+                                    widgetId = newCard.widgetId,
+                                    provider = newCard.provider,
+                                    url = null,
+                                    form = targetForm,
+                                    frame = old.frame.copy(x = targetX, width = targetWidth, height = targetHeight)
+                                )
+                            }
+                            val nextHidden = if (old.kind.builtIn) now.hidden + old.kind else now.hidden
+                            now.copy(cards = updated, hidden = nextHidden)
+                        } else {
+                            now.copy(cards = now.cards + newCard)
+                        }
+                    }
+                }
+                editState.announce("Widget replaced")
+            } else {
+                if (editState.editing) {
+                    editState.addCustomCard(newCard)
+                } else {
+                    cardStore.edit { now -> now.copy(cards = now.cards + newCard) }
+                }
+                editState.announce("Card added")
+            }
         },
         onFailed = { message -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() },
         onSetupLaunched = { setupLaunched = true }
@@ -975,6 +1073,7 @@ internal fun TodayPage(
             .fillMaxSize()
             .background(scheme.surface)
             .pointerInput(Unit) { detectTapGestures { } }
+            .semantics { isTraversalGroup = true }
             .testTag(TODAY_PAGE_TAG)
     ) {
         LivingLight(warm, moving = active)
@@ -1004,19 +1103,54 @@ internal fun TodayPage(
                         modifier = Modifier
                             .fillMaxSize()
                             .statusBarsPadding()
+                            .semantics { traversalIndex = 0f }
                     ) {
+                        // Snap top padding on Frame 1 so the scroll anchor compensates it in one pass without drifting active drags/pinches.
+                        val contentTopPad = if (editState.editing) 64.dp else 8.dp
                         Column(
                             Modifier
                                 .fillMaxSize()
                                 .verticalScroll(scroll)
-                                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 100.dp),
+                                .pointerInput(editState) {
+                                    detectTapGestures {
+                                        if (editState.editing && editState.active == null && editState.selectedId != null) {
+                                            editState.select(null)
+                                        }
+                                    }
+                                }
+                                .padding(start = 14.dp, end = 14.dp, top = contentTopPad),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(Modifier.graphicsLayer {
-                                alpha = (1f - scroll.value / with(density) { 260.dp.toPx() }).coerceIn(0f, 1f)
-                            }) {
+                            Box(
+                                Modifier
+                                    .graphicsLayer {
+                                        alpha = (1f - scroll.value / with(density) { 260.dp.toPx() }).coerceIn(0f, 1f)
+                                    }
+                                    .then(
+                                        if (editState.editing) {
+                                            Modifier
+                                                .clearAndSetSemantics {}
+                                                .focusProperties { onEnter = { cancelFocusChange() } }
+                                                .focusGroup()
+                                        } else Modifier
+                                    )
+                            ) {
                                 Enter(0, parts, immediate = immediateEntrance) {
                                     GreetingHost(pageState, warm)
+                                }
+                                if (editState.editing) {
+                                    // Shield greeting chips while editing so taps deselect instead of launching apps.
+                                    Box(
+                                        Modifier
+                                            .matchParentSize()
+                                            .pointerInput(editState) {
+                                                detectTapGestures {
+                                                    if (editState.active == null && editState.selectedId != null) {
+                                                        editState.select(null)
+                                                    }
+                                                }
+                                            }
+                                    )
                                 }
                             }
                             AccessCardHost(
@@ -1026,19 +1160,38 @@ internal fun TodayPage(
                                 parts = parts,
                                 immediateEntrance = immediateEntrance
                             )
-                            val shownInGrid = remember(pageState, editState) {
+                            val shownInBrowsing = remember(pageState) {
+                                { spec: CardSpec ->
+                                    pageState.baseShown(spec) &&
+                                        !isQuietEmptyCard(spec, pageState.hasContent(spec), pageState.pageStatus(spec.kind))
+                                }
+                            }
+                            editState.browsingShown = shownInBrowsing
+                            val shownInGrid = remember(pageState, editState, shownInBrowsing) {
                                 { spec: CardSpec ->
                                     if (!pageState.baseShown(spec)) {
                                         false
                                     } else if (editState.editing) {
                                         true
                                     } else {
-                                        !isQuietEmptyCard(spec, pageState.hasContent(spec), pageState.pageStatus(spec.kind))
+                                        shownInBrowsing(spec)
                                     }
                                 }
                             }
-                            val turns = remember(cardLayout.cards) {
-                                cardLayout.cards.withIndex().associate { (i, spec) -> spec.id to (1 + i) }
+                            editState.editTitle = { spec -> editCardTitle(spec, pageState.appsState.value, pageState.sitesState.value) }
+                            val cardIds = remember(cardLayout.cards) { cardLayout.cards.map { it.id } }
+                            val turns = remember(cardIds) {
+                                cardIds.withIndex().associate { (i, id) -> id to (1 + i) }
+                            }
+                            val anyGridVisible by remember(cardLayout.cards, shownInGrid) {
+                                derivedStateOf { cardLayout.cards.any(shownInGrid) }
+                            }
+                            val anyQuietCards by remember(cardLayout.cards, pageState, editState.editing) {
+                                derivedStateOf {
+                                    !editState.editing && cardLayout.cards.any { spec ->
+                                        pageState.baseShown(spec) && isQuietEmptyCard(spec, pageState.hasContent(spec), pageState.pageStatus(spec.kind))
+                                    }
+                                }
                             }
                             val glanceClock = LocalGlanceClock.current
                             IdleClockScope(layout = cardLayout, state = pageState, editing = editState.editing, active = active) { idleTime ->
@@ -1053,7 +1206,7 @@ internal fun TodayPage(
                                     label = { spec -> cardLabel(spec, pageState.appsState.value, pageState.sitesState.value) },
                                     scroll = scroll,
                                     compactCard = { spec, cardModifier ->
-                                        Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance) {
+                                        Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance || editState.editing) {
                                             TodayShapedSlot(
                                                 spec = spec,
                                                 state = pageState,
@@ -1069,7 +1222,7 @@ internal fun TodayPage(
                                         }
                                     }
                                 ) { spec, cardModifier ->
-                                    Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance) {
+                                    Enter(turns[spec.id] ?: 1, parts, immediate = immediateEntrance || editState.editing) {
                                         TodayCardSlot(
                                             spec = spec,
                                             state = pageState,
@@ -1086,11 +1239,23 @@ internal fun TodayPage(
                                     }
                                 }
                             }
+                            if (!anyGridVisible && !anyQuietCards) {
+                                EmptyDiscoverCard(
+                                    onAddCards = {
+                                        if (!editState.editing) editState.enter(null)
+                                        editState.open(EditSheet.ADD)
+                                    },
+                                    onChooseLayout = {
+                                        if (!editState.editing) editState.enter(null)
+                                        editState.open(EditSheet.LAYOUTS)
+                                    }
+                                )
+                            }
                             QuietCardsHost(
                                 layout = cardLayout,
                                 state = pageState,
                                 editing = editState.editing,
-                                onEditCard = { editState.enter(it.id) }
+                                onEditCard = { editState.enter(it.id, revealCard = true) }
                             )
                             if (themeMode.isFestive) {
                                 val confettiFooter = LocalConfetti.current
@@ -1103,22 +1268,26 @@ internal fun TodayPage(
                                         .clip(RoundedCornerShape(24.dp))
                                 )
                             }
+                            EditBottomClearanceSpacer(editState, animate)
                         }
                     }
                 }
             }
         }
-        val bottomFade = remember(scheme.surface) { Brush.verticalGradient(listOf(Color.Transparent, scheme.surface)) }
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(110.dp)
-                .background(bottomFade)
-        )
+        if (!editState.editing) {
+            val bottomFade = remember(scheme.surface) { Brush.verticalGradient(listOf(Color.Transparent, scheme.surface)) }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(110.dp)
+                    .background(bottomFade)
+            )
+        }
         TodayBar(
             onBack = onBack,
             onOpenSettings = onOpenSettings,
+            visible = !editState.editing,
             modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
         )
         if (themeMode.isFestive) {
@@ -1139,18 +1308,54 @@ internal fun TodayPage(
             onLayoutChange = cardStore::update,
             widgetChoices = { widgets.choices() },
             onAddWidget = addWidget,
-            onAddSite = { input, form, shape ->
+            onAddSite = { input, form, shape, replaceCardId ->
                 addNormalizedSiteCard(
                     input = input,
-                    existingCards = { cardStore.layout.value.cards },
+                    existingCards = {
+                        val all = cardStore.layout.value.cards
+                        if (replaceCardId == null) all else all.filter { it.id != replaceCardId }
+                    },
                     addSite = { siteSource.add(it) },
                     onCommit = { data ->
-                        cardStore.edit { now -> now.copy(cards = now.cards + newSiteCard(data.url, form, shape)) }
+                        val newCard = newSiteCard(data.url, form, shape)
+                        if (replaceCardId != null) {
+                            if (editState.editing) {
+                                editState.replaceWithSite(replaceCardId, newCard)
+                            } else {
+                                cardStore.edit { now ->
+                                    val idx = now.cards.indexOfFirst { it.id == replaceCardId }
+                                    if (idx >= 0) {
+                                        val old = now.cards[idx]
+                                        val targetHeight = if (newCard.form == CardForm.SHAPE) 0f else old.frame.height.takeIf { it > 0f } ?: newCard.frame.height
+                                        val updated = now.cards.toMutableList().apply {
+                                            this[idx] = old.copy(
+                                                id = newCard.id,
+                                                kind = CardKind.SITE,
+                                                widgetId = 0,
+                                                provider = null,
+                                                url = newCard.url,
+                                                form = newCard.form,
+                                                shape = newCard.shape,
+                                                frame = old.frame.copy(height = targetHeight)
+                                            )
+                                        }
+                                        val nextHidden = if (old.kind.builtIn) now.hidden + old.kind else now.hidden
+                                        now.copy(cards = updated, hidden = nextHidden)
+                                    } else {
+                                        now.copy(cards = now.cards + newCard)
+                                    }
+                                }
+                            }
+                        } else if (editState.editing) {
+                            editState.addCustomCard(newCard)
+                        } else {
+                            cardStore.edit { now -> now.copy(cards = now.cards + newCard) }
+                        }
                     }
                 )
             },
             onRemoveCustom = { forgetCard(it, cardStore.layout.value, widgets, siteSource) },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().semantics { traversalIndex = -1f }
         )
     }
 }
@@ -1173,6 +1378,31 @@ private fun AppIconsObserver(state: TodayPageState, context: Context) {
             }
         }
     }
+}
+
+/**
+ * Isolated bottom scroll-clearance spacer so dynamic Edit Mode dock height changes (such as expanding the inline
+ * shape tray or hiding the dock during a drag) never recompose [TodayPage] or re-measure [DiscoverGrid], and never
+ * snap the bottom scroll bound mid-drag. Subtracts the parent Column's 10 dp item spacing so total clearance matches
+ * browsing (100 dp) and editing layouts identically.
+ */
+@Composable
+private fun EditBottomClearanceSpacer(editState: DiscoverEditState, animate: Boolean) {
+    val density = LocalDensity.current
+    val editing = editState.editing
+    val clearancePx = if (editState.dockHeightPx > 0f) editState.dockHeightPx else editState.restingDockHeightPx
+    val targetHeight = when {
+        !editing -> 90.dp
+        clearancePx > 0f -> (with(density) { clearancePx.toDp() } + 14.dp).coerceAtLeast(0.dp)
+        editState.selectedId != null -> 250.dp
+        else -> 114.dp
+    }
+    val spacerHeight by animateDpAsState(
+        targetValue = targetHeight,
+        animationSpec = if (animate && !editing) tween(220) else snap(),
+        label = "edit bottom clearance"
+    )
+    Spacer(Modifier.height(spacerHeight))
 }
 
 /** Isolates greeting state reads (weather, sunset, birthdays) from notifications and media ticks. */
@@ -1221,18 +1451,75 @@ private fun IdleClockScope(
     active: Boolean,
     content: @Composable (LoopReader) -> Unit
 ) {
-    val hasVisibleEmptyCards by remember(layout, state, editing) {
+    val hasVisibleBrowsingEmptyCards by remember(layout, state, editing) {
         derivedStateOf {
-            layout.cards.any { spec ->
+            !editing && layout.cards.any { spec ->
                 state.baseShown(spec) &&
                     spec.kind.builtIn &&
                     !state.hasContent(spec) &&
-                    (editing || !isQuietEmptyCard(spec, false, state.pageStatus(spec.kind)))
+                    !isQuietEmptyCard(spec, false, state.pageStatus(spec.kind))
             }
         }
     }
-    val idleTime = rememberIdleTime(moving = active && hasVisibleEmptyCards)
+    // Hold idle-light shaders at their current pleasing frame in Edit Mode (where all quiet cards expand at once)
+    // so 120 Hz dragging, resizing, and sheets stay jank-free while browsing idle glow animation remains untouched.
+    val idleTime = rememberIdleTime(moving = active && hasVisibleBrowsingEmptyCards)
     content(idleTime)
+}
+
+/** Material 3 Expressive empty-page recovery card shown when every Discover card is hidden. */
+@Composable
+private fun EmptyDiscoverCard(
+    onAddCards: () -> Unit,
+    onChooseLayout: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(scheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(EditIcons.SpaceDashboard, contentDescription = null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(24.dp))
+        }
+        Text(
+            "Your Discover page is empty",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface
+        )
+        Text(
+            "Add built-in cards, widgets, or websites — or pick a ready-made layout.",
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        FlowRow(
+            modifier = Modifier.padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(onClick = onAddCards) {
+                Icon(EditIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Add cards")
+            }
+            OutlinedButton(onClick = onChooseLayout) {
+                Text("Choose layout")
+            }
+        }
+    }
 }
 
 /**
@@ -1349,7 +1636,12 @@ private fun QuietCardsHost(
                                 color = scheme.primary
                             )
                         } else {
-                            Icon(Symbols.Outlined.Tune, contentDescription = "Arrange ${spec.kind.label}", tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                            Icon(
+                                EditIcons.Edit,
+                                contentDescription = "Arrange ${spec.kind.label}",
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
@@ -1378,13 +1670,15 @@ private fun TodayCardSlot(
 ) {
     val isRevealed by remember(spec.id, state) { derivedStateOf { spec.id in state.effectiveRevealed } }
     val covered = spec.private && !isRevealed
+    val editTitle = if (editState.editing) editState.editTitle(spec) else null
     when (spec.mode) {
         CardMode.NATURAL -> {
             val own = if (spec.private) modifier.namedCard(spec, state, editState, covered) else modifier
             CoveredCard(
                 covered = covered,
                 shape = CardShape,
-                modifier = if (covered) own.bouncyClickable(shape = CardShape) { onReveal(spec) } else own
+                modifier = if (covered) own.bouncyClickable(shape = CardShape) { onReveal(spec) } else own,
+                editTitle = editTitle
             ) {
                 NaturalCardBody(
                     spec = spec,
@@ -1419,6 +1713,7 @@ private fun TodayCardSlot(
                 private = spec.private,
                 revealed = isRevealed,
                 active = state.active,
+                editTitle = editTitle,
                 onGone = { _ ->
                     val gone = state.appsState.value[spec.widgetId]?.copy(state = AppCardState.REMOVED)
                         ?: AppCardData(spec.widgetId, "", "App", "", 0xFF8A8A8A.toInt(), AppCardState.REMOVED, null, 0L)
@@ -1428,7 +1723,8 @@ private fun TodayCardSlot(
                         null,
                         modifier = modifier.cardTapAction(spec, content, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget, name = spec.private),
                         private = spec.private,
-                        revealed = isRevealed
+                        revealed = isRevealed,
+                        editTitle = editTitle
                     )
                 }
             )
@@ -1440,13 +1736,15 @@ private fun TodayCardSlot(
                     content.icon,
                     modifier = modifier.cardTapAction(spec, content, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget),
                     private = spec.private,
-                    revealed = isRevealed
+                    revealed = isRevealed,
+                    editTitle = editTitle
                 )
                 is ShapedContent.Site -> SiteCardBox(
                     content.data,
                     modifier = modifier.cardTapAction(spec, content, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget),
                     private = spec.private,
-                    revealed = isRevealed
+                    revealed = isRevealed,
+                    editTitle = editTitle
                 )
                 else -> Box(modifier, propagateMinConstraints = true) {
                     NaturalCardBody(spec, state, idleTime, onSearch, onRetryWeather, onAskLocation)
@@ -1474,6 +1772,7 @@ private fun TodayShapedSlot(
     val clock = LocalGlanceClock.current
     val isRevealed by remember(spec.id, state) { derivedStateOf { spec.id in state.effectiveRevealed } }
     val covered = spec.private && !isRevealed
+    val editTitle = if (editState.editing) editState.editTitle(spec) else null
     val content = state.shapedContent(context, spec, forceCompact = forceCompact, elapsedMs = clock.elapsed())
     if (content != null) {
         ShapedCard(
@@ -1481,6 +1780,7 @@ private fun TodayShapedSlot(
             shape = spec.shape,
             private = spec.private,
             revealed = isRevealed,
+            editTitle = editTitle,
             modifier = modifier.cardTapAction(spec, content, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget)
         )
     } else if (spec.kind.builtIn) {
@@ -1497,9 +1797,17 @@ private fun TodayShapedSlot(
                 covered -> said.bouncyClickable { onReveal(spec) }
                 fix != null -> said.bouncyClickable(onClickLabel = status.button) { fix() }
                 else -> said
-            }
+            },
+            editTitle = editTitle
         ) {
-            IdleShapedCard(spec.shape, spec.kind, idleTime, action = if (fix != null) status.button else null, modifier = Modifier.fillMaxSize())
+            IdleShapedCard(
+                shape = spec.shape,
+                kind = spec.kind,
+                time = idleTime,
+                action = if (fix != null) status.button else null,
+                modifier = Modifier.fillMaxSize(),
+                editTitle = editTitle
+            )
         }
     }
 }
@@ -1717,7 +2025,7 @@ internal class PartsInTurn(all: Boolean) {
 private fun Enter(index: Int, parts: PartsInTurn, immediate: Boolean = false, content: @Composable () -> Unit) {
     val animate by rememberAnimationsEnabled()
     val instant = !animate || immediate
-    val shown = remember(instant) { Animatable(if (instant) 1f else 0f) }
+    val shown = remember { Animatable(if (instant) 1f else 0f) }
     var seenAt by remember { mutableLongStateOf(0L) }
     val opened = remember { System.currentTimeMillis() }
     val built by remember(index, parts) { derivedStateOf { index < parts.built } }
@@ -1727,7 +2035,7 @@ private fun Enter(index: Int, parts: PartsInTurn, immediate: Boolean = false, co
             shown.snapTo(1f)
             return@LaunchedEffect
         }
-        if (seenAt == 0L) return@LaunchedEffect
+        if (shown.value >= 1f || seenAt == 0L) return@LaunchedEffect
         if (seenAt - opened - late < 400) delay((80L + index * 70L - late).coerceAtLeast(0L))
         shown.animateTo(1f, arriveSpring())
     }

@@ -344,13 +344,15 @@ internal fun Stage.countdown(c: ShapedContent.Countdown) {
     }
 }
 
-/** The Private cover in the shape: opaque stripes, a lock, "Private" and "Tap to show". Never a blur. */
-internal fun Stage.privateCover(opacity: Float) {
+/** The Private cover in the shape: opaque stripes, and (when [showLabels]) lock, "Private" and "Tap to show". Never a blur. */
+internal fun Stage.privateCover(opacity: Float, showLabels: Boolean = true) {
     val before = alpha
     alpha = opacity
     clipped { stripes(colors.cover.copy(alpha = opacity), colors.on.copy(alpha = 0.07f * opacity)) }
-    icon(Symbols.Filled.Lock, MID, MID - 12f, 22f, colors.on)
-    text("Private", MID, MID + 15f, 13f, colors.on, maxWidth = 130f, main = true)
-    text("Tap to show", MID, MID + 31f, 10f, colors.sub, maxWidth = 130f)
+    if (showLabels) {
+        icon(Symbols.Filled.Lock, MID, MID - 12f, 22f, colors.on)
+        text("Private", MID, MID + 15f, 13f, colors.on, maxWidth = 130f, main = true)
+        text("Tap to show", MID, MID + 31f, 10f, colors.sub, maxWidth = 130f)
+    }
     alpha = before
 }

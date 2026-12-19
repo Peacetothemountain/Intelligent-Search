@@ -28,7 +28,8 @@ internal class OverlayUiState(
     hasStartedTyping: MutableState<Boolean>,
     isKeyboardDismissedByUser: MutableState<Boolean>,
     initialQuery: String,
-    initialTodayOpen: Boolean = false
+    initialTodayOpen: Boolean = false,
+    todayOpenState: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(initialTodayOpen)
 ) {
     var hasStartedTyping by hasStartedTyping
     var isKeyboardDismissedByUser by isKeyboardDismissedByUser
@@ -67,7 +68,7 @@ internal class OverlayUiState(
     /** The result a touch user picked to inspect in the expanded-screen detail pane; null to follow the top result. */
     var previewedKey by mutableStateOf<String?>(null)
     /** Whether the Today page is open over the search. */
-    var todayOpen by mutableStateOf(initialTodayOpen)
+    var todayOpen by todayOpenState
     /** Whether Today's next close is at once, with no circle: a new search opened while it was up behind a page. */
     var todayClosesAtOnce by mutableStateOf(false)
     /** Where Today opens out of: its button's center, in the window's coordinates. */

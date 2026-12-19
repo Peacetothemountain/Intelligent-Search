@@ -3,9 +3,23 @@ package com.pixel.intelligentsearch.feature.search.today.cards.shape
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -76,7 +90,8 @@ internal fun ShapedCard(
     shape: String,
     modifier: Modifier = Modifier,
     private: Boolean = false,
-    revealed: Boolean = false
+    revealed: Boolean = false,
+    editTitle: String? = null
 ) {
     val animate by rememberAnimationsEnabled()
     val colors = rememberShapedColors()
@@ -185,12 +200,42 @@ internal fun ShapedCard(
                         translate(offsetX, offsetY) {
                             scale(k, Offset.Zero) {
                                 if (coverAlpha < 1f) stage.design(content, extras, alarmDegrees)
-                                if (coverAlpha > 0f) stage.privateCover(coverAlpha)
+                                if (coverAlpha > 0f) stage.privateCover(coverAlpha, showLabels = editTitle == null)
                             }
                         }
                     }
                 }
         )
+        if (covered && editTitle != null) {
+            val scheme = MaterialTheme.colorScheme
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 18.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.94f))
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .clearAndSetSemantics {}
+            ) {
+                Icon(Symbols.Filled.Lock, contentDescription = null, tint = scheme.onSurface, modifier = Modifier.size(16.dp))
+                Text(
+                    editTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "Private",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 

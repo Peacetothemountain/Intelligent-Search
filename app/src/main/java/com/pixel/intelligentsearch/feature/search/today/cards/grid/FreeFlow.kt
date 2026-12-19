@@ -85,14 +85,36 @@ internal fun arrange(cards: List<FlowCard>, active: String?, activeTop: Int, sna
         val flow = flowCards(cards)
         return Arranged(cards.map { it.id }, flow.rects, 0, flow.height)
     }
-    val others = cards.filter { it.id != active }
-    val base = flowCards(others)
-    val judged = if (reference != null) others.associate { it.id to (reference[it.id] ?: base.rects.getValue(it.id)) } else base.rects
+    val others = ArrayList<FlowCard>((cards.size - 1).coerceAtLeast(0))
+    for (c in cards) {
+        if (c.id != active) others += c
+    }
+    val judged: Map<String, IntRect> = if (reference != null) {
+        var allPresent = true
+        for (c in others) {
+            if (c.id !in reference) {
+                allPresent = false
+                break
+            }
+        }
+        if (allPresent) {
+            reference
+        } else {
+            val base = flowCards(others)
+            HashMap<String, IntRect>(others.size).apply {
+                for (c in others) this[c.id] = reference[c.id] ?: base.rects.getValue(c.id)
+            }
+        }
+    } else {
+        flowCards(others).rects
+    }
     val at = insertionIndex(others, judged, IntRect(moving.left, activeTop, moving.right, activeTop + moving.height))
-    val order = ArrayList(others).apply { add(at, moving) }
-    val flow = flowCards(order, free = moving.id, freeTop = activeTop, snap = snap)
+    others.add(at, moving)
+    val flow = flowCards(others, free = moving.id, freeTop = activeTop, snap = snap)
     val rect = flow.rects.getValue(moving.id)
-    return Arranged(order.map { it.id }, flow.rects, rect.top - flow.floors.getValue(moving.id), flow.height)
+    val orderIds = ArrayList<String>(others.size)
+    for (c in others) orderIds += c.id
+    return Arranged(orderIds, flow.rects, rect.top - flow.floors.getValue(moving.id), flow.height)
 }
 
 /**

@@ -149,23 +149,29 @@ internal fun TodayChip(
     val wantsSpin = spin && icon != null && animate
     var onScreen by remember { mutableStateOf(false) }
     val containerSize = LocalWindowInfo.current.containerSize
-    Row(
+    Box(
         Modifier
-            .then(
-                if (wantsSpin) {
-                    Modifier.onGloballyPositioned {
-                        val visible = it.isInViewport(containerSize)
-                        if (onScreen != visible) onScreen = visible
-                    }
-                } else Modifier
-            )
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
-            .background(scheme.surfaceContainerHigh)
-            .bouncyClickable(shape = CircleShape, onClick = onClick)
-            .heightIn(min = 38.dp)
-            .padding(start = if (tall) 8.dp else 6.dp, end = if (tall) 18.dp else 12.dp, top = if (tall) 9.dp else 6.dp, bottom = if (tall) 9.dp else 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .bouncyClickable(shape = CircleShape, onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
+        Row(
+            Modifier
+                .then(
+                    if (wantsSpin) {
+                        Modifier.onGloballyPositioned {
+                            val visible = it.isInViewport(containerSize)
+                            if (onScreen != visible) onScreen = visible
+                        }
+                    } else Modifier
+                )
+                .clip(CircleShape)
+                .background(scheme.surfaceContainerHigh)
+                .heightIn(min = 38.dp)
+                .padding(start = if (tall) 8.dp else 6.dp, end = if (tall) 18.dp else 12.dp, top = if (tall) 9.dp else 6.dp, bottom = if (tall) 9.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         Box(Modifier.size(if (tall) 34.dp else 26.dp).background(scheme.tertiaryContainer, CircleShape), contentAlignment = Alignment.Center) {
             val turn = rememberSlowTurn(wantsSpin && onScreen)
             if (icon != null) {
@@ -197,6 +203,7 @@ internal fun TodayChip(
             }
             below?.invoke()
         }
+    }
     }
 }
 
@@ -376,18 +383,25 @@ private fun PillButton(label: String, icon: ImageVector, filled: Boolean, onClic
     val scheme = MaterialTheme.colorScheme
     val container = if (filled) scheme.primary else scheme.onPrimaryContainer.copy(alpha = 0.13f)
     val content = if (filled) scheme.onPrimary else scheme.onPrimaryContainer
-    Row(
+    Box(
         Modifier
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
-            .background(container)
-            .bouncyClickable(shape = CircleShape, onClick = onClick)
-            .heightIn(min = 40.dp)
-            .padding(start = 13.dp, end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .bouncyClickable(shape = CircleShape, onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(7.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, color = content)
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .background(container)
+                .heightIn(min = 40.dp)
+                .padding(start = 13.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(7.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, color = content)
+        }
     }
 }
 
@@ -607,16 +621,27 @@ private fun RestOfDayTimeline(
                             if (nearest >= 0) onSelect(nearest)
                         }
                     }
-                    .pointerInput(positions, overlayLock) {
+                    .pointerInput(overlayLock) {
+                        if (overlayLock == null) return@pointerInput
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            overlayLock.acquireScrubber()
+                            try {
+                                do {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                } while (ev.changes.any { it.pressed })
+                            } finally {
+                                overlayLock.releaseScrubber()
+                            }
+                        }
+                    }
+                    .pointerInput(positions) {
                         detectHorizontalDragGestures(
                             onDragStart = { startOffset ->
-                                overlayLock?.acquireScrubber()
                                 val frac = (startOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                                 val nearest = nearestTimelineEventIndex(positions, frac)
                                 if (nearest >= 0) onScrub(nearest)
                             },
-                            onDragEnd = { overlayLock?.releaseScrubber() },
-                            onDragCancel = { overlayLock?.releaseScrubber() },
                             onHorizontalDrag = { change, _ ->
                                 change.consume()
                                 val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -876,16 +901,23 @@ internal fun NowPlaying(media: GlanceMedia, isPaused: Boolean = false) {
             }
             Box(
                 Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .clip(playShape)
-                    .background(scheme.primary)
                     .bouncyClickable(shape = playShape) {
                         if (media.isPlaying) media.controls.pause() else media.controls.play()
                     }
                     .semantics { contentDescription = if (media.isPlaying) "Pause" else "Play" },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(if (media.isPlaying) Symbols.Filled.Pause else Symbols.Filled.PlayArrow, null, tint = scheme.onPrimary)
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(playShape)
+                        .background(scheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(if (media.isPlaying) Symbols.Filled.Pause else Symbols.Filled.PlayArrow, null, tint = scheme.onPrimary)
+                }
             }
         }
         media.progress?.let { progress ->

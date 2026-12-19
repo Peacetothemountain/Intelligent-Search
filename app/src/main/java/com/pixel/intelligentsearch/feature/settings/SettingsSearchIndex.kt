@@ -226,7 +226,8 @@ internal object SettingsSearchIndex {
             section = "Search Sources › Web",
             route = Route.WebSearch,
             icon = Symbols.Outlined.History,
-            synonyms = listOf("history", "recent searches", "autocomplete", "suggestions", "browser history", "google activity")
+            synonyms = listOf("history", "recent searches", "autocomplete", "suggestions", "browser history", "google activity"),
+            highlightKey = "Web Suggestions"
         ),
         SettingsSearchEntry(
             id = "quick_web_shortcuts",
@@ -235,16 +236,17 @@ internal object SettingsSearchIndex {
             section = "Search Sources › Web",
             route = Route.WebSearch,
             icon = Symbols.Filled.Bolt,
-            synonyms = listOf("bangs", "shortcuts", "custom bangs", "prefixes", "youtube", "wikipedia")
+            synonyms = listOf("bangs", "shortcuts", "custom bangs", "prefixes", "youtube", "wikipedia"),
+            highlightKey = "Enable Quick Web Shortcuts"
         ),
         SettingsSearchEntry(
             id = "ai_answers",
             title = "AI Answers",
-            subtitle = "Use Your Own Gemini, Claude, OpenAI or Grok API Key for Inline Answers.",
+            subtitle = "Use Your Own Gemini, Claude or OpenAI API Key for Inline Answers.",
             section = "Search Sources › Web",
             route = Route.AiAnswers,
             icon = Symbols.Outlined.AutoAwesome,
-            synonyms = listOf("gemini", "openai", "claude", "grok", "llm", "api key", "ai", "assistant", "chat")
+            synonyms = listOf("gemini", "openai", "claude", "llm", "api key", "ai", "assistant", "chat")
         ),
 
         // Contacts and Files
@@ -312,7 +314,8 @@ internal object SettingsSearchIndex {
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.ContentPaste,
-            synonyms = listOf("clipboard", "paste", "fuzzy", "typos", "spelling", "smart clipboard")
+            synonyms = listOf("clipboard", "paste", "fuzzy", "typos", "spelling", "smart clipboard"),
+            highlightKey = "Smart Clipboard Suggestions"
         ),
         SettingsSearchEntry(
             id = "at_a_glance",
@@ -368,7 +371,8 @@ internal object SettingsSearchIndex {
             section = "Widget",
             route = Route.WidgetCustomization,
             icon = Symbols.Outlined.AutoAwesome,
-            synonyms = listOf("doodles", "action icon", "circle icon", "search icon", "bar shape", "corner radius", "outline", "transparency")
+            synonyms = listOf("doodles", "action icon", "circle icon", "search icon", "bar shape", "corner radius", "outline", "transparency"),
+            highlightKey = "Doodles"
         ),
 
         // Launch Portal

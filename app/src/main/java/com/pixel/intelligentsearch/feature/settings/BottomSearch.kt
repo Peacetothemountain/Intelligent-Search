@@ -259,7 +259,7 @@ internal fun SettingsSearchTopBar(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 18.dp, end = 4.dp)
+                            .padding(start = 18.dp, end = 0.dp)
                             .graphicsLayer { alpha = fade.value * smoothStep(0.74f, 1f, reveal.value) }
                     ) {
                         val onPill = MaterialTheme.colorScheme.onSurfaceVariant
@@ -299,7 +299,7 @@ internal fun SettingsSearchTopBar(
                                     onClose()
                                 }
                             },
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Symbols.Outlined.Close,
@@ -445,13 +445,14 @@ internal fun BottomSearchPill(
                 .graphicsLayer { alpha = fade.value * smoothStep(0.82f, 1f, reveal.value) }
         ) {
             val onPill = MaterialTheme.colorScheme.onSurfaceVariant
+            val pillText = MaterialTheme.colorScheme.onSurface
             if (query.text.isEmpty()) {
                 Text(placeholder, color = onPill, fontSize = PILL_TEXT, fontFamily = GoogleSansFlex, maxLines = 1)
             }
             BasicTextField(
                 state = query,
                 lineLimits = TextFieldLineLimits.SingleLine,
-                textStyle = TextStyle(color = onPill, fontSize = PILL_TEXT, fontFamily = GoogleSansFlex),
+                textStyle = TextStyle(color = pillText, fontSize = PILL_TEXT, fontFamily = GoogleSansFlex),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 modifier = Modifier
                     .fillMaxWidth()

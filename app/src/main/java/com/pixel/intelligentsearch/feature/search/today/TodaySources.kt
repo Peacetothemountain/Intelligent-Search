@@ -341,10 +341,12 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
                             if (cameraId == selectedId) trySend(false)
                         }
                     }
-                    if (isRobolectricTest) {
-                        manager.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
-                    } else {
-                        manager.registerTorchCallback(Dispatchers.IO.asExecutor(), callback)
+                    runCatching {
+                        if (isRobolectricTest) {
+                            manager.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
+                        } else {
+                            manager.registerTorchCallback(Dispatchers.IO.asExecutor(), callback)
+                        }
                     }
                     awaitClose { runCatching { manager.unregisterTorchCallback(callback) } }
                 }.distinctUntilChanged()
@@ -441,7 +443,11 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
     }
 
     private companion object {
-        /** Where each event address is, kept while the app runs: an address doesn't move between openings of the page. */
-        val places = java.util.concurrent.ConcurrentHashMap<String, Pair<Double, Double>>()
+        /** Where each event address is, kept while the app runs (bounded): an address doesn't move between openings of the page. */
+        val places: MutableMap<String, Pair<Double, Double>> = java.util.Collections.synchronizedMap(
+            object : LinkedHashMap<String, Pair<Double, Double>>(16, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Double, Double>>?): Boolean = size > 64
+            }
+        )
     }
 }

@@ -236,7 +236,7 @@ class LiveAnswerEngine internal constructor(
                 weather.fetchForecast(place.latitude, place.longitude, unit, onDisk) { canPersistSince(generation) }
             }
             ?: return
-        if (!NetworkPolicy.webAnswersAllowed(prefs()) || clearGeneration.get() != generation) return
+        if (!NetworkPolicy.webAnswersAllowed(activePrefs()) || clearGeneration.get() != generation) return
         WeatherReport.from(forecast, place.shortName, unit, question.day)
             ?.let { emit(LiveAnswer.Weather(query, it, here = question.place == null)) }
     }
@@ -247,7 +247,7 @@ class LiveAnswerEngine internal constructor(
      * with Web Suggestions off or no place to ask for.
      */
     suspend fun weatherHere(): Pair<WeatherReport, WeatherReport?>? = withContext(ioDispatcher) {
-        val settings = prefs()
+        val settings = activePrefs()
         if (!NetworkPolicy.webAnswersAllowed(settings)) return@withContext null
         val generation = clearGeneration.get()
         val unit = TemperatureUnit.chosen(settings[SettingsManager.TEMPERATURE_UNIT], locale())
@@ -260,7 +260,7 @@ class LiveAnswerEngine internal constructor(
         val forecast = (if (onDisk) weather.cachedForecast(place.latitude, place.longitude, unit) else weather.peekForecast(place.latitude, place.longitude, unit))
             ?: weather.fetchForecast(place.latitude, place.longitude, unit, onDisk) { canPersistSince(generation) }
             ?: return@withContext null
-        if (!NetworkPolicy.webAnswersAllowed(prefs()) || clearGeneration.get() != generation) return@withContext null
+        if (!NetworkPolicy.webAnswersAllowed(activePrefs()) || clearGeneration.get() != generation) return@withContext null
         val today = WeatherReport.from(forecast, place.shortName, unit, ForecastDay.TODAY) ?: return@withContext null
         today to WeatherReport.from(forecast, place.shortName, unit, ForecastDay.TOMORROW)
     }
@@ -296,7 +296,7 @@ class LiveAnswerEngine internal constructor(
      * kept, and answers past their lifetime are deleted rather than left on disk.
      */
     suspend fun syncCaches() = withContext(ioDispatcher) {
-        val kept = NetworkPolicy.webAnswersKept(prefs())
+        val kept = NetworkPolicy.webAnswersKept(activePrefs())
         for (feature in Feature.entries) {
             if (!kept) clearNow(feature) else when (feature) {
                 Feature.DICTIONARY -> dictionary.pruneExpired()

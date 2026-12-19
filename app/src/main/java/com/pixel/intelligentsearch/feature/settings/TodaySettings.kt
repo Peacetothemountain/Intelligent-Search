@@ -61,14 +61,23 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             )
         }
         item {
+            val searchWeb by rememberSetting(SettingsManager.SEARCH_WEB)
+            val searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE)
+            val leaveByBlock = com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(searchWeb, searchEngine)
             var leaveBy by rememberSetting(SettingsManager.TODAY_LEAVE_BY)
             val locationAllowed = rememberPermissionState { com.pixel.intelligentsearch.core.answers.AndroidDeviceLocation(it).permitted() }
             val locationRequest = rememberTodayLocationRequest { leaveBy = true }
+            val baseSubtitle = "When to Leave for Your Next Event and About How Long It Takes. Uses Approximate Location and Web Search."
             SettingsRowToggle(
                 title = "Leave-By Time",
-                subtitle = "When to Leave for Your Next Event and About How Long It Takes. Uses Approximate Location and Web Search.",
+                subtitle = if (leaveByBlock != null) {
+                    com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(leaveByBlock)
+                } else {
+                    baseSubtitle
+                },
                 icon = Symbols.Outlined.Schedule,
-                isChecked = leaveBy && locationAllowed,
+                enabled = leaveByBlock == null,
+                isChecked = leaveBy && locationAllowed && leaveByBlock == null,
                 onCheckedChange = { on ->
                     when {
                         !on -> leaveBy = false
@@ -80,12 +89,25 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             )
         }
         item {
+            val searchWeb by rememberSetting(SettingsManager.SEARCH_WEB)
+            val searchWebSuggestions by rememberSetting(SettingsManager.SEARCH_WEB_SUGGESTIONS)
+            val searchEngine by rememberSetting(SettingsManager.SEARCH_ENGINE)
+            val weatherBlock = com.pixel.intelligentsearch.core.security.NetworkPolicy.webAnswersBlock(
+                web = searchWeb,
+                webSuggestions = searchWebSuggestions,
+                engine = searchEngine
+            )
             PartRow(
                 SettingsManager.TODAY_WEATHER,
                 "Weather",
-                "Weather Now, the Next Hours and Tomorrow. Needs Web Suggestions On.",
+                if (weatherBlock != null) {
+                    com.pixel.intelligentsearch.core.security.NetworkPolicy.blockSubtitle(weatherBlock)
+                } else {
+                    "Weather Now, the Next Hours and Tomorrow. Needs Web Suggestions On."
+                },
                 Symbols.Filled.WbSunny,
                 kinds = setOf(CardKind.WEATHER),
+                enabled = weatherBlock == null,
                 last = true
             )
         }
@@ -193,6 +215,7 @@ private fun PartRow(
     subtitle: String,
     icon: Any,
     kinds: Set<CardKind> = emptySet(),
+    enabled: Boolean = true,
     last: Boolean = false
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -204,7 +227,8 @@ private fun PartRow(
         title = title,
         subtitle = subtitle,
         icon = icon,
-        isChecked = on && visibleInLayout,
+        enabled = enabled,
+        isChecked = on && visibleInLayout && enabled,
         onCheckedChange = { next ->
             on = next
             if (next && kinds.isNotEmpty()) {

@@ -726,6 +726,7 @@ object SystemDataProvider {
                 val lookupKeyIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY)
                 val idIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
 
+                val seenKeys = HashSet<String>(15)
                 while (cursor.moveToNext() && phoneRows.size < 15) {
                     val name = if (nameIndex >= 0) cursor.getString(nameIndex) ?: "" else ""
                     val number = if (numberIndex >= 0) cursor.getString(numberIndex) ?: "" else ""
@@ -735,8 +736,11 @@ object SystemDataProvider {
                     val lookupUri = ContactsContract.Contacts.getLookupUri(id, lookupKey)?.toString() ?: ""
 
                     if (name.isNotBlank() || number.isNotBlank()) {
-                        phoneRows.add(RawContact(id, name, number, lookupUri))
-                        phoneIds.add(id)
+                        val uniqueKey = lookupUri.ifEmpty { "$name:$number" }
+                        if (seenKeys.add(uniqueKey)) {
+                            phoneRows.add(RawContact(id, name, number, lookupUri))
+                            phoneIds.add(id)
+                        }
                     }
                 }
             }

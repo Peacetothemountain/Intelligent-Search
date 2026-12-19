@@ -231,7 +231,9 @@ private fun isPublicIpv6(b: ByteArray): Boolean {
         // ::ffff:a.b.c.d (mapped) and ::a.b.c.d (compatible), when the platform hands them over as IPv6.
         zeros(0, 10) && (b[10].toInt() and 0xFF) == 0xFF && (b[11].toInt() and 0xFF) == 0xFF -> isPublicIpv4(b.copyOfRange(12, 16))
         zeros(0, 12) -> !zeros(12, 16) && isPublicIpv4(b.copyOfRange(12, 16))
-        // NAT64 64:ff9b::/96 and 64:ff9b:1::/48: the IPv4 address in the last four bytes.
+        // RFC 8215 local-use NAT64 64:ff9b:1::/48 is never a public destination.
+        word0 == 0x0064 && word1 == 0xFF9B && b[4].toInt() == 0 && b[5].toInt() == 1 -> false
+        // NAT64 64:ff9b::/96: the IPv4 address in the last four bytes.
         word0 == 0x0064 && word1 == 0xFF9B -> isPublicIpv4(b.copyOfRange(12, 16))
         // 6to4 2002::/16: the IPv4 address in bytes 2 to 5.
         word0 == 0x2002 -> isPublicIpv4(b.copyOfRange(2, 6))

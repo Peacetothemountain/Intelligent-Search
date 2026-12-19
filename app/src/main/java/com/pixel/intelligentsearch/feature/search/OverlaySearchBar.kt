@@ -44,10 +44,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,8 +150,29 @@ internal fun applyCalculatorBackspace(current: TextFieldValue): TextFieldValue {
 }
 
 /** Commits [mathResult] as the active field expression so the user can chain further calculations cleanly. */
-internal fun applyCalculatorEquals(current: TextFieldValue, mathResult: String?): TextFieldValue {
-    val clean = mathResult?.replace(",", "")?.trim()?.takeIf { it.isNotEmpty() } ?: return current
+internal fun applyCalculatorEquals(
+    current: TextFieldValue,
+    mathResult: String?,
+    locale: java.util.Locale = java.util.Locale.getDefault()
+): TextFieldValue {
+    val raw = mathResult?.trim()?.takeIf { it.isNotEmpty() } ?: return current
+    val withoutAnnotation = raw.substringBefore(" (").trim()
+    val latinLocale = try {
+        java.util.Locale.Builder().setLocale(locale).setUnicodeLocaleKeyword("nu", "latn").build()
+    } catch (_: java.util.IllformedLocaleException) {
+        locale
+    }
+    val symbols = java.text.DecimalFormatSymbols.getInstance(latinLocale)
+    val grouping = symbols.groupingSeparator
+    val clean = buildString(withoutAnnotation.length) {
+        for (ch in withoutAnnotation) {
+            when {
+                ch == ' ' || ch == '\u00A0' || ch == '\u202F' -> Unit
+                ch == grouping && grouping != symbols.decimalSeparator -> Unit
+                else -> append(ch)
+            }
+        }
+    }.takeIf { it.isNotEmpty() } ?: return current
     return TextFieldValue(clean, TextRange(clean.length))
 }
 
@@ -447,7 +471,19 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         try { focusRequester.requestFocus() } catch (_: Exception) {}
                     }
                 }
+                @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+                val calculatorInputInterceptor = remember(viewModel) {
+                    PlatformTextInputInterceptor { request, nextHandler ->
+                        if (viewModel.calculatorKeyboard.value) {
+                            kotlinx.coroutines.awaitCancellation()
+                        } else {
+                            nextHandler.startInputMethod(request)
+                        }
+                    }
+                }
+                @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
                 key(fontScale) {
+                InterceptPlatformTextInput(interceptor = calculatorInputInterceptor) {
                 androidx.compose.foundation.text.BasicTextField(
                     state = s.ui.fieldState,
                     inputTransformation = typing,
@@ -507,6 +543,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         }
                     }
                 )
+                }
                 }
 
                 LazyAnimatedVisibility(
@@ -571,27 +608,36 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                     }
                 }
             } else if (calculatorKeyboard) {
-                Surface(
-                    onClick = toggleCalculatorMode,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                Box(
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .padding(vertical = 6.dp)
+                        .height(48.dp)
                         .testTag(CALCULATOR_MODE_TOGGLE_TAG)
-                        .semantics { contentDescription = "Switch to letters keyboard" }
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "ABC",
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = GoogleSansFlex
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClick = toggleCalculatorMode
                         )
+                        .semantics { contentDescription = "Switch to letters keyboard" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "ABC",
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = GoogleSansFlex,
+                                modifier = Modifier.clearAndSetSemantics {}
+                            )
+                        }
                     }
                 }
             } else {
@@ -900,7 +946,8 @@ private fun CalcPadKey(
             fontSize = 18.sp,
             fontWeight = if (tone == CalcKeyTone.Digit) FontWeight.Medium else FontWeight.SemiBold,
             fontFamily = GoogleSansFlex,
-            maxLines = 1
+            maxLines = 1,
+            modifier = if (spokenLabel != null) Modifier.clearAndSetSemantics {} else Modifier
         )
     }
 }

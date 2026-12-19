@@ -48,6 +48,7 @@ internal class QuietEarcons(context: Context, private val main: Handler) {
             ownsMute = false
             holders.clear()
             heldUntil = 0L
+            note(app, false)
         }
         if (!ownsMute && manager != null && !manager.isStreamMute(CHANNEL)) {
             // A phone that ties notifications to the ringer may refuse this without Do Not Disturb access: verify

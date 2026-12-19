@@ -257,12 +257,12 @@ internal const val AGSL_FESTIVE_BAR_GLASS = """
         float xNorm = clamp(p.x / max(halfSize.x, 1.0), -1.0, 1.0);
 
         float edgeDepth = clamp(-d / (7.5 * dp), 0.0, 1.0);
-        float innerBevel = pow(max(1.0 - edgeDepth, 0.0), 2.4);
+        float innerBevel = pow(max(1.0 - edgeDepth, 1e-4), 2.4);
         float topCrownMask = smoothstep(0.55, 0.0, yNorm);
 
         // 1. Silky chilled-glass frost kiss tucked softly into upper left/right curved shoulders.
         float shoulder = smoothstep(0.56, 0.98, abs(xNorm)) * smoothstep(0.68, 0.02, yNorm);
-        float softFrost = shoulder * pow(max(1.0 - clamp(-d / (15.0 * dp), 0.0, 1.0), 0.0), 1.6);
+        float softFrost = shoulder * pow(max(1.0 - clamp(-d / (15.0 * dp), 0.0, 1.0), 1e-4), 1.6);
         float frostA = softFrost * (uDark > 0.5 ? 0.16 : 0.22);
         float3 frostCol = uDark > 0.5 ? float3(0.74, 0.90, 0.98) : float3(0.76, 0.88, 0.96);
 
@@ -377,7 +377,7 @@ internal const val AGSL_FESTIVE_VOICE_AURORA = """
         if (uDark > 0.5) {
             float3 neb = mix(cEmerald, cRuby, smoothstep(0.20, 0.80, q.x));
             neb = mix(neb, cGold, smoothstep(0.36, 0.86, q.y) * 0.65);
-            neb += float3(1.0, 0.97, 0.88) * pow(plasma, 2.1) * (0.65 + uEnergy * 0.45);
+            neb += float3(1.0, 0.97, 0.88) * pow(max(plasma, 1e-4), 2.1) * (0.65 + uEnergy * 0.45);
             float outA = clamp(plasma * (1.28 + uEnergy * 0.32), 0.0, 0.96);
             float3 premul = neb * outA;
             return half4(clamp(half3(premul), half3(0.0), half3(outA)), half(outA));
@@ -385,7 +385,7 @@ internal const val AGSL_FESTIVE_VOICE_AURORA = """
             // Crisp Murano jewel silk in light mode — vivid color mix without muddy brown overlap.
             float3 jewel = mix(cEmerald, cGold, smoothstep(0.18, 0.80, q.y));
             jewel = mix(jewel, cRuby, smoothstep(0.32, 0.82, q.x) * 0.62);
-            float3 coreBright = mix(jewel, float3(1.0, 0.98, 0.94), pow(plasma, 2.2) * 0.42);
+            float3 coreBright = mix(jewel, float3(1.0, 0.98, 0.94), pow(max(plasma, 1e-4), 2.2) * 0.42);
             float outA = clamp(plasma * (0.88 + uEnergy * 0.20), 0.0, 0.88);
             float3 premul = coreBright * outA;
             return half4(clamp(half3(premul), half3(0.0), half3(outA)), half(outA));

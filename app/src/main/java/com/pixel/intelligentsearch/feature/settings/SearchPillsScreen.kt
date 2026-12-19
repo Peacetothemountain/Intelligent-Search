@@ -199,26 +199,28 @@ fun SearchPillsScreen(
     LaunchedEffect(showAppPicker) {
         if (showAppPicker && installedApps.isEmpty()) {
             isAppsLoading = true
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                try {
+            try {
+                val apps = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val pm = context.packageManager
                     val intent = android.content.Intent(android.content.Intent.ACTION_MAIN, null).apply {
                         addCategory(android.content.Intent.CATEGORY_LAUNCHER)
                     }
                     val resolveInfoList = pm.queryIntentActivities(intent, 0)
                     // Labels only: icons are drawn per row as it comes into view, so the list doesn't wait for all of them.
-                    val apps = resolveInfoList.asSequence()
+                    resolveInfoList.asSequence()
                         .distinctBy { it.activityInfo.packageName }
                         .map { AppPickerItem(packageName = it.activityInfo.packageName, label = it.loadLabel(pm).toString()) }
                         // Installed AI assistants lead the list: their pills ask them the search.
                         .sortedWith(compareBy({ com.pixel.intelligentsearch.core.bangs.AiAssistants.forPackage(it.packageName) == null }, { it.label.lowercase() }))
                         .toList()
-                    installedApps = apps
-                } catch (e: Exception) {
-                    android.util.Log.w("IntelligentSearch", "Unexpected error", e)
-                } finally {
-                    isAppsLoading = false
                 }
+                installedApps = apps
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("IntelligentSearch", "Unexpected error", e)
+            } finally {
+                isAppsLoading = false
             }
         }
     }
@@ -262,8 +264,11 @@ fun SearchPillsScreen(
                 backIcon = if (showAppPicker && multiSelectMode) Symbols.Outlined.Close else Symbols.AutoMirrored.Outlined.ArrowBack,
                 actions = {
                     if (showAppPicker && multiSelectMode) {
-                        IconButton(onClick = {
-                            val currentList = localPillList.toMutableList()
+                        IconButton(
+                            enabled = installedDefaultsState.value != null,
+                            onClick = {
+                                if (installedDefaultsState.value == null) return@IconButton
+                                val currentList = localPillList.toMutableList()
                             val newApps = selectedApps.filter { !currentList.contains(it) }
                             if (currentList.size + newApps.size > SearchPillProfiles.MAX_PILLS) {
                                 showMaxWarning = true
@@ -287,6 +292,7 @@ fun SearchPillsScreen(
                     } else {
                         ProfileStateActions(
                             profile = activeProfile,
+                            enabled = !waitingForDefaultCheck,
                             onReset = {
                                 flushPendingDrop(commit = false)
                                 // Reset puts back the saved list, so a pill still flying off stays. Only the pills
@@ -306,14 +312,18 @@ fun SearchPillsScreen(
                                 profiles.saveState(localPillList - leavingPills.toSet())
                             }
                         )
-                        IconButton(onClick = {
-                            flushPendingDrop(commit = true)
-                            if (localPillList.size - leavingPills.size >= SearchPillProfiles.MAX_PILLS) {
-                                showMaxWarning = true
-                            } else {
-                                showAppPicker = true
+                        IconButton(
+                            enabled = !waitingForDefaultCheck,
+                            onClick = {
+                                if (waitingForDefaultCheck) return@IconButton
+                                flushPendingDrop(commit = true)
+                                if (localPillList.size - leavingPills.size >= SearchPillProfiles.MAX_PILLS) {
+                                    showMaxWarning = true
+                                } else {
+                                    showAppPicker = true
+                                }
                             }
-                        }) {
+                        ) {
                             Icon(Symbols.Outlined.Add, contentDescription = "Add Pill")
                         }
                     }
@@ -396,7 +406,7 @@ fun SearchPillsScreen(
                                             selectedApps = if (isSelected) selectedApps - packageName else selectedApps + packageName
                                             if (selectedApps.isEmpty()) multiSelectMode = false
                                         }
-                                    } else {
+                                    } else if (installedDefaultsState.value != null) {
                                         if (!isAlreadyAdded) {
                                             if (localPillList.size >= SearchPillProfiles.MAX_PILLS) {
                                                 showMaxWarning = true

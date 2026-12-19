@@ -310,13 +310,13 @@ private fun ResultRows(s: OverlayScope) {
         verticalArrangement = if (isBottomResults) Arrangement.Bottom else Arrangement.Top
     ) {
         // Selected / shared text from another app stays on-device until the user explicitly confirms online lookup.
-        if (!queryConfirmed && uiState.query.isNotBlank() && settingsState.searchWeb) {
+        if (!queryConfirmed && uiState.query.isNotBlank() && (settingsState.searchWeb || uiState.askAi != null)) {
             resultRow(key = ResultListKeys.UNCONFIRMED_QUERY_BANNER, contentType = "unconfirmed_query_banner") {
                 UnconfirmedQueryBanner(
                     query = uiState.query,
                     providerName = s.searchProviderName,
                     webSearchEnabled = settingsState.searchWeb,
-                    canLookUpOnline = settingsState.searchWeb && !NetworkPolicy.isTorEngine(settingsState.searchEngine),
+                    canLookUpOnline = NetworkPolicy.webAnswersAllowed(s.prefs) || uiState.askAi != null,
                     onSearchWeb = {
                         viewModel.confirmQuery()
                         launchWebSearch(uiState.query)

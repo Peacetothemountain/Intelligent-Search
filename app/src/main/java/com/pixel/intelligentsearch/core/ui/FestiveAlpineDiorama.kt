@@ -39,7 +39,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -120,7 +123,10 @@ fun FestiveNordicCabinDiorama(
                 PixelHapticEngine.playButtonTap(context, view)
                 if (treeWindowCenter != Offset.Unspecified) onTreeTap?.invoke(treeWindowCenter)
             }
-            .clearAndSetSemantics {}
+            .semantics {
+                contentDescription = "Toggle holiday sparkle"
+                role = Role.Button
+            }
             .drawWithCache {
                 val w = size.width
                 val h = size.height

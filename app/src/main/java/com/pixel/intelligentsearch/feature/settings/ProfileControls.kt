@@ -211,13 +211,19 @@ internal fun CompactProfileSelectorPill(
  * puts the profile back to its saved state, [onSave] records its current state as that saved state.
  */
 @Composable
-internal fun ProfileStateActions(profile: Int, onReset: () -> Unit, onSave: () -> Unit) {
+internal fun ProfileStateActions(
+    profile: Int,
+    onReset: () -> Unit,
+    onSave: () -> Unit,
+    enabled: Boolean = true
+) {
     SavedStateActions(
         onReset = onReset,
         onSave = onSave,
         resetMessage = "Profile $profile reset to its saved state.",
         saveMessage = "Profile $profile's reset point saved.",
-        saveDescription = "Save Profile State"
+        saveDescription = "Save Profile State",
+        enabled = enabled
     )
 }
 
@@ -228,16 +234,17 @@ internal fun SavedStateActions(
     onSave: () -> Unit,
     resetMessage: String,
     saveMessage: String,
-    saveDescription: String
+    saveDescription: String,
+    enabled: Boolean = true
 ) {
     val context = LocalContext.current
-    IconButton(onClick = {
+    IconButton(enabled = enabled, onClick = {
         onReset()
         Toast.makeText(context, resetMessage, Toast.LENGTH_SHORT).show()
     }) {
         Icon(Symbols.Outlined.RestartAlt, contentDescription = "Reset to Saved State")
     }
-    IconButton(onClick = {
+    IconButton(enabled = enabled, onClick = {
         onSave()
         Toast.makeText(context, saveMessage, Toast.LENGTH_SHORT).show()
     }) {

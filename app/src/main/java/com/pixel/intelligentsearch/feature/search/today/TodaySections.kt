@@ -586,21 +586,28 @@ internal fun WeatherAhead(report: WeatherReport) {
                 .fillMaxWidth()
                 .heightIn(min = 118.dp)
                 .padding(top = 6.dp)
-                .pointerInput(hours, overlayLock) {
+                .pointerInput(overlayLock) {
+                    if (overlayLock == null) return@pointerInput
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        overlayLock.acquireScrubber()
+                        try {
+                            do {
+                                val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            } while (ev.changes.any { it.pressed })
+                        } finally {
+                            overlayLock.releaseScrubber()
+                        }
+                    }
+                }
+                .pointerInput(hours) {
                     detectHorizontalDragGestures(
                         onDragStart = { start ->
-                            overlayLock?.acquireScrubber()
                             val pad = 16.dp.toPx()
                             scrubbedIndex = nearestWeatherHourIndex(start.x, pad, (size.width - pad).coerceAtLeast(pad + 1f), hours.size)
                         },
-                        onDragEnd = {
-                            overlayLock?.releaseScrubber()
-                            scrubbedIndex = -1
-                        },
-                        onDragCancel = {
-                            overlayLock?.releaseScrubber()
-                            scrubbedIndex = -1
-                        },
+                        onDragEnd = { scrubbedIndex = -1 },
+                        onDragCancel = { scrubbedIndex = -1 },
                         onHorizontalDrag = { change, _ ->
                             change.consume()
                             val pad = 16.dp.toPx()
@@ -1577,20 +1584,25 @@ internal fun WordOfTheDay(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                "Look it up",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                color = scheme.primary,
-                modifier = Modifier
+            Box(
+                Modifier
+                    .heightIn(min = 48.dp)
                     .clip(CircleShape)
                     .bouncyClickable(shape = CircleShape) { onSearch("define ${activeWord.word}") }
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            )
-            Row(
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Look it up",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.primary
+                )
+            }
+            Box(
                 Modifier
+                    .heightIn(min = 48.dp)
                     .clip(CircleShape)
-                    .background(scheme.surfaceContainerHigh)
                     .bouncyClickable(shape = CircleShape) {
                         if (onNextWord != null) {
                             onNextWord()
@@ -1598,13 +1610,20 @@ internal fun WordOfTheDay(
                             localOffset++
                         }
                         hops++
-                    }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Text("Next word", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                Icon(EditIcons.ArrowForward, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text("Next word", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                    Icon(EditIcons.ArrowForward, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+                }
             }
         }
     }

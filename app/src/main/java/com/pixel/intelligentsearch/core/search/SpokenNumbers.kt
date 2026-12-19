@@ -89,7 +89,10 @@ internal object SpokenNumbers {
                 w in TENS -> { current += TENS.getValue(w!!); lastWasHundred = false }
                 w == "hundred" && current > 0 -> { current *= 100; lastWasHundred = true }
                 w in SCALES && (current > 0 || total > 0) -> {
-                    total += (if (current == 0L) 1 else current) * SCALES.getValue(w!!)
+                    val mult = if (current == 0L) 1L else current
+                    val scale = SCALES.getValue(w!!)
+                    val product = try { Math.multiplyExact(mult, scale) } catch (_: ArithmeticException) { return null }
+                    total = try { Math.addExact(total, product) } catch (_: ArithmeticException) { return null }
                     current = 0
                     lastWasHundred = false
                 }

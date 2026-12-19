@@ -761,6 +761,7 @@ internal fun BatteryAndMemoryDiagnosticsPage(
     var totalRamGb by remember { mutableStateOf("0.0") }
     var usedRamGb by remember { mutableStateOf("0.0") }
     var usedRamPercent by remember { mutableIntStateOf(0) }
+    var hasSampled by remember { mutableStateOf(false) }
     var availableRamGb by remember { mutableStateOf("0.0") }
     var availableRamMb by remember { mutableFloatStateOf(0f) }
     val appContext = context.applicationContext ?: context
@@ -817,6 +818,7 @@ internal fun BatteryAndMemoryDiagnosticsPage(
                         totalRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.totalGb)
                         usedRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.usedGb)
                         usedRamPercent = mSnap.pct
+                        hasSampled = true
                         availableRamGb = String.format(java.util.Locale.US, "%.1f", mSnap.availGb)
                         availableRamMb = (mSnap.availGb * 1000.0).toFloat()
                         physicalRamGb = mSnap.physicalGb
@@ -1039,7 +1041,7 @@ internal fun BatteryAndMemoryDiagnosticsPage(
                 listOf(
                     DiagnosticsMetric("Swapped", "$zRamUsedGb / $zRamTotalGb GB"),
                     DiagnosticsMetric("Cache/Buffers", "$cachedRamGb GB"),
-                    DiagnosticsMetric("Used", "$usedRamPercent%"),
+                    DiagnosticsMetric("Used", if (hasSampled) "$usedRamPercent%" else "—"),
                     DiagnosticsMetric("Low-Mem Level", "$lmkThresholdMb MB")
                 )
             )

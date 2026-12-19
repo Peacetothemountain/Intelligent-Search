@@ -128,13 +128,41 @@ class StrongBoxSecurityManager @Inject constructor(
      * A busy or briefly unavailable Keystore must not be mistaken for a corrupt key: purging the alias
      * would permanently orphan every backup and saved passphrase it protects.
      */
-    private fun throwIfTransientKeystoreFailure(error: Exception) {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+    private fun isPermanentKeystoreFailure(error: Exception): Boolean {
         var cause: Throwable? = error
         while (cause != null) {
-            if (cause is android.security.KeyStoreException && cause.isTransientFailure) throw error
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                cause is android.security.KeyStoreException &&
+                cause.isTransientFailure
+            ) {
+                return false
+            }
+            if (cause is android.security.keystore.KeyPermanentlyInvalidatedException ||
+                cause is java.security.UnrecoverableKeyException ||
+                cause is javax.crypto.AEADBadTagException
+            ) {
+                return true
+            }
             cause = cause.cause
         }
+        return false
+    }
+
+    private fun isStrongBoxUnavailableFailure(error: Exception): Boolean {
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                cause is android.security.KeyStoreException &&
+                cause.isTransientFailure
+            ) {
+                return false
+            }
+            if (cause is android.security.keystore.StrongBoxUnavailableException) {
+                return true
+            }
+            cause = cause.cause
+        }
+        return false
     }
 
     @Volatile
@@ -199,7 +227,7 @@ class StrongBoxSecurityManager @Inject constructor(
             val entry = try {
                 keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry
             } catch (e: Exception) {
-                throwIfTransientKeystoreFailure(e)
+                if (!isPermanentKeystoreFailure(e)) throw e
                 if (!purgeIfUnrecoverable) throw e
                 Log.w(TAG, "Keystore getEntry failed for $alias: ${e.message}")
                 null
@@ -210,7 +238,7 @@ class StrongBoxSecurityManager @Inject constructor(
             val key = try {
                 keyStore.getKey(alias, null) as? SecretKey
             } catch (e: Exception) {
-                throwIfTransientKeystoreFailure(e)
+                if (!isPermanentKeystoreFailure(e)) throw e
                 if (!purgeIfUnrecoverable) throw e
                 Log.w(TAG, "Keystore getKey failed for $alias: ${e.message}")
                 null
@@ -234,7 +262,7 @@ class StrongBoxSecurityManager @Inject constructor(
                 Log.i(TAG, "Provisioning KeyMint StrongBox AES-256 key for alias: $alias")
                 generateAesKey(alias, isStrongBox = true)
             } catch (e: Exception) {
-                throwIfTransientKeystoreFailure(e)
+                if (!isStrongBoxUnavailableFailure(e)) throw e
                 Log.w(TAG, "StrongBox key provisioning failed (${e.javaClass.simpleName}); executing atomic TEE fallback.", e)
                 strongBoxDisabledDueToFailure = true
                 deleteKey(alias)
@@ -359,7 +387,7 @@ class StrongBoxSecurityManager @Inject constructor(
             try {
                 return generateAesKey(alias, isStrongBox = true, requireRecentUserAuth = bind)
             } catch (e: Exception) {
-                throwIfTransientKeystoreFailure(e)
+                if (!isStrongBoxUnavailableFailure(e)) throw e
                 deleteKey(alias)
             }
         }

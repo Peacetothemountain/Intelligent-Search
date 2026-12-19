@@ -113,8 +113,10 @@ class IntelligentRecognitionService : RecognitionService() {
                     onDevice && !stopped && delegate === recognizer && listenElsewhere(context, recognizerIntent, listener)
                 },
                 onTerminal = {
-                    if (activeCallback === listener) activeCallback = null
-                    if (delegate === recognizer) destroyDelegate()
+                    if (delegate === recognizer) {
+                        if (activeCallback === listener) activeCallback = null
+                        destroyDelegate()
+                    }
                 }
             )
         )

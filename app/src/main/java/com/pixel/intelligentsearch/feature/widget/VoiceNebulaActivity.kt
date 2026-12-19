@@ -166,6 +166,7 @@ class VoiceNebulaActivity : ComponentActivity() {
             phase = Phase.Listening
             listen()
         } else if (torActiveCached) {
+            android.widget.Toast.makeText(this, "Microphone permission is required for voice search.", android.widget.Toast.LENGTH_SHORT).show()
             finishQuietly()
         } else {
             openFallbackVoice()
@@ -415,7 +416,12 @@ class VoiceNebulaActivity : ComponentActivity() {
                 error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> done(heard)
                 else -> {
                     stopListening()
-                    if (torActiveCached) close() else openFallbackVoice()
+                    if (torActiveCached) {
+                        android.widget.Toast.makeText(this@VoiceNebulaActivity, "Voice search isn't available right now.", android.widget.Toast.LENGTH_SHORT).show()
+                        close()
+                    } else {
+                        openFallbackVoice()
+                    }
                 }
             }
         }

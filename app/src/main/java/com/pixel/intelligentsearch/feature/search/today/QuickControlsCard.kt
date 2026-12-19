@@ -775,8 +775,10 @@ private fun FlashlightBrightnessSheet(
                 state = sliderState,
                 onValueChange = { next ->
                     val stepped = next.roundToInt().coerceIn(1, maxLevel)
-                    level = stepped.toFloat()
-                    controls.setFlashlightLevel(stepped)
+                    if (stepped.toFloat() != level) {
+                        level = stepped.toFloat()
+                        controls.setFlashlightLevel(stepped)
+                    }
                 },
                 modifier = Modifier.fillMaxWidth()
             )

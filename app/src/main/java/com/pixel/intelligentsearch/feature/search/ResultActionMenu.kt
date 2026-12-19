@@ -302,7 +302,9 @@ private fun ResultActionMenu(s: OverlayScope, target: ResultMenuTarget, onDismis
         smallestWidthDp = configuration.smallestScreenWidthDp,
         otherProfile = app.isOtherProfile()
     )
-    val uninstallable = remember(app) { app != null && canUninstall(context, app) }
+    val uninstallable by androidx.compose.runtime.produceState(initialValue = false, key1 = app, key2 = context) {
+        value = if (app != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { canUninstall(context, app) } else false
+    }
     val groups = resultMenuCommands(target, s.uiState.shortcuts, splitScreen, uninstallable)
     val contactActions = (target as? ResultMenuTarget.Contact)?.let { ContactActions.forContact(it.contact, s.contactActionTargets) }.orEmpty()
     DropdownMenuPopup(

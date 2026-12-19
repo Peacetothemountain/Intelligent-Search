@@ -146,8 +146,8 @@ object DayCalculator {
         val counted = HashMap<String, Boolean>()
         // Recent times something was seen on screen, to find the last one before a phone start's own burst of events.
         val recent = ArrayDeque<Long>()
-        // The events begin at the window (or just before it), so an app first seen closing was open at its start.
-        val fromStart = eventsFromMs >= startMs - START_SLACK_MS
+        // The events begin at the window (within slack on either side), so an app first seen closing was open at its start.
+        val fromStart = eventsFromMs in (startMs - START_SLACK_MS)..(startMs + START_SLACK_MS)
         // The first time in the window the screen went dark: an app open at the start can't count past it.
         var firstDark = Long.MAX_VALUE
         fun isCounted(key: String) = counted.getOrPut(key) { Attribution.counts(key, packageCounts) }
@@ -332,8 +332,8 @@ object DayCalculator {
         val seenAny = HashSet<String>()
         val counted = HashMap<String, Boolean>()
         val recent = ArrayDeque<Long>()
-        val fromStartWide = eventsFromMs >= wideFrom - START_SLACK_MS
-        val fromStartDay = eventsFromMs >= dayStart - START_SLACK_MS
+        val fromStartWide = eventsFromMs in (wideFrom - START_SLACK_MS)..(wideFrom + START_SLACK_MS)
+        val fromStartDay = eventsFromMs in (dayStart - START_SLACK_MS)..(dayStart + START_SLACK_MS)
         var firstDark = Long.MAX_VALUE
         var anyFromStartOpen = false
         var needsExactDay = false

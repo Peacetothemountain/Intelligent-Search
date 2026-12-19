@@ -131,7 +131,7 @@ internal fun DoodleGallery(
     val todays = remember(today, zone, region) { OccasionCalendar.on(today, zone, region) }
 
     var selectedName by rememberSaveable { mutableStateOf((previewing ?: todays ?: Occasion.entries.first()).name) }
-    val selected = Occasion.valueOf(selectedName)
+    val selected = Occasion.entries.firstOrNull { it.name == selectedName } ?: Occasion.entries.first()
     val queryState = rememberTextFieldState()
     val query = queryState.text.toString()
     var filter by rememberSaveable { mutableStateOf(FILTER_ALL) }

@@ -502,17 +502,22 @@ fun Modifier.progressiveEdgeBlur(
     if (!blurAllowed) return this
 
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val downscale = if (com.pixel.intelligentsearch.core.util.isRobolectricTest || density.density < 2f) 1f else 2f
+    val effectDensity = remember(density, downscale) {
+        if (downscale == 1f) density else Density(density.density / downscale, density.fontScale)
+    }
     val blurPx = with(density) { maxBlur.toPx().coerceAtLeast(1f) }
     val edgePx = with(density) { edgeHeight.toPx().coerceAtLeast(1f) }
 
-    val effectCache = remember(maxBlur, edge, density) {
-        EdgeBlurEffectCache(maxBlur, edge, density)
+    val effectCache = remember(maxBlur, edge, effectDensity) {
+        EdgeBlurEffectCache(maxBlur, edge, effectDensity)
     }
-    val contentLayer = rememberGraphicsLayer()
-    val band = rememberGraphicsLayer()
+    val graphicsContext = LocalGraphicsContext.current
+    val contentLayer = remember(graphicsContext) { LazyGraphicsLayer(graphicsContext) }
+    val band = remember(graphicsContext) { LazyGraphicsLayer(graphicsContext) }
 
     return this.drawWithContent {
-        if (size.width <= 0f || size.height <= 0f) {
+        if (progressiveBlurSupported == false || size.width <= 0f || size.height <= 0f) {
             drawContent()
             return@drawWithContent
         }
@@ -523,22 +528,44 @@ fun Modifier.progressiveEdgeBlur(
         val layerHeight = (edgePx + blurPx).coerceAtMost(height)
         val layerTop = if (fromBottom) height - layerHeight else 0f
         val bandTop = if (fromBottom) height - blurred else 0f
+        val effect = effectCache.effectFor(width / downscale, layerHeight / downscale, blurred / downscale)
+        if (effect == null) {
+            drawContent()
+            return@drawWithContent
+        }
         val intWidth = kotlin.math.ceil(width).toInt()
         val intHeight = kotlin.math.ceil(height).toInt()
-        val intLayerHeight = kotlin.math.ceil(layerHeight).toInt()
+        val lowWidth = kotlin.math.ceil(width / downscale).toInt().coerceAtLeast(1)
+        val lowLayerHeight = kotlin.math.ceil(layerHeight / downscale).toInt().coerceAtLeast(1)
 
-        contentLayer.record(IntSize(intWidth, intHeight)) {
+        val recorded = contentLayer.get()
+        recorded.record(IntSize(intWidth, intHeight)) {
             this@drawWithContent.drawContent()
         }
         clipRect(0f, if (fromBottom) 0f else blurred, width, if (fromBottom) bandTop else height) {
-            drawLayer(contentLayer)
+            drawLayer(recorded)
         }
-        band.renderEffect = effectCache.effectFor(width, layerHeight, blurred)
-        band.record(IntSize(intWidth, intLayerHeight)) {
-            translate(top = -layerTop) { drawLayer(contentLayer) }
+        val bandLayer = band.get()
+        bandLayer.renderEffect = effect
+        bandLayer.record(IntSize(lowWidth, lowLayerHeight)) {
+            if (downscale == 1f) {
+                translate(top = -layerTop) { drawLayer(recorded) }
+            } else {
+                scale(1f / downscale, 1f / downscale, pivot = Offset.Zero) {
+                    translate(top = -layerTop) { drawLayer(recorded) }
+                }
+            }
         }
         clipRect(0f, bandTop, width, bandTop + blurred) {
-            translate(top = layerTop) { drawLayer(band) }
+            translate(top = layerTop) {
+                if (downscale == 1f) {
+                    drawLayer(bandLayer)
+                } else {
+                    scale(downscale, downscale, pivot = Offset.Zero) {
+                        drawLayer(bandLayer)
+                    }
+                }
+            }
         }
     }
 }
@@ -614,7 +641,7 @@ fun Modifier.progressiveEdgeBlur(
     return this.drawWithContent {
         val drawTop = currentTopEnabled.value()
         val drawBottom = currentBottomEnabled.value()
-        if ((!drawTop && !drawBottom) || size.width <= 0f || size.height <= 0f) {
+        if (progressiveBlurSupported == false || (!drawTop && !drawBottom) || size.width <= 0f || size.height <= 0f) {
             drawContent()
             return@drawWithContent
         }
@@ -622,6 +649,12 @@ fun Modifier.progressiveEdgeBlur(
         val height = size.height
         val blurred = edgePx.coerceAtMost(height)
         val layerHeight = (edgePx + blurPx).coerceAtMost(height)
+        val topEffect = if (drawTop) topEffectCache.effectFor(width / downscale, layerHeight / downscale, blurred / downscale) else null
+        val bottomEffect = if (drawBottom) bottomEffectCache.effectFor(width / downscale, layerHeight / downscale, blurred / downscale) else null
+        if (topEffect == null && bottomEffect == null) {
+            drawContent()
+            return@drawWithContent
+        }
         val intWidth = kotlin.math.ceil(width).toInt()
         val intHeight = kotlin.math.ceil(height).toInt()
         val lowWidth = kotlin.math.ceil(width / downscale).toInt().coerceAtLeast(1)
@@ -634,17 +667,17 @@ fun Modifier.progressiveEdgeBlur(
             this@drawWithContent.drawContent()
         }
 
-        val sharpTop = if (drawTop) blurred else 0f
-        val sharpBottom = if (drawBottom) (height - blurred).coerceAtLeast(sharpTop) else height
+        val sharpTop = if (topEffect != null) blurred else 0f
+        val sharpBottom = if (bottomEffect != null) (height - blurred).coerceAtLeast(sharpTop) else height
         if (sharpBottom > sharpTop) {
             clipRect(0f, sharpTop, width, sharpBottom) {
                 drawLayer(recorded)
             }
         }
 
-        if (drawTop) {
+        if (topEffect != null) {
             val layer = topBand.get()
-            layer.renderEffect = topEffectCache.effectFor(width / downscale, layerHeight / downscale, blurred / downscale)
+            layer.renderEffect = topEffect
             layer.record(IntSize(lowWidth, lowLayerHeight)) {
                 if (downscale == 1f) {
                     drawLayer(recorded)
@@ -665,11 +698,11 @@ fun Modifier.progressiveEdgeBlur(
             }
         }
 
-        if (drawBottom) {
+        if (bottomEffect != null) {
             val layerTop = height - layerHeight
             val bandTop = height - blurred
             val layer = bottomBand.get()
-            layer.renderEffect = bottomEffectCache.effectFor(width / downscale, layerHeight / downscale, blurred / downscale)
+            layer.renderEffect = bottomEffect
             layer.record(IntSize(lowWidth, lowLayerHeight)) {
                 if (downscale == 1f) {
                     translate(top = -layerTop) { drawLayer(recorded) }

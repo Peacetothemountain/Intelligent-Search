@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1551,32 +1552,37 @@ private fun QuietCardsHost(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = scheme.surfaceContainerHigh.copy(alpha = 0.92f),
-            tonalElevation = 1.dp,
-            modifier = Modifier
+        Box(
+            Modifier
+                .heightIn(min = 48.dp)
                 .testTag(QUIET_CARDS_PILL_TAG)
                 .clip(CircleShape)
-                .bouncyClickable(shape = CircleShape) { expanded = !expanded }
+                .bouncyClickable(shape = CircleShape) { expanded = !expanded },
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = CircleShape,
+                color = scheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                tonalElevation = 1.dp
             ) {
-                Text(
-                    quietCardsPillText(quietCards.size),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = scheme.onSurfaceVariant
-                )
-                Icon(
-                    if (expanded) Symbols.Filled.ExpandLess else Symbols.Filled.ExpandMore,
-                    contentDescription = if (expanded) "Collapse quiet cards" else "Expand quiet cards",
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        quietCardsPillText(quietCards.size),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurfaceVariant
+                    )
+                    Icon(
+                        if (expanded) Symbols.Filled.ExpandLess else Symbols.Filled.ExpandMore,
+                        contentDescription = if (expanded) "Collapse quiet cards" else "Expand quiet cards",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
         AnimatedVisibility(visible = expanded) {

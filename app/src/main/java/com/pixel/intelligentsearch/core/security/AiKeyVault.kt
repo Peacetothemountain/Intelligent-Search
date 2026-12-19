@@ -141,7 +141,7 @@ class AiKeyVault internal constructor(
                 // Recover once when the shared Keystore alias is permanently unrecoverable (not a transient failure)
                 // and no other provider still has a decryptable key under it, so stale unreadable entries on other
                 // providers cannot trap save() in a permanent failure loop.
-                val canReset = !isTransientKeystoreFailure(first) &&
+                val canReset = isPermanentKeystoreFailure(first) &&
                     AiProvider.entries.none { it != provider && keyState(it) == KeyState.VALID }
                 if (!canReset) throw first
                 Log.w(TAG, "Resetting unrecoverable AI Keystore key after ${first.javaClass.simpleName}")
@@ -190,11 +190,21 @@ class AiKeyVault internal constructor(
         return cipher.doFinal(Base64.decode(cipherText, Base64.NO_WRAP))
     }
 
-    private fun isTransientKeystoreFailure(error: Throwable): Boolean {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return false
+    private fun isPermanentKeystoreFailure(error: Throwable): Boolean {
         var cause: Throwable? = error
         while (cause != null) {
-            if (cause is android.security.KeyStoreException && cause.isTransientFailure) return true
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                cause is android.security.KeyStoreException &&
+                cause.isTransientFailure
+            ) {
+                return false
+            }
+            if (cause is android.security.keystore.KeyPermanentlyInvalidatedException ||
+                cause is java.security.UnrecoverableKeyException ||
+                cause is javax.crypto.AEADBadTagException
+            ) {
+                return true
+            }
             cause = cause.cause
         }
         return false

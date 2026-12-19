@@ -71,7 +71,7 @@ internal fun PageTopBar(
                 com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
                     size = if (themeMode.isFullChristmas) 38.dp else 34.dp,
                     ornate = themeMode.isFullChristmas,
-                    onTap = {},
+                    onTap = null,
                     modifier = Modifier.padding(end = 12.dp)
                 )
             }

@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -134,6 +135,14 @@ internal fun OverlayModalHost(state: OverlayModalHostState, modifier: Modifier =
         modifier = modifier.fillMaxSize()
     ) {
         val entry = displayed ?: return@AnimatedVisibility
+        DisposableEffect(Unit) {
+            onDispose {
+                if (state.entries.isEmpty()) displayed = null
+            }
+        }
+        val maxHeight = with(LocalDensity.current) {
+            (LocalWindowInfo.current.containerSize.height * 0.9f).toDp().coerceAtLeast(320.dp)
+        }
         val scrim = MaterialTheme.colorScheme.scrim.copy(alpha = 0.42f)
         Box(Modifier.fillMaxSize()) {
             // Sibling scrim behind the modal surface so tapping non-interactive areas inside the sheet/dialog never dismisses it.
@@ -149,9 +158,6 @@ internal fun OverlayModalHost(state: OverlayModalHostState, modifier: Modifier =
                     .semantics { contentDescription = "Dismiss" }
             )
             if (entry.isSheet) {
-                val maxHeight = with(LocalDensity.current) {
-                    (LocalWindowInfo.current.containerSize.height * 0.9f).toDp().coerceAtLeast(320.dp)
-                }
                 Surface(
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -167,7 +173,10 @@ internal fun OverlayModalHost(state: OverlayModalHostState, modifier: Modifier =
                         .statusBarsPadding()
                         .imePadding()
                         .heightIn(max = maxHeight)
-                        .semantics { paneTitle = "Bottom sheet" }
+                        .semantics {
+                            paneTitle = "Bottom sheet"
+                            isTraversalGroup = true
+                        }
                 ) {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
                         Box(
@@ -194,9 +203,16 @@ internal fun OverlayModalHost(state: OverlayModalHostState, modifier: Modifier =
                     shadowElevation = 10.dp,
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .imePadding()
                         .padding(horizontal = 24.dp)
                         .widthIn(min = 280.dp, max = 420.dp)
-                        .semantics { paneTitle = "Dialog" }
+                        .heightIn(max = maxHeight)
+                        .semantics {
+                            paneTitle = "Dialog"
+                            isTraversalGroup = true
+                        }
                 ) {
                     entry.content()
                 }
@@ -267,10 +283,10 @@ internal fun OverlayModalDialog(
                 text()
             }
             Spacer(Modifier.height(24.dp))
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 dismissButton()
                 confirmButton()

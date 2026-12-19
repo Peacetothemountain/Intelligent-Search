@@ -113,11 +113,11 @@ internal fun CoveredBox(
     content: @Composable () -> Unit
 ) {
     val cover = rememberCoverFade(covered)
-    val hidden by remember(cover) { derivedStateOf { cover.value >= 1f } }
-    val showing by remember(cover) { derivedStateOf { cover.value > 0f } }
+    val hidden by remember(cover, covered) { derivedStateOf { covered || cover.value >= 1f } }
+    val showing by remember(cover, covered) { derivedStateOf { covered || cover.value > 0f } }
     Box(modifier) {
         if (!hidden) content()
-        if (showing) PrivateCover(shape, Modifier.matchParentSize().graphicsLayer { alpha = cover.value }, editTitle = editTitle)
+        if (showing) PrivateCover(shape, Modifier.matchParentSize().graphicsLayer { alpha = if (covered) 1f else cover.value }, editTitle = editTitle)
     }
 }
 
@@ -135,8 +135,8 @@ internal fun CoveredCard(
     content: @Composable () -> Unit
 ) {
     val cover = rememberCoverFade(covered)
-    val hidden by remember(cover) { derivedStateOf { cover.value >= 1f } }
-    val showing by remember(cover) { derivedStateOf { cover.value > 0f } }
+    val hidden by remember(cover, covered) { derivedStateOf { covered || cover.value >= 1f } }
+    val showing by remember(cover, covered) { derivedStateOf { covered || cover.value > 0f } }
     Box(modifier, propagateMinConstraints = true) {
         // A group that refuses focus: turning focus off would reach only the first button down, not the ones inside it.
         val under = if (hidden) {
@@ -148,7 +148,7 @@ internal fun CoveredCard(
                 shape,
                 Modifier
                     .matchParentSize()
-                    .graphicsLayer { alpha = cover.value }
+                    .graphicsLayer { alpha = if (covered) 1f else cover.value }
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
                 editTitle = editTitle
             )

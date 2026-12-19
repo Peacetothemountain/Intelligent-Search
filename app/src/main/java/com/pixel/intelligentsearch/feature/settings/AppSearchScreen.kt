@@ -125,10 +125,13 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
             // Application Search removes the extra apps from the bottom up, so it asks first unless told not to.
             var sliderMax by remember(maxQuickPanelApps) { mutableIntStateOf(maxQuickPanelApps) }
             var pendingTrim by remember { mutableStateOf<Pair<Int, List<String>>?>(null) }
+            var requestMaxJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
             fun requestMax(newMax: Int) {
+                requestMaxJob?.cancel()
+                requestMaxJob = null
                 sliderMax = newMax
                 if (newMax == maxQuickPanelApps) return
-                scope.launch {
+                requestMaxJob = scope.launch {
                     val removed = computeRemovedLabels(newMax)
                     if (removed.isEmpty() || prefs[SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED]) {
                         applyMaxOffMain(newMax)
@@ -143,19 +146,27 @@ fun AppSearchScreen(prefs: SharedPreferences, onNavigate: (Route) -> Unit, onBac
                     message = quickPanelTrimMessage(newMax, removed),
                     acceptLabel = "Remove",
                     onAccept = {
+                        requestMaxJob?.cancel()
+                        requestMaxJob = null
                         pendingTrim = null
                         scope.launch { applyMaxOffMain(newMax) }
                     },
                     onDiscard = {
+                        requestMaxJob?.cancel()
+                        requestMaxJob = null
                         pendingTrim = null
                         sliderMax = maxQuickPanelApps
                     },
                     onDontShowAgain = {
+                        requestMaxJob?.cancel()
+                        requestMaxJob = null
                         prefs.edit { put(SettingsManager.QUICK_PANEL_TRIM_WARNING_DISMISSED, true) }
                         pendingTrim = null
                         scope.launch { applyMaxOffMain(newMax) }
                     },
                     onDismissRequest = {
+                        requestMaxJob?.cancel()
+                        requestMaxJob = null
                         pendingTrim = null
                         sliderMax = maxQuickPanelApps
                     }

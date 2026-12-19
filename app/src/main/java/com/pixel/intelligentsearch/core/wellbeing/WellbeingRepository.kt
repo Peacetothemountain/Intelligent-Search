@@ -299,6 +299,7 @@ class WellbeingRepository(context: Context) {
 
         // Saved only when there is something new to save (a day that ended or was worked out again, a new app's name, a
         // repaired file): the page reads the records every minute while it is open.
+        var wroteOk = true
         val whole = days.filterValues { it.complete && it.date.isBefore(today) }
         if (saved.changed || saved.version < HistoryStore.VERSION || redone || whole.keys != keptBefore || labels != saved.labels) {
             val toSave = if (future.isEmpty()) whole else whole + future
@@ -308,17 +309,20 @@ class WellbeingRepository(context: Context) {
                 labelsSynced = true
             } else {
                 labelsSynced = false
+                wroteOk = false
             }
         } else {
             labelsSynced = true
         }
 
-        // Keep only what today and yesterday still need in memory.
-        val keepFrom = today.minusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
-        if (c.readFrom < keepFrom) {
-            val drop = lowerBound(c.events, keepFrom)
-            if (drop > 0) c.events.subList(0, drop).clear()
-            c.readFrom = keepFrom
+        // Keep only what today and yesterday still need in memory (retain older events if saving failed so next load retries).
+        if (wroteOk) {
+            val keepFrom = today.minusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+            if (c.readFrom < keepFrom) {
+                val drop = lowerBound(c.events, keepFrom)
+                if (drop > 0) c.events.subList(0, drop).clear()
+                c.readFrom = keepFrom
+            }
         }
         val nowMin = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalTime().toSecondOfDay() / 60.0
         return WellbeingData(days, today, nowMin, labels, firstRead, zone)

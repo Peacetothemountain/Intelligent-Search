@@ -277,6 +277,15 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
         } else {
             applyCornerRadius()
         }
+        updateSystemGestureExclusion(hidden)
+    }
+
+    private fun updateSystemGestureExclusion(hidden: Boolean = glyphView.visibility != VISIBLE) {
+        systemGestureExclusionRects = if (hidden || width <= 0 || height <= 0) {
+            emptyList()
+        } else {
+            listOf(android.graphics.Rect(0, 0, width, height))
+        }
     }
 
     /** Recomputes density- and config-dependent touch slop, glyph size, border stroke, and corner radius. */
@@ -305,6 +314,7 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         applyCornerRadius()
+        updateSystemGestureExclusion()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -315,6 +325,7 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.addAction(ACTION_OPEN)
+        info.addAction(ACTION_QUICK_ACTIONS)
         info.addAction(ACTION_HIDE)
         info.addAction(ACTION_MOVE_LEFT)
         info.addAction(ACTION_MOVE_RIGHT)
@@ -343,6 +354,10 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
         val toX: Int
         val toY: Int
         when (action) {
+            R.id.floating_button_quick_actions -> {
+                host.onInwardFlick()
+                return true
+            }
             R.id.floating_button_move_left -> {
                 toX = Int.MIN_VALUE
                 toY = y
@@ -547,6 +562,7 @@ internal class FloatingSearchButtonView(context: Context, private val host: Host
         )
 
         val ACTION_OPEN = AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "Open search")
+        val ACTION_QUICK_ACTIONS = AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_quick_actions, "Quick actions")
         val ACTION_HIDE = AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Hide until unlock")
         val ACTION_MOVE_LEFT = AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_left, "Move to left edge")
         val ACTION_MOVE_RIGHT = AccessibilityNodeInfo.AccessibilityAction(R.id.floating_button_move_right, "Move to right edge")

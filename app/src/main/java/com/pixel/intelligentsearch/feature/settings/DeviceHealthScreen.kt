@@ -93,13 +93,16 @@ fun DeviceHealthScreen(
     val hardwareInfo = remember(context, hardwareLevel) {
         HardwareSecurityDetector.detectSecurityHardware(context, hardwareLevel)
     }
+    var attestationFailed by remember { mutableStateOf(false) }
     val attestationResult by produceState<AttestationResult?>(initialValue = null, context, securityVisited) {
         if (!securityVisited) return@produceState
+        attestationFailed = false
         value = try {
             withContext(ioDispatcher) { KeyAttestationVerifier(context).generateAndVerifyAttestation() }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.w("DeviceHealthScreen", "Could not verify hardware attestation", e)
+            attestationFailed = true
             null
         }
     }
@@ -185,6 +188,7 @@ fun DeviceHealthScreen(
                             hardwareInfo = hardwareInfo,
                             attestationResult = attestationResult,
                             posture = posture,
+                            verifying = attestationResult == null && !attestationFailed,
                             advancedProtectionEnabled = setupState?.advancedProtectionEnabled
                         )
                     }

@@ -9,7 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -85,6 +87,7 @@ fun TorBrowserInstallDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(24.dp)
                     .semantics {
                         isTraversalGroup = true
@@ -136,15 +139,15 @@ fun TorBrowserInstallDialog(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                Row(
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .semantics {
                             isTraversalGroup = true
                             traversalIndex = 3f
                         },
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
                         onClick = {
@@ -153,7 +156,6 @@ fun TorBrowserInstallDialog(
                         },
                         shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(percent = 50)),
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .semantics {
                                 role = Role.Button
@@ -180,7 +182,6 @@ fun TorBrowserInstallDialog(
                         },
                         shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(percent = 50)),
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .semantics {
                                 role = Role.Button

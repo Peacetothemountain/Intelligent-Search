@@ -107,5 +107,8 @@ object NetworkPolicy {
      * engine. With the Calculator off there are no currency answers, so nothing to fetch rates for.
      */
     fun liveRatesAllowed(prefs: SharedPreferences): Boolean =
-        prefs[SettingsManager.SEARCH_CALCULATOR] && prefs[SettingsManager.LIVE_CURRENCY_RATES] && !torSelected(prefs)
+        prefs[SettingsManager.SEARCH_WEB] &&
+            prefs[SettingsManager.SEARCH_CALCULATOR] &&
+            prefs[SettingsManager.LIVE_CURRENCY_RATES] &&
+            !torSelected(prefs)
 }

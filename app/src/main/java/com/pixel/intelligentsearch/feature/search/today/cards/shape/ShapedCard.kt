@@ -196,7 +196,7 @@ internal fun ShapedCard(
                         stage.minIcon = minIcon
                         stage.alpha = 1f
                         stage.shapeName = shape
-                        val coverAlpha = cover.value
+                        val coverAlpha = if (covered) 1f else cover.value
                         translate(offsetX, offsetY) {
                             scale(k, Offset.Zero) {
                                 if (coverAlpha < 1f) stage.design(content, extras, alarmDegrees)

@@ -64,8 +64,11 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
@@ -343,6 +346,7 @@ class DiscoverOverlayService : Service() {
                         data.enforceInterface(INTERFACE_OVERLAY)
                         if (isActiveSessionMismatch(callingUid)) return false
                         val progress = data.readFloat()
+                        if (!progress.isFinite()) return true
                         pendingScrollProgress = progress
                         pendingScrollOwnerUid = callingUid
                         if (scrollDispatchScheduled.compareAndSet(false, true)) {
@@ -834,40 +838,51 @@ class DiscoverOverlayService : Service() {
                                     color = MaterialTheme.colorScheme.surface
                                 ) {
                                     Box(Modifier.fillMaxSize()) {
-                                        SharedLoops(active = active) {
-                                            TodayPage(
-                                                active = active,
-                                                hiddenApps = hiddenApps,
-                                                recentSearches = recentSearches,
-                                                onBack = { closeOverlay(animated = true) },
-                                                onSearch = { query ->
-                                                    closeOverlay(animated = false)
-                                                    val searchIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
-                                                        Intent(service, SearchActivity::class.java).apply {
-                                                            action = Intent.ACTION_SEARCH
-                                                            if (query.isNotBlank()) {
-                                                                putExtra(SearchManager.QUERY, query)
-                                                                putExtra(com.pixel.intelligentsearch.MainActivity.EXTRA_CONFIRMED_QUERY, true)
+                                        val modalOpen = modalHost.entries.isNotEmpty()
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .then(
+                                                    if (modalOpen) Modifier.clearAndSetSemantics { } else Modifier
+                                                )
+                                                .focusProperties { onEnter = { if (modalOpen) cancelFocusChange() } }
+                                                .focusGroup()
+                                        ) {
+                                            SharedLoops(active = active) {
+                                                TodayPage(
+                                                    active = active,
+                                                    hiddenApps = hiddenApps,
+                                                    recentSearches = recentSearches,
+                                                    onBack = { closeOverlay(animated = true) },
+                                                    onSearch = { query ->
+                                                        closeOverlay(animated = false)
+                                                        val searchIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
+                                                            Intent(service, SearchActivity::class.java).apply {
+                                                                action = Intent.ACTION_SEARCH
+                                                                if (query.isNotBlank()) {
+                                                                    putExtra(SearchManager.QUERY, query)
+                                                                    putExtra(com.pixel.intelligentsearch.MainActivity.EXTRA_CONFIRMED_QUERY, true)
+                                                                }
+                                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                                             }
-                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                                        }
-                                                    )
-                                                    runCatching { service.startActivity(searchIntent) }
-                                                },
-                                                onOpenSettings = {
-                                                    closeOverlay(animated = false)
-                                                    val settingsIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
-                                                        Intent(service, SettingsActivity::class.java).apply {
-                                                            putExtra("extra_screen", "search_behavior")
-                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                                        }
-                                                    )
-                                                    runCatching { service.startActivity(settingsIntent) }
-                                                },
-                                                weatherCache = weatherCache,
-                                                immediateEntrance = true,
-                                                onEditingChanged = { editing -> gestureLock.editing = editing }
-                                            )
+                                                        )
+                                                        runCatching { service.startActivity(searchIntent) }
+                                                    },
+                                                    onOpenSettings = {
+                                                        closeOverlay(animated = false)
+                                                        val settingsIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
+                                                            Intent(service, SettingsActivity::class.java).apply {
+                                                                putExtra("extra_screen", "search_behavior")
+                                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                                            }
+                                                        )
+                                                        runCatching { service.startActivity(settingsIntent) }
+                                                    },
+                                                    weatherCache = weatherCache,
+                                                    immediateEntrance = true,
+                                                    onEditingChanged = { editing -> gestureLock.editing = editing }
+                                                )
+                                            }
                                         }
                                         OverlayModalHost(modalHost)
                                     }
@@ -1014,6 +1029,7 @@ class DiscoverOverlayService : Service() {
         }
 
         fun onScroll(rawProgress: Float) {
+            if (!rawProgress.isFinite()) return
             if (if (scrolling) scrollLocked else isDeviceLocked()) return
             val clamped = rawProgress.coerceIn(0f, 1f)
             val now = System.nanoTime()
@@ -1149,7 +1165,7 @@ class DiscoverOverlayService : Service() {
         }
 
         private fun applyProgress(raw: Float, notifyLauncher: Boolean) {
-            if (!attached) return
+            if (!attached || !raw.isFinite()) return
             val clamped = raw.coerceIn(0f, 1f)
             progress = clamped
             val container = root ?: return
@@ -1238,6 +1254,8 @@ class DiscoverOverlayService : Service() {
         private val shadowWidthPx = (EDGE_SHADOW_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
         private var downX = 0f
         private var downY = 0f
+        private var downLocalX = 0f
+        private var downLocalY = 0f
         private var dragStartX = 0f
         private var draggingBack = false
         private var lastProgress = 1f
@@ -1299,6 +1317,8 @@ class DiscoverOverlayService : Service() {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.rawX
                     downY = ev.rawY
+                    downLocalX = ev.x
+                    downLocalY = ev.y
                     dragStartX = downX
                     draggingBack = false
                     lastProgress = 1f
@@ -1312,7 +1332,7 @@ class DiscoverOverlayService : Service() {
                     val dy = ev.rawY - downY
                     val movingTowardHome = if (isRtl) dx > touchSlop else dx < -touchSlop
                     if (movingTowardHome && abs(dx) > abs(dy) * 1.35f) {
-                        if (isSwipeBackBlocked(downX, downY, isRtl)) return false
+                        if (isSwipeBackBlocked(downLocalX, downLocalY, isRtl)) return false
                         val scrollDirection = if (isRtl) -1 else 1
                         if (canDescendantScrollHorizontally(contentHost, scrollDirection, ev.x.roundToInt(), ev.y.roundToInt())) {
                             return false

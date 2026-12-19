@@ -238,7 +238,7 @@ class GlobalSearchProvider : ContentProvider() {
                             // The system parses this as a link: an encoded number keeps a '#' and what follows it.
                             contact.lookupUri.ifBlank { Uri.fromParts("tel", contact.phoneNumber, null).toString() },
                             contact.name,
-                            "contact:${contact.name.hashCode()}"
+                            "contact:${contact.lookupUri.ifBlank { contact.phoneNumber.ifBlank { contact.name } }.hashCode()}"
                         ))
                     }
                 }

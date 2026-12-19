@@ -92,18 +92,23 @@ private fun writeShareablePng(context: Context, bitmap: Bitmap, safeName: String
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@runCatching null
-        val ok = resolver.openOutputStream(uri)?.use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        } ?: false
-        if (!ok) {
-            resolver.delete(uri, null, null)
-            return@runCatching null
+        try {
+            val ok = resolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            } ?: false
+            if (!ok) {
+                resolver.delete(uri, null, null)
+                return@runCatching null
+            }
+            val ready = ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
+            resolver.update(uri, ready, null, null)
+            uri
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
         }
-        val ready = ContentValues().apply {
-            put(MediaStore.Images.Media.IS_PENDING, 0)
-        }
-        resolver.update(uri, ready, null, null)
-        uri
     }.getOrNull()
 }
 

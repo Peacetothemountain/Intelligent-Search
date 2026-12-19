@@ -155,7 +155,7 @@ fun ManageHiddenAppsScreen(
     }
 
     // Back closes search before it leaves the page (or asks about unsaved changes).
-    BackHandler(enabled = isSearching) {
+    BackHandler(enabled = isSearching && isAuthenticated) {
         isSearching = false
         searchField.clearText()
     }

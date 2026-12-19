@@ -460,7 +460,7 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     // search bar as the switch moves, and stays that way with no Save. Its old way, a draft until Save, read as the
     // switch turning itself back on. On another profile it is part of that profile's draft, like any other change.
     val applyDoodlesNow: (Boolean) -> Unit = { show ->
-        if (activeProfile == widgetProfile) {
+        if (activeProfile == widgetProfile && localThemeStyle == savedThemeStyle) {
             widgetStore.saveShowDoodles(if (isSystem) WidgetDesign.SYSTEM else WidgetDesign.MATERIAL, show)
             if (isSystem) savedSystem = savedSystem.copy(showDoodles = show) else savedMaterial = savedMaterial.copy(showDoodles = show)
             com.pixel.intelligentsearch.feature.widget.WidgetDoodles.onSettingsChanged(context)
@@ -649,9 +649,26 @@ fun WidgetSettingsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                                 DropdownMenuItem(
                                     onClick = {
                                         showOverflowMenu = false
-                                        pendingCustomShortcutTypes.clear()
-                                        pendingCustomShortcutValues.clear()
-                                        loadDesign(profiles.savedState(activeProfile, widgetDesign()))
+                                        val saved = profiles.savedState(activeProfile, widgetDesign())
+                                        val current = editorDesign()
+                                        val profileShortcutKeys = setOf(
+                                            current.system.shortcut1, current.system.shortcut2, current.system.shortcut3,
+                                            current.material.shortcut1, current.material.shortcut2, current.material.shortcut3,
+                                            saved.system.shortcut1, saved.system.shortcut2, saved.system.shortcut3,
+                                            saved.material.shortcut1, saved.material.shortcut2, saved.material.shortcut3
+                                        )
+                                        val otherProfileShortcutKeys = leftProfiles.values.flatMapTo(HashSet()) { d ->
+                                            listOf(
+                                                d.system.shortcut1, d.system.shortcut2, d.system.shortcut3,
+                                                d.material.shortcut1, d.material.shortcut2, d.material.shortcut3
+                                            )
+                                        }
+                                        val keysToDrop = profileShortcutKeys - otherProfileShortcutKeys
+                                        for (key in keysToDrop) {
+                                            pendingCustomShortcutTypes.remove(key)
+                                            pendingCustomShortcutValues.remove(key)
+                                        }
+                                        loadDesign(saved)
                                         android.widget.Toast.makeText(
                                             context,
                                             "Profile $activeProfile reset to its saved state.",

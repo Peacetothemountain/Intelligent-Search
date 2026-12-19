@@ -382,7 +382,7 @@ internal class AndroidSiteCards private constructor(
         var bitmap: Bitmap? = null
         var encoded: ByteArray? = null
         val imageAddress = head.image?.let { (resolveSiteAddress(page.address, it) as? SiteAddressResult.Ok)?.address }
-        if (imageAddress != null && !call.isCancelled) {
+        if (imageAddress != null && !call.isCancelled && blocked() == null) {
             val image = fetcher.fetch(imageAddress, SiteFetcher.Kind.IMAGE, call)
             if (image is SiteFetch.Ok && isImageType(image.headers["content-type"])) {
                 bitmap = runCatching { decodeSiteImage(image.body) }.getOrNull()

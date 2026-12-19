@@ -96,6 +96,7 @@ class CurrencyRateRepository internal constructor(
     private val refreshScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val staleRefreshLock = Any()
     @Volatile private var lastStaleRefreshAttemptMs: Long = Long.MIN_VALUE
+    @Volatile private var lastFetchReturnedNoNewerDate = false
 
     // Once per process is enough: both requests are unique work, so asking again would change nothing. Cleared when
     // the work is cancelled, so that turning fetching back on arranges it again.
@@ -164,10 +165,11 @@ class CurrencyRateRepository internal constructor(
     private fun triggerStaleRefresh(): Boolean {
         if (!backgroundRefreshAllowed()) return false
         val nowMs = clock.millis()
+        val cooldownMs = if (lastFetchReturnedNoNewerDate) STALE_UNCHANGED_COOLDOWN_MS else STALE_REFRESH_COOLDOWN_MS
         synchronized(staleRefreshLock) {
             if (!backgroundRefreshAllowed()) return false
             if (lastStaleRefreshAttemptMs != Long.MIN_VALUE &&
-                nowMs - lastStaleRefreshAttemptMs in 0L until STALE_REFRESH_COOLDOWN_MS
+                nowMs - lastStaleRefreshAttemptMs in 0L until cooldownMs
             ) {
                 return false
             }
@@ -280,7 +282,12 @@ class CurrencyRateRepository internal constructor(
             // one could be doesn't count as newer: it would hold off every update until that day.
             val stale = saved != null && saved <= today.plusDays(EcbRatesParser.MAX_DAYS_AHEAD) &&
                 fetched.date != null && fetched.date < saved
-            if (stale) return@run RefreshResult.UNCHANGED
+            if (stale) {
+                lastFetchReturnedNoNewerDate = true
+                return@run RefreshResult.UNCHANGED
+            }
+            val sameDate = saved != null && fetched.date == saved
+            lastFetchReturnedNoNewerDate = sameDate
             synchronized(loadLock) {
                 if (!store.save(fetched)) Log.w(TAG, "Couldn't save currency rates; using them until the app restarts")
                 cached = fetched
@@ -295,6 +302,7 @@ class CurrencyRateRepository internal constructor(
         private const val REFRESH_FLIGHT_KEY = "ecb-daily"
         private const val STALE_AFTER_DAYS = 1L
         private val STALE_REFRESH_COOLDOWN_MS = TimeUnit.MINUTES.toMillis(15)
+        private val STALE_UNCHANGED_COOLDOWN_MS = TimeUnit.HOURS.toMillis(6)
         const val ECB_DAILY_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
         const val FILE_NAME = "currency_rates.properties"
     }

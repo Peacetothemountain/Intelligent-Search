@@ -255,6 +255,7 @@ class GeminiOverlayActivity : ComponentActivity() {
     private var awaitingPickerOrPermission = false
     private var leftWhileWaiting = false
     private var submittingAttachment = false
+    private var attachmentSubmitJob: Job? = null
     private var reopening = false
     private var answerJob: Job? = null
     private var attachmentJob: Job? = null
@@ -508,6 +509,8 @@ class GeminiOverlayActivity : ComponentActivity() {
                     },
                     onClearAttachment = {
                         attachmentJob?.cancel()
+                        attachmentSubmitJob?.cancel()
+                        attachmentSubmitJob = null
                         submittingAttachment = false
                         attachment = null
                     },
@@ -553,6 +556,8 @@ class GeminiOverlayActivity : ComponentActivity() {
         boostRefreshRateFor(OPENING_ANIMATION_BOOST_MS)
         answerJob?.cancel()
         attachmentJob?.cancel()
+        attachmentSubmitJob?.cancel()
+        attachmentSubmitJob = null
         submittingAttachment = false
         cancelDictationIfInitialized()
         themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
@@ -653,6 +658,8 @@ class GeminiOverlayActivity : ComponentActivity() {
         heldForScreen = false
         unregisterScreenWakeReceiver()
         submittingAttachment = false
+        attachmentSubmitJob?.cancel()
+        attachmentSubmitJob = null
         restoreRefreshRateNow()
         answerJob?.cancel()
         attachmentJob?.cancel()
@@ -794,6 +801,8 @@ class GeminiOverlayActivity : ComponentActivity() {
         answerJob?.cancel()
         answerState = null
         attachmentJob?.cancel()
+        attachmentSubmitJob?.cancel()
+        attachmentSubmitJob = null
         submittingAttachment = false
         val initialMime = if (isRobolectricTest) {
             runCatching { contentResolver.getType(uri) }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -857,44 +866,56 @@ class GeminiOverlayActivity : ComponentActivity() {
             if (staged.mimeType.isNullOrBlank() && pendingJob != null && pendingJob.isActive) {
                 if (submittingAttachment) return
                 submittingAttachment = true
-                lifecycleScope.launch {
+                val submitJob = lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                    val self = coroutineContext[Job]
                     try {
                         withTimeoutOrNull(ATTACHMENT_MIME_AWAIT_MS) {
                             pendingJob.join()
                         }
-                    } finally {
-                        submittingAttachment = false
-                    }
-                    if (closing || handedOff || isFinishing) return@launch
-                    val resolved = attachment?.takeIf { it.uri == staged.uri } ?: staged
-                    val resolvedMime = resolved.mimeType
-                        ?: withContext(Dispatchers.IO) {
-                            runCatching { contentResolver.getType(resolved.uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+                        if (closing || handedOff || isFinishing || attachment?.uri != staged.uri) return@launch
+                        val resolved = attachment ?: return@launch
+                        val resolvedMime = resolved.mimeType
+                            ?: withContext(Dispatchers.IO) {
+                                runCatching { contentResolver.getType(resolved.uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+                            }
+                        if (closing || handedOff || isFinishing || attachment?.uri != staged.uri) return@launch
+                        handOffAndClose("Couldn't share attachment with Gemini.") {
+                            GeminiOverlayHandoff.openAttachment(this@GeminiOverlayActivity, resolved.uri, resolvedMime, text)
                         }
-                    if (closing || handedOff || isFinishing) return@launch
-                    handOffAndClose("Couldn't share attachment with Gemini.") {
-                        GeminiOverlayHandoff.openAttachment(this@GeminiOverlayActivity, resolved.uri, resolvedMime, text)
+                    } finally {
+                        if (attachmentSubmitJob === self) {
+                            attachmentSubmitJob = null
+                            submittingAttachment = false
+                        }
                     }
                 }
+                attachmentSubmitJob = submitJob
+                submitJob.start()
                 return
             }
             val directMime = staged.mimeType
             if (directMime == null && !isRobolectricTest) {
                 if (submittingAttachment) return
                 submittingAttachment = true
-                lifecycleScope.launch {
-                    val resolvedMime = try {
-                        withContext(Dispatchers.IO) {
+                val submitJob = lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                    val self = coroutineContext[Job]
+                    try {
+                        val resolvedMime = withContext(Dispatchers.IO) {
                             runCatching { contentResolver.getType(staged.uri) }.getOrNull()?.takeIf { it.isNotBlank() }
                         }
+                        if (closing || handedOff || isFinishing || attachment?.uri != staged.uri) return@launch
+                        handOffAndClose("Couldn't share attachment with Gemini.") {
+                            GeminiOverlayHandoff.openAttachment(this@GeminiOverlayActivity, staged.uri, resolvedMime, text)
+                        }
                     } finally {
-                        submittingAttachment = false
-                    }
-                    if (closing || handedOff || isFinishing) return@launch
-                    handOffAndClose("Couldn't share attachment with Gemini.") {
-                        GeminiOverlayHandoff.openAttachment(this@GeminiOverlayActivity, staged.uri, resolvedMime, text)
+                        if (attachmentSubmitJob === self) {
+                            attachmentSubmitJob = null
+                            submittingAttachment = false
+                        }
                     }
                 }
+                attachmentSubmitJob = submitJob
+                submitJob.start()
                 return
             }
             val resolvedMime = directMime
@@ -1039,6 +1060,9 @@ class GeminiOverlayActivity : ComponentActivity() {
         cancelDictationIfInitialized()
         answerJob?.cancel()
         attachmentJob?.cancel()
+        attachmentSubmitJob?.cancel()
+        attachmentSubmitJob = null
+        submittingAttachment = false
         mainHandler.removeCallbacks(finishDismissRunnable)
         if (!ValueAnimator.areAnimatorsEnabled()) {
             finishQuietly()

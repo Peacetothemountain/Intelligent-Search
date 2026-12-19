@@ -15,6 +15,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -158,11 +159,13 @@ internal fun rememberFestivePhase(isPaused: Boolean): FloatState {
     val frozenPhase = remember(host) {
         mutableFloatStateOf(Snapshot.withoutReadObservation { host.phase.floatValue })
     }
-    if (shouldAnimateState.value != shouldAnimate) {
-        if (!shouldAnimate) {
-            frozenPhase.floatValue = Snapshot.withoutReadObservation { host.phase.floatValue }
+    SideEffect {
+        if (shouldAnimateState.value != shouldAnimate) {
+            if (!shouldAnimate) {
+                frozenPhase.floatValue = Snapshot.withoutReadObservation { host.phase.floatValue }
+            }
+            shouldAnimateState.value = shouldAnimate
         }
-        shouldAnimateState.value = shouldAnimate
     }
 
     DisposableEffect(host, shouldAnimate) {

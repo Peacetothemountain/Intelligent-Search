@@ -131,7 +131,8 @@ internal fun HardwareSecurityPage(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 val status = when {
-                    verifying || attestationResult == null -> "Verifying…"
+                    verifying -> "Verifying…"
+                    attestationResult == null -> "Couldn't Verify on This Phone"
                     attestationResult.isHardwareAttested -> "Verified by Google's Hardware Root"
                     // Only a verified chain earns "Verified"; otherwise just name where the key lives.
                     attestationResult.securityLevel == HardwareSecurityLevel.STRONGBOX -> "StrongBox Backed (Unverified)"

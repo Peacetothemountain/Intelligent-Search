@@ -45,11 +45,20 @@ class BackupPasskey internal constructor(
 
     internal enum class LocalUnlockAuth { VERIFIED, DENIED, FALLBACK_TO_PRF }
 
+    private var wrapKeyForSlot: ((Int) -> SecretKey)? = null
+    private var forgetWrapKeyForSlot: ((Int) -> Unit)? = null
+
     constructor(context: Context) : this(
         context,
         { context.appEntryPoint.strongBoxSecurityManager().getOrCreateSymmetricKey(WRAP_KEY_ALIAS, purgeIfUnrecoverable = false).first },
         forgetWrapKey = { context.appEntryPoint.strongBoxSecurityManager().deleteKey(WRAP_KEY_ALIAS) }
-    )
+    ) {
+        val manager = context.appEntryPoint.strongBoxSecurityManager()
+        wrapKeyForSlot = { slot ->
+            manager.getOrCreateSymmetricKey(wrapAlias(slot), purgeIfUnrecoverable = false).first
+        }
+        forgetWrapKeyForSlot = { slot -> manager.deleteKey(wrapAlias(slot)) }
+    }
 
     private val state = context.getSharedPreferences(STATE_FILE, Context.MODE_PRIVATE)
 
@@ -87,7 +96,8 @@ class BackupPasskey internal constructor(
         state.edit().clear().commit()
         // Nothing is wrapped with the Keystore key any more. One that exists but can no longer be loaded is never
         // replaced while it protects something, so left in place it made every new passkey fail to be kept.
-        runCatching(forgetWrapKey)
+        forgetSlot(0, allowLegacyDelete = true)
+        forgetSlot(1, allowLegacyDelete = true)
     }
 
     /** The key-slot for a new backup's [contentKey], or null when no passkey is set up (or its key can't be read). */
@@ -143,16 +153,16 @@ class BackupPasskey internal constructor(
         } ?: throw PasskeyException("This backup's passkey details are missing.")
         if (slot.rpId != null && slot.rpId != RP_ID) throw PasskeyException("This backup was made with a passkey for ${slot.rpId.take(60)}.")
 
-        val matchesLocalCache = withContext(Dispatchers.IO) {
+        val cachedSlot = withContext(Dispatchers.IO) {
             if (credential == state.getString(KEY_CREDENTIAL, null) && state.contains(KEY_WRAPPED)) {
                 val storedSalt = runCatching { state.getString(KEY_PRF_SALT, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
-                storedSalt != null && storedSalt.contentEquals(prfSalt)
+                if (storedSalt != null && storedSalt.contentEquals(prfSalt)) state.getInt(KEY_WRAP_SLOT, 0) else null
             } else {
-                false
+                null
             }
         }
-        if (matchesLocalCache) {
-            val currentWrapKey = withContext(Dispatchers.IO) { runCatching { wrapKey() }.getOrNull() }
+        if (cachedSlot != null) {
+            val currentWrapKey = withContext(Dispatchers.IO) { runCatching { keyForSlot(cachedSlot) }.getOrNull() }
             if (currentWrapKey != null) {
                 if (isKeyUserAuthenticated(currentWrapKey)) {
                     val cached = withContext(Dispatchers.IO) { runCatching { backupKey(currentWrapKey) }.getOrNull() }
@@ -196,30 +206,34 @@ class BackupPasskey internal constructor(
             MemorySanitizer.wipe(prfOutput)
         }
         val raw = kek.encoded
-        // A Keystore key left by an earlier Remove, wrapping nothing now: one that exists but can't be loaded is never
-        // replaced while it protects something, so it would refuse every new passkey.
+        // Never delete the active wrap key while stored metadata still depends on it.
         val hadExisting = state.contains(KEY_WRAPPED)
-        if (!hadExisting) runCatching(forgetWrapKey)
+        val previousSlot = state.getInt(KEY_WRAP_SLOT, 0)
+        val usesTwoAliases = wrapKeyForSlot != null && forgetWrapKeyForSlot != null
+        val targetSlot = if (hadExisting && usesTwoAliases) 1 - previousSlot else previousSlot
+        forgetSlot(targetSlot, allowLegacyDelete = !hadExisting)
         try {
             val (iv, wrapped) = try {
-                encryptWithWrapKey(raw)
+                encryptWithWrapKey(raw, targetSlot)
             } catch (e: Exception) {
-                if (isTransientKeystoreFailure(e)) throw e
-                // Replacing a passkey whose old wrap key became unrecoverable: clear the broken alias and retry.
-                runCatching(forgetWrapKey)
-                encryptWithWrapKey(raw)
+                if (!isPermanentKeystoreFailure(e)) throw e
+                // Replacing a passkey whose wrap key became unrecoverable: reset only the inactive staged slot.
+                forgetSlot(targetSlot, allowLegacyDelete = !hadExisting)
+                encryptWithWrapKey(raw, targetSlot)
             }
             val previousCredential = state.getString(KEY_CREDENTIAL, null)
             val previousSalt = state.getString(KEY_PRF_SALT, null)
             val previousWrapped = state.getString(KEY_WRAPPED, null)
             val previousIv = state.getString(KEY_WRAP_IV, null)
             val previousCreated = if (state.contains(KEY_CREATED)) state.getLong(KEY_CREATED, 0L) else null
+            val hadPreviousSlot = state.contains(KEY_WRAP_SLOT)
 
             val committed = state.edit()
                 .putString(KEY_CREDENTIAL, credentialId)
                 .putString(KEY_PRF_SALT, BackupCryptoEngine.encodeBase64(prfSalt))
                 .putString(KEY_WRAPPED, BackupCryptoEngine.encodeBase64(wrapped))
                 .putString(KEY_WRAP_IV, BackupCryptoEngine.encodeBase64(iv))
+                .putInt(KEY_WRAP_SLOT, targetSlot)
                 .putLong(KEY_CREATED, System.currentTimeMillis())
                 .commit()
             if (!committed) {
@@ -230,10 +244,14 @@ class BackupPasskey internal constructor(
                 if (previousSalt == null) rollback.remove(KEY_PRF_SALT) else rollback.putString(KEY_PRF_SALT, previousSalt)
                 if (previousWrapped == null) rollback.remove(KEY_WRAPPED) else rollback.putString(KEY_WRAPPED, previousWrapped)
                 if (previousIv == null) rollback.remove(KEY_WRAP_IV) else rollback.putString(KEY_WRAP_IV, previousIv)
+                if (!hadPreviousSlot) rollback.remove(KEY_WRAP_SLOT) else rollback.putInt(KEY_WRAP_SLOT, previousSlot)
                 if (previousCreated == null) rollback.remove(KEY_CREATED) else rollback.putLong(KEY_CREATED, previousCreated)
                 rollback.commit()
-                if (!hadExisting) runCatching(forgetWrapKey)
+                if (!hadExisting || targetSlot != previousSlot) forgetSlot(targetSlot, allowLegacyDelete = !hadExisting)
                 throw IOException("Failed to persist backup passkey metadata")
+            }
+            if (hadExisting && targetSlot != previousSlot) {
+                forgetSlot(previousSlot, allowLegacyDelete = true)
             }
         } catch (e: PasskeyException) {
             throw e
@@ -249,23 +267,46 @@ class BackupPasskey internal constructor(
         }
     }
 
-    private fun encryptWithWrapKey(raw: ByteArray): Pair<ByteArray, ByteArray> {
+    private fun wrapAlias(slot: Int): String = if (slot == 1) WRAP_KEY_ALIAS_ALT else WRAP_KEY_ALIAS
+
+    private fun keyForSlot(slot: Int): SecretKey = wrapKeyForSlot?.invoke(slot) ?: wrapKey()
+
+    private fun forgetSlot(slot: Int, allowLegacyDelete: Boolean) {
+        val bySlot = forgetWrapKeyForSlot
+        if (bySlot != null) {
+            runCatching { bySlot(slot) }
+        } else if (allowLegacyDelete) {
+            runCatching(forgetWrapKey)
+        }
+    }
+
+    private fun encryptWithWrapKey(raw: ByteArray, slot: Int): Pair<ByteArray, ByteArray> {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, wrapKey())
+        cipher.init(Cipher.ENCRYPT_MODE, keyForSlot(slot))
         return cipher.iv to cipher.doFinal(raw)
     }
 
-    private fun isTransientKeystoreFailure(error: Throwable): Boolean {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return false
+    private fun isPermanentKeystoreFailure(error: Throwable): Boolean {
         var cause: Throwable? = error
         while (cause != null) {
-            if (cause is android.security.KeyStoreException && cause.isTransientFailure) return true
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                cause is android.security.KeyStoreException &&
+                cause.isTransientFailure
+            ) {
+                return false
+            }
+            if (cause is android.security.keystore.KeyPermanentlyInvalidatedException ||
+                cause is java.security.UnrecoverableKeyException ||
+                cause is javax.crypto.AEADBadTagException
+            ) {
+                return true
+            }
             cause = cause.cause
         }
         return false
     }
 
-    private fun backupKey(key: SecretKey = wrapKey()): SecretKey? {
+    private fun backupKey(key: SecretKey = keyForSlot(state.getInt(KEY_WRAP_SLOT, 0))): SecretKey? {
         val wrapped = state.getString(KEY_WRAPPED, null)?.let(BackupCryptoEngine::decodeBase64) ?: return null
         val iv = state.getString(KEY_WRAP_IV, null)?.let(BackupCryptoEngine::decodeBase64) ?: return null
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -335,10 +376,12 @@ class BackupPasskey internal constructor(
 
         private const val STATE_FILE = "backup_passkey_state"
         private const val WRAP_KEY_ALIAS = "backup_passkey_wrap_key"
+        private const val WRAP_KEY_ALIAS_ALT = "backup_passkey_wrap_key_alt"
         private const val KEY_CREDENTIAL = "credential_id"
         private const val KEY_PRF_SALT = "prf_salt"
         private const val KEY_WRAPPED = "wrapped_key"
         private const val KEY_WRAP_IV = "wrapped_key_iv"
+        private const val KEY_WRAP_SLOT = "wrap_key_slot"
         private const val KEY_CREATED = "created_ms"
 
         private val random = SecureRandom()

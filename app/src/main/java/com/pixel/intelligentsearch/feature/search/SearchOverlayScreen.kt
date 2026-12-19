@@ -1060,7 +1060,7 @@ private fun SearchOverlayLifecycleEffects(
                         fadeJob.cancel()
                     }
                     if (session.backExit.generation.get() == exitGen) {
-                        actions.goToHomeScreen()
+                        finishWithoutTransition(context.findActivity())
                     }
                 }
                 session.backExit.job = job

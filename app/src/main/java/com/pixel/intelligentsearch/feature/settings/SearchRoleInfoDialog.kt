@@ -121,7 +121,6 @@ internal fun SearchRoleInfoDialog(
                             // Every command: selecting the app alone fails while it isn't on the search engine list.
                             val clip = android.content.ClipData.newPlainText("ADB Commands", com.pixel.intelligentsearch.core.system.SearchRoleManager.ADB_ACTIVATION_COMMANDS)
                             clipboard?.setPrimaryClip(clip)
-                            com.pixel.intelligentsearch.core.haptics.TactileSonicEngine.get(context).click(view)
                             Toast.makeText(context, "ADB commands copied to clipboard.", Toast.LENGTH_SHORT).show()
                         }) {
                             Text("Copy Commands")

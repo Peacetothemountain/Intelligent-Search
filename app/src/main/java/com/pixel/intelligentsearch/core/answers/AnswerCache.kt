@@ -81,7 +81,9 @@ class AnswerCache<V : Any>(
 
     /** Deletes the disk copies older than [ttlMs], which would never be used again. Touches the disk. */
     fun pruneExpired() {
-        disk?.pruneExpired(ttlMs, now())
+        synchronized(diskLock) {
+            disk?.pruneExpired(ttlMs, now())
+        }
     }
 
     /** Forgets everything kept, in memory and on disk. Touches the disk: call off the main thread. */

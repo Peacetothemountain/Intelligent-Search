@@ -1555,7 +1555,7 @@ class UnifiedSearchCoordinator @Inject constructor(
     /**
      * In-memory search for apps (< 1ms).
      */
-    fun searchApps(query: String, limit: Int = 12): List<AppItem> {
+    fun searchApps(query: String, limit: Int = 12, keep: ((AppItem) -> Boolean)? = null): List<AppItem> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
         val candidates = LinkedHashSet<SearchItem>(32)
@@ -1575,9 +1575,11 @@ class UnifiedSearchCoordinator @Inject constructor(
         for (item in candidates) {
             if (item.domain != SearchScoringEngine.EntityDomain.APPLICATION) continue
             if (isPrivateSpaceItemBlocked(item, isPrivateLocked)) continue
+            val app = item.payload as AppItem
+            if (keep != null && !keep(app)) continue
             val totalScore = scoreItemTotal(preparedQuery, item, shortcuts, now, learnedQuery)
             if (totalScore > 0f) {
-                scoredApps.add(ScoredCandidate(item.payload as AppItem, totalScore))
+                scoredApps.add(ScoredCandidate(app, totalScore))
             }
         }
         scoredApps.sortByDescending { it.score }

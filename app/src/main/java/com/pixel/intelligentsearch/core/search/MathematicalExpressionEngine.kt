@@ -21,6 +21,8 @@ import kotlin.math.*
  */
 object MathematicalExpressionEngine {
 
+    private const val MAX_EXPRESSION_LENGTH = 256
+
     @androidx.compose.runtime.Immutable
     sealed class MathEvaluationResult {
         data class Computation(val expression: String, val formattedResult: String, val numericValue: Double) : MathEvaluationResult()
@@ -44,7 +46,7 @@ object MathematicalExpressionEngine {
      * it doesn't list is converted with the built-in rates instead.
      */
     fun evaluate(rawQuery: String, currencyRates: () -> CurrencyRates = { CurrencyRates.BUILT_IN }): MathEvaluationResult? {
-        if (!mayBeMathOrConversion(rawQuery)) return null
+        if (rawQuery.length > MAX_EXPRESSION_LENGTH || !mayBeMathOrConversion(rawQuery)) return null
         val query = withoutQuestionWords(rawQuery)
         if (query.isEmpty()) return null
 

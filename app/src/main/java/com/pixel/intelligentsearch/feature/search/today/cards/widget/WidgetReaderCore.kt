@@ -193,7 +193,8 @@ internal class WidgetReaderCore(context: Context, private val sink: (widgetId: I
                 }
                 val n = adapter.count
                 count += n
-                for (i in 0 until n) {
+                val scanLimit = minOf(n, MAX_ROWS * 4)
+                for (i in 0 until scanLimit) {
                     if (items.size >= MAX_ROWS) break
                     val iv = adapter.getView(i, null, av)
                     layout(iv, if (av.width > 0) av.width else sizePx, 0)

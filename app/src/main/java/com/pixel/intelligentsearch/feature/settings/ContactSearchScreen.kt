@@ -28,8 +28,21 @@ import com.pixel.intelligentsearch.feature.search.ContactActions
 
 @Composable
 fun ContactSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
+    val context = LocalContext.current
     val viewModel = LocalSettingsViewModel.current
     var searchContacts by rememberSetting(SettingsManager.SEARCH_CONTACTS)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && searchContacts &&
+                context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                searchContacts = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val contactsRequest = rememberContactsRequest { granted ->
         searchContacts = granted
         if (granted) viewModel?.reindexContacts()

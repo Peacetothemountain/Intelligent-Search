@@ -400,7 +400,7 @@ internal fun SetupStatusCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 46.dp)
+                    .heightIn(min = 48.dp)
                     .then(
                         if (active) {
                             Modifier.clickable(role = Role.Button) {

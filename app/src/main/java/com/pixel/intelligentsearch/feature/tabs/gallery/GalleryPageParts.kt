@@ -126,7 +126,7 @@ internal fun GalleryTopBar(showTitle: Boolean, onBack: () -> Unit, onTitle: () -
             com.pixel.intelligentsearch.core.ui.FestiveChristmasTree(
                 size = if (themeMode.isFullChristmas) 36.dp else 32.dp,
                 ornate = themeMode.isFullChristmas,
-                onTap = {},
+                onTap = null,
                 modifier = Modifier.padding(end = 10.dp)
             )
         }

@@ -600,6 +600,7 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     // Remembered across recompositions so GalleryPreview isn't invalidated on unrelated page updates.
     val hostState = remember(state, fan, fanRects, listState, scenes, bars, density) {
         object : PreviewHost {
+            override val hostScope: kotlinx.coroutines.CoroutineScope get() = scope
             override val state = state
             override var phoneDark by mutableStateOf(phoneDark)
             override var backdrop by mutableStateOf(backdrop)

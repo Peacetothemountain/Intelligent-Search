@@ -262,11 +262,18 @@ fun WellbeingScreen(
         if (by > 0f) listState.animateScrollBy(by, Springs.spatial())
     }
 
-    val covered = view.recap || view.sheet != null
+    val activeRecapWeek = model?.let { m -> view.recapWeekStart?.takeIf { m.isWeekRecapReady(it) } ?: m.recapWeek[0] }
+    val recapReady = model != null && activeRecapWeek != null && view.recap && model.isWeekRecapReady(activeRecapWeek)
+    LaunchedEffect(load, model, recapReady) {
+        if (view.recap && (load is Load.NoAccess || (model != null && !recapReady))) {
+            view.recap = false
+        }
+    }
+    val covered = recapReady || view.sheet != null
     LaunchedEffect(covered) { chrome.setCovered(covered) }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(covered) { if (covered) focusManager.clearFocus(force = true) }
-    BackHandler(view.recap && view.sheet == null) { view.recap = false }
+    BackHandler(recapReady && view.sheet == null) { view.recap = false }
 
     val blurOn = rememberProgressiveBlurOn()
     val statusTop = pad.calculateTopPadding()

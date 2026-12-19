@@ -228,6 +228,7 @@ internal class FpCard(val look: Look, val seq: Int, clock: MotionClock) {
 /** What the preview asks of the page. */
 @Stable
 internal interface PreviewHost {
+    val hostScope: kotlinx.coroutines.CoroutineScope
     val state: GalleryState
     val phoneDark: Boolean
     val backdrop: Backdrop
@@ -338,29 +339,32 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         pv.comparing = false
         pv.endStack()
         scope.launch {
-            pv.search = false
-            pv.searchReveal.snapTo(0f)
-            pv.bare = false
-            pv.pageOffset.snapTo(0f)
-            val t = host.target(pv.look ?: look, pv.context)
-            if (t != null) {
-                pv.from = t.scene
-                pv.fromBar = t.bar
-                pv.decor = t.decor
-                pv.fromRadius = with(density) { 28.dp.toPx() }
-            } else {
-                pv.from = Rect(full.center, full.center)
-                pv.fromBar = null
-                pv.decor = Decor.None
+            try {
+                pv.search = false
+                pv.searchReveal.snapTo(0f)
+                pv.bare = false
+                pv.pageOffset.snapTo(0f)
+                val t = host.target(pv.look ?: look, pv.context)
+                if (t != null) {
+                    pv.from = t.scene
+                    pv.fromBar = t.bar
+                    pv.decor = t.decor
+                    pv.fromRadius = with(density) { 28.dp.toPx() }
+                } else {
+                    pv.from = Rect(full.center, full.center)
+                    pv.fromBar = null
+                    pv.decor = Decor.None
+                }
+                launch { pv.chrome.animateTo(0f, Springs.spatial()) }
+                launch { pv.barTravel.animateTo(0f, Springs.damped()) }
+                pv.bounds.animateTo(0f, Springs.damped())
+                pv.open = false
+                pv.applied = false
+                pv.designOverride = null
+                pv.peekDark = null
+            } finally {
+                pv.closing = false
             }
-            launch { pv.chrome.animateTo(0f, Springs.spatial()) }
-            launch { pv.barTravel.animateTo(0f, Springs.damped()) }
-            pv.bounds.animateTo(0f, Springs.damped())
-            pv.open = false
-            pv.closing = false
-            pv.applied = false
-            pv.designOverride = null
-            pv.peekDark = null
         }
     }
 
@@ -463,10 +467,12 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
         host.apply(chosenLook, asBefore) { result ->
             if (result !is Commit.Done) return@apply
             pv.applied = true
-            scope.launch {
+            host.hostScope.launch {
                 delay(450)
-                close()
-                snapshotFlow { pv.open }.first { !it }
+                if (pv.open) {
+                    close()
+                    snapshotFlow { pv.open }.first { !it }
+                }
                 host.snack(result.snack)
             }
         }
@@ -1071,7 +1077,7 @@ private fun PreviewControlsStrip(
                     else RoundedCornerShape(inner, 21.dp, 21.dp, inner)
                     Box(
                         Modifier
-                            .heightIn(min = 42.dp)
+                            .heightIn(min = 48.dp)
                             .bouncyClickable(shape, role = Role.RadioButton) { onSelectDesign(design) }
                             .background(if (on) scheme.secondaryContainer else Color.Transparent, shape)
                             .semantics {
@@ -1280,7 +1286,9 @@ private fun Toolbar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val look = pv.look ?: return
-    val on = state.isOn(look)
+    val override = pv.designOverride
+    val chosenLook = if (override != null && override != look.hero) look.copy(hero = override) else look
+    val on = state.isOn(chosenLook)
     val shape = RoundedCornerShape(if (lg) 28.dp else 32.dp)
     // The name rides the pager with the wallpaper and the bar: each look's name on its page, as far across this title
     // as its wallpaper is across the screen. Just one look: no count, no arrows.

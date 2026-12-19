@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -1234,7 +1235,7 @@ class BackupManager @Inject constructor(
         if (!editor.commit()) {
             // Fail closed rather than continuing into a half-restored state if storage writes are failing.
             Log.w("BackupManager", "Restored SharedPreferences could not be saved")
-            return@withContext 0
+            throw IOException("Couldn't save the restored settings.")
         }
         restoredCount += stagedRestored
         // Refresh SettingsManager's shared snapshot synchronously so collectors on Dispatchers.IO or

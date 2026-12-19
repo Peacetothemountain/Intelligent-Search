@@ -22,7 +22,13 @@ object WellbeingCatchUp {
     suspend fun run(context: Context) {
         val repo = WellbeingRepository(context)
         // A read that fails costs nothing: the phone keeps the records for days, and tomorrow's run reads them.
-        val read = runCatching { repo.load() }.getOrNull()
+        val read = try {
+            repo.load()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
         if (read == null && !repo.hasAccess()) cancel(context)
     }
 

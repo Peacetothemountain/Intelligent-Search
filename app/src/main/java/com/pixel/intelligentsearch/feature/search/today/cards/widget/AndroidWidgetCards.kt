@@ -198,6 +198,32 @@ internal class AndroidWidgetCards(
 
     /** Reads waiting briefly during a host-listening handoff; drained once listening starts or stops. Worker only. */
     private val deferred = LinkedHashSet<Int>()
+    private var readerDeathRetries = 0
+    private var deferredRetryScheduled = false
+    private var viewsRebindScheduled = false
+
+    private val retryDeferred = Runnable {
+        deferredRetryScheduled = false
+        if (liveOn || deferred.isEmpty()) return@Runnable
+        val ids = deferred.toList()
+        deferred.clear()
+        refreshNow(ids)
+    }
+
+    private val delayedViewsBind = Runnable {
+        viewsRebindScheduled = false
+        if (liveOn && readerMode == ReaderMode.NONE && pendingRemoteViews.isNotEmpty()) {
+            bind(ReaderMode.VIEWS)
+        }
+    }
+
+    private fun scheduleDeferredRetry() {
+        if (liveOn || deferred.isEmpty() || deferredRetryScheduled) return
+        if (readerDeathRetries >= 2) return
+        readerDeathRetries++
+        deferredRetryScheduled = true
+        worker.postDelayed(retryDeferred, 450L)
+    }
 
     /**
      * A live widget starts showing. The first starts the host listening, so every live widget gets its app's updates
@@ -598,7 +624,8 @@ internal class AndroidWidgetCards(
                 sendReadViews(r, id, rv)
             } else {
                 pendingRemoteViews[id] = rv
-                if (readerMode == ReaderMode.HOST) {
+                val wasHostMode = readerMode == ReaderMode.HOST
+                if (wasHostMode) {
                     val savedAwaiting = awaiting.toList()
                     val savedCapturing = liveCapturing.toList()
                     val savedRv = LinkedHashMap(pendingRemoteViews)
@@ -607,8 +634,14 @@ internal class AndroidWidgetCards(
                     liveCapturing += savedCapturing
                     pendingRemoteViews.putAll(savedRv)
                     restartCap()
+                    // Wait past WidgetReaderService.onDestroy()'s Process.killProcess so the fresh bind isn't torn down.
+                    if (!viewsRebindScheduled) {
+                        viewsRebindScheduled = true
+                        worker.postDelayed(delayedViewsBind, 450L)
+                    }
+                } else if (!viewsRebindScheduled) {
+                    bind(ReaderMode.VIEWS)
                 }
-                bind(ReaderMode.VIEWS)
             }
         }
     }
@@ -689,6 +722,7 @@ internal class AndroidWidgetCards(
             // Drop an oversized single RemoteViews payload without disrupting other cards' reads.
         } catch (_: RemoteException) {
             unbind(deferAwaiting = !liveOn)
+            if (!liveOn) scheduleDeferredRetry()
         }
     }
 
@@ -698,6 +732,7 @@ internal class AndroidWidgetCards(
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                 if (connection !== this || service == null) return
+                readerDeathRetries = 0
                 val r = Messenger(service)
                 reader = r
                 when (readerMode) {
@@ -715,11 +750,20 @@ internal class AndroidWidgetCards(
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                if (connection === this) reader = null
+                if (connection === this) {
+                    reader = null
+                    if (!liveOn && awaiting.isNotEmpty()) {
+                        unbind(deferAwaiting = true)
+                        scheduleDeferredRetry()
+                    }
+                }
             }
 
             override fun onBindingDied(name: ComponentName?) {
-                if (connection === this) unbind(deferAwaiting = true)
+                if (connection === this) {
+                    unbind(deferAwaiting = true)
+                    if (!liveOn) scheduleDeferredRetry()
+                }
             }
 
             override fun onNullBinding(name: ComponentName?) {
@@ -753,6 +797,8 @@ internal class AndroidWidgetCards(
     private fun unbind(deferAwaiting: Boolean = true, cancelCaptures: Boolean = true): Boolean {
         worker.removeCallbacks(cap)
         worker.removeCallbacks(grace)
+        worker.removeCallbacks(delayedViewsBind)
+        viewsRebindScheduled = false
         val wasHostMode = connection != null && readerMode == ReaderMode.HOST
         val conn = connection
         connection = null

@@ -710,7 +710,8 @@ internal class WallpaperStore(
                 map(old.substringBefore(':')).remove(old.substringAfter(':'))
             }
         }
-        thumbs.clear()
+        val retainedIds = users.keys.mapTo(HashSet(users.size)) { it.substringAfter(':') }
+        thumbs.keys.removeAll { it !in retainedIds }
         startedIds.clear()
         lock.withLock {
             for (job in bgThumbJobs) waiting.remove(job.first)
@@ -755,9 +756,21 @@ internal class WallpaperStore(
             } finally {
                 bitmap.recycle()
             }
+            pruneExportedPngs(file)
         }
         if (!file.isFile) throw IOException("Wallpaper file unavailable")
         return file
+    }
+
+    private fun pruneExportedPngs(keep: File) {
+        val exported = dir.listFiles { f ->
+            f.isFile && (f.name.endsWith("-full.png") || f.name.contains("-wide") && f.name.endsWith(".png"))
+        } ?: return
+        if (exported.size <= MAX_EXPORTED_PNGS) return
+        val toRemove = exported.filterNot { it == keep }.sortedByDescending { it.lastModified() }.drop(MAX_EXPORTED_PNGS - 1)
+        for (old in toRemove) {
+            runCatching { old.delete() }
+        }
     }
 
     companion object {
@@ -768,6 +781,7 @@ internal class WallpaperStore(
         private const val SPARE_CARDS = 6
         private const val SPARE_FULLS = 1
         private const val SPARE_STRIPS = 8
+        private const val MAX_EXPORTED_PNGS = 4
         /** A strip's picture: the whole wallpaper at this share of the screen's resolution (a strip is about a third of its width). */
         const val STRIP_SHARE = 0.36f
         private val fanLookIds: Set<String> by lazy { FAN_ORDER.toHashSet() }

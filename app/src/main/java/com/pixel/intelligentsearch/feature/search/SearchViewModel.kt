@@ -705,6 +705,8 @@ class SearchViewModel @Inject constructor(
                 val hasLocked = profiles.any { it.profileType == ProfileType.PRIVATE && it.isLocked }
                 val transitioned = previousLocked != null && hasLocked != previousLocked
                 if (hasLocked) {
+                    initialDataJob?.cancel()
+                    searchJob?.cancel()
                     unifiedSearchCoordinator.get().purgePrivateProfileItems()
                     _uiState.update { it.withoutPrivateProfile().copy(hasLockedPrivateSpace = true) }
                     if (transitioned) {
@@ -911,10 +913,13 @@ class SearchViewModel @Inject constructor(
                     limit = maxOf(8, needed)
                 )
 
-                _uiState.update { it.copy(
-                    allApps = allApps,
-                    recentApps = recentApps
-                ) }
+                _uiState.update { current ->
+                    val next = current.copy(
+                        allApps = allApps,
+                        recentApps = recentApps
+                    )
+                    if (current.hasLockedPrivateSpace) next.withoutPrivateProfile() else next
+                }
                 refreshPinned()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -1295,7 +1300,8 @@ class SearchViewModel @Inject constructor(
             else -> if (newQuery.startsWith("!")) 0 else newQuery.lastIndexOf("!")
         }
 
-        val fetchRemoteWeb = settings.searchWeb && _queryConfirmed.value && suggestsFor(newQuery, parsedBang, allowDiskRead = false)
+        val fetchRemoteWeb = com.pixel.intelligentsearch.core.security.NetworkPolicy.webSuggestionsAllowed(customPrefs) &&
+            _queryConfirmed.value && suggestsFor(newQuery, parsedBang, allowDiskRead = false)
         val remoteTarget = if (fetchRemoteWeb) newQuery else ""
         // Publish latestQueryForRemote before _uiState so any racing in-flight remote response sees the latest raw query.
         latestQueryForRemote = remoteTarget
@@ -1434,11 +1440,12 @@ class SearchViewModel @Inject constructor(
                 foundNothing = limited.scopedFoundNothing()
                 // With nothing of that kind found, what was typed ("@nasa") is searched on the web like any other
                 // query, so the web's suggestions already fetched for it stay.
-                limited.copy(
+                val updated = limited.copy(
                     lastQueryLatency = if (showPerfStats) System.currentTimeMillis() - startTime else 0L,
                     learnedPick = learnedPick,
                     webSuggestions = if (foundNothing) current.webSuggestions else emptyList()
                 )
+                if (current.hasLockedPrivateSpace) updated.withoutPrivateProfile() else updated
             }
             if (foundNothing && _uiState.value.query == newQuery && settings.searchWeb && _queryConfirmed.value &&
                 suggestsFor(newQuery)
@@ -1598,7 +1605,7 @@ class SearchViewModel @Inject constructor(
                 if (action.runsOnEnter) enterAction = row else guessedAction = row
             }
 
-            if (_uiState.value.hasLockedPrivateSpace && newQuery.lowercase(java.util.Locale.ROOT) in PRIVATE_SPACE_UNLOCK_QUERIES) {
+            if (_uiState.value.hasLockedPrivateSpace && typed.lowercase(java.util.Locale.ROOT) in PRIVATE_SPACE_UNLOCK_QUERIES) {
                 directActions.add(
                     DirectAction(
                         title = "Unlock Private Space",
@@ -1747,7 +1754,7 @@ class SearchViewModel @Inject constructor(
                         emptyList()
                     }
                 }
-                current.copy(
+                val updated = current.copy(
                     filteredApps = resolvedApps,
                     contacts = shownContacts,
                     files = shownFiles,
@@ -1766,6 +1773,7 @@ class SearchViewModel @Inject constructor(
                     lastQueryLatency = if (showPerfStats) elapsed else 0L,
                     learnedPick = learnedPick
                 )
+                if (current.hasLockedPrivateSpace) updated.withoutPrivateProfile() else updated
             }
             ready.complete(Unit)
 

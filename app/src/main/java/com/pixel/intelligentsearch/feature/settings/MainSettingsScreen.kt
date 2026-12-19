@@ -378,7 +378,10 @@ fun MainSettingsScreen(
                                     val intent = Intent(Intent.ACTION_VIEW, "https://myactivity.google.com/myactivity".toUri())
                                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     context.startActivity(intent)
-                                } catch (_: Throwable) {}
+                                } catch (e: Exception) {
+                                    android.util.Log.w("IntelligentSearch", "Could not open Google Activity", e)
+                                    android.widget.Toast.makeText(context, "Couldn't open Google Activity.", android.widget.Toast.LENGTH_SHORT).show()
+                                }
                             },
                             showDivider = false,
                         )
@@ -404,6 +407,7 @@ fun MainSettingsScreen(
                                         resolver.intentFor(context, destination)?.let(context::startActivity)
                                     } catch (e: Exception) {
                                         android.util.Log.w("IntelligentSearch", "Could not open browser history", e)
+                                        android.widget.Toast.makeText(context, "Couldn't open browser history.", android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             }

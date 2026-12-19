@@ -314,6 +314,8 @@ internal fun AutoBackupCard(
                                 pendingPassphrase = ""
                                 pendingWantsPassphrase = false
                                 folderPicker.launch(null)
+                            } else if (chosen != null && chosen.length < AutoBackup.MIN_PASSPHRASE_LENGTH && passkeySetUp) {
+                                publishStatus("Use a passphrase of at least ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters, or leave it blank to use your passkey.", true)
                             } else if (chosen == null || chosen.length < AutoBackup.MIN_PASSPHRASE_LENGTH) {
                                 showInlinePassphrasePrompt = true
                             } else {

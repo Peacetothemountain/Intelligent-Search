@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -70,6 +71,8 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -220,7 +223,7 @@ internal fun InternalStorageHero(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         // Hero numeric readout row (wraps cleanly at 2x font scale or narrow widths without clipping)
         FlowRow(
@@ -261,6 +264,7 @@ internal fun InternalStorageHero(
             )
         }
 
+        Spacer(modifier = Modifier.height(10.dp))
         val density = LocalDensity.current
         val stageShape = RoundedCornerShape(16.dp)
 
@@ -385,46 +389,72 @@ private fun StorageSegmentRuler(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(5.dp)
-            .clip(CircleShape),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+            .height(48.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         for (i in 0 until reading.usedCount) {
             val weight = (reading.gbs[i] / total).coerceAtLeast(0.028f)
             val color = palette.roleColor(reading.roles[i], isLowSpace && i == 0)
             val dimmed = pickedIndex >= 0 && pickedIndex != i
+            val isPicked = pickedIndex == i
+            val segLabel = "${reading.names[i]}, ${formatStorageCategorySize(reading.rawGbs[i])}"
             Box(
                 modifier = Modifier
                     .weight(weight)
                     .fillMaxHeight()
-                    .graphicsLayer { alpha = if (dimmed) 0.22f else 1f }
-                    .clip(CircleShape)
-                    .background(color)
+                    .semantics {
+                        contentDescription = segLabel
+                        selected = isPicked
+                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         role = Role.Button,
                         onClick = { onPick(i) }
-                    )
-            )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .graphicsLayer { alpha = if (dimmed) 0.22f else 1f }
+                        .clip(CircleShape)
+                        .background(color)
+                )
+            }
         }
         val freeIdx = reading.usedCount
         val freeWeight = (reading.freeGb / total).coerceAtLeast(0.04f)
         val freeDimmed = pickedIndex >= 0 && pickedIndex != freeIdx
+        val freePicked = pickedIndex == freeIdx
+        val freeLabel = "Free, ${formatStorageCategorySize(reading.rawGbs[freeIdx])}"
         Box(
             modifier = Modifier
                 .weight(freeWeight)
                 .fillMaxHeight()
-                .graphicsLayer { alpha = if (freeDimmed) 0.22f else 1f }
-                .clip(CircleShape)
-                .background(palette.freeChip)
+                .semantics {
+                    contentDescription = freeLabel
+                    selected = freePicked
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     role = Role.Button,
                     onClick = { onPick(freeIdx) }
-                )
-        )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .graphicsLayer { alpha = if (freeDimmed) 0.22f else 1f }
+                    .clip(CircleShape)
+                    .background(palette.freeChip)
+            )
+        }
     }
 }
 
@@ -442,7 +472,7 @@ private fun StorageCategoryGrid(
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val columns = if (maxWidth < 250.dp || fontScale >= 1.55f) 1 else 2
         val rows = remember(categories, columns) { categories.chunked(columns) }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
             rows.forEachIndexed { rowIdx, group ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -456,16 +486,21 @@ private fun StorageCategoryGrid(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isPicked) dotColor.copy(alpha = if (palette.isDark) 0.14f else 0.10f) else Color.Transparent)
                                 .graphicsLayer { alpha = if (isDimmed) 0.36f else 1f }
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "${cat.name}, ${formatStorageCategorySize(cat.gb)}"
+                                    selected = isPicked
+                                }
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     role = Role.Button,
                                     onClick = { onPick(idx) }
                                 )
-                                .padding(horizontal = 4.dp, vertical = 5.dp),
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -512,13 +547,15 @@ internal class StorageOrbReading(
     val usedCount: Int,
     val names: Array<String>,
     val gbs: FloatArray,
-    val roles: Array<StorageCategory.Role>
+    val roles: Array<StorageCategory.Role>,
+    val rawGbs: DoubleArray = DoubleArray(gbs.size) { gbs[it].toDouble() }
 )
 
 private fun StorageSnapshot.toOrbReading(): StorageOrbReading {
     val clamped = categories.take(StorageOrbScene.MAX_USED)
     val n = clamped.size
     val names = Array(n + 1) { i -> if (i < n) clamped[i].name else "Free" }
+    val rawGbs = DoubleArray(n + 1) { i -> if (i < n) clamped[i].gb.coerceAtLeast(0.0) else freeGb.coerceAtLeast(0.0) }
     val gbs = FloatArray(n + 1) { i -> if (i < n) clamped[i].gb.toFloat().coerceAtLeast(0.05f) else freeGb.toFloat().coerceAtLeast(0f) }
     val roles = Array(n) { i -> clamped[i].role }
     return StorageOrbReading(
@@ -529,7 +566,8 @@ private fun StorageSnapshot.toOrbReading(): StorageOrbReading {
         usedCount = n,
         names = names,
         gbs = gbs,
-        roles = roles
+        roles = roles,
+        rawGbs = rawGbs
     )
 }
 
@@ -1914,10 +1952,15 @@ internal class StorageOrbPainter(
         val coreSxPx = coreSxDp * density
         val coreSyPx = coreSyDp * density
         val coreRPx = max(1f, coreScreenRDp * density)
+        var roleHash = reading.usedCount.toLong()
+        for (i in 0 until reading.usedCount) {
+            roleHash = roleHash * 31L + reading.roles[i].ordinal
+        }
         val key = (wDp.toBits().toLong() shl 32) xor
             (hDp.toBits().toLong() and 0xFFFFFFFFL) xor
             (if (isDark) 0x101L else 0x202L) xor
             (if (isLowSpace) 0x404L else 0L) xor
+            (roleHash shl 12) xor
             palette.apps.toArgb().toLong()
 
         if (key != cachedFallbackKey) {

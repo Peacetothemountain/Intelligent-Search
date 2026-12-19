@@ -372,9 +372,15 @@ class MultiProfileManager @Inject constructor(
         val descriptors = mutableListOf<ProfileDescriptor>()
         val currentUser = Process.myUserHandle()
 
+        val previousByUser = _profilesState.value.associateBy { it.userHandle }
         for (user in profiles) {
-            val type = resolveProfileType(user, currentUser)
-            val isQuiet = try { um.isQuietModeEnabled(user) } catch (_: Exception) { false }
+            val type = resolveProfileType(user, currentUser, previousByUser[user]?.profileType) ?: continue
+            val isQuiet = try {
+                um.isQuietModeEnabled(user)
+            } catch (_: Exception) {
+                // Fail closed for Private Space (and any secondary profile) so errors never expose locked apps.
+                type == ProfileType.PRIVATE || previousByUser[user]?.isLocked == true
+            }
             val label = resolveProfileLabel(user, type)
 
             descriptors.add(
@@ -393,12 +399,12 @@ class MultiProfileManager @Inject constructor(
         return descriptors
     }
 
-    private fun resolveProfileType(user: UserHandle, currentUser: UserHandle): ProfileType {
+    private fun resolveProfileType(user: UserHandle, currentUser: UserHandle, cachedType: ProfileType? = null): ProfileType? {
         if (user == currentUser) return ProfileType.PERSONAL
 
         // Android 15+ exposes the profile's user type through LauncherUserInfo. UserManager's
         // isPrivateProfile()/isManagedProfile() describe the *calling* user rather than [user], so they
-        // cannot classify other profiles.
+        // cannot classify other profiles. Never default an unclassifiable API 35+ secondary profile to WORK.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && launcherApps != null) {
             try {
                 when (launcherApps.getLauncherUserInfo(user)?.userType) {
@@ -407,6 +413,7 @@ class MultiProfileManager @Inject constructor(
                     USER_TYPE_CLONE -> return ProfileType.CLONE
                 }
             } catch (_: Throwable) {}
+            return cachedType
         }
 
         // Before Android 15 the only secondary profile LauncherApps exposes is effectively a work profile.
@@ -620,10 +627,9 @@ class MultiProfileManager @Inject constructor(
         val la = launcherApps
 
         if (targetUser != me) {
-            val privateDesc = _profilesState.value.firstOrNull {
-                it.userHandle == targetUser && it.profileType == ProfileType.PRIVATE
-            }
-            if (privateDesc != null && isProfileLockedLive(privateDesc)) {
+            val descriptors = _profilesState.value.ifEmpty { refreshProfiles() }
+            val userDesc = descriptors.firstOrNull { it.userHandle == targetUser } ?: return null
+            if (userDesc.profileType == ProfileType.PRIVATE && isProfileLockedLive(userDesc)) {
                 privateSpaceLockedCache.set(true)
                 return null
             }
@@ -647,22 +653,19 @@ class MultiProfileManager @Inject constructor(
             } else {
                 null
             }
-        } ?: run {
+        }
+        if (raw == null && targetUser != me) return null
+        val fallbackRaw = raw ?: run {
             com.pixel.intelligentsearch.App.markExternalAppResourcesLoaded()
-            val baseIcon: Drawable? = (if (activityName != null && targetUser == me) {
+            (if (activityName != null) {
                 runCatching { pm.getActivityIcon(ComponentName(packageName, activityName)) }.getOrNull()
             } else null)
                 ?: runCatching { pm.getApplicationIcon(packageName) }.getOrNull()
                 ?: runCatching { pm.defaultActivityIcon }.getOrNull()
-            if (baseIcon != null && targetUser != me) {
-                runCatching { pm.getUserBadgedIcon(baseIcon, targetUser) }.getOrDefault(baseIcon)
-            } else {
-                baseIcon
-            }
         }
 
-        if (raw == null) return null
-        return runCatching { compactAppIcon(raw, appContext.resources) }.getOrElse {
+        if (fallbackRaw == null) return null
+        return runCatching { compactAppIcon(fallbackRaw, appContext.resources) }.getOrElse {
             runCatching { compactAppIcon(pm.defaultActivityIcon, appContext.resources) }.getOrNull()
         }
     }
@@ -701,15 +704,14 @@ class MultiProfileManager @Inject constructor(
                 }
             }
         }
-        val fallbackUser = nonPersonal.firstOrNull { it.profileType != ProfileType.PRIVATE || !it.isLocked }?.userHandle
-            ?: return null
-        return loadActivityBadgedIcon(packageName, activityName, fallbackUser)
+        return null
     }
 
     private fun isProfileLockedLive(desc: ProfileDescriptor): Boolean = try {
-        userManager?.isQuietModeEnabled(desc.userHandle) ?: desc.isLocked
+        userManager?.isQuietModeEnabled(desc.userHandle)
+            ?: (desc.profileType == ProfileType.PRIVATE || desc.isLocked)
     } catch (_: Exception) {
-        desc.isLocked
+        if (desc.profileType == ProfileType.PRIVATE) true else desc.isLocked
     }
 
     /**

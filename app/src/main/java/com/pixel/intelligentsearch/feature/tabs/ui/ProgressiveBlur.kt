@@ -169,7 +169,7 @@ private class Band(
             full = IntSize.Zero
             return false
         }
-        val ready = usesShaderFade || fade != null
+        val ready = usesShaderFade || (fade != null && faded != null)
         if (newFull == full && h == lastH && density.density == lastDensity && ready) return true
         full = newFull
         lastH = h
@@ -194,9 +194,14 @@ private class Band(
             usesShaderFade = true
             fade = null
         } else {
+            if (faded == null) {
+                usesShaderFade = false
+                fade = null
+                return false
+            }
             usesShaderFade = false
             blurred.renderEffect = blur
-            faded?.compositingStrategy = CompositingStrategy.Offscreen
+            faded.compositingStrategy = CompositingStrategy.Offscreen
             val edge = if (fromTop) 0f else h
             fun at(f: Float) = if (fromTop) f * h else h - f * h
             fade = if (fadeEdge) {

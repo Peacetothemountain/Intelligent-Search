@@ -12,6 +12,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.toArgb
+import kotlinx.coroutines.flow.update
 import com.pixel.intelligentsearch.core.data.widget.DEFAULT_LOCKED_PILL_COLOR
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -105,7 +106,7 @@ object DynamicThemeDetector {
             cachedDarkWidgetColors = null
             cachedLightWidgetColors = null
         }
-        _paletteVersion.value = _paletteVersion.value + 1
+        _paletteVersion.update { it + 1 }
     }
 
     @Volatile

@@ -37,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -182,8 +183,32 @@ internal fun BackupRestoreScreen(
     suspend fun refreshSavedOnChip() {
         isPassphraseSavedOnChip = withContext(Dispatchers.IO) { viewModel?.hasSavedPassphraseOnSecurityChip() } == true
     }
+    var resolvingPassphrase by remember { mutableStateOf(false) }
+    var activeAuthSignal by remember { mutableStateOf<android.os.CancellationSignal?>(null) }
+    DisposableEffect(Unit) {
+        val appContext = context.applicationContext
+        onDispose {
+            activeAuthSignal?.cancel()
+            activeAuthSignal = null
+            resolvingPassphrase = false
+            pendingExport?.let { req ->
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    deleteIfNothingWritten(appContext, req.uri)
+                }
+            }
+        }
+    }
     LaunchedEffect(isScreenUnlocked) {
-        if (!isScreenUnlocked) return@LaunchedEffect
+        if (!isScreenUnlocked) {
+            activeAuthSignal?.cancel()
+            activeAuthSignal = null
+            resolvingPassphrase = false
+            pendingExport?.let { req ->
+                pendingExport = null
+                withContext(NonCancellable + Dispatchers.IO) { deleteIfNothingWritten(context.applicationContext, req.uri) }
+            }
+            return@LaunchedEffect
+        }
         refreshSavedOnChip()
     }
 
@@ -296,32 +321,49 @@ internal fun BackupRestoreScreen(
     // [forBackup] refuses a saved passphrase shorter than a backup allows (one saved before the minimum existed)
     // and says so, since the user can't see what is saved; a typed one goes to [onReady] for the caller to check.
     fun withPassphrase(forBackup: Boolean = false, onUnavailable: (() -> Unit)? = null, onReady: (String?) -> Unit) {
+        if (resolvingPassphrase) return
         val typed = passphraseField.text.toString()
         if (typed.isNotBlank() || !isPassphraseSavedOnChip) {
             onReady(typed.ifBlank { null })
             return
         }
+        resolvingPassphrase = true
+        fun finish(block: () -> Unit) {
+            activeAuthSignal = null
+            resolvingPassphrase = false
+            block()
+        }
         fun load(afterPrompt: Boolean) {
             coroutineScope.launch {
                 val saved = withContext(Dispatchers.IO) { viewModel?.getSavedPassphraseFromSecurityChip() }
                 when {
-                    !saved.isNullOrBlank() && forBackup && saved.length < AutoBackup.MIN_PASSPHRASE_LENGTH -> showStatus(
-                        "The passphrase saved to $keyHolder is shorter than ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters. Type a longer one and save it.",
-                        true
-                    )
-                    !saved.isNullOrBlank() -> onReady(saved)
-                    !afterPrompt && activity != null -> context.appEntryPoint.biometricSearchGate().authenticate(
-                        activity = activity,
-                        title = "Verify It’s You",
-                        subtitle = "To Use the Passphrase Saved to $keyHolder.",
-                        onSuccess = { load(afterPrompt = true) },
-                        onFailure = {
-                            if (onUnavailable != null) onUnavailable() else showStatus("Verify it’s you to use the saved passphrase.", true)
-                        },
-                        faceFirst = true,
-                    )
-                    onUnavailable != null -> onUnavailable()
-                    else -> showStatus("Couldn’t read the saved passphrase. Type it instead.", true)
+                    !saved.isNullOrBlank() && forBackup && saved.length < AutoBackup.MIN_PASSPHRASE_LENGTH -> finish {
+                        showStatus(
+                            "The passphrase saved to $keyHolder is shorter than ${AutoBackup.MIN_PASSPHRASE_LENGTH} characters. Type a longer one and save it.",
+                            true
+                        )
+                    }
+                    !saved.isNullOrBlank() -> finish { onReady(saved) }
+                    !afterPrompt && activity != null -> {
+                        activeAuthSignal?.cancel()
+                        activeAuthSignal = context.appEntryPoint.biometricSearchGate().authenticate(
+                            activity = activity,
+                            title = "Verify It’s You",
+                            subtitle = "To Use the Passphrase Saved to $keyHolder.",
+                            onSuccess = {
+                                activeAuthSignal = null
+                                load(afterPrompt = true)
+                            },
+                            onFailure = {
+                                finish {
+                                    if (onUnavailable != null) onUnavailable() else showStatus("Verify it’s you to use the saved passphrase.", true)
+                                }
+                            },
+                            faceFirst = true,
+                        )
+                    }
+                    onUnavailable != null -> finish { onUnavailable() }
+                    else -> finish { showStatus("Couldn’t read the saved passphrase. Type it instead.", true) }
                 }
             }
         }
@@ -598,9 +640,15 @@ internal fun BackupRestoreScreen(
                 onPassphraseSavedOnChip = { isPassphraseSavedOnChip = true },
                 onAutoBackupRekeyed = { autoBackupRevision++ },
                 onPassphraseCleared = {
-                    viewModel?.clearSavedPassphraseFromSecurityChip()
-                    isPassphraseSavedOnChip = false
-                    showStatus("Passphrase removed from $keyHolder.", false)
+                    coroutineScope.launch {
+                        val cleared = viewModel?.clearSavedPassphraseFromSecurityChipResult() == true
+                        refreshSavedOnChip()
+                        if (cleared) {
+                            showStatus("Passphrase removed from $keyHolder.", false)
+                        } else {
+                            showStatus("Couldn’t completely remove the saved passphrase from $keyHolder.", true)
+                        }
+                    }
                 },
                 onRefreshSavedOnChip = { refreshSavedOnChip() }
             )
@@ -694,6 +742,13 @@ private fun PassphraseCard(
     val coroutineScope = rememberCoroutineScope()
     val hapticEngine = remember(context) { com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.get(context) }
     val passphrase by remember(passphraseField) { derivedStateOf { passphraseField.text.toString() } }
+    var saveAuthSignal by remember { mutableStateOf<android.os.CancellationSignal?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            saveAuthSignal?.cancel()
+            saveAuthSignal = null
+        }
+    }
     var passphraseVisible by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
@@ -850,12 +905,17 @@ private fun PassphraseCard(
                                                 onRefreshSavedOnChip()
                                             } else {
                                                 waitingForAuth = true
-                                                context.appEntryPoint.biometricSearchGate().authenticate(
+                                                saveAuthSignal?.cancel()
+                                                saveAuthSignal = context.appEntryPoint.biometricSearchGate().authenticate(
                                                     activity = currentActivity,
                                                     title = "Verify It’s You",
                                                     subtitle = "To Save the Passphrase to $keyHolder.",
-                                                    onSuccess = { save(afterPrompt = true) },
+                                                    onSuccess = {
+                                                        saveAuthSignal = null
+                                                        save(afterPrompt = true)
+                                                    },
                                                     onFailure = {
+                                                        saveAuthSignal = null
                                                         onStatusMessage("Verify it’s you to save the passphrase.", true)
                                                         coroutineScope.launch {
                                                             try {

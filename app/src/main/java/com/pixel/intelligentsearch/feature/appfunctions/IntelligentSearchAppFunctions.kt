@@ -140,9 +140,14 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
             val indexedHits = runCatching {
                 val coordinator = applicationContext.appEntryPoint.unifiedSearchCoordinator()
                 if (coordinator.hasIndexedApps()) {
-                    coordinator.searchApps(needle, limit = safeLimit + appSearchConfig.size + 4)
+                    coordinator.searchApps(
+                        query = needle,
+                        limit = safeLimit * 3,
+                        keep = { app ->
+                            app.packageName !in appSearchConfig && isPersonalProfileApp(app, personalUser)
+                        }
+                    )
                         .asSequence()
-                        .filter { it.packageName !in appSearchConfig && isPersonalProfileApp(it, personalUser) }
                         .distinctBy { it.packageName }
                         .take(safeLimit)
                         .map { AppSearchResult(name = it.name, packageName = it.packageName) }
@@ -225,21 +230,28 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
         if (allowed != true) return@withContext emptyList()
         val safeLimit = limit.coerceIn(1, 20)
         if (App.isFullWarmupStarted()) {
-            val indexedHits = runCatching {
+            val indexedHits = try {
                 val coordinator = applicationContext.appEntryPoint.unifiedSearchCoordinator()
-                if (!coordinator.hasIndexedFiles()) return@runCatching null
-                val files = coordinator.searchResultsOnly(
-                    rawQuery = needle,
-                    includeApps = false,
-                    includeContacts = false,
-                    includeFiles = true
-                ).files
-                files.asSequence()
-                    .distinctBy { it.uri.ifBlank { "${it.path}:${it.name}" } }
-                    .take(safeLimit)
-                    .map(::toFileSearchResult)
-                    .toList()
-            }.getOrNull()
+                if (!coordinator.hasIndexedFiles()) {
+                    null
+                } else {
+                    val files = coordinator.searchResultsOnly(
+                        rawQuery = needle,
+                        includeApps = false,
+                        includeContacts = false,
+                        includeFiles = true
+                    ).files
+                    files.asSequence()
+                        .distinctBy { it.uri.ifBlank { "${it.path}:${it.name}" } }
+                        .take(safeLimit)
+                        .map(::toFileSearchResult)
+                        .toList()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if (indexedHits != null) return@withContext indexedHits
         }
         fileSearchResults(

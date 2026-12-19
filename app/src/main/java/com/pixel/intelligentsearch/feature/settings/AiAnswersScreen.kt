@@ -547,12 +547,16 @@ private fun ApiKeySlotRow(
                         isBusy = true
                         scope.launch {
                             try {
-                                if (isRobolectric) {
+                                val ok = if (isRobolectric) {
                                     vault.remove(provider)
                                 } else {
                                     withContext(Dispatchers.IO) { vault.remove(provider) }
                                 }
-                                onChanged()
+                                if (ok) {
+                                    onChanged()
+                                } else {
+                                    Toast.makeText(context, "Couldn't remove the key on this phone.", Toast.LENGTH_SHORT).show()
+                                }
                             } finally {
                                 isBusy = false
                             }
@@ -579,13 +583,17 @@ private fun ApiKeySlotRow(
                             isBusy = true
                             scope.launch {
                                 try {
-                                    if (isRobolectric) {
+                                    val ok = if (isRobolectric) {
                                         vault.clearUnreadable(provider)
                                     } else {
                                         withContext(Dispatchers.IO) { vault.clearUnreadable(provider) }
                                     }
-                                    typed.clearText()
-                                    onChanged()
+                                    if (ok) {
+                                        typed.clearText()
+                                        onChanged()
+                                    } else {
+                                        Toast.makeText(context, "Couldn't clear the unreadable key on this phone.", Toast.LENGTH_SHORT).show()
+                                    }
                                 } finally {
                                     isBusy = false
                                 }

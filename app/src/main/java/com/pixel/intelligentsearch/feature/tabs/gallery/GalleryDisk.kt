@@ -134,7 +134,12 @@ internal object GalleryDisk {
 
     /** A built-in look by its id alone (its words and values come from this build); any other look in full. */
     private fun Look.toJson(): JSONObject {
-        if (origin == Origin.BuiltIn && BUILT_IN_LOOKS.any { it.id == id }) return JSONObject().put("ref", id)
+        val builtin = if (origin == Origin.BuiltIn) BUILT_IN_LOOKS.firstOrNull { it.id == id } else null
+        if (builtin != null) {
+            return JSONObject().put("ref", id).apply {
+                if (hero != builtin.hero) put("hero", hero.name)
+            }
+        }
         val q = search
         return JSONObject().apply {
             put("id", id); put("name", name); put("desc", desc); put("dyn", dyn); put("hero", hero.name)
@@ -153,7 +158,11 @@ internal object GalleryDisk {
     }
 
     private fun JSONObject.toLook(): Look {
-        if (has("ref")) return BUILT_IN_LOOKS.first { it.id == getString("ref") }
+        if (has("ref")) {
+            val base = BUILT_IN_LOOKS.first { it.id == getString("ref") }
+            val heroOverride = if (has("hero")) Design.entries.firstOrNull { it.name == optString("hero") } else null
+            return if (heroOverride != null && heroOverride != base.hero) base.copy(hero = heroOverride) else base
+        }
         val q = getJSONObject("search")
         return Look(
             id = getString("id"), name = getString("name"), desc = optString("desc"), dyn = getBoolean("dyn"),

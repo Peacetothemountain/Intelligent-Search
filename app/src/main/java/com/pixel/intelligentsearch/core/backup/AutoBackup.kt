@@ -50,12 +50,21 @@ class AutoBackup internal constructor(
     private val wrapKey: () -> SecretKey
 ) {
 
+    private var wrapKeyForSlot: ((Int) -> SecretKey)? = null
+    private var forgetWrapKeyForSlot: ((Int) -> Unit)? = null
+
     // Never replaced silently: a new key could not unwrap the stored one, and the job reports that instead.
     constructor(context: Context) : this(
         context,
         forgetWrapKey = { context.appEntryPoint.strongBoxSecurityManager().deleteKey(WRAP_KEY_ALIAS) },
         wrapKey = { context.appEntryPoint.strongBoxSecurityManager().getOrCreateSymmetricKey(WRAP_KEY_ALIAS, purgeIfUnrecoverable = false).first }
-    )
+    ) {
+        val manager = context.appEntryPoint.strongBoxSecurityManager()
+        wrapKeyForSlot = { slot ->
+            manager.getOrCreateSymmetricKey(wrapAlias(slot), purgeIfUnrecoverable = false).first
+        }
+        forgetWrapKeyForSlot = { slot -> manager.deleteKey(wrapAlias(slot)) }
+    }
 
     private val state = context.getSharedPreferences(STATE_FILE, Context.MODE_PRIVATE)
 
@@ -107,18 +116,20 @@ class AutoBackup internal constructor(
         return try {
             synchronized(configLock) {
                 val hadWrapped = state.contains(KEY_WRAPPED)
+                val previousSlot = state.getInt(KEY_WRAP_SLOT, 0)
                 val previousFolder = folderUri
-                // A Keystore key left by an earlier turn-off, wrapping nothing now: one that exists but can't be loaded is
-                // never replaced while it protects something, so it would refuse every new key.
-                if (!hadWrapped) runCatching(forgetWrapKey)
+                val usesTwoAliases = wrapKeyForSlot != null && forgetWrapKeyForSlot != null
+                val targetSlot = if (hadWrapped && usesTwoAliases) 1 - previousSlot else previousSlot
+                // Only clear an inactive alias: never delete the active wrap key while stored metadata still depends on it.
+                forgetSlot(targetSlot, allowLegacyDelete = !hadWrapped)
                 val wrapped = try {
                     try {
-                        wrap(raw)
+                        wrap(raw, targetSlot)
                     } catch (e: Exception) {
-                        if (isTransientKeystoreFailure(e)) throw e
-                        // Rekeying or replacing over a broken wrap key (e.g. after PASSKEY_ONLY): purge the unreadable alias and retry.
-                        runCatching(forgetWrapKey)
-                        wrap(raw)
+                        if (!isPermanentKeystoreFailure(e)) throw e
+                        // Retry on the inactive staged slot only; keep the previous active alias intact until commit succeeds.
+                        forgetSlot(targetSlot, allowLegacyDelete = !hadWrapped)
+                        wrap(raw, targetSlot)
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Could not protect the automatic backup key: ${e.javaClass.simpleName}")
@@ -131,19 +142,28 @@ class AutoBackup internal constructor(
                     )
                     true
                 }.getOrDefault(false)
+                if (!tookPermission && !hasPersistedFolderGrant(folder)) {
+                    Log.w(TAG, "Could not keep persisted access to the backup folder")
+                    if (!hadWrapped || targetSlot != previousSlot) forgetSlot(targetSlot, allowLegacyDelete = !hadWrapped)
+                    return false
+                }
                 val editor = state.edit()
                     .putBoolean(KEY_ENABLED, true)
                     .putString(KEY_FOLDER, folder.toString())
                     .putString(KEY_SALT, BackupCryptoEngine.encodeBase64(salt))
                     .putString(KEY_WRAPPED, BackupCryptoEngine.encodeBase64(wrapped.second))
                     .putString(KEY_WRAP_IV, BackupCryptoEngine.encodeBase64(wrapped.first))
+                    .putInt(KEY_WRAP_SLOT, targetSlot)
                 // A new passphrase mends only its own key: a lost folder or an unreadable passkey is still to be told.
                 if (!rekeying || lastFailure == PASSKEY_ONLY) editor.remove(KEY_LAST_FAILURE)
                 if (!editor.commit()) {
                     Log.w(TAG, "Could not commit automatic backup wrap metadata")
-                    if (!hadWrapped) runCatching(forgetWrapKey)
+                    if (!hadWrapped || targetSlot != previousSlot) forgetSlot(targetSlot, allowLegacyDelete = !hadWrapped)
                     if (tookPermission && previousFolder != folder) releaseFolderPermission(folder)
                     return false
+                }
+                if (hadWrapped && targetSlot != previousSlot && !operationLock.isLocked) {
+                    forgetSlot(previousSlot, allowLegacyDelete = true)
                 }
                 configGeneration.incrementAndGet()
                 schedule(context)
@@ -171,12 +191,17 @@ class AutoBackup internal constructor(
                 )
                 true
             }.getOrDefault(false)
+            if (!tookPermission && !hasPersistedFolderGrant(folder)) {
+                Log.w(TAG, "Could not keep persisted access to the backup folder")
+                return false
+            }
             val committed = state.edit()
                 .putBoolean(KEY_ENABLED, true)
                 .putString(KEY_FOLDER, folder.toString())
                 .remove(KEY_SALT)
                 .remove(KEY_WRAPPED)
                 .remove(KEY_WRAP_IV)
+                .remove(KEY_WRAP_SLOT)
                 .remove(KEY_LAST_FAILURE)
                 .commit()
             if (!committed) {
@@ -185,7 +210,10 @@ class AutoBackup internal constructor(
                 return false
             }
             configGeneration.incrementAndGet()
-            if (!operationLock.isLocked) runCatching(forgetWrapKey)
+            if (!operationLock.isLocked) {
+                forgetSlot(0, allowLegacyDelete = true)
+                forgetSlot(1, allowLegacyDelete = true)
+            }
             schedule(context)
             true
         }
@@ -251,7 +279,8 @@ class AutoBackup internal constructor(
             state.edit().clear().commit()
             // Nothing is wrapped with the Keystore key any more. A key that exists but can no longer be loaded is never
             // replaced while it protects something, so left in place it made turning backups on again fail for good.
-            runCatching(forgetWrapKey)
+            forgetSlot(0, allowLegacyDelete = true)
+            forgetSlot(1, allowLegacyDelete = true)
         }
     }
 
@@ -268,7 +297,12 @@ class AutoBackup internal constructor(
                 val salt = runCatching { state.getString(KEY_SALT, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
                 val wrapped = runCatching { state.getString(KEY_WRAPPED, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
                 val iv = runCatching { state.getString(KEY_WRAP_IV, null)?.let(BackupCryptoEngine::decodeBase64) }.getOrNull()
-                Triple(gen, uri, if (salt != null && wrapped != null && iv != null) Triple(salt, wrapped, iv) else null)
+                val slot = state.getInt(KEY_WRAP_SLOT, 0)
+                Triple(
+                    gen,
+                    uri,
+                    if (salt != null && wrapped != null && iv != null) Pair(Triple(salt, wrapped, iv), slot) else null
+                )
             }
             if (folder == null) return@withLock Result.failure(IllegalStateException("No backup folder"))
             val hasPassphraseKey = passphraseMaterial != null
@@ -283,7 +317,7 @@ class AutoBackup internal constructor(
                 // The passphrase's key can be lost with the Keystore key that wraps it; with a passkey as well, the backup
                 // is still made, for the passkey alone.
                 val raw = if (passphraseMaterial == null) null else try {
-                    unwrap(passphraseMaterial.third, passphraseMaterial.second)
+                    unwrap(passphraseMaterial.first.third, passphraseMaterial.first.second, passphraseMaterial.second)
                 } catch (e: Exception) {
                     if (!hasPasskey()) throw e
                     passphraseUnread = true
@@ -291,7 +325,7 @@ class AutoBackup internal constructor(
                     null
                 }
                 val passphraseKey = if (raw != null && passphraseMaterial != null) {
-                    SecretKeySpec(raw, "AES") to passphraseMaterial.first
+                    SecretKeySpec(raw, "AES") to passphraseMaterial.first.first
                 } else null
                 val writtenId = try {
                     val treeDoc = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
@@ -379,25 +413,58 @@ class AutoBackup internal constructor(
         }
     }
 
-    private fun isTransientKeystoreFailure(error: Throwable): Boolean {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return false
+    private fun hasPersistedFolderGrant(folder: Uri): Boolean = runCatching {
+        context.contentResolver.persistedUriPermissions.any {
+            it.uri == folder && it.isReadPermission && it.isWritePermission
+        }
+    }.getOrDefault(false)
+
+    private fun wrapAlias(slot: Int): String = if (slot == 1) WRAP_KEY_ALIAS_ALT else WRAP_KEY_ALIAS
+
+    private fun keyForSlot(slot: Int): SecretKey = wrapKeyForSlot?.invoke(slot) ?: wrapKey()
+
+    private fun forgetSlot(slot: Int, allowLegacyDelete: Boolean) {
+        val bySlot = forgetWrapKeyForSlot
+        if (bySlot != null) {
+            runCatching { bySlot(slot) }
+        } else if (allowLegacyDelete) {
+            runCatching(forgetWrapKey)
+        }
+    }
+
+    /**
+     * Only explicit permanent invalidation errors may purge or rotate a Keystore alias; unknown errors (including all
+     * failures on API 31/32 where [android.security.KeyStoreException.isTransientFailure] does not exist) fail closed.
+     */
+    private fun isPermanentKeystoreFailure(error: Throwable): Boolean {
         var cause: Throwable? = error
         while (cause != null) {
-            if (cause is android.security.KeyStoreException && cause.isTransientFailure) return true
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                cause is android.security.KeyStoreException &&
+                cause.isTransientFailure
+            ) {
+                return false
+            }
+            if (cause is android.security.keystore.KeyPermanentlyInvalidatedException ||
+                cause is java.security.UnrecoverableKeyException ||
+                cause is javax.crypto.AEADBadTagException
+            ) {
+                return true
+            }
             cause = cause.cause
         }
         return false
     }
 
-    private fun wrap(raw: ByteArray): Pair<ByteArray, ByteArray> {
+    private fun wrap(raw: ByteArray, slot: Int): Pair<ByteArray, ByteArray> {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, wrapKey())
+        cipher.init(Cipher.ENCRYPT_MODE, keyForSlot(slot))
         return cipher.iv to cipher.doFinal(raw)
     }
 
-    private fun unwrap(iv: ByteArray, wrapped: ByteArray): ByteArray {
+    private fun unwrap(iv: ByteArray, wrapped: ByteArray, slot: Int = state.getInt(KEY_WRAP_SLOT, 0)): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, wrapKey(), GCMParameterSpec(128, iv))
+        cipher.init(Cipher.DECRYPT_MODE, keyForSlot(slot), GCMParameterSpec(128, iv))
         return cipher.doFinal(wrapped)
     }
 
@@ -433,11 +500,13 @@ class AutoBackup internal constructor(
         )
         private const val STATE_FILE = "auto_backup_state"
         private const val WRAP_KEY_ALIAS = "auto_backup_wrap_key"
+        private const val WRAP_KEY_ALIAS_ALT = "auto_backup_wrap_key_alt"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_FOLDER = "folder_uri"
         private const val KEY_SALT = "salt"
         private const val KEY_WRAPPED = "wrapped_key"
         private const val KEY_WRAP_IV = "wrapped_key_iv"
+        private const val KEY_WRAP_SLOT = "wrap_key_slot"
         private const val KEY_LAST_SUCCESS = "last_success_ms"
         private const val KEY_LAST_FAILURE = "last_failure"
 

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -164,4 +165,8 @@ class SettingsViewModel @Inject constructor(
     fun clearSavedPassphraseFromSecurityChip() {
         viewModelScope.launch(Dispatchers.IO) { strongBoxSecurityManager.get().clearSavedPassphrase() }
     }
+
+    /** Deletes the saved passphrase off the main thread and reports whether prefs cleared cleanly. */
+    suspend fun clearSavedPassphraseFromSecurityChipResult(): Boolean =
+        withContext(Dispatchers.IO) { strongBoxSecurityManager.get().clearSavedPassphrase() }
 }

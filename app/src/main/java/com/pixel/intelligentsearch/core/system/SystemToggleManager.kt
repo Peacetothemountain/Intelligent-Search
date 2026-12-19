@@ -628,25 +628,32 @@ class SystemToggleManager @Inject constructor(
     fun isTorchEnabled(): Boolean = _isFlashlightOn.value
 
     fun toggleTorch(enabled: Boolean) {
-        try {
-            val cm = cameraManager ?: run {
-                _isFlashlightOn.value = false
+        val work = work@{
+            try {
+                val cm = cameraManager ?: run {
+                    _isFlashlightOn.value = false
+                    safeToast("Flashlight unavailable", Toast.LENGTH_SHORT)
+                    return@work
+                }
+                val camId = resolvePrimaryCameraId() ?: run {
+                    _isFlashlightOn.value = false
+                    safeToast("Flashlight unavailable", Toast.LENGTH_SHORT)
+                    return@work
+                }
+                cm.setTorchMode(camId, enabled)
+                _isFlashlightOn.value = enabled
+            } catch (se: SecurityException) {
+                Log.w(TAG, "Camera flashlight access restricted", se)
+                safeToast("The flashlight can’t be turned on from here.", Toast.LENGTH_SHORT)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to toggle torch", e)
                 safeToast("Flashlight unavailable", Toast.LENGTH_SHORT)
-                return
             }
-            val camId = resolvePrimaryCameraId() ?: run {
-                _isFlashlightOn.value = false
-                safeToast("Flashlight unavailable", Toast.LENGTH_SHORT)
-                return
-            }
-            cm.setTorchMode(camId, enabled)
-            _isFlashlightOn.value = enabled
-        } catch (se: SecurityException) {
-            Log.w(TAG, "Camera flashlight access restricted", se)
-            safeToast("The flashlight can’t be turned on from here.", Toast.LENGTH_SHORT)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to toggle torch", e)
-            safeToast("Flashlight unavailable", Toast.LENGTH_SHORT)
+        }
+        if (com.pixel.intelligentsearch.core.util.isRobolectricTest || Looper.myLooper() != Looper.getMainLooper()) {
+            work()
+        } else {
+            observerScope.launch(Dispatchers.IO) { work() }
         }
     }
 
@@ -746,15 +753,16 @@ class SystemToggleManager @Inject constructor(
 
     private fun seedWifiConnection() {
         try {
+            // Once registerNetworkCallback is active, onAvailable/onLost own activeWifiNetworks authoritatively.
+            if (networkCallback != null) return
             val wifiOn = checkWifiEnabled()
             val cm = connectivityManager ?: return
             val activeNet = if (wifiOn) cm.activeNetwork else null
             val hasWifi = activeNet != null &&
                 cm.getNetworkCapabilities(activeNet)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             synchronized(activeWifiNetworks) {
-                if (networkCallback == null) {
-                    activeWifiNetworks.clear()
-                }
+                if (networkCallback != null) return
+                activeWifiNetworks.clear()
                 if (hasWifi) {
                     activeWifiNetworks.add(activeNet)
                 }
@@ -762,7 +770,7 @@ class SystemToggleManager @Inject constructor(
             }
         } catch (_: Exception) {
             synchronized(activeWifiNetworks) {
-                _isWifiConnected.value = activeWifiNetworks.isNotEmpty()
+                if (networkCallback == null) _isWifiConnected.value = activeWifiNetworks.isNotEmpty()
             }
         }
     }

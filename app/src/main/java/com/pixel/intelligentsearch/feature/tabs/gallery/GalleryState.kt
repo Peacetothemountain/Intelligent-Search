@@ -333,7 +333,7 @@ internal class GalleryState(
     }
 
     /** [look] is what is on the phone now: the look that is on, or Yours Now (which is the settings as they are). */
-    fun isOn(look: Look): Boolean = look.id == current.id || look.id == GalleryLive.NOW_ID
+    fun isOn(look: Look): Boolean = (look.id == current.id && look.hero == current.hero) || look.id == GalleryLive.NOW_ID
 
     /** The current look needs saving before another replaces it: hand-made, pasted, or deleted from saved looks. */
     val currentUnsaved: Boolean get() = current.origin == Origin.Mine || current.origin == Origin.Shared || (current.origin == Origin.Saved && !isSaved(current))

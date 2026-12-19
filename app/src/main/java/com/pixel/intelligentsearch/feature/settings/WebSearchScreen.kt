@@ -247,7 +247,7 @@ fun WebSearchScreen(
  * Suggestions is on (and never under Tor), so the services they use are named here.
  */
 internal const val WEB_SUGGESTIONS_SUBTITLE =
-    "Sends What You Type to Your Search Engine for Suggestions, and to dictionaryapi.dev and Open-Meteo for Definitions and Weather."
+    "Sends What You Type to Your Search Engine for Suggestions, and to dictionaryapi.dev, Open-Meteo, and en.wikipedia.org for Definitions, Weather, and Summaries."
 
 /** AI Answers' row: what it does, or why it can't ask right now; it opens the page where it is set up. */
 @Composable

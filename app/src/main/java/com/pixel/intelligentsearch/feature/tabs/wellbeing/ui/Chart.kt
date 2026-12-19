@@ -477,6 +477,9 @@ private fun BarPlot(
         colOn.animateTo(if (sel != null) 1f else 0f, Springs.spatial())
     }
     val currentSel by rememberUpdatedState(sel)
+    val currentNear by rememberUpdatedState(::near)
+    val currentGutterPx by rememberUpdatedState(gutterPx)
+    val currentDens by rememberUpdatedState(dens)
     val measurer = rememberTextMeasurer()
     val labelStyle = remember(c.onSurfaceVariant) { WbType.label12.copy(color = c.onSurfaceVariant) }
     val dayTopLabel = remember(measurer, labelStyle, day) {
@@ -512,23 +515,34 @@ private fun BarPlot(
             }
             .pointerInput(p) {
                 detectTapGestures { o ->
-                    val slot = (size.width - gutterPx) / n
-                    val i = near(((o.x - gutterPx) / slot).toInt().coerceIn(0, n - 1)) ?: return@detectTapGestures
+                    val gPx = currentGutterPx
+                    val slot = (size.width - gPx) / n
+                    val i = currentNear(((o.x - gPx) / slot).toInt().coerceIn(0, n - 1)) ?: return@detectTapGestures
                     view.sel = if (currentSel == i) null else i
                 }
             }
             .pointerInput(p) {
                 detectHorizontalDragGestures(
                     onDragStart = { scrubbing = true },
-                    onDragEnd = { scrubbing = false; currentSel?.let { s0 -> val slot = (size.width - gutterPx) / n; scope.launch { colX.animateTo(gutterPx + s0 * slot - 3 * dens, Springs.fast()) } } },
+                    onDragEnd = {
+                        scrubbing = false
+                        currentSel?.let { s0 ->
+                            val gPx = currentGutterPx
+                            val d = currentDens
+                            val slot = (size.width - gPx) / n
+                            scope.launch { colX.animateTo(gPx + s0 * slot - 3 * d, Springs.fast()) }
+                        }
+                    },
                     onDragCancel = { scrubbing = false }
                 ) { change, _ ->
                     // Scrub: the column follows the finger exactly; the reading snaps hour by hour.
-                    val slot = (size.width - gutterPx) / n
+                    val gPx = currentGutterPx
+                    val d = currentDens
+                    val slot = (size.width - gPx) / n
                     val x = change.position.x
-                    val cx = (x - (slot + 6 * dens) / 2).coerceIn(gutterPx - 3 * dens, size.width - slot - 3 * dens)
+                    val cx = (x - (slot + 6 * d) / 2).coerceIn(gPx - 3 * d, size.width - slot - 3 * d)
                     scope.launch { colX.snapTo(cx) }
-                    val i = near(((x - gutterPx) / slot).toInt().coerceIn(0, n - 1))
+                    val i = currentNear(((x - gPx) / slot).toInt().coerceIn(0, n - 1))
                     if (i != null && i != currentSel) view.sel = i
                     change.consume()
                 }

@@ -356,6 +356,7 @@ internal class RamScene {
     internal fun sampleCurves(lineY: FloatArray, outlineY: FloatArray?, traceOutline: Boolean): Int {
         val leftX = left
         val rightX = right
+        if (rightX <= leftX || spread <= 0f) return 0
         val n = count
         val invSpread = 1f / spread
         val minY = top - 4f
@@ -562,6 +563,7 @@ internal class RamPainter {
             if (lineY.size < needed) lineY = FloatArray(needed)
             if (traceOutline && outlineY.size < needed) outlineY = FloatArray(needed)
             sampleCount = scene.sampleCurves(lineY, if (traceOutline) outlineY else null, traceOutline)
+            if (sampleCount < 2) return
 
             line.rewind()
             line.moveTo(left, lineY[0])

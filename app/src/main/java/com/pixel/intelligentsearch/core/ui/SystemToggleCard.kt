@@ -36,6 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
@@ -77,19 +80,27 @@ fun SystemToggleCard(
     val latestEnabled by rememberUpdatedState(toggleState.isEnabled)
     val latestSubtitle by rememberUpdatedState(toggleState.subtitle)
 
-    fun syncFromLive() {
-        val live = latestReadLiveState?.invoke()
-        if (live != null) {
-            isChecked = live.first
-            liveSubtitle = live.second
-        } else {
+    val liveScope = rememberCoroutineScope()
+    var syncJob by remember(toggleState.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun syncFromLive(delayMs: Long = 0L) {
+        val reader = latestReadLiveState
+        if (reader == null) {
             isChecked = latestEnabled
             liveSubtitle = latestSubtitle
+            return
+        }
+        syncJob?.cancel()
+        syncJob = liveScope.launch {
+            if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
+            val live = withContext(Dispatchers.IO) { reader() }
+            isChecked = live.first
+            liveSubtitle = live.second
         }
     }
 
     // Reconcile optimistic local state whenever external system service state changes
     LaunchedEffect(toggleState.isEnabled, toggleState.subtitle) {
+        syncJob?.cancel()
         isChecked = toggleState.isEnabled
         liveSubtitle = toggleState.subtitle
     }
@@ -306,7 +317,7 @@ fun SystemToggleCard(
                         sensoryEngine?.toggle(view)
                         toggleState.onToggle(newState)
                         if (!settingsOnly && latestReadLiveState != null) {
-                            syncFromLive()
+                            syncFromLive(delayMs = if (toggleState.id == "flashlight") 350L else 0L)
                         }
                     }
                 },
@@ -390,7 +401,7 @@ fun SystemToggleCard(
                         if (!settingsOnly) isChecked = newState
                         toggleState.onToggle(newState)
                         if (!settingsOnly && latestReadLiveState != null) {
-                            syncFromLive()
+                            syncFromLive(delayMs = if (toggleState.id == "flashlight") 350L else 0L)
                         }
                     },
                     modifier = Modifier.clearAndSetSemantics { }
@@ -492,7 +503,9 @@ fun VolumeSliderCard(
                 )
                 val sliderSteps = (safeMax - 1).coerceAtLeast(0)
                 val sliderState = remember(sliderSteps, safeMax) { SliderState(level, sliderSteps, 0f..safeMax.toFloat()) }
-                sliderState.value = level
+                LaunchedEffect(level) {
+                    if (sliderState.value != level) sliderState.value = level
+                }
                 Slider(
                     state = sliderState,
                     onValueChange = { newValue ->

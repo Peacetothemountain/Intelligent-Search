@@ -798,6 +798,13 @@ internal fun CatchUp(entries: List<IndexedNotification>, now: Long) {
                         Icon(icon, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
                     }
                 }
+                if (!entry.isDismissed && (entry.replyAction != null || entry.triageActions.isNotEmpty())) {
+                    com.pixel.intelligentsearch.feature.search.NotificationInlineTriageRow(
+                        entry = entry,
+                        allowDismiss = false,
+                        modifier = Modifier.padding(start = 60.dp, end = 8.dp, bottom = 8.dp)
+                    )
+                }
                 if (i < rows.lastIndex) {
                     Box(Modifier.fillMaxWidth().padding(start = 60.dp, end = 8.dp).height(1.dp).background(scheme.outlineVariant.copy(alpha = 0.5f)))
                 }

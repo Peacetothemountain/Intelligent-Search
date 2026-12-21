@@ -17,6 +17,7 @@ import javax.inject.Inject
 import com.pixel.intelligentsearch.core.data.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 
 /** Endings far more often meant as file names than web domains, even where they are also real TLDs (.zip, .mov). */
@@ -41,7 +42,15 @@ data class DirectAction(
     val iconType: String,
     val intent: android.content.Intent?,
     /** Opened instead when no app takes [intent]: any maps app when Google Maps is missing, a text without WhatsApp. */
-    val fallbackIntent: android.content.Intent? = null
+    val fallbackIntent: android.content.Intent? = null,
+    /** Text to copy directly on tap (used by offline Smart Clipboard color/math offers). */
+    val copyText: String? = null,
+    /** Optional ARGB color to display as a live circular swatch on the row. */
+    val swatchArgb: Int? = null,
+    /** When true, tapping this suggestion automatically dismisses it once executed. */
+    val autoDismissOnClick: Boolean = false,
+    /** Clean query string when [intent] came from [webSearchLaunch], so fallback routing never uses decorated subtitles. */
+    val webSearchQuery: String? = null
 )
 
 @androidx.compose.runtime.Immutable
@@ -290,6 +299,10 @@ class SearchViewModel @Inject constructor(
     /** Increments whenever the indexed app shortcuts change so Best Match cards refresh live shortcuts. */
     val shortcutsRevision: StateFlow<Long> = _shortcutsRevision.asStateFlow()
 
+    private val _personHubCorpusRevision = MutableStateFlow(0L)
+    /** Increments whenever contacts, calendar events, or files finish indexing so hoisted Person Hubs refresh. */
+    val personHubCorpusRevision: StateFlow<Long> = _personHubCorpusRevision.asStateFlow()
+
     private val _voiceRequests = MutableStateFlow(0)
     /**
      * Bumps for each request to start voice search as the screen opens (the assistant gesture with Start Assistant
@@ -432,16 +445,35 @@ class SearchViewModel @Inject constructor(
     /** One clipboard suggestion paired with a stable key identifying the clip it came from. */
     private data class ClipboardSuggestion(val action: DirectAction, val dismissKey: String)
 
+    /** In-memory snapshot of the last read non-sensitive clip so engine/web setting changes never re-read primaryClip. */
+    private data class CachedClipSnapshot(
+        val timestamp: Long,
+        val isImage: Boolean,
+        val imageKey: String = "",
+        val trimmedText: String = "",
+        val truncated: Boolean = false,
+        val remoteDevice: String? = null,
+        val flightConfidence: Float = 0f,
+        val addressConfidence: Float = 0f
+    )
+
+    private data class ClipboardCacheState(
+        val timestamp: Long = Long.MIN_VALUE,
+        val seq: Long = -1L,
+        val snapshot: CachedClipSnapshot? = null,
+        val engine: String? = null,
+        val customUrl: String? = null,
+        val webEnabled: Boolean? = null,
+        val suggestions: List<ClipboardSuggestion> = emptyList()
+    )
+
     @Volatile private var initialClipboardSuggestions: List<ClipboardSuggestion> = emptyList()
-    @Volatile private var lastReadClipTimestamp: Long = Long.MIN_VALUE
-    @Volatile private var lastReadClipEngine: String? = null
-    @Volatile private var lastReadClipCustomUrl: String? = null
-    @Volatile private var lastReadClipWeb: Boolean? = null
-    @Volatile private var cachedClipboardSuggestions: List<ClipboardSuggestion> = emptyList()
-    @Volatile private var clipboardDirty: Boolean = true
+    @Volatile private var clipboardCache: ClipboardCacheState = ClipboardCacheState()
+    private val clipboardChangeSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val clipboardMutex = kotlinx.coroutines.sync.Mutex()
     @Volatile private var clipboardListenerRegistered: Boolean = false
     private val clipboardChangedListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
-        clipboardDirty = true
+        clipboardChangeSeq.incrementAndGet()
     }
 
     private fun setClipboardListenerEnabled(enabled: Boolean) {
@@ -453,7 +485,11 @@ class SearchViewModel @Inject constructor(
             runCatching {
                 clipboard.addPrimaryClipChangedListener(clipboardChangedListener)
                 clipboardListenerRegistered = true
-                clipboardDirty = true
+                // Only force an initial read if Frame 0 has not already cached a valid clip timestamp;
+                // otherwise registering the listener ~100ms after cold start would cause a duplicate paste toast.
+                if (clipboardCache.timestamp == Long.MIN_VALUE) {
+                    clipboardChangeSeq.incrementAndGet()
+                }
             }
         } else {
             clipboardListenerRegistered = false
@@ -665,11 +701,22 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch {
             corpus.calendarRevision.collect { rev ->
                 if (rev > 0L) {
+                    _personHubCorpusRevision.update { it + 1 }
                     val state = _uiState.value
                     if (state.query.isNotBlank() && state.scoped == null) {
                         executeLocalSearch(state.query)
                     }
                 }
+            }
+        }
+        viewModelScope.launch {
+            corpus.contactsRevision.collect { rev ->
+                if (rev > 0L) _personHubCorpusRevision.update { it + 1 }
+            }
+        }
+        viewModelScope.launch {
+            corpus.filesRevision.collect { rev ->
+                if (rev > 0L) _personHubCorpusRevision.update { it + 1 }
             }
         }
         viewModelScope.launch {
@@ -983,6 +1030,14 @@ class SearchViewModel @Inject constructor(
     @Volatile
     private var dismissedClipKey: String? = null
 
+    /** Marks [rawText] copied by the app itself as already dismissed so it never triggers a ping-pong re-suggestion. */
+    fun suppressCopiedText(rawText: String) {
+        val trimmed = rawText.trim()
+        if (trimmed.isNotEmpty()) {
+            dismissedClipKey = "text:$trimmed"
+        }
+    }
+
     /**
      * Offers what is on the clipboard: open a link, call a number, search the text, or search an image with Lens
      * ([ClipboardLens]). Android hands the clipboard
@@ -994,12 +1049,10 @@ class SearchViewModel @Inject constructor(
         val suggestions = if (settings.smartClipboardSuggestions) {
             withContext(ioDispatcher) { readClipboardActions(settings) }
         } else {
-            lastReadClipTimestamp = Long.MIN_VALUE
-            lastReadClipEngine = null
-            lastReadClipCustomUrl = null
-            lastReadClipWeb = null
-            cachedClipboardSuggestions = emptyList()
-            clipboardDirty = true
+            clipboardMutex.withLock {
+                clipboardCache = ClipboardCacheState()
+                clipboardChangeSeq.incrementAndGet()
+            }
             emptyList()
         }
         val dismissed = dismissedClipKey
@@ -1017,111 +1070,299 @@ class SearchViewModel @Inject constructor(
         _uiState.update { if (it.query.isBlank()) it.copy(directActions = actions) else it }
     }
 
-    /** Stable identity for a clipboard image: raw system timestamp when present, else clip URI/hash fallback. */
-    private fun clipboardImageKey(
-        clipboard: android.content.ClipboardManager,
-        description: android.content.ClipDescription
-    ): String {
+    /** Stable identity for a clipboard image using ClipDescription metadata only (never reads primaryClip). */
+    private fun clipboardImageKey(description: android.content.ClipDescription): String {
         val ts = description.timestamp
         if (ts > 0L) return "image_ts:$ts"
-        val uri = runCatching {
-            val clip = clipboard.primaryClip
-            if (clip != null && clip.itemCount > 0) clip.getItemAt(0).uri?.toString() else null
-        }.getOrNull()
         val mime = ClipboardLens.imageType(description)
-        return if (uri != null) "image_uri:${uri.hashCode()}:$mime" else "image_desc:${description.label}:$mime"
+        return "image_desc:${description.label}:$mime"
     }
 
-    private fun readClipboardActions(settings: IntelligentSearchSettings): List<ClipboardSuggestion> {
+    private suspend fun readClipboardActions(settings: IntelligentSearchSettings): List<ClipboardSuggestion> =
+        clipboardMutex.withLock {
+            val seqAtStart = clipboardChangeSeq.get()
+            try {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                val desc = clipboard?.primaryClipDescription
+                if (clipboard == null || desc == null || !clipboard.hasPrimaryClip()) {
+                    clipboardCache = ClipboardCacheState(
+                        timestamp = Long.MIN_VALUE,
+                        seq = seqAtStart,
+                        engine = settings.searchEngine,
+                        customUrl = settings.customSearchEngineUrl,
+                        webEnabled = settings.searchWeb
+                    )
+                    return@withLock emptyList()
+                }
+                val clipTimestamp = desc.timestamp
+                val engine = settings.searchEngine
+                val customUrl = settings.customSearchEngineUrl
+                val webEnabled = settings.searchWeb
+                // Password managers mark copied secrets sensitive, and clips expire after 3 minutes.
+                // Check both on ClipDescription metadata BEFORE the cache shortcut or primaryClip read
+                // so expired cached clips clear promptly and zero paste toasts are ever triggered.
+                val isSensitive = ClipboardLens.isSensitive(desc)
+                if (isSensitive || com.pixel.intelligentsearch.core.search.ClipboardIntelligence.isExpired(clipTimestamp)) {
+                    clipboardCache = ClipboardCacheState(
+                        timestamp = clipTimestamp,
+                        seq = seqAtStart,
+                        engine = engine,
+                        customUrl = customUrl,
+                        webEnabled = webEnabled
+                    )
+                    return@withLock emptyList()
+                }
+                val cache = clipboardCache
+                val dirty = cache.seq != seqAtStart
+                val engineChanged = cache.engine != engine || cache.customUrl != customUrl || cache.webEnabled != webEnabled
+                // Compare ClipDescription.timestamp before calling primaryClip so Android 12+ doesn't fire
+                // repeated "pasted from your clipboard" toasts on overlay reopens or engine/web setting changes.
+                val mustReadClip = shouldReadPrimaryClip(clipTimestamp, cache.timestamp, dirty, engineChanged = false)
+                if (!mustReadClip) {
+                    if (!engineChanged) return@withLock cache.suggestions
+                    val cachedSnap = cache.snapshot
+                    if (cachedSnap != null) {
+                        val rebuilt = buildClipboardSuggestions(cachedSnap, desc, settings)
+                        clipboardCache = cache.copy(
+                            seq = seqAtStart,
+                            engine = engine,
+                            customUrl = customUrl,
+                            webEnabled = webEnabled,
+                            suggestions = rebuilt
+                        )
+                        return@withLock rebuilt
+                    }
+                    return@withLock emptyList()
+                }
+                if (ClipboardLens.isImage(desc)) {
+                    val snap = CachedClipSnapshot(
+                        timestamp = clipTimestamp,
+                        isImage = true,
+                        imageKey = clipboardImageKey(desc)
+                    )
+                    val built = buildClipboardSuggestions(snap, desc, settings)
+                    clipboardCache = ClipboardCacheState(
+                        timestamp = clipTimestamp,
+                        seq = seqAtStart,
+                        snapshot = snap,
+                        engine = engine,
+                        customUrl = customUrl,
+                        webEnabled = webEnabled,
+                        suggestions = built
+                    )
+                    return@withLock built
+                }
+                // Zero-toast guard: skip calling primaryClip entirely when the clip carries no readable text MIME type.
+                if (!com.pixel.intelligentsearch.core.search.ClipboardIntelligence.hasReadableTextMime(desc)) {
+                    clipboardCache = ClipboardCacheState(
+                        timestamp = clipTimestamp,
+                        seq = seqAtStart,
+                        engine = engine,
+                        customUrl = customUrl,
+                        webEnabled = webEnabled
+                    )
+                    return@withLock emptyList()
+                }
+                // Only the text the clip itself carries. Another app's content: URI would be read with this app's
+                // permissions (a contact's card) or could stream without end; a long clip is cut like any query.
+                val clip: CharSequence = clipboard.primaryClip?.getItemAt(0)?.text ?: ""
+                var end = minOf(clip.length, MAX_CLIP_CHARS)
+                if (end < clip.length && Character.isHighSurrogate(clip[end - 1])) end--
+                val text = clip.subSequence(0, end).toString()
+                val snap = if (text.isNotBlank()) {
+                    CachedClipSnapshot(
+                        timestamp = clipTimestamp,
+                        isImage = false,
+                        trimmedText = text.trim(),
+                        truncated = end < clip.length,
+                        remoteDevice = ClipboardLens.remoteDeviceName(desc),
+                        flightConfidence = com.pixel.intelligentsearch.core.search.ClipboardIntelligence.entityConfidence(
+                            desc, android.view.textclassifier.TextClassifier.TYPE_FLIGHT_NUMBER
+                        ),
+                        addressConfidence = com.pixel.intelligentsearch.core.search.ClipboardIntelligence.entityConfidence(
+                            desc, android.view.textclassifier.TextClassifier.TYPE_ADDRESS
+                        )
+                    )
+                } else null
+                val built = if (snap != null) buildClipboardSuggestions(snap, desc, settings) else emptyList()
+                clipboardCache = ClipboardCacheState(
+                    timestamp = clipTimestamp,
+                    seq = seqAtStart,
+                    snapshot = snap,
+                    engine = engine,
+                    customUrl = customUrl,
+                    webEnabled = webEnabled,
+                    suggestions = built
+                )
+                built
+            } catch (e: Exception) {
+                android.util.Log.w("IntelligentSearch", "Unexpected error", e)
+                emptyList()
+            }
+        }
+
+    private fun buildClipboardSuggestions(
+        snap: CachedClipSnapshot,
+        desc: android.content.ClipDescription,
+        settings: IntelligentSearchSettings
+    ): List<ClipboardSuggestion> {
         val clipboardActions = mutableListOf<ClipboardSuggestion>()
-        try {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-            val desc = clipboard?.primaryClipDescription
-            if (clipboard == null || desc == null || !clipboard.hasPrimaryClip()) {
-                lastReadClipTimestamp = Long.MIN_VALUE
-                lastReadClipEngine = settings.searchEngine
-                lastReadClipCustomUrl = settings.customSearchEngineUrl
-                lastReadClipWeb = settings.searchWeb
-                cachedClipboardSuggestions = emptyList()
-                clipboardDirty = false
-                return clipboardActions
-            }
-            val clipTimestamp = desc.timestamp
-            val engine = settings.searchEngine
-            val customUrl = settings.customSearchEngineUrl
-            val webEnabled = settings.searchWeb
-            val engineChanged = lastReadClipEngine != engine || lastReadClipCustomUrl != customUrl || lastReadClipWeb != webEnabled
-            // Compare ClipDescription.timestamp before calling primaryClip so Android 12+ doesn't fire
-            // repeated "pasted from your clipboard" toasts on every overlay reopen or dismissed clip.
-            if (!shouldReadPrimaryClip(clipTimestamp, lastReadClipTimestamp, clipboardDirty, engineChanged)) {
-                return cachedClipboardSuggestions
-            }
-            // Password managers mark copied secrets sensitive; never show or search those.
-            val isSensitive = ClipboardLens.isSensitive(desc)
-            if (isSensitive) {
-                lastReadClipTimestamp = clipTimestamp
-                lastReadClipEngine = engine
-                lastReadClipCustomUrl = customUrl
-                lastReadClipWeb = webEnabled
-                cachedClipboardSuggestions = emptyList()
-                clipboardDirty = false
-                return clipboardActions
-            }
-            if (ClipboardLens.isImage(desc)) {
-                // Google Lens uploads the shared image to Google's servers over clearnet; suppress while Tor is
-                // selected or Web search is off so clipboard images never bypass network isolation.
-                if (webEnabled && !com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(engine)) {
-                    val key = clipboardImageKey(clipboard, desc)
-                    ClipboardLens.suggestionFor(context, desc)?.let {
-                        clipboardActions.add(ClipboardSuggestion(it, key))
-                    }
+        val engine = settings.searchEngine
+        val customUrl = settings.customSearchEngineUrl
+        val webEnabled = settings.searchWeb
+        val isTor = com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(engine)
+
+        if (snap.isImage) {
+            // Google Lens uploads the shared image to Google's servers over clearnet; suppress while Tor is
+            // selected or Web search is off so clipboard images never bypass network isolation.
+            if (webEnabled && !isTor) {
+                ClipboardLens.suggestionFor(context, desc)?.let {
+                    clipboardActions.add(ClipboardSuggestion(it, snap.imageKey))
                 }
-                lastReadClipTimestamp = clipTimestamp
-                lastReadClipEngine = engine
-                lastReadClipCustomUrl = customUrl
-                lastReadClipWeb = webEnabled
-                cachedClipboardSuggestions = clipboardActions
-                clipboardDirty = false
-                return clipboardActions
             }
-            // Only the text the clip itself carries. Another app's content: URI would be read with this app's
-            // permissions (a contact's card) or could stream without end; a long clip is cut like any query.
-            val clip: CharSequence = clipboard.primaryClip?.getItemAt(0)?.text ?: ""
-            var end = minOf(clip.length, MAX_CLIP_CHARS)
-            if (end < clip.length && Character.isHighSurrogate(clip[end - 1])) end--
-            val text = clip.subSequence(0, end).toString()
-            if (text.isNotBlank()) {
-                val trimmed = text.trim()
-                val key = "text:$trimmed"
-                val remoteDevice = ClipboardLens.remoteDeviceName(desc)
-                val subtitle = if (remoteDevice != null) "From $remoteDevice · $trimmed" else trimmed
-                // A link cut short would open some other page.
-                if (end == clip.length && looksLikeWebAddress(trimmed)) {
-                    if (webEnabled) {
-                        // Same rules as a typed address: http(s) only, browsable apps only, Tor Browser under Tor.
-                        val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, trimmed, engine)
-                        if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
-                            clipboardActions.add(ClipboardSuggestion(DirectAction("Open Link", subtitle, "link", launch.intent), key))
-                        }
-                    }
-                } else if (android.util.Patterns.PHONE.matcher(trimmed).matches() && trimmed.length >= 7) {
-                    clipboardActions.add(ClipboardSuggestion(DirectAction("Call Number", subtitle, "phone", ContactActions.callIntent(trimmed)), key))
-                } else if (webEnabled) {
-                    // The chosen engine, as for a typed search: the system web search would hand the copied text
-                    // to Google, and under Tor this opens Tor Browser or nothing.
-                    val launch = webSearchLaunch(context, engine, customUrl, trimmed)
+            return clipboardActions
+        }
+
+        val trimmed = snap.trimmedText
+        if (trimmed.isBlank()) return clipboardActions
+        val key = "text:$trimmed"
+        val remoteDevice = snap.remoteDevice
+        val subtitle = if (remoteDevice != null) "From $remoteDevice · $trimmed" else trimmed
+        val smartOffer = if (!snap.truncated) {
+            com.pixel.intelligentsearch.core.search.ClipboardIntelligence.classify(
+                rawText = trimmed,
+                description = desc,
+                flightConfidenceOverride = snap.flightConfidence,
+                addressConfidenceOverride = snap.addressConfidence
+            )
+        } else null
+        var handledBySmart = false
+        when (smartOffer) {
+            is com.pixel.intelligentsearch.core.search.ClipboardIntelligence.SmartOffer.ColorPreview -> {
+                val colorSub = if (remoteDevice != null) "From $remoteDevice · ${smartOffer.detailSummary}" else smartOffer.detailSummary
+                clipboardActions.add(
+                    ClipboardSuggestion(
+                        DirectAction(
+                            title = smartOffer.primaryLabel,
+                            subtitle = colorSub,
+                            iconType = "color",
+                            intent = null,
+                            copyText = smartOffer.copyValue,
+                            swatchArgb = smartOffer.argb,
+                            autoDismissOnClick = true
+                        ),
+                        key
+                    )
+                )
+                handledBySmart = true
+            }
+            is com.pixel.intelligentsearch.core.search.ClipboardIntelligence.SmartOffer.MathCopy -> {
+                clipboardActions.add(
+                    ClipboardSuggestion(
+                        DirectAction(
+                            title = "Copy = ${smartOffer.formattedResult}",
+                            subtitle = subtitle,
+                            iconType = "math",
+                            intent = null,
+                            copyText = smartOffer.formattedResult,
+                            autoDismissOnClick = true
+                        ),
+                        key
+                    )
+                )
+                handledBySmart = true
+            }
+            is com.pixel.intelligentsearch.core.search.ClipboardIntelligence.SmartOffer.PackageTracking -> {
+                // Always mark tracking numbers handled so 20-22 digit USPS/FedEx IDs never fall through to "Call Number".
+                handledBySmart = true
+                if (webEnabled) {
+                    val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, smartOffer.trackingUrl, engine)
                     if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
-                        clipboardActions.add(ClipboardSuggestion(DirectAction("Search Copied Text", subtitle, "search", launch.intent), key))
+                        clipboardActions.add(
+                            ClipboardSuggestion(
+                                DirectAction(
+                                    title = "Track ${smartOffer.carrier} Package",
+                                    subtitle = subtitle,
+                                    iconType = "package",
+                                    intent = launch.intent,
+                                    autoDismissOnClick = true
+                                ),
+                                key
+                            )
+                        )
                     }
                 }
             }
-            lastReadClipTimestamp = clipTimestamp
-            lastReadClipEngine = engine
-            lastReadClipCustomUrl = customUrl
-            lastReadClipWeb = webEnabled
-            cachedClipboardSuggestions = clipboardActions
-            clipboardDirty = false
-        } catch (e: Exception) { android.util.Log.w("IntelligentSearch", "Unexpected error", e) }
+            is com.pixel.intelligentsearch.core.search.ClipboardIntelligence.SmartOffer.FlightStatus -> {
+                if (webEnabled) {
+                    val launch = webSearchLaunch(context, engine, customUrl, smartOffer.searchQuery)
+                    if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
+                        clipboardActions.add(
+                            ClipboardSuggestion(
+                                DirectAction(
+                                    title = "Check Flight ${smartOffer.code}",
+                                    subtitle = subtitle,
+                                    iconType = "flight",
+                                    intent = launch.intent,
+                                    autoDismissOnClick = true,
+                                    webSearchQuery = smartOffer.searchQuery
+                                ),
+                                key
+                            )
+                        )
+                        handledBySmart = true
+                    }
+                }
+            }
+            is com.pixel.intelligentsearch.core.search.ClipboardIntelligence.SmartOffer.StreetAddress -> {
+                if (!isTor) {
+                    val geoIntent = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("geo:0,0?q=${android.net.Uri.encode(smartOffer.address)}")
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    clipboardActions.add(
+                        ClipboardSuggestion(
+                            DirectAction(
+                                title = "Directions",
+                                subtitle = subtitle,
+                                iconType = "navigation",
+                                intent = geoIntent,
+                                autoDismissOnClick = true
+                            ),
+                            key
+                        )
+                    )
+                    handledBySmart = true
+                }
+            }
+            null -> Unit
+        }
+        if (!handledBySmart) {
+            // A link cut short would open some other page.
+            if (!snap.truncated && looksLikeWebAddress(trimmed)) {
+                if (webEnabled) {
+                    // Same rules as a typed address: http(s) only, browsable apps only, Tor Browser under Tor.
+                    val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, trimmed, engine)
+                    if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
+                        clipboardActions.add(ClipboardSuggestion(DirectAction("Open Link", subtitle, "link", launch.intent), key))
+                    }
+                }
+            } else if (android.util.Patterns.PHONE.matcher(trimmed).matches() && trimmed.count(Char::isDigit) in 7..15) {
+                clipboardActions.add(ClipboardSuggestion(DirectAction("Call Number", subtitle, "phone", ContactActions.callIntent(trimmed)), key))
+            } else if (webEnabled) {
+                // The chosen engine, as for a typed search: the system web search would hand the copied text
+                // to Google, and under Tor this opens Tor Browser or nothing.
+                val launch = webSearchLaunch(context, engine, customUrl, trimmed)
+                if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
+                    clipboardActions.add(
+                        ClipboardSuggestion(
+                            DirectAction("Search Copied Text", subtitle, "search", launch.intent, webSearchQuery = trimmed),
+                            key
+                        )
+                    )
+                }
+            }
+        }
         return clipboardActions
     }
 
@@ -1257,6 +1498,10 @@ class SearchViewModel @Inject constructor(
                 unifiedSearchCoordinator.get().forgetChanceDraw()
             }
             keepComputation()
+            // Never resurface an expired clipboard suggestion when clearing a query on a long-open overlay.
+            if (com.pixel.intelligentsearch.core.search.ClipboardIntelligence.isExpired(clipboardCache.timestamp)) {
+                initialClipboardSuggestions = emptyList()
+            }
             _uiState.update { it.copy(
                 query = newQuery,
                 filteredApps = emptyList(),
@@ -2032,7 +2277,9 @@ class SearchViewModel @Inject constructor(
             val updated = (listOf(trimmed) + state.recentSearches.filterNot { it.equals(trimmed, ignoreCase = true) }).take(25)
             state.copy(recentSearches = updated)
         }
-        viewModelScope.launch(ioDispatcher) {
+        val previous = historyMutationJob
+        historyMutationJob = viewModelScope.launch(ioDispatcher) {
+            previous?.join()
             // A write can fail (storage full, say); the search still shows in the list for now, and nothing crashes.
             try {
                 if (directBootManager.get().isUserUnlocked.value) {
@@ -2051,7 +2298,9 @@ class SearchViewModel @Inject constructor(
         _uiState.update { state ->
             state.copy(recentSearches = state.recentSearches.filterNot { it.equals(trimmed, ignoreCase = true) })
         }
-        viewModelScope.launch(ioDispatcher) {
+        val previous = historyMutationJob
+        historyMutationJob = viewModelScope.launch(ioDispatcher) {
+            previous?.join()
             try {
                 if (directBootManager.get().isUserUnlocked.value) {
                     historyDao.get().deleteByQuery(trimmed)
@@ -2115,8 +2364,9 @@ class SearchViewModel @Inject constructor(
     }
 
     fun clearSearchHistory() {
-        // Earlier calculations are things that were typed too.
+        // Earlier calculations and contextual app-rank weights are things learned from usage too.
         unifiedSearchCoordinator.get().calculatorMemory.clear()
+        nativeAppPredictionProvider.get().clearContextSignals()
         val currentSearches = _uiState.value.recentSearches
         // Ignore a repeat clear when history is already empty and an Undo snapshot is held,
         // so double-tapping Clear All never wipes lastClearedHistory or lastClearedPicks.
@@ -2176,9 +2426,11 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    fun dismissDirectAction(action: DirectAction) {
+    fun dismissDirectAction(action: DirectAction, dismissKeyOverride: String? = null) {
         // The clipboard is read again on every reopen; a dismissed suggestion for the same clip stays dismissed.
-        initialClipboardSuggestions.firstOrNull { it.action == action }?.let { dismissedClipKey = it.dismissKey }
+        val existingKey = initialClipboardSuggestions.firstOrNull { it.action == action }?.dismissKey
+        val nextKey = dismissKeyOverride ?: existingKey
+        if (nextKey != null) dismissedClipKey = nextKey
         initialClipboardSuggestions = initialClipboardSuggestions.filterNot { it.action == action }
         _uiState.update { state ->
             // A dismissed action is no longer what Enter runs.
@@ -2396,6 +2648,7 @@ class SearchViewModel @Inject constructor(
         val hidden = settingsManager[SettingsManager.HIDDEN_APPS]
         if (packageName in hidden) return
         settingsManager.set(SettingsManager.HIDDEN_APPS, hidden + packageName)
+        nativeAppPredictionProvider.get().purgePackages(setOf(packageName))
         _uiState.update { state ->
             state.copy(
                 allApps = state.allApps.filterNot { it.packageName == packageName },
@@ -2411,6 +2664,31 @@ class SearchViewModel @Inject constructor(
 
     /** Cached 24-hour clock flag refreshed off-Main on [loadInitialData] (avoids Main-thread IPC in composition). */
     fun is24HourClock(): Boolean = is24HourFormat()
+
+    /**
+     * Batch-resolves unified local [com.pixel.intelligentsearch.core.search.PersonHub]s for [contacts]
+     * off the Main thread using the already-indexed in-memory Contacts, Calendar, Files, and pre-filtered
+     * active Notifications snapshots (0 IPC, 0 disk I/O).
+     */
+    fun resolvePersonHubsBatch(
+        contacts: List<ContactItem>,
+        activeNotifications: List<com.pixel.intelligentsearch.core.glance.IndexedNotification>,
+        nowMs: Long = System.currentTimeMillis()
+    ): Map<String, com.pixel.intelligentsearch.core.search.PersonHub> {
+        if (contacts.isEmpty()) return emptyMap()
+        val corpus = corpusIndexManager.get()
+        val settings = settingsState.value
+        val files = if (settings.searchFiles) corpus.filesSnapshot else emptyList()
+        return com.pixel.intelligentsearch.core.search.PersonHubResolver.resolveBatch(
+            contacts = contacts,
+            allContacts = corpus.contactsSnapshot,
+            notifications = activeNotifications,
+            calendarEvents = corpus.calendarEventsSnapshot,
+            files = files,
+            hiddenApps = settings.hiddenApps,
+            nowMs = nowMs
+        )
+    }
 
     @Volatile
     private var chipSelectedNaturalPrefix: String? = null

@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.pixel.intelligentsearch.core.data.AppItem
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.SystemDataProvider
+import com.pixel.intelligentsearch.di.appEntryPoint
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -96,6 +97,9 @@ fun ManageHiddenAppsScreen(
     fun save() {
         prefs.edit { put(SettingsManager.HIDDEN_APPS, hiddenApps) }
         savedHiddenApps = hiddenApps
+        if (hiddenApps.isNotEmpty()) {
+            runCatching { context.appEntryPoint.nativeAppPredictionProvider().purgePackages(hiddenApps) }
+        }
     }
 
     val filteredApps = remember(installedApps, searchQuery) {

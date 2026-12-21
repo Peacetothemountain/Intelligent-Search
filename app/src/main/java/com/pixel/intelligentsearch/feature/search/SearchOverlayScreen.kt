@@ -971,11 +971,12 @@ private fun SearchOverlayLifecycleEffects(
     LaunchedEffect(windowInfo.isWindowFocused) {
         if (windowInfo.isWindowFocused) viewModel.refreshClipboardActions()
     }
-    // The keyboard never rises over the listening bar or in-app calculator keypad.
+    // The keyboard never rises over the listening bar or in-app calculator keypad, and never steals focus from an active inline reply composer.
+    // Intentionally omit ui.inlineComposerActive from keys so closing an inline reply never bounces the search keyboard back open.
     LaunchedEffect(windowInfo.isWindowFocused, session.isOpening, session.showTutorial, isKeyboardDisabled, ui.isKeyboardDismissedByUser, voice.active, calculatorKeyboard) {
         if (voice.active || calculatorKeyboard) {
             keyboardController?.hide()
-        } else if (windowInfo.isWindowFocused && session.isOpening && !isKeyboardDisabled && !session.showTutorial && !ui.isKeyboardDismissedByUser && !viewModel.calculatorKeyboard.value) {
+        } else if (windowInfo.isWindowFocused && session.isOpening && !isKeyboardDisabled && !session.showTutorial && !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !viewModel.calculatorKeyboard.value) {
             try {
                 session.focusRequester.requestFocus()
             } catch (_: Exception) {}
@@ -1035,7 +1036,7 @@ private fun SearchOverlayLifecycleEffects(
 
                 if (session.showTutorial) {
                     keyboardController?.hide()
-                } else if (!isKeyboardDisabled && !ui.isKeyboardDismissedByUser && !viewModel.calculatorKeyboard.value) {
+                } else if (!isKeyboardDisabled && !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !viewModel.calculatorKeyboard.value) {
                     try {
                         session.focusRequester.requestFocus()
                     } catch (_: Exception) {}
@@ -1185,6 +1186,14 @@ private fun rememberOverlayScope(
         notificationAccessGranted = notificationAccessGranted,
         recallDismissed = settingsState.recallDismissedNotifications
     )
+    // Hoist one off-Main batch Person Hub resolution across all visible contacts, Best Match, and Detail Pane.
+    val personHubs = rememberHoistedPersonHubs(
+        contacts = if (settingsState.searchContacts) uiState.contacts else emptyList(),
+        viewModel = viewModel,
+        hiddenApps = settingsState.hiddenApps,
+        searchFiles = settingsState.searchFiles,
+        notificationAccessGranted = notificationAccessGranted
+    )
     val enteredForIdleShaders = session.hasEntered || isRobolectricTest
 
     val sections = remember(viewModel, prefs, ui, session.focusRequester, voice, session.searchResultsListState, session.launchIcons) {
@@ -1224,6 +1233,7 @@ private fun rememberOverlayScope(
             distinctRecents = distinctRecents,
             glanceItems = glanceItems,
             notificationHits = notificationHits,
+            personHubs = personHubs,
             queryConfirmed = queryConfirmed,
             isListDetail = listDetail,
             hasEntered = enteredForIdleShaders
@@ -1258,6 +1268,7 @@ private fun rememberOverlayScope(
         distinctRecents = distinctRecents,
         glanceItems = glanceItems,
         notificationHits = notificationHits,
+        personHubs = personHubs,
         queryConfirmed = queryConfirmed,
         isListDetail = listDetail,
         hasEntered = enteredForIdleShaders
@@ -1327,7 +1338,14 @@ private fun SearchOverlayPanelContainer(
     val quickAppPanelContent = remember(sections) { @Composable { OverlayQuickAppPanel(sections) } }
     val searchResultsContent = remember(sections) { @Composable { OverlaySearchResults(sections) } }
     val windowInfo = LocalWindowInfo.current
+    val inlineComposerRegistry = remember(ui) {
+        object : InlineComposerRegistry {
+            override fun acquire(token: Any) = ui.acquireInlineComposer(token)
+            override fun release(token: Any) = ui.releaseInlineComposer(token)
+        }
+    }
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalInlineComposerRegistry provides inlineComposerRegistry) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1428,7 +1446,7 @@ private fun SearchOverlayPanelContainer(
                 // gesture, not clickable(): clickable merged every result without its own action into one TalkBack button.
                 .pointerInput(focusManager, keyboardController, ui) {
                     detectTapGestures {
-                        if (!ui.isKeyboardDismissedByUser) {
+                        if (!ui.isKeyboardDismissedByUser || ui.inlineComposerActive) {
                             ui.isKeyboardDismissedByUser = true
                             focusManager.clearFocus(force = true)
                             keyboardController?.hide()
@@ -1477,7 +1495,7 @@ private fun SearchOverlayPanelContainer(
             // The field had the keyboard before the move, so it keeps it after, as the overlay's own rules say.
             LaunchedEffect(listDetail) {
                 if (windowInfo.isWindowFocused && session.isOpening && !isKeyboardDisabled && !session.showTutorial &&
-                    !ui.isKeyboardDismissedByUser && !voice.active && !viewModel.calculatorKeyboard.value
+                    !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !voice.active && !viewModel.calculatorKeyboard.value
                 ) {
                     try {
                         session.focusRequester.requestFocus()
@@ -1522,6 +1540,7 @@ private fun SearchOverlayPanelContainer(
                 )
             }
         }
+    }
     }
 }
 
@@ -1769,7 +1788,7 @@ private fun Modifier.overlayDismissDrag(
     fun restoreKeyboard() {
         if (!keyboardHiddenByDrag) return
         keyboardHiddenByDrag = false
-        if (isKeyboardDisabled || session.showTutorial) return
+        if (isKeyboardDisabled || session.showTutorial || ui.inlineComposerActive) return
         ui.isKeyboardDismissedByUser = false
         try {
             session.focusRequester.requestFocus()
@@ -1903,9 +1922,9 @@ private fun Modifier.overlayDismissDrag(
                     dragProgress = newProgress
                     ensureSnapRunner()
                     dragSnaps.trySend(newProgress)
-                    if (newProgress < 0.95f && !ui.isKeyboardDismissedByUser) {
+                    if (newProgress < 0.95f && (!ui.isKeyboardDismissedByUser || ui.inlineComposerActive)) {
                         ui.isKeyboardDismissedByUser = true
-                        keyboardHiddenByDrag = true
+                        keyboardHiddenByDrag = !ui.inlineComposerActive
                         focusManager.clearFocus(force = true)
                         keyboardController?.hide()
                     } else if (newProgress >= 0.98f) {

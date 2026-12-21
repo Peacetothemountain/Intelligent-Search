@@ -156,7 +156,16 @@ data class FileItem(
     val mimeType: String,
     val uri: String,
     val lastModifiedMs: Long = 0L
-)
+) {
+    /** Extension-stripped normalized filename tokens, computed lazily once for O(1) Person Hub matching. */
+    internal val normalizedBaseTokens: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        com.pixel.intelligentsearch.core.search.QueryNormalizer.normalize(base)
+            .split(' ')
+            .filter { it.isNotEmpty() }
+    }
+}
 
 object SystemDataProvider {
 

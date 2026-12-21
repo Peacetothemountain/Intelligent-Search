@@ -578,22 +578,40 @@ internal fun navSources(s: OverlayScope): NavSources {
     )
 }
 
-/** Runs a suggested action as its row does: unlocks the Private Space, searches the clipboard's image, or opens its intent. */
+/** Runs a suggested action as its row does: unlocks the Private Space, copies a smart clipboard result, searches a clipboard image, or opens its intent. */
 internal fun runDirectAction(context: Context, viewModel: SearchViewModel, action: DirectAction) {
+    val copyValue = action.copyText
+    if (copyValue != null) {
+        val clipLabel = if (action.iconType == "color") "Color" else "Result"
+        val copied = com.pixel.intelligentsearch.core.ui.copyAnswerText(context, copyValue, clipLabel)
+        if (copied) {
+            val copiedKey = "text:${copyValue.trim()}"
+            if (action.autoDismissOnClick) {
+                viewModel.dismissDirectAction(action, dismissKeyOverride = copiedKey)
+            } else {
+                viewModel.suppressCopiedText(copyValue)
+            }
+        }
+        return
+    }
     when (action.iconType) {
         "private_space" -> context.findActivity()?.let { viewModel.unlockPrivateSpace(it) }
         ClipboardLens.ICON_TYPE -> ClipboardLens.searchClipboardImage(context)
-        else -> openDirectAction(context, action)
+        else -> {
+            val opened = openDirectAction(context, action)
+            if (opened && action.autoDismissOnClick) viewModel.dismissDirectAction(action)
+        }
     }
 }
 
 /**
  * Opens [action]'s intent, else its fallback (another maps app, a text); false when neither opened. Searching the
- * copied text is a web search like any other ([launchWebSearch]): it never reopens this app with the text.
+ * copied text or flight status is a web search like any other ([launchWebSearch]): it never reopens this app.
  */
 internal fun launchDirectActionIntent(context: Context, action: DirectAction): Boolean {
     val intent = action.intent ?: return false
-    if (action.iconType == "search") return launchWebSearch(context, intent, action.subtitle)
+    val webQuery = action.webSearchQuery ?: if (action.iconType == "search") action.subtitle else null
+    if (webQuery != null) return launchWebSearch(context, intent, webQuery)
     return launchSafeIntent(context, intent) || action.fallbackIntent?.let { launchSafeIntent(context, it) } == true
 }
 

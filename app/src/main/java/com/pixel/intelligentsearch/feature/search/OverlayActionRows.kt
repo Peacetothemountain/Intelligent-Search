@@ -11,6 +11,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import android.content.Intent
 import android.net.Uri
@@ -97,6 +98,10 @@ internal fun DirectActionRow(
     subtitle: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
+    /** Optional opaque ARGB color rendered as a live bordered circular swatch instead of the primary icon circle. */
+    swatchArgb: Int? = null,
+    /** True when tapping copies a value inline rather than launching another app. */
+    isCopyAction: Boolean = false,
     /** Gestures on the pill itself, under the press (the suggestions' swipe to dismiss). */
     gestures: Modifier = Modifier,
     onClick: () -> Unit
@@ -113,11 +118,27 @@ internal fun DirectActionRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+        if (swatchArgb != null) {
+            // Dual-ring swatch border (surface halo inside outline ring) ensures >=3:1 edge contrast
+            // for near-white, near-black, translucent, and container-matching colors in Light & Dark modes.
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    .padding(1.5.dp)
+                    .clip(CircleShape)
+                    .background(Color(swatchArgb))
+                    .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape)
+            )
+        } else {
+            Box(
+                modifier = Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+            }
         }
         Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -126,19 +147,21 @@ internal fun DirectActionRow(
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
-                fontFamily = GoogleSansFlex
+                fontFamily = GoogleSansFlex,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                 fontSize = 13.sp,
                 fontFamily = GoogleSansFlex,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Icon(
-            imageVector = Symbols.AutoMirrored.Filled.ArrowForward,
+            imageVector = if (isCopyAction) Symbols.Filled.ContentCopy else Symbols.AutoMirrored.Filled.ArrowForward,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier = Modifier.size(20.dp)

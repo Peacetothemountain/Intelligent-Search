@@ -173,6 +173,10 @@ internal fun directActionIcon(type: String): androidx.compose.ui.graphics.vector
     "navigation" -> Symbols.Filled.Directions
     "media" -> Symbols.Filled.PlayArrow
     "private_space" -> Symbols.Filled.Lock
+    "package" -> Symbols.Filled.LocalShipping
+    "flight" -> Symbols.Filled.Explore
+    "color" -> Symbols.Filled.Palette
+    "math" -> Symbols.Filled.Calculate
     ClipboardLens.ICON_TYPE -> Symbols.Filled.ImageSearch
     else -> Symbols.Filled.ContentPaste
 }
@@ -299,7 +303,7 @@ private fun ResultRows(s: OverlayScope) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 0.5f) {
-                    if (!s.ui.isKeyboardDismissedByUser) {
+                    if (!s.ui.isKeyboardDismissedByUser || s.ui.inlineComposerActive) {
                         s.ui.isKeyboardDismissedByUser = true
                         focusManager.clearFocus(force = true)
                         keyboardController?.hide()
@@ -470,6 +474,8 @@ private fun ResultRows(s: OverlayScope) {
                         title = action.title,
                         subtitle = action.subtitle,
                         icon = directActionIcon(action.iconType),
+                        swatchArgb = action.swatchArgb,
+                        isCopyAction = action.copyText != null,
                         gestures = Modifier
                             .keyboardHighlight(s, ResultListKeys.directAction(action), DirectActionRowShape)
                             .swipeToDismiss(swipe, action)
@@ -870,7 +876,14 @@ private fun ResultRows(s: OverlayScope) {
                                 val isDirectCall = settingsState.contactDirectCall
                                 val menuTarget = if (ResultKeys.contact(contact) != null) ResultMenuTarget.Contact(contact) else null
                                 ResultMenuBox(s, menuTarget) { openMenu ->
-                                    Row(
+                                    val contactActions = remember(contact, s.contactActionTargets) {
+                                        ContactActions.forContact(contact, s.contactActionTargets)
+                                    }
+                                    val personHub = s.personHubFor(contact)
+                                    // Keep PersonHubSection & quick contact actions outside the header's Direct-Call
+                                    // clickable area so off-target composer/badge taps never accidentally dial, and
+                                    // give the inline reply composer full card width on 360dp / large-font displays.
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp)
@@ -878,49 +891,75 @@ private fun ResultRows(s: OverlayScope) {
                                             .background(MaterialTheme.colorScheme.raisedContainer, shape)
                                             .clip(shape)
                                             .keyboardHighlight(s, itemKey, shape)
-                                            .moreOptions(openMenu)
-                                            .expressiveRowClickable(onLongClick = openMenu) {
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .moreOptions(openMenu)
+                                                .expressiveRowClickable(onLongClick = openMenu) {
+                                                    hasStartedTyping = false
+                                                    focusManager.clearFocus(force = true)
+                                                    keyboardController?.hide()
+                                                    viewModel.recordOpened(contact)
+                                                    ContactActions.open(context, contact, isDirectCall)
+                                                }
+                                                .padding(
+                                                    start = 16.dp,
+                                                    end = 16.dp,
+                                                    top = 12.dp,
+                                                    bottom = if (personHub != null || contactActions.isNotEmpty()) 6.dp else 12.dp
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            ContactAvatar(contact, 40.dp) {
+                                                Box(modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape), contentAlignment = Alignment.Center) {
+                                                    Icon(imageVector = Symbols.Filled.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(14.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(contact.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(contact.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            if (contactActions.isEmpty() && contact.phoneNumber.isNotBlank()) {
+                                                IconButton(
+                                                    onClick = {
+                                                        hasStartedTyping = false
+                                                        focusManager.clearFocus(force = true)
+                                                        keyboardController?.hide()
+                                                        viewModel.recordOpened(contact)
+                                                        launchSafeIntent(context, ContactActions.callIntent(contact.phoneNumber))
+                                                    }
+                                                ) {
+                                                    Icon(imageVector = Symbols.Filled.Call, contentDescription = "Call ${contact.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                                                }
+                                            }
+                                        }
+                                        if (personHub != null) {
+                                            PersonHubSection(
+                                                hub = personHub,
+                                                s = s,
+                                                defaultExpanded = false,
+                                                modifier = Modifier.padding(
+                                                    start = 16.dp,
+                                                    end = 16.dp,
+                                                    bottom = if (contactActions.isNotEmpty()) 2.dp else 8.dp
+                                                )
+                                            ) {
+                                                hasStartedTyping = false
+                                                viewModel.recordOpened(contact)
+                                            }
+                                        }
+                                        if (contactActions.isNotEmpty()) {
+                                            ContactActionButtons(
+                                                contactActions,
+                                                settingsState.activeIconPack,
+                                                Modifier.padding(start = 66.dp, end = 12.dp, bottom = 8.dp)
+                                            ) {
                                                 hasStartedTyping = false
                                                 focusManager.clearFocus(force = true)
                                                 keyboardController?.hide()
                                                 viewModel.recordOpened(contact)
-                                                ContactActions.open(context, contact, isDirectCall)
-                                            }
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        ContactAvatar(contact, 40.dp) {
-                                            Box(modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape), contentAlignment = Alignment.Center) {
-                                                Icon(imageVector = Symbols.Filled.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.width(14.dp))
-                                        val contactActions = remember(contact, s.contactActionTargets) {
-                                            ContactActions.forContact(contact, s.contactActionTargets)
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(contact.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(contact.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (contactActions.isNotEmpty()) {
-                                                ContactActionButtons(contactActions, settingsState.activeIconPack, Modifier.offset(x = (-4).dp)) {
-                                                    hasStartedTyping = false
-                                                    focusManager.clearFocus(force = true)
-                                                    keyboardController?.hide()
-                                                    viewModel.recordOpened(contact)
-                                                }
-                                            }
-                                        }
-                                        if (contactActions.isEmpty() && contact.phoneNumber.isNotBlank()) {
-                                            IconButton(
-                                                onClick = {
-                                                    hasStartedTyping = false
-                                                    focusManager.clearFocus(force = true)
-                                                    keyboardController?.hide()
-                                                    viewModel.recordOpened(contact)
-                                                    launchSafeIntent(context, ContactActions.callIntent(contact.phoneNumber))
-                                                }
-                                            ) {
-                                                Icon(imageVector = Symbols.Filled.Call, contentDescription = "Call ${contact.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                                             }
                                         }
                                     }

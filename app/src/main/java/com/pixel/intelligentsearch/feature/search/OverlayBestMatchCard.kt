@@ -195,6 +195,14 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                     val contactActions = remember(match, s.contactActionTargets) {
                         ContactActions.forContact(match, s.contactActionTargets)
                     }
+                    val personHub = s.personHubFor(match)
+                    if (personHub != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        PersonHubSection(hub = personHub, s = s, defaultExpanded = false) {
+                            hasStartedTyping = false
+                            s.viewModel.recordOpened(match)
+                        }
+                    }
                     if (contactActions.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         ContactActionChips(contactActions, settingsState.activeIconPack) {

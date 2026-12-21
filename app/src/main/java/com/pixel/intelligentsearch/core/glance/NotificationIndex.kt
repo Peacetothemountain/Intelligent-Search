@@ -35,13 +35,41 @@ data class IndexedNotification(
     /** False for Work/Clone profile notifications (never retained in dismissed recall and purged if that profile pauses). */
     val isPersonalProfile: Boolean = true,
     /** Profile that posted this notification (null for default/personal test entries), used for per-profile sync purging. */
-    val userHandle: android.os.UserHandle? = null
+    val userHandle: android.os.UserHandle? = null,
+    /** Live inline reply capability extracted from Notification.Action RemoteInput (always null on dismissed recall entries). */
+    val replyAction: ReplyAction? = null,
+    /** Safe non-destructive triage actions (Mark as read, Archive) extracted from live Notification.Actions. */
+    val triageActions: List<QuickAction> = emptyList(),
+    /** Whether the user can dismiss this notification from the shade (false on ongoing/recalled entries). */
+    val isClearable: Boolean = true,
+    /** Optional normalized sender identity hint (`mailto:...` / `tel:...`) from Notification Person metadata (in-memory only). */
+    val senderUriHint: String = ""
 ) {
     /** Whether this entry comes from the in-memory dismissed-notification recall buffer rather than the active shade. */
     val isDismissed: Boolean get() = dismissedAt != null
     /** A running chronometer: a timer counting down to [baseTime], or a stopwatch counting up from it (wall clock). */
     @Immutable
     data class Chronometer(val countDown: Boolean, val baseTime: Long)
+
+    /** Inline RemoteInput reply capability for a live notification (never persisted to disk). */
+    @Immutable
+    data class ReplyAction(
+        val label: String,
+        val pendingIntent: PendingIntent,
+        val resultKey: String,
+        val choices: List<String> = emptyList(),
+        val allowFreeFormInput: Boolean = true
+    )
+
+    /** Safe non-destructive triage action on a live notification. */
+    enum class QuickActionKind { MARK_READ, ARCHIVE }
+
+    @Immutable
+    data class QuickAction(
+        val label: String,
+        val kind: QuickActionKind,
+        val pendingIntent: PendingIntent
+    )
 
     /** The text search looks through, normalized once when the entry is made, as every other result is. */
     internal val searchable: String = QueryNormalizer.normalize("$title\n$text\n$appLabel")
@@ -56,6 +84,8 @@ data class IndexedNotification(
 @Singleton
 class NotificationIndex @Inject constructor() {
 
+    /** Serializes all active/dismissed transitions and purges so markDismissed can never resurrect cleared/revoked entries. */
+    private val stateLock = Any()
     private val _entries = MutableStateFlow<List<IndexedNotification>>(emptyList())
     private val _dismissed = MutableStateFlow<List<IndexedNotification>>(emptyList())
     private val dismissedSeq = java.util.concurrent.atomic.AtomicLong(0L)
@@ -68,29 +98,33 @@ class NotificationIndex @Inject constructor() {
 
     /** Adds [entry] or replaces the one with the same key (an updated notification), maintaining descending [postedAt] order in O(N). */
     fun post(entry: IndexedNotification) {
-        _entries.update { current ->
-            val next = ArrayList<IndexedNotification>((current.size + 1).coerceAtMost(MAX_ENTRIES))
-            var inserted = false
-            for (item in current) {
-                if (item.key == entry.key) continue
-                if (!inserted && entry.postedAt >= item.postedAt) {
-                    next.add(entry)
-                    inserted = true
+        synchronized(stateLock) {
+            _entries.update { current ->
+                val next = ArrayList<IndexedNotification>((current.size + 1).coerceAtMost(MAX_ENTRIES))
+                var inserted = false
+                for (item in current) {
+                    if (item.key == entry.key) continue
+                    if (!inserted && entry.postedAt >= item.postedAt) {
+                        next.add(entry)
+                        inserted = true
+                        if (next.size >= MAX_ENTRIES) break
+                    }
+                    next.add(item)
                     if (next.size >= MAX_ENTRIES) break
                 }
-                next.add(item)
-                if (next.size >= MAX_ENTRIES) break
+                if (!inserted && next.size < MAX_ENTRIES) {
+                    next.add(entry)
+                }
+                next
             }
-            if (!inserted && next.size < MAX_ENTRIES) {
-                next.add(entry)
-            }
-            next
         }
     }
 
     fun remove(key: String) {
-        _entries.update { current ->
-            if (current.none { it.key == key }) current else current.filterNot { it.key == key }
+        synchronized(stateLock) {
+            _entries.update { current ->
+                if (current.none { it.key == key }) current else current.filterNot { it.key == key }
+            }
         }
     }
 
@@ -103,24 +137,24 @@ class NotificationIndex @Inject constructor() {
         nowMs: Long = System.currentTimeMillis(),
         retentionMs: Long = DISMISSED_RETENTION_MS
     ) {
-        var removed: IndexedNotification? = null
-        _entries.update { current ->
-            removed = null
-            val found = current.firstOrNull { it.key == key } ?: return@update current
-            removed = found
-            current.filterNot { it.key == key }
-        }
-        val entry = removed ?: return
-        if (!isRecallable(entry)) return
-        val cutoff = nowMs - retentionMs
-        val dismissedEntry = entry.copy(
-            key = "dismissed_${entry.packageName}_${dismissedSeq.incrementAndGet()}",
-            dismissedAt = nowMs
-        )
-        _dismissed.update { current ->
-            val next = ArrayList<IndexedNotification>((current.size + 1).coerceAtMost(MAX_DISMISSED_ENTRIES))
+        synchronized(stateLock) {
+            val current = _entries.value
+            val entry = current.firstOrNull { it.key == key } ?: return
+            _entries.value = current.filterNot { it.key == key }
+            if (!isRecallable(entry)) return
+            val cutoff = nowMs - retentionMs
+            val dismissedEntry = entry.copy(
+                key = "dismissed_${entry.packageName}_${dismissedSeq.incrementAndGet()}",
+                dismissedAt = nowMs,
+                replyAction = null,
+                triageActions = emptyList(),
+                isClearable = false,
+                senderUriHint = ""
+            )
+            val prevDismissed = _dismissed.value
+            val next = ArrayList<IndexedNotification>((prevDismissed.size + 1).coerceAtMost(MAX_DISMISSED_ENTRIES))
             next.add(dismissedEntry)
-            for (item in current) {
+            for (item in prevDismissed) {
                 if (next.size >= MAX_DISMISSED_ENTRIES) break
                 val ts = item.dismissedAt ?: item.postedAt
                 if (ts < cutoff) continue
@@ -131,7 +165,7 @@ class NotificationIndex @Inject constructor() {
                 ) continue
                 next.add(item)
             }
-            next
+            _dismissed.value = next
         }
     }
 
@@ -140,62 +174,76 @@ class NotificationIndex @Inject constructor() {
         nowMs: Long = System.currentTimeMillis(),
         retentionMs: Long = DISMISSED_RETENTION_MS
     ) {
-        val cutoff = nowMs - retentionMs
-        _dismissed.update { current ->
-            if (current.none { (it.dismissedAt ?: it.postedAt) < cutoff }) current
-            else current.filter { (it.dismissedAt ?: it.postedAt) >= cutoff }
+        synchronized(stateLock) {
+            val cutoff = nowMs - retentionMs
+            _dismissed.update { current ->
+                if (current.none { (it.dismissedAt ?: it.postedAt) < cutoff }) current
+                else current.filter { (it.dismissedAt ?: it.postedAt) >= cutoff }
+            }
         }
     }
 
     /** Clears only the in-memory dismissed-notification buffer without touching active notifications. */
     fun clearDismissed() {
-        _dismissed.value = emptyList()
+        synchronized(stateLock) {
+            _dismissed.value = emptyList()
+        }
     }
 
     /** Removes every indexed active and dismissed notification belonging to [packageName]. */
     fun removePackage(packageName: String) {
-        _entries.update { current ->
-            if (current.none { it.packageName == packageName }) current
-            else current.filterNot { it.packageName == packageName }
-        }
-        _dismissed.update { current ->
-            if (current.none { it.packageName == packageName }) current
-            else current.filterNot { it.packageName == packageName }
+        synchronized(stateLock) {
+            _entries.update { current ->
+                if (current.none { it.packageName == packageName }) current
+                else current.filterNot { it.packageName == packageName }
+            }
+            _dismissed.update { current ->
+                if (current.none { it.packageName == packageName }) current
+                else current.filterNot { it.packageName == packageName }
+            }
         }
     }
 
     /** Removes every indexed active and dismissed notification belonging to any package in [packages]. */
     fun removePackages(packages: Set<String>) {
         if (packages.isEmpty()) return
-        _entries.update { current ->
-            if (current.none { it.packageName in packages }) current
-            else current.filterNot { it.packageName in packages }
-        }
-        _dismissed.update { current ->
-            if (current.none { it.packageName in packages }) current
-            else current.filterNot { it.packageName in packages }
+        synchronized(stateLock) {
+            _entries.update { current ->
+                if (current.none { it.packageName in packages }) current
+                else current.filterNot { it.packageName in packages }
+            }
+            _dismissed.update { current ->
+                if (current.none { it.packageName in packages }) current
+                else current.filterNot { it.packageName in packages }
+            }
         }
     }
 
     /** Removes every indexed active and dismissed notification matching [predicate]. */
     fun removeWhere(predicate: (IndexedNotification) -> Boolean) {
-        _entries.update { current ->
-            if (current.none(predicate)) current else current.filterNot(predicate)
-        }
-        _dismissed.update { current ->
-            if (current.none(predicate)) current else current.filterNot(predicate)
+        synchronized(stateLock) {
+            _entries.update { current ->
+                if (current.none(predicate)) current else current.filterNot(predicate)
+            }
+            _dismissed.update { current ->
+                if (current.none(predicate)) current else current.filterNot(predicate)
+            }
         }
     }
 
     /** Replaces everything with [entries], as when the listener connects and reads what is already showing. */
     fun replaceAll(entries: List<IndexedNotification>) {
-        _entries.value = entries.distinctBy { it.key }.sortedByDescending { it.postedAt }.take(MAX_ENTRIES)
+        synchronized(stateLock) {
+            _entries.value = entries.distinctBy { it.key }.sortedByDescending { it.postedAt }.take(MAX_ENTRIES)
+        }
     }
 
     /** Forgets every notification (active and dismissed): access revoked, opt-in off, or listener disconnected. */
     fun clear() {
-        _entries.value = emptyList()
-        _dismissed.value = emptyList()
+        synchronized(stateLock) {
+            _entries.value = emptyList()
+            _dismissed.value = emptyList()
+        }
     }
 
     companion object {

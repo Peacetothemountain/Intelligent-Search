@@ -33,6 +33,22 @@ internal class OverlayUiState(
 ) {
     var hasStartedTyping by hasStartedTyping
     var isKeyboardDismissedByUser by isKeyboardDismissedByUser
+    /** Ref-counted registry of mounted inline notification reply composers so multi-row disposal never clobbers focus state. */
+    private val activeInlineComposerTokens = HashSet<Any>()
+    private var activeInlineComposerCount by mutableIntStateOf(0)
+    val inlineComposerActive: Boolean get() = activeInlineComposerCount > 0
+
+    fun acquireInlineComposer(token: Any) {
+        if (activeInlineComposerTokens.add(token)) {
+            activeInlineComposerCount = activeInlineComposerTokens.size
+        }
+    }
+
+    fun releaseInlineComposer(token: Any) {
+        if (activeInlineComposerTokens.remove(token)) {
+            activeInlineComposerCount = activeInlineComposerTokens.size
+        }
+    }
     /** The search field's own text and cursor. */
     val fieldState = TextFieldState(initialQuery, TextRange(initialQuery.length))
 
@@ -190,6 +206,8 @@ internal class OverlayScope(
     glanceItems: List<com.pixel.intelligentsearch.core.glance.GlanceItem> = emptyList(),
     /** The notifications matching the query (Search Your Notifications). */
     notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification> = emptyList(),
+    /** Hoisted off-Main Person Hub signals keyed by [com.pixel.intelligentsearch.core.search.PersonHubResolver.contactKey]. */
+    personHubs: Map<String, com.pixel.intelligentsearch.core.search.PersonHub> = emptyMap(),
     /** Whether the current query was typed or confirmed by the user (false for unconfirmed external text). */
     queryConfirmed: Boolean = true,
     /** Whether the overlay is currently laid out in expanded two-pane list-detail mode. */
@@ -249,6 +267,11 @@ internal class OverlayScope(
         private set
     var notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification> by mutableStateOf(notificationHits)
         private set
+    var personHubs: Map<String, com.pixel.intelligentsearch.core.search.PersonHub> by mutableStateOf(personHubs)
+        private set
+    /** O(1) lookup for a contact's hoisted [com.pixel.intelligentsearch.core.search.PersonHub], or null if no live signals. */
+    fun personHubFor(contact: ContactItem): com.pixel.intelligentsearch.core.search.PersonHub? =
+        personHubs[com.pixel.intelligentsearch.core.search.PersonHubResolver.contactKey(contact)]
     var queryConfirmed: Boolean by mutableStateOf(queryConfirmed)
         private set
     var isListDetail: Boolean by mutableStateOf(isListDetail)
@@ -307,6 +330,7 @@ internal class OverlayScope(
         distinctRecents: List<String>,
         glanceItems: List<com.pixel.intelligentsearch.core.glance.GlanceItem>,
         notificationHits: List<com.pixel.intelligentsearch.core.glance.IndexedNotification>,
+        personHubs: Map<String, com.pixel.intelligentsearch.core.search.PersonHub> = emptyMap(),
         queryConfirmed: Boolean = true,
         isListDetail: Boolean = false,
         hasEntered: Boolean = true
@@ -345,6 +369,7 @@ internal class OverlayScope(
         this.distinctRecents = distinctRecents
         this.glanceItems = glanceItems
         this.notificationHits = notificationHits
+        this.personHubs = personHubs
         this.queryConfirmed = queryConfirmed
         this.isListDetail = isListDetail
         this.hasEntered = hasEntered

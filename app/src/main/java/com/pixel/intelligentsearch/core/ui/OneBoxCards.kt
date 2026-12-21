@@ -777,11 +777,10 @@ private data class OneBoxCategoryConfig(
 
 /**
  * Copies an answer's [text]. From Android 13 the system shows what was copied itself; before that a toast names it
- * with [clipLabel] ("Address copied").
+ * with [clipLabel] ("Address copied"). Returns true when the clipboard accepted the clip.
  */
-fun copyAnswerText(context: Context, text: String, clipLabel: String) {
+fun copyAnswerText(context: Context, text: String, clipLabel: String): Boolean =
     tryCopyAnswerText(context, text, clipLabel)
-}
 
 private fun tryCopyAnswerText(context: Context, text: String, clipLabel: String): Boolean = try {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

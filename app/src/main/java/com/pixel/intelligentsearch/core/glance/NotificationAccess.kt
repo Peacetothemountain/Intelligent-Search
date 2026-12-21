@@ -70,15 +70,33 @@ object NotificationAccess {
         } else {
             index.pruneExpiredDismissed()
         }
-        val allowedProfiles = HashMap<android.os.UserHandle, Boolean>()
-        val lockedPackages = HashMap<String, Boolean>()
+        // Pre-evaluate OS App Lock and profile Binder IPCs outside NotificationIndex.stateLock
+        // so Main-thread listener disconnect/clear never contends on IPC.
+        val activeSnapshot = index.entries.value
+        val dismissedSnapshot = index.dismissed.value
+        if (activeSnapshot.isEmpty() && dismissedSnapshot.isEmpty()) return
+        val distinctPackages = HashSet<String>(activeSnapshot.size + dismissedSnapshot.size)
+        val distinctHandles = HashSet<android.os.UserHandle>(2)
+        for (entry in activeSnapshot) {
+            distinctPackages.add(entry.packageName)
+            entry.userHandle?.let(distinctHandles::add)
+        }
+        for (entry in dismissedSnapshot) {
+            distinctPackages.add(entry.packageName)
+            entry.userHandle?.let(distinctHandles::add)
+        }
+        val excludedPackages = HashSet<String>()
+        for (pkg in distinctPackages) {
+            if (pkg in hidden || isAppLocked(pkg)) excludedPackages.add(pkg)
+        }
+        val blockedProfiles = HashSet<android.os.UserHandle>()
+        for (handle in distinctHandles) {
+            if (!NotificationExtractor.isAllowedSecondaryProfile(context, handle)) blockedProfiles.add(handle)
+        }
+        if (excludedPackages.isEmpty() && blockedProfiles.isEmpty()) return
         index.removeWhere { entry ->
-            val profileBlocked = entry.userHandle?.let { handle ->
-                !allowedProfiles.getOrPut(handle) { NotificationExtractor.isAllowedSecondaryProfile(context, handle) }
-            } ?: false
-            entry.packageName in hidden ||
-                lockedPackages.getOrPut(entry.packageName) { isAppLocked(entry.packageName) } ||
-                profileBlocked
+            entry.packageName in excludedPackages ||
+                (entry.userHandle != null && entry.userHandle in blockedProfiles)
         }
     }
 }

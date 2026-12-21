@@ -162,6 +162,25 @@ class CorpusIndexManager @Inject constructor(
     /** Monotonic revision incremented whenever [appShortcutsSnapshot] changes. */
     val shortcutsRevision: StateFlow<Long> = _shortcutsRevision.asStateFlow()
 
+    @Volatile
+    private var cachedContacts: List<com.pixel.intelligentsearch.core.data.ContactItem> = emptyList()
+    @Volatile
+    private var cachedFiles: List<com.pixel.intelligentsearch.core.data.FileItem> = emptyList()
+    private val _contactsRevision = MutableStateFlow(0L)
+    /** Monotonic revision incremented whenever [contactsSnapshot] changes. */
+    val contactsRevision: StateFlow<Long> = _contactsRevision.asStateFlow()
+    private val _filesRevision = MutableStateFlow(0L)
+    /** Monotonic revision incremented whenever [filesSnapshot] changes. */
+    val filesRevision: StateFlow<Long> = _filesRevision.asStateFlow()
+
+    /** Lock-free read of indexed contacts for Person Hub resolution. */
+    val contactsSnapshot: List<com.pixel.intelligentsearch.core.data.ContactItem>
+        get() = cachedContacts
+
+    /** Lock-free read of indexed files for Person Hub resolution. */
+    val filesSnapshot: List<com.pixel.intelligentsearch.core.data.FileItem>
+        get() = cachedFiles
+
     /** Lock-free read of indexed calendar events for sub-millisecond in-overlay search. */
     val calendarEventsSnapshot: List<com.pixel.intelligentsearch.core.data.CalendarEvent>
         get() = cachedCalendarEvents
@@ -438,7 +457,9 @@ class CorpusIndexManager @Inject constructor(
                 }
                 val contacts = if (contactsOn) sources.allContacts() else emptyList()
                 // Atomic swap: searches never observe an empty or partially rebuilt contact index.
+                cachedContacts = contacts
                 searchCoordinator.get().replaceContacts(contacts)
+                _contactsRevision.update { it + 1 }
                 // When Contacts search is turned off, clear the freshness timestamp so re-enabling within 60s
                 // reindexes immediately. Otherwise store the pre-read watermark so any edit racing with allContacts()
                 // still triggers the next observer refresh.
@@ -511,7 +532,9 @@ class CorpusIndexManager @Inject constructor(
                 if (!UserGrantedFiles.isFileSearchEnabled(prefs)) {
                     // Files search is off: drop the index instead of walking storage for nothing.
                     if (lastFilesCount != 0) {
+                        cachedFiles = emptyList()
                         searchCoordinator.get().replaceFiles(emptyList())
+                        _filesRevision.update { it + 1 }
                         lastFilesCount = 0
                         lastFilesFingerprint = 0L
                     }
@@ -530,7 +553,9 @@ class CorpusIndexManager @Inject constructor(
                     val files = (granted + ownMedia).distinctBy { it.uri }
                     val fp = computeFilesFingerprint(files)
                     if (files.size != lastFilesCount || fp != lastFilesFingerprint) {
+                        cachedFiles = files
                         searchCoordinator.get().replaceFiles(files)
+                        _filesRevision.update { it + 1 }
                         lastFilesCount = files.size
                         lastFilesFingerprint = fp
                     }

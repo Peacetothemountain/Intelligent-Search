@@ -43,6 +43,7 @@ interface AppEntryPoint {
     fun pixelHapticEngine(): PixelHapticEngine
     fun tactileSonicEngine(): TactileSonicEngine
     fun adpfThermalManager(): ADPFThermalManager
+    fun nativeAppPredictionProvider(): com.pixel.intelligentsearch.core.system.NativeAppPredictionProvider
 }
 
 /** The [AppEntryPoint] for this context's application. */

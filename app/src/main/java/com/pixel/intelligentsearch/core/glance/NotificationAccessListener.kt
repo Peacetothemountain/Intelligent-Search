@@ -133,7 +133,7 @@ class NotificationAccessListener : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
-        isConnected = true
+        activeListenerRef.set(this)
         val token = indexer.beginSession()
         scope.launch {
             indexer.onConnected(runCatching { activeNotifications?.toList() }.getOrNull().orEmpty(), token)
@@ -141,8 +141,8 @@ class NotificationAccessListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        isConnected = false
-        indexer.onDisconnected()
+        val wasActive = activeListenerRef.compareAndSet(this, null)
+        indexer.onDisconnected(clearIndex = wasActive)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -216,7 +216,7 @@ class NotificationAccessListener : NotificationListenerService() {
 
     override fun onDestroy() {
         destroyed = true
-        isConnected = false
+        val wasActive = activeListenerRef.compareAndSet(this, null)
         val listener = prefsListener
         val storedPrefs = prefs
         prefsListener = null
@@ -225,7 +225,7 @@ class NotificationAccessListener : NotificationListenerService() {
             runCatching { storedPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
         }
         if (::indexer.isInitialized) {
-            indexer.onDisconnected()
+            indexer.onDisconnected(clearIndex = wasActive)
         }
         scope.cancel()
         super.onDestroy()
@@ -240,9 +240,19 @@ class NotificationAccessListener : NotificationListenerService() {
         private const val GROUP_DISMISS_CORRELATION_MS = 2_500L
         private const val MAX_TRACKED_DISMISSED_GROUPS = 32
 
-        @Volatile
-        internal var isConnected: Boolean = false
-            private set
+        private val activeListenerRef = java.util.concurrent.atomic.AtomicReference<NotificationAccessListener?>(null)
+
+        internal val isConnected: Boolean
+            get() = activeListenerRef.get() != null
+
+        /** Cancels a live clearable notification by [key] when the listener is actively connected. */
+        internal fun dismissActive(key: String): Boolean {
+            val service = activeListenerRef.get() ?: return false
+            return runCatching {
+                service.cancelNotification(key)
+                true
+            }.getOrDefault(false)
+        }
 
         fun component(context: Context) = ComponentName(context, NotificationAccessListener::class.java)
     }
@@ -321,7 +331,8 @@ internal class NotificationIndexer(
     fun onRemoved(key: String, packageName: String? = null, recallable: Boolean = false) {
         val excluded = packageName != null && recallable && isExcludedPackage(packageName)
         synchronized(lock) {
-            if (connected && recallable && !excluded && recallDismissed()) {
+            if (!connected) return
+            if (recallable && !excluded && recallDismissed()) {
                 index.markDismissed(key)
             } else {
                 index.remove(key)
@@ -347,11 +358,11 @@ internal class NotificationIndexer(
         }
     }
 
-    fun onDisconnected() {
+    fun onDisconnected(clearIndex: Boolean = true) {
         synchronized(lock) {
             session.incrementAndGet()
             connected = false
-            index.clear()
+            if (clearIndex) index.clear()
         }
     }
 
@@ -413,7 +424,8 @@ internal class NotificationExtractor(
             clockPackages = clockPackages,
             bootTime = System.currentTimeMillis() - SystemClock.elapsedRealtime(),
             isPersonalProfile = isPersonal,
-            userHandle = user
+            userHandle = user,
+            isClearable = sbn.isClearable
         )
     }
 
@@ -509,7 +521,8 @@ internal class NotificationExtractor(
             clockPackages: Set<String>,
             bootTime: Long,
             isPersonalProfile: Boolean = true,
-            userHandle: android.os.UserHandle? = null
+            userHandle: android.os.UserHandle? = null,
+            isClearable: Boolean = true
         ): IndexedNotification? {
             val messages = messagesOf(extras)
             val chronometer = chronometerOf(notification, packageName, clockPackages, bootTime, postedAt = postedAt)
@@ -541,6 +554,8 @@ internal class NotificationExtractor(
             if (looksLikeOneTimeCode("$title\n$whole") || messages.any { looksLikeOneTimeCode(it) }) return null
             val text = whole.take(MAX_TEXT)
             if (title.isEmpty() && text.isEmpty() && chronometer == null) return null
+            val (replyAction, triageActions) = extractActions(notification)
+            val senderHint = extractSenderUriHint(extras)
             return IndexedNotification(
                 key = key,
                 packageName = packageName,
@@ -554,9 +569,86 @@ internal class NotificationExtractor(
                 newest = messages.lastOrNull()?.trim()?.take(MAX_TEXT) ?: text,
                 isOngoingOrProgress = isOngoingOrProgress,
                 isPersonalProfile = isPersonalProfile,
-                userHandle = userHandle
+                userHandle = userHandle,
+                replyAction = replyAction,
+                triageActions = triageActions,
+                isClearable = isClearable && !isOngoingOrProgress,
+                senderUriHint = senderHint
             )
         }
+
+        /**
+         * Extracts an inline RemoteInput reply capability plus up to 2 safe non-destructive triage actions
+         * (Mark as read, Archive) from [notification]. Destructive actions (Delete, Block, Unsubscribe) are never kept.
+         */
+        private fun extractActions(
+            notification: Notification
+        ): Pair<IndexedNotification.ReplyAction?, List<IndexedNotification.QuickAction>> {
+            val actions = notification.actions ?: return null to emptyList()
+            var reply: IndexedNotification.ReplyAction? = null
+            val triage = ArrayList<IndexedNotification.QuickAction>(2)
+            val seenKinds = HashSet<IndexedNotification.QuickActionKind>(2)
+            for (action in actions) {
+                val pending = action?.actionIntent ?: continue
+                val remoteInputs = action.remoteInputs
+                if (reply == null && !remoteInputs.isNullOrEmpty() && !pending.isImmutable) {
+                    val ri = remoteInputs.firstOrNull { it != null && it.resultKey?.isNotBlank() == true }
+                    val key = ri?.resultKey?.takeIf { it.isNotBlank() }
+                    if (ri != null && key != null) {
+                        val choices = ri.choices
+                            ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() && s.length <= 48 } }
+                            ?.distinct()
+                            ?.take(3)
+                            .orEmpty()
+                        if (ri.allowFreeFormInput || choices.isNotEmpty()) {
+                            val label = action.title?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "Reply"
+                            reply = IndexedNotification.ReplyAction(
+                                label = label,
+                                pendingIntent = pending,
+                                resultKey = key,
+                                choices = choices,
+                                allowFreeFormInput = ri.allowFreeFormInput
+                            )
+                            continue
+                        }
+                    }
+                }
+                if (!remoteInputs.isNullOrEmpty() || triage.size >= 2) continue
+                val rawTitle = action.title?.toString()?.trim().orEmpty()
+                val lower = rawTitle.lowercase(java.util.Locale.ROOT)
+                val kind = when {
+                    action.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ ->
+                        IndexedNotification.QuickActionKind.MARK_READ
+                    action.semanticAction == Notification.Action.SEMANTIC_ACTION_ARCHIVE ->
+                        IndexedNotification.QuickActionKind.ARCHIVE
+                    lower == "mark as read" || lower == "mark read" ->
+                        IndexedNotification.QuickActionKind.MARK_READ
+                    lower == "archive" ->
+                        IndexedNotification.QuickActionKind.ARCHIVE
+                    else -> null
+                } ?: continue
+                if (seenKinds.add(kind)) {
+                    val cleanLabel = when (kind) {
+                        IndexedNotification.QuickActionKind.MARK_READ -> "Mark read"
+                        IndexedNotification.QuickActionKind.ARCHIVE -> "Archive"
+                    }
+                    triage.add(IndexedNotification.QuickAction(cleanLabel, kind, pending))
+                }
+            }
+            return reply to triage
+        }
+
+        /** Reads an optional sender URI (`mailto:...` or `tel:...`) from Android's Person metadata for Person Hub matching. */
+        private fun extractSenderUriHint(extras: Bundle): String = runCatching {
+            @Suppress("DEPRECATION")
+            val people = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, android.app.Person::class.java)
+            } else {
+                extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST)
+            }
+            val uri = people?.firstNotNullOfOrNull { it?.uri?.trim()?.takeIf { u -> u.startsWith("mailto:", true) || u.startsWith("tel:", true) } }
+            uri.orEmpty()
+        }.getOrDefault("")
 
         /**
          * A code's digits, in any script ("482913", Arabic "٤٨٢٩١٣", Hindi "४८२९१३"): 4 to 8 of them, grouped 3-3,

@@ -26,7 +26,8 @@ class SettingsViewModel @Inject constructor(
     private val bangManager: dagger.Lazy<SearchBangManager>,
     private val backupManager: dagger.Lazy<BackupManager>,
     private val strongBoxSecurityManager: dagger.Lazy<com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager>,
-    private val corpusIndexManager: dagger.Lazy<com.pixel.intelligentsearch.core.search.CorpusIndexManager>
+    private val corpusIndexManager: dagger.Lazy<com.pixel.intelligentsearch.core.search.CorpusIndexManager>,
+    private val nativeAppPredictionProvider: dagger.Lazy<com.pixel.intelligentsearch.core.system.NativeAppPredictionProvider>? = null
 ) : ViewModel() {
 
     constructor(
@@ -42,7 +43,8 @@ class SettingsViewModel @Inject constructor(
         bangManager = dagger.Lazy { bangManager },
         backupManager = dagger.Lazy { backupManager },
         strongBoxSecurityManager = dagger.Lazy { strongBoxSecurityManager },
-        corpusIndexManager = dagger.Lazy { corpusIndexManager }
+        corpusIndexManager = dagger.Lazy { corpusIndexManager },
+        nativeAppPredictionProvider = null
     )
 
     val settingsState: StateFlow<IntelligentSearchSettings> = settingsManager.settingsFlow
@@ -74,6 +76,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun clearSearchHistory() {
+        nativeAppPredictionProvider?.get()?.clearContextSignals()
         viewModelScope.launch(Dispatchers.IO) {
             // A write can fail (storage full, say); that must not take the app down.
             try {

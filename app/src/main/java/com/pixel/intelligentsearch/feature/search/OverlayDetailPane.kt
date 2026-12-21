@@ -406,6 +406,14 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                         s.viewModel.recordOpened(item)
                     }
                 }
+                val personHub = s.personHubFor(item)
+                if (personHub != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PersonHubSection(hub = personHub, s = s, defaultExpanded = true) {
+                        s.ui.hasStartedTyping = false
+                        s.viewModel.recordOpened(item)
+                    }
+                }
             }
             is FileItem -> {
                 val mediaSource = fileThumbnailSource(item.uri, item.mimeType).takeIf { s.settingsState.filesThumbnails }

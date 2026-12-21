@@ -58,12 +58,20 @@ class NotificationAccessListener : NotificationListenerService() {
     @Volatile
     private var hiddenApps: Set<String> = emptySet()
     @Volatile
+    private var recallDismissed: Boolean = SettingsManager.RECALL_DISMISSED_NOTIFICATIONS.default
+    @Volatile
     private var destroyed = false
     @Volatile
     private var prefs: SharedPreferences? = null
     // Strong reference required because SharedPreferences keeps listeners weakly.
     @Volatile
     private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    /**
+     * Tracks group keys whose FLAG_GROUP_SUMMARY was explicitly swiped away by the user so their
+     * immediately-following REASON_GROUP_SUMMARY_CANCELED child removals enter the 24h recall buffer.
+     * Accessed solely on the single-threaded FIFO [scope].
+     */
+    private val recentlyDismissedGroups = LinkedHashMap<String, Long>()
 
     override fun onCreate() {
         super.onCreate()
@@ -82,7 +90,8 @@ class NotificationAccessListener : NotificationListenerService() {
                 isLockedPackage = { false }
             )::extract,
             unbind = { runCatching { requestUnbind() } },
-            isExcludedPackage = isExcluded
+            isExcludedPackage = isExcluded,
+            recallDismissed = { recallDismissed }
         )
         val initPrefs = {
             if (!destroyed) {
@@ -90,10 +99,19 @@ class NotificationAccessListener : NotificationListenerService() {
                 if (!destroyed && storedPrefs != null) {
                     prefs = storedPrefs
                     hiddenApps = runCatching { storedPrefs[SettingsManager.HIDDEN_APPS] }.getOrNull().orEmpty()
+                    recallDismissed = runCatching { storedPrefs[SettingsManager.RECALL_DISMISSED_NOTIFICATIONS] }
+                        .getOrDefault(SettingsManager.RECALL_DISMISSED_NOTIFICATIONS.default)
+                    if (!recallDismissed) index.clearDismissed()
                     val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
                         if (key == null || key == SettingsManager.HIDDEN_APPS.name) {
                             hiddenApps = runCatching { sp[SettingsManager.HIDDEN_APPS] }.getOrDefault(emptySet())
                             scope.launch { indexer.purgeExcluded() }
+                        }
+                        if (key == null || key == SettingsManager.RECALL_DISMISSED_NOTIFICATIONS.name) {
+                            val enabled = runCatching { sp[SettingsManager.RECALL_DISMISSED_NOTIFICATIONS] }
+                                .getOrDefault(SettingsManager.RECALL_DISMISSED_NOTIFICATIONS.default)
+                            recallDismissed = enabled
+                            if (!enabled) scope.launch { index.clearDismissed() }
                         }
                     }
                     prefsListener = listener
@@ -133,9 +151,58 @@ class NotificationAccessListener : NotificationListenerService() {
         scope.launch { indexer.onPosted(sbn, token) }
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+    override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
         sbn ?: return
-        scope.launch { indexer.onRemoved(sbn.key) }
+        // Only explicit user dismissals (swipe away, Clear All, Android 17 Notification Bundles, or
+        // grouped child removals triggered by a user-dismissed group summary) enter the 24h recall buffer.
+        // Profile locks (REASON_PROFILE_TURNED_OFF), lockdown, app cancellations, bans, and clicks are dropped.
+        val isDirectUserDismiss = reason == REASON_CANCEL ||
+            reason == REASON_CANCEL_ALL ||
+            isBundleDismissedReason(reason)
+        val isGroupSummary = (sbn.notification?.flags ?: 0) and Notification.FLAG_GROUP_SUMMARY != 0
+        val groupKey = sbn.groupKey
+        scope.launch {
+            if (isGroupSummary) {
+                if (isDirectUserDismiss && !groupKey.isNullOrBlank()) {
+                    recordDismissedGroup(groupKey)
+                }
+                indexer.onRemoved(sbn.key, sbn.packageName, recallable = false)
+            } else {
+                val groupUserDismissed = reason == REASON_GROUP_SUMMARY_CANCELED &&
+                    !groupKey.isNullOrBlank() &&
+                    isRecentlyDismissedGroup(groupKey)
+                indexer.onRemoved(sbn.key, sbn.packageName, recallable = isDirectUserDismiss || groupUserDismissed)
+            }
+        }
+    }
+
+    private fun isBundleDismissedReason(reason: Int): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+            Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1 &&
+            reason == REASON_BUNDLE_DISMISSED
+
+    private fun recordDismissedGroup(groupKey: String) {
+        val now = SystemClock.elapsedRealtime()
+        pruneDismissedGroups(now)
+        recentlyDismissedGroups[groupKey] = now
+        while (recentlyDismissedGroups.size > MAX_TRACKED_DISMISSED_GROUPS) {
+            val oldestKey = recentlyDismissedGroups.entries.firstOrNull()?.key ?: break
+            recentlyDismissedGroups.remove(oldestKey)
+        }
+    }
+
+    private fun isRecentlyDismissedGroup(groupKey: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        pruneDismissedGroups(now)
+        val ts = recentlyDismissedGroups[groupKey] ?: return false
+        return now - ts <= GROUP_DISMISS_CORRELATION_MS
+    }
+
+    private fun pruneDismissedGroups(now: Long) {
+        val iter = recentlyDismissedGroups.entries.iterator()
+        while (iter.hasNext()) {
+            if (now - iter.next().value > GROUP_DISMISS_CORRELATION_MS) iter.remove()
+        }
     }
 
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
@@ -170,6 +237,9 @@ class NotificationAccessListener : NotificationListenerService() {
     }.getOrNull() ?: NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE
 
     companion object {
+        private const val GROUP_DISMISS_CORRELATION_MS = 2_500L
+        private const val MAX_TRACKED_DISMISSED_GROUPS = 32
+
         @Volatile
         internal var isConnected: Boolean = false
             private set
@@ -187,7 +257,8 @@ internal class NotificationIndexer(
     private val isOptedIn: () -> Boolean,
     private val extract: (StatusBarNotification) -> IndexedNotification?,
     private val unbind: () -> Unit,
-    private val isExcludedPackage: (String) -> Boolean = { false }
+    private val isExcludedPackage: (String) -> Boolean = { false },
+    private val recallDismissed: () -> Boolean = { false }
 ) {
     private val lock = Any()
     /** Monotonic session token bumped on connect/disconnect so a stale async connect cannot repopulate after disconnect. */
@@ -247,15 +318,26 @@ internal class NotificationIndexer(
         }
     }
 
-    fun onRemoved(key: String) = index.remove(key)
+    fun onRemoved(key: String, packageName: String? = null, recallable: Boolean = false) {
+        val excluded = packageName != null && recallable && isExcludedPackage(packageName)
+        synchronized(lock) {
+            if (connected && recallable && !excluded && recallDismissed()) {
+                index.markDismissed(key)
+            } else {
+                index.remove(key)
+            }
+        }
+    }
 
-    /** Purges cached notifications for packages that became hidden/App-Locked or entries matching [isEntryExcluded]. */
+    /** Purges cached active and dismissed notifications for hidden/App-Locked packages or entries matching [isEntryExcluded]. */
     fun purgeExcluded(isEntryExcluded: (IndexedNotification) -> Boolean = { false }) {
         // Evaluate PackageManager IPCs outside the lock once per distinct package so onDisconnected() never stalls.
-        val snapshot = index.entries.value
-        if (snapshot.isEmpty()) return
-        val distinctPackages = HashSet<String>(snapshot.size)
-        for (entry in snapshot) distinctPackages.add(entry.packageName)
+        val activeSnapshot = index.entries.value
+        val dismissedSnapshot = index.dismissed.value
+        if (activeSnapshot.isEmpty() && dismissedSnapshot.isEmpty()) return
+        val distinctPackages = HashSet<String>(activeSnapshot.size + dismissedSnapshot.size)
+        for (entry in activeSnapshot) distinctPackages.add(entry.packageName)
+        for (entry in dismissedSnapshot) distinctPackages.add(entry.packageName)
         val excludedPackages = HashSet<String>()
         for (pkg in distinctPackages) {
             if (isExcludedPackage(pkg)) excludedPackages.add(pkg)
@@ -307,6 +389,9 @@ internal class NotificationExtractor(
 
     fun extract(sbn: StatusBarNotification): IndexedNotification? {
         if (sbn.packageName == context.packageName) return null
+        val user = sbn.user
+        val isPersonal = user == null || user == android.os.Process.myUserHandle()
+        if (!isPersonal && !isAllowedSecondaryProfile(context, user)) return null
         if (isHiddenPackage(sbn.packageName)) return null
         val notification = sbn.notification ?: return null
         // Cheap in-memory checks before any PackageManager / Ranking IPC or label lookups.
@@ -326,7 +411,9 @@ internal class NotificationExtractor(
             notification = notification,
             extras = extras,
             clockPackages = clockPackages,
-            bootTime = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+            bootTime = System.currentTimeMillis() - SystemClock.elapsedRealtime(),
+            isPersonalProfile = isPersonal,
+            userHandle = user
         )
     }
 
@@ -338,6 +425,31 @@ internal class NotificationExtractor(
     }
 
     companion object {
+        /**
+         * Fails closed for non-personal profiles: Private Space notifications are never indexed, and
+         * Work/Clone notifications are allowed only while that profile is unlocked and not in quiet mode.
+         */
+        internal fun isAllowedSecondaryProfile(context: Context, user: android.os.UserHandle?): Boolean {
+            if (user == null || user == android.os.Process.myUserHandle()) return true
+            val userManager = runCatching { context.getSystemService(android.os.UserManager::class.java) }.getOrNull()
+                ?: return false
+            val unlockedAndActive = runCatching {
+                userManager.isUserUnlocked(user) && !userManager.isQuietModeEnabled(user)
+            }.getOrDefault(false)
+            if (!unlockedAndActive) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                val launcherApps = runCatching { context.getSystemService(android.content.pm.LauncherApps::class.java) }.getOrNull()
+                    ?: return false
+                val userType = runCatching { launcherApps.getLauncherUserInfo(user)?.userType }.getOrNull()
+                    ?: return false
+                if (userType == "android.os.usertype.profile.PRIVATE") return false
+                if (userType != "android.os.usertype.profile.MANAGED" &&
+                    userType != "android.os.usertype.profile.CLONE"
+                ) return false
+            }
+            return true
+        }
+
         /**
          * Android 17 QPR2 / Android 18+ native App Lock: notifications from OS-locked apps must never be indexed into
          * unauthenticated search results.
@@ -395,10 +507,17 @@ internal class NotificationExtractor(
             notification: Notification,
             extras: Bundle,
             clockPackages: Set<String>,
-            bootTime: Long
+            bootTime: Long,
+            isPersonalProfile: Boolean = true,
+            userHandle: android.os.UserHandle? = null
         ): IndexedNotification? {
             val messages = messagesOf(extras)
             val chronometer = chronometerOf(notification, packageName, clockPackages, bootTime, postedAt = postedAt)
+            val isOngoingOrProgress = (notification.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE)) != 0 ||
+                runCatching {
+                    extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0 ||
+                        extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+                }.getOrDefault(false)
             // Android 17's Clock posts no title: the timer's name ("10m Timer") is the label of its time.
             val title = runCatching {
                 (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
@@ -432,7 +551,10 @@ internal class NotificationExtractor(
                 category = notification.category,
                 contentIntent = notification.contentIntent,
                 chronometer = chronometer,
-                newest = messages.lastOrNull()?.trim()?.take(MAX_TEXT) ?: text
+                newest = messages.lastOrNull()?.trim()?.take(MAX_TEXT) ?: text,
+                isOngoingOrProgress = isOngoingOrProgress,
+                isPersonalProfile = isPersonalProfile,
+                userHandle = userHandle
             )
         }
 

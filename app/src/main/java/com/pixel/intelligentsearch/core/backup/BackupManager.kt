@@ -20,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -49,7 +48,7 @@ class BackupManager @Inject constructor(
      * with a software key, since Robolectric has no Keystore.
      */
     internal var backupPasskey: BackupPasskey
-        get() = passkey ?: synchronized(this) { passkey ?: BackupPasskey(context).also { passkey = it } }
+        get() = passkey ?: synchronized(this) { passkey ?: BackupPasskey(context, strongBoxSecurityManager).also { passkey = it } }
         set(value) { synchronized(this) { passkey = value } }
     @Volatile
     private var passkey: BackupPasskey? = null
@@ -198,7 +197,9 @@ class BackupManager @Inject constructor(
             SettingsManager.NOTIFICATION_SHORTCUT.name,
             SettingsManager.FLOATING_SEARCH_BUTTON.name,
             // Auto-starting voice listening on assistant invocation opens the microphone immediately; require user opt-in.
-            SettingsManager.ASSISTANT_STARTS_WITH_VOICE.name
+            SettingsManager.ASSISTANT_STARTS_WITH_VOICE.name,
+            // Retaining dismissed notifications in memory for 24h must never be silently re-enabled by a restored backup.
+            SettingsManager.RECALL_DISMISSED_NOTIFICATIONS.name
         )
 
         private fun isPrivacyOptInKey(key: String): Boolean =
@@ -1235,7 +1236,7 @@ class BackupManager @Inject constructor(
         if (!editor.commit()) {
             // Fail closed rather than continuing into a half-restored state if storage writes are failing.
             Log.w("BackupManager", "Restored SharedPreferences could not be saved")
-            throw IOException("Couldn't save the restored settings.")
+            return@withContext 0
         }
         restoredCount += stagedRestored
         // Refresh SettingsManager's shared snapshot synchronously so collectors on Dispatchers.IO or

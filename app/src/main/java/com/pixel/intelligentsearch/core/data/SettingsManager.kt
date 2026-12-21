@@ -69,7 +69,8 @@ data class IntelligentSearchSettings(
     val customBangsJson: String = SettingsManager.CUSTOM_BANGS_JSON.default,
     val webShortcutTriggerSymbol: String = SettingsManager.WEB_SHORTCUT_TRIGGER_SYMBOL.default,
     val matrixAnimationEnabled: Boolean = SettingsManager.MATRIX_ANIMATION_ENABLED.default,
-    val disabledWebShortcuts: Set<String> = SettingsManager.DISABLED_WEB_SHORTCUTS.default
+    val disabledWebShortcuts: Set<String> = SettingsManager.DISABLED_WEB_SHORTCUTS.default,
+    val recallDismissedNotifications: Boolean = SettingsManager.RECALL_DISMISSED_NOTIFICATIONS.default
 )
 
 /**
@@ -331,6 +332,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
          */
         val GALLERY_HINTS = BooleanSetting("gallery_hints", true)
         val GALLERY_HINT_TURNS = IntSetting("gallery_hint_turns", 0, 0..3)
+        /** Keeps dismissed notifications searchable in memory for up to 24 hours while Notification Access is granted. */
+        val RECALL_DISMISSED_NOTIFICATIONS = BooleanSetting("notifications.recall_dismissed", true)
 
         /** Every declared setting, for migration, backup validation and change filtering. */
         val ALL: List<SettingKey<*>> = listOf(
@@ -363,7 +366,7 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             WIDGET_SYSTEM_CORNER_RADIUS, WIDGET_MATERIAL_CORNER_RADIUS, WIDGET_ACTIVE_PROFILE,
             AI_ANSWERS_ENABLED, AI_PROVIDER, AI_MODEL, AI_MODELS, AI_REASONING, AI_FAST_MODELS, AI_FAVORITE_MODELS,
             NOTIFICATION_SHORTCUT, FLOATING_SEARCH_BUTTON, FLOATING_BUTTON_EDGE, FLOATING_BUTTON_POSITION, GALLERY_LOOKS,
-            GALLERY_HINTS, GALLERY_HINT_TURNS
+            GALLERY_HINTS, GALLERY_HINT_TURNS, RECALL_DISMISSED_NOTIFICATIONS
         ) + FILES_OPEN_WITH.values + WIDGET_PROFILE_DESIGNS + WIDGET_PROFILE_SAVED_DESIGNS
 
         private val BY_STORED_NAME: Map<String, SettingKey<*>> =
@@ -382,7 +385,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
             CONTACT_RESULTS_COUNT, FILE_RESULTS_COUNT, SHORTCUT_RESULTS_COUNT,
             CONTEXT_AWARE_QUICK_APPS, SMART_CLIPBOARD_SUGGESTIONS, ACTIVE_ICON_PACK,
             CUSTOM_ICON_PILLS, SEARCH_PREVIOUS_SEARCHES, CUSTOM_BANGS_JSON,
-            WEB_SHORTCUT_TRIGGER_SYMBOL, MATRIX_ANIMATION_ENABLED, DISABLED_WEB_SHORTCUTS
+            WEB_SHORTCUT_TRIGGER_SYMBOL, MATRIX_ANIMATION_ENABLED, DISABLED_WEB_SHORTCUTS,
+            RECALL_DISMISSED_NOTIFICATIONS
         ).flatMapTo(HashSet(64)) { it.allNames }
 
         /**
@@ -668,7 +672,8 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         customBangsJson = sp[CUSTOM_BANGS_JSON],
         webShortcutTriggerSymbol = sp[WEB_SHORTCUT_TRIGGER_SYMBOL],
         matrixAnimationEnabled = sp[MATRIX_ANIMATION_ENABLED],
-        disabledWebShortcuts = sp[DISABLED_WEB_SHORTCUTS]
+        disabledWebShortcuts = sp[DISABLED_WEB_SHORTCUTS],
+        recallDismissedNotifications = sp[RECALL_DISMISSED_NOTIFICATIONS]
     )
 
     private class DirectBootMirror(

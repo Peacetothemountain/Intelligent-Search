@@ -116,12 +116,18 @@ class AiAnswers internal constructor(
             send(AiAnswerState.Failed(provider, question, AiProblem.NO_KEY))
             return@channelFlow
         }
+        // Defense in depth: never transmit a consumer subscription/OAuth or org-admin token even if saved earlier.
+        if (AiKeyVault.disallowedKeyReason(key, provider) != null) {
+            send(AiAnswerState.Failed(provider, question, AiProblem.BAD_KEY))
+            return@channelFlow
+        }
         send(AiAnswerState.Asking(provider, question))
         val choice = AiChoices.choiceFor(settings, provider)
         val emitLock = Any()
         val text = StringBuilder()
         var truncated = false
         var finished = false
+        var refused = false
         var problem: AiProblem? = null
         var emittedFirstChunk = false
         var lastEmitNs = 0L
@@ -162,6 +168,7 @@ class AiAnswers internal constructor(
                                     var shouldScheduleFlush = false
                                     var toCancel: Job? = null
                                     synchronized(emitLock) {
+                                        if (refused) return@synchronized
                                         text.append(event.text)
                                         val nowNs = System.nanoTime()
                                         if (!emittedFirstChunk || nowNs - lastEmitNs >= STREAM_COALESCE_NS) {
@@ -182,7 +189,7 @@ class AiAnswers internal constructor(
                                             flushPending()
                                         }
                                         val keep = synchronized(emitLock) {
-                                            if (streamActive && pendingFlush == null && text.length > emittedLength) {
+                                            if (streamActive && !refused && pendingFlush == null && text.length > emittedLength) {
                                                 pendingFlush = scheduled
                                                 true
                                             } else {
@@ -201,7 +208,19 @@ class AiAnswers internal constructor(
                                         problem = if (top) AiProblem.NO_ROOM_AT_TOP else AiProblem.NO_ROOM
                                     }
                                 }
-                                AiEvent.Refused -> if (text.isEmpty()) problem = AiProblem.REFUSED
+                                AiEvent.Refused -> {
+                                    // A safety or policy refusal (even mid-stream) discards partial flagged text.
+                                    var toCancel: Job? = null
+                                    synchronized(emitLock) {
+                                        refused = true
+                                        text.setLength(0)
+                                        emittedLength = 0
+                                        toCancel = pendingFlush
+                                        pendingFlush = null
+                                    }
+                                    toCancel?.cancel()
+                                    problem = AiProblem.REFUSED
+                                }
                                 is AiEvent.Error -> if (problem == null) problem = AiProblem.PROVIDER
                             }
                         }
@@ -239,23 +258,23 @@ class AiAnswers internal constructor(
         var currentFast = choice.fast
         var response = post(currentFast)
         // Retry once before any output on a stale keep-alive socket drop (EOF / reset on pooled connection).
-        if (response == null && retryableSocketFailure && text.isEmpty()) {
+        if (!refused && response == null && retryableSocketFailure && text.isEmpty()) {
             currentCoroutineContext().ensureActive()
             problem = null
             response = post(currentFast)
         }
         // Fast mode refused before a word came (no room for it right now, or a key it isn't open to): ask once more
-        // at standard speed, so choosing Fast never costs the answer. A refused key or model isn't about speed, whatever
-        // status says so (Gemini names both with a 400), so it isn't asked twice; a 403 is still asked again, since
-        // that is how a key without Gemini's Priority tier is refused.
-        if (currentFast && response != null && response.code != 200 && text.isEmpty() && !refusesKeyOrModel(response)) {
+        // at standard speed, so choosing Fast never costs the answer. A refused key, empty balance, or unknown model
+        // isn't about speed (Gemini names bad keys with a 400), so it isn't asked twice; a 403 is still asked again,
+        // since that is how a key without Gemini's Priority tier is refused.
+        if (currentFast && !refused && response != null && response.code != 200 && text.isEmpty() && !refusesKeyOrModel(response)) {
             currentCoroutineContext().ensureActive()
             problem = null
             currentFast = false
             response = post(fast = false)
         }
         // Retry once on transient provider overload (502 / 503 / 529) before any text was streamed.
-        if (response != null && isTransientOverload(response.code) && text.isEmpty()) {
+        if (!refused && response != null && isTransientOverload(response.code) && text.isEmpty()) {
             currentCoroutineContext().ensureActive()
             delay(TRANSIENT_RETRY_DELAY_MS)
             currentCoroutineContext().ensureActive()
@@ -263,13 +282,14 @@ class AiAnswers internal constructor(
             response = post(currentFast)
         }
         currentCoroutineContext().ensureActive()
-        if (response != null && response.code != 200) problem = problemFor(response)
+        if (!refused && response != null && response.code != 200) problem = problemFor(response)
         // Words came but the stream never said it ended (dropped, timed out, an error mid-answer): the card says the
         // answer was cut short rather than passing part of one off as whole.
         if (text.isNotEmpty() && !finished) truncated = true
         val failed = problem
         send(
-            if (failed != null && text.isEmpty()) AiAnswerState.Failed(provider, question, failed)
+            if (refused) AiAnswerState.Failed(provider, question, AiProblem.REFUSED)
+            else if (failed != null && text.isEmpty()) AiAnswerState.Failed(provider, question, failed)
             else if (text.isEmpty()) AiAnswerState.Failed(provider, question, AiProblem.PROVIDER)
             else AiAnswerState.Answer(provider, question, text.toString(), done = true, truncated = truncated)
         )
@@ -328,10 +348,10 @@ class AiAnswers internal constructor(
 
         const val MAX_QUESTION_LENGTH = 500
 
-        /** Whether [response] refused the key or the model, which asking again at another speed can't change. */
+        /** Whether [response] refused the key, billing balance, or model, which asking again at another speed can't change. */
         private fun refusesKeyOrModel(response: HttpsResponse): Boolean = when (response.code) {
-            // A key that isn't valid, and a model the provider doesn't have: asking slower changes neither.
-            401, 404 -> true
+            // A key that isn't valid, an empty billing balance, and a model the provider doesn't have: asking slower changes none.
+            401, 402, 404 -> true
             // Gemini's 400 for a bad key. A 400 naming the model may be fast mode refused for it, so that one is asked
             // again; so is a 403, how Gemini refuses Priority to a key below its tier.
             400 -> problemFor(response) == AiProblem.BAD_KEY

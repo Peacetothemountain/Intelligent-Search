@@ -26,8 +26,9 @@ internal const val NOTIFICATION_ACCESS_RATIONALE =
     "Notification access lets you search your notifications and catch up on missed calls, messages and packages in " +
         "the Discover Overlay. At a Glance can also show running timers and what's playing once you turn them on " +
         "there. Intelligent Search sees only what each notification shows, not the messages or emails behind it, " +
-        "and keeps it in memory only while the notification is showing. Nothing is stored and nothing leaves your " +
-        "phone. On the next screen, allow notification access for Intelligent Search."
+        "and keeps it in memory while showing (and, with Recall Dismissed Notifications, on by default, for up to " +
+        "24 hours after you swipe it away). Nothing is stored and nothing leaves your phone. On the next screen, " +
+        "allow notification access for Intelligent Search."
 
 /**
  * The app's one way to ask for Notification Access ([NotificationAccess]), from Search Your Notifications (the same

@@ -268,6 +268,23 @@ class SearchBangManager @Inject constructor(
             .distinctBy { it.displayPrefix }
     }
 
+    /**
+     * Matches natural zero-syntax `"<app> <query>"` searches (e.g. `"youtube sourdough"`, `"amazon usb c"`)
+     * when Quick Web Shortcuts are enabled. Respects disabled built-in bangs and user-defined custom bangs.
+     */
+    fun parseNaturalAppSearch(query: String, availableBangs: List<SearchBang>? = null): ParsedBangQuery? {
+        if (!quickShortcutsEnabled()) return null
+        val bangs = availableBangs ?: getBuiltBangsSync().bangs
+        val pm = context.packageManager
+        return NaturalAppSearch.match(query, bangs) { pkg -> isPackageInstalled(pm, pkg) }
+    }
+
+    /** Returns the natural search prefix for [packageName] (for Best Match "Search in …" chips), or null. */
+    fun naturalTriggerForPackage(packageName: String): String? {
+        if (!quickShortcutsEnabled()) return null
+        return NaturalAppSearch.triggerForPackage(packageName, getBuiltBangsSync().bangs)
+    }
+
     fun parseBangQuery(query: String, availableBangs: List<SearchBang>? = null): ParsedBangQuery? {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return null

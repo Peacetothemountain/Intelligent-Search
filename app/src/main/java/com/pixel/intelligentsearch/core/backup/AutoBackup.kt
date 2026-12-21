@@ -59,11 +59,12 @@ class AutoBackup internal constructor(
         forgetWrapKey = { context.appEntryPoint.strongBoxSecurityManager().deleteKey(WRAP_KEY_ALIAS) },
         wrapKey = { context.appEntryPoint.strongBoxSecurityManager().getOrCreateSymmetricKey(WRAP_KEY_ALIAS, purgeIfUnrecoverable = false).first }
     ) {
-        val manager = context.appEntryPoint.strongBoxSecurityManager()
         wrapKeyForSlot = { slot ->
-            manager.getOrCreateSymmetricKey(wrapAlias(slot), purgeIfUnrecoverable = false).first
+            context.appEntryPoint.strongBoxSecurityManager().getOrCreateSymmetricKey(wrapAlias(slot), purgeIfUnrecoverable = false).first
         }
-        forgetWrapKeyForSlot = { slot -> manager.deleteKey(wrapAlias(slot)) }
+        forgetWrapKeyForSlot = { slot ->
+            context.appEntryPoint.strongBoxSecurityManager().deleteKey(wrapAlias(slot))
+        }
     }
 
     private val state = context.getSharedPreferences(STATE_FILE, Context.MODE_PRIVATE)
@@ -147,6 +148,7 @@ class AutoBackup internal constructor(
                     if (!hadWrapped || targetSlot != previousSlot) forgetSlot(targetSlot, allowLegacyDelete = !hadWrapped)
                     return false
                 }
+                val prevSnapshot = captureConfigSnapshot()
                 val editor = state.edit()
                     .putBoolean(KEY_ENABLED, true)
                     .putString(KEY_FOLDER, folder.toString())
@@ -158,6 +160,9 @@ class AutoBackup internal constructor(
                 if (!rekeying || lastFailure == PASSKEY_ONLY) editor.remove(KEY_LAST_FAILURE)
                 if (!editor.commit()) {
                     Log.w(TAG, "Could not commit automatic backup wrap metadata")
+                    // SharedPreferencesImpl mutates its in-memory map before disk write fails; roll memory back
+                    // so AutoBackup.isEnabled never reports "On" backed by a deleted Keystore key.
+                    restoreConfigSnapshot(prevSnapshot)
                     if (!hadWrapped || targetSlot != previousSlot) forgetSlot(targetSlot, allowLegacyDelete = !hadWrapped)
                     if (tookPermission && previousFolder != folder) releaseFolderPermission(folder)
                     return false
@@ -195,6 +200,7 @@ class AutoBackup internal constructor(
                 Log.w(TAG, "Could not keep persisted access to the backup folder")
                 return false
             }
+            val prevSnapshot = captureConfigSnapshot()
             val committed = state.edit()
                 .putBoolean(KEY_ENABLED, true)
                 .putString(KEY_FOLDER, folder.toString())
@@ -206,6 +212,7 @@ class AutoBackup internal constructor(
                 .commit()
             if (!committed) {
                 Log.w(TAG, "Could not commit passkey automatic backup configuration")
+                restoreConfigSnapshot(prevSnapshot)
                 if (tookPermission && previousFolder != folder) releaseFolderPermission(folder)
                 return false
             }
@@ -216,6 +223,42 @@ class AutoBackup internal constructor(
             }
             schedule(context)
             true
+        }
+    }
+
+    private data class ConfigSnapshot(
+        val hadEnabled: Boolean,
+        val enabled: Boolean,
+        val folder: String?,
+        val salt: String?,
+        val wrapped: String?,
+        val wrapIv: String?,
+        val hadWrapSlot: Boolean,
+        val wrapSlot: Int,
+        val lastFailure: String?
+    )
+
+    private fun captureConfigSnapshot(): ConfigSnapshot = ConfigSnapshot(
+        hadEnabled = state.contains(KEY_ENABLED),
+        enabled = state.getBoolean(KEY_ENABLED, false),
+        folder = state.getString(KEY_FOLDER, null),
+        salt = state.getString(KEY_SALT, null),
+        wrapped = state.getString(KEY_WRAPPED, null),
+        wrapIv = state.getString(KEY_WRAP_IV, null),
+        hadWrapSlot = state.contains(KEY_WRAP_SLOT),
+        wrapSlot = state.getInt(KEY_WRAP_SLOT, 0),
+        lastFailure = state.getString(KEY_LAST_FAILURE, null)
+    )
+
+    private fun restoreConfigSnapshot(snapshot: ConfigSnapshot) {
+        state.edit {
+            if (snapshot.hadEnabled) putBoolean(KEY_ENABLED, snapshot.enabled) else remove(KEY_ENABLED)
+            if (snapshot.folder != null) putString(KEY_FOLDER, snapshot.folder) else remove(KEY_FOLDER)
+            if (snapshot.salt != null) putString(KEY_SALT, snapshot.salt) else remove(KEY_SALT)
+            if (snapshot.wrapped != null) putString(KEY_WRAPPED, snapshot.wrapped) else remove(KEY_WRAPPED)
+            if (snapshot.wrapIv != null) putString(KEY_WRAP_IV, snapshot.wrapIv) else remove(KEY_WRAP_IV)
+            if (snapshot.hadWrapSlot) putInt(KEY_WRAP_SLOT, snapshot.wrapSlot) else remove(KEY_WRAP_SLOT)
+            if (snapshot.lastFailure != null) putString(KEY_LAST_FAILURE, snapshot.lastFailure) else remove(KEY_LAST_FAILURE)
         }
     }
 

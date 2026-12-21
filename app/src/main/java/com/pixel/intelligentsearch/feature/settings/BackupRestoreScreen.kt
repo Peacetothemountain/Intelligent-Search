@@ -14,14 +14,19 @@ import android.content.SharedPreferences
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,12 +53,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardOptions
@@ -65,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixel.intelligentsearch.core.backup.AutoBackup
 import com.pixel.intelligentsearch.core.backup.EncryptedBackupEnvelope
+import com.pixel.intelligentsearch.core.ui.ParticlePresenceMode
+import com.pixel.intelligentsearch.core.ui.ParticlePresenceVaultStage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -223,11 +237,15 @@ internal fun BackupRestoreScreen(
             viewModel.importBackup(
                 uri = targetUri,
                 passphrase = targetPass,
-                onSuccess = { _ ->
+                onSuccess = { restoredCount ->
                     restoring = false
                     showRestorePassphraseDialog = false
                     dialogErrorMessage = null
-                    showStatus("Settings restored.", false)
+                    if (restoredCount == 0) {
+                        showStatus("Couldn’t save the restored settings. Check your storage and try again.", true)
+                    } else {
+                        showStatus("Settings restored.", false)
+                    }
                 },
                 onError = { err ->
                     restoring = false
@@ -430,9 +448,13 @@ internal fun BackupRestoreScreen(
                 viewModel?.importBackupWithPasskeyKey(
                     uri = uri,
                     key = key,
-                    onSuccess = {
+                    onSuccess = { restoredCount ->
                         restoring = false
-                        showStatus("Settings restored.", false)
+                        if (restoredCount == 0) {
+                            showStatus("Couldn’t save the restored settings. Check your storage and try again.", true)
+                        } else {
+                            showStatus("Settings restored.", false)
+                        }
                     },
                     onError = { err ->
                         restoring = false
@@ -650,7 +672,11 @@ internal fun BackupRestoreScreen(
                         }
                     }
                 },
-                onRefreshSavedOnChip = { refreshSavedOnChip() }
+                onRefreshSavedOnChip = { refreshSavedOnChip() },
+                exporting = exporting,
+                inspecting = inspecting,
+                restoring = restoring,
+                modalObscured = showRestorePassphraseDialog || showNoPassphraseWarningDialog
             )
 
             SettingsCard(modifier = Modifier.testTag("backup_card_export")) {
@@ -736,7 +762,11 @@ private fun PassphraseCard(
     onPassphraseSavedOnChip: () -> Unit,
     onAutoBackupRekeyed: () -> Unit,
     onPassphraseCleared: () -> Unit,
-    onRefreshSavedOnChip: suspend () -> Unit
+    onRefreshSavedOnChip: suspend () -> Unit,
+    exporting: Boolean,
+    inspecting: Boolean,
+    restoring: Boolean,
+    modalObscured: Boolean
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -753,8 +783,16 @@ private fun PassphraseCard(
     var saving by remember { mutableStateOf(false) }
 
     SettingsCard(modifier = Modifier.testTag("backup_card_passphrase")) {
-        BackupCardTitle("Encryption")
-        BackupCardDescription(encryptionCardDescription(passkeySupported, passkeySetUp, keyHolder))
+        EncryptedBackupVaultHeader(
+            description = encryptionCardDescription(passkeySupported, passkeySetUp, keyHolder),
+            exporting = exporting,
+            inspecting = inspecting,
+            restoring = restoring,
+            keyHolder = keyHolder,
+            passkeySetUp = passkeySetUp,
+            isPassphraseSavedOnChip = isPassphraseSavedOnChip,
+            modalObscured = modalObscured
+        )
         // A passkey first, the passphrase as the other way in (or the only one, below Android 14).
         if (backupPasskey != null) {
             PasskeyRow(
@@ -829,7 +867,7 @@ private fun PassphraseCard(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
                     .clip(RoundedCornerShape(percent = 50))
                     // Accessibility services read bullets, not the passphrase, while it is hidden.
                     .secretForAccessibility(passphraseField.text.length, hidden = !passphraseVisible),
@@ -1176,7 +1214,7 @@ private fun CardsAboveBugdroid(
     cards: @Composable ColumnScope.() -> Unit
 ) {
     Layout(
-        contents = listOf({ Column(verticalArrangement = Arrangement.spacedBy(12.dp), content = cards) }, bugdroid ?: {}),
+        contents = listOf({ Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = cards) }, bugdroid ?: {}),
         modifier = modifier
             .verticalScroll(rememberScrollState())
             // The video keeps its own margin below the character, so the bugdroid needs no padding under it.
@@ -1277,6 +1315,208 @@ internal fun BackupCardDescription(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
     )
+}
+
+/**
+ * Sculpted Material 3 Expressive Encryption card header integrating the live 3D particle vault
+ * presence (true 3D parametric Möbius strip at rest, gravitational Converging sphere while
+ * exporting/sealing, and tilted latitude-band Reading scanner while inspecting or restoring).
+ * Docks beside the title/description on standard phones so all four cards and the full Backup
+ * Bugdroid fit on one Pixel Pro XL screen without scrolling, and stacks cleanly at large font
+ * scales or narrow widths. Clean slop-bounded taps cycle preview modes without misfiring after
+ * particle-parting drags, and pauses automatically while the IME or a dialog is visible (NG Designs).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EncryptedBackupVaultHeader(
+    description: String,
+    exporting: Boolean,
+    inspecting: Boolean,
+    restoring: Boolean,
+    keyHolder: String,
+    passkeySetUp: Boolean,
+    isPassphraseSavedOnChip: Boolean,
+    modalObscured: Boolean
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val view = LocalView.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    val imeVisible = WindowInsets.isImeVisible
+    val stagePaused = imeVisible || modalObscured || !windowFocused
+    var previewMode by remember { mutableStateOf(ParticlePresenceMode.DraftingMobius) }
+    val busy = exporting || inspecting || restoring
+    val activeMode = when {
+        exporting -> ParticlePresenceMode.Converging
+        inspecting || restoring -> ParticlePresenceMode.Reading
+        else -> previewMode
+    }
+    val statusLabel = when {
+        exporting -> "Sealing AES-256"
+        inspecting -> "Verifying Archive"
+        restoring -> "Restoring Vault"
+        passkeySetUp -> "Passkey Protected"
+        isPassphraseSavedOnChip -> "$keyHolder Protected"
+        else -> "AES-256-GCM"
+    }
+    val modeStateLabel = when (activeMode) {
+        ParticlePresenceMode.DraftingMobius -> "Möbius vault stream"
+        ParticlePresenceMode.Converging -> "Sealing sphere"
+        ParticlePresenceMode.Reading -> "Verifying scanner"
+    }
+    val cyclePreview = remember(context, view) {
+        {
+            com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.playButtonTap(context, view)
+            previewMode = when (previewMode) {
+                ParticlePresenceMode.DraftingMobius -> ParticlePresenceMode.Converging
+                ParticlePresenceMode.Converging -> ParticlePresenceMode.Reading
+                ParticlePresenceMode.Reading -> ParticlePresenceMode.DraftingMobius
+            }
+        }
+    }
+
+    val stageModifier = Modifier
+        .testTag("backup_vault_hero")
+        .clip(RoundedCornerShape(18.dp))
+        .semantics {
+            contentDescription = "Encrypted backup vault graphic, $statusLabel"
+            stateDescription = modeStateLabel
+            if (!busy) {
+                role = Role.Button
+                onClick(label = "Preview next vault state") {
+                    cyclePreview()
+                    true
+                }
+            }
+        }
+        .then(
+            if (!busy) {
+                // Slop-bounded tap detector: dragging to magnetically part particles never fires mode cycle!
+                Modifier.pointerInput(cyclePreview) {
+                    detectTapGestures(onTap = { cyclePreview() })
+                }
+            } else {
+                Modifier
+            }
+        )
+
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        val dockInline = maxWidth >= 328.dp && density.fontScale < 1.35f
+        if (dockInline) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Encryption",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.primary,
+                            fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(percent = 50),
+                            color = scheme.primaryContainer
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onPrimaryContainer,
+                                fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+                Box(
+                    modifier = stageModifier
+                        .width(104.dp)
+                        .height(72.dp)
+                ) {
+                    ParticlePresenceVaultStage(
+                        mode = activeMode,
+                        paused = stagePaused,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Encryption",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.primary,
+                        fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(percent = 50),
+                        color = scheme.primaryContainer
+                    ) {
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onPrimaryContainer,
+                            fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = com.pixel.intelligentsearch.core.theme.GoogleSansFlex,
+                    color = scheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = stageModifier
+                        .fillMaxWidth()
+                        .height(104.dp)
+                ) {
+                    ParticlePresenceVaultStage(
+                        mode = activeMode,
+                        paused = stagePaused,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**

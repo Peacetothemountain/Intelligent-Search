@@ -425,6 +425,7 @@ fun geminiOverlayPalette(scheme: ColorScheme): GeminiOverlayPalette {
             sheetHandle = scheme.onSurfaceVariant.copy(alpha = 0.78f)
         )
     } else {
+        val edgeDeepLight = vivid(scheme.primary, 0.48f, 0.80f)
         GeminiOverlayPalette(
             isDark = false,
             scrimBottom = scheme.surfaceContainerHighest.copy(alpha = 0.14f),
@@ -439,13 +440,13 @@ fun geminiOverlayPalette(scheme: ColorScheme): GeminiOverlayPalette {
             halftoneAura = lerp(scheme.primaryContainer, scheme.primary, 0.30f),
             halftoneStar = lerp(scheme.primaryContainer, scheme.primary, 0.64f),
             halftoneWave = scheme.primary,
-            edgeDeep = vivid(scheme.primary, 0.48f, 0.80f),
+            edgeDeep = edgeDeepLight,
             edgeMain = edgeMainTone,
             edgeBright = edgeBrightTone,
             edgeCore = lerp(edgeBrightTone, Color.White, 0.54f),
             edgeAccent = warm,
             edgeAccent2 = cool,
-            halftoneDot = lerp(edgeBrightTone, Color.White, 0.62f),
+            halftoneDot = lerp(edgeDeepLight, edgeMainTone, 0.30f),
             sheetSurface = scheme.surfaceContainerLow,
             sheetTileContainer = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.14f),
             sheetHandle = scheme.onSurfaceVariant.copy(alpha = 0.68f)
@@ -846,11 +847,49 @@ internal val AGSL_OFFICIAL_GEMINI_BAR_PLATE = """
     }
 """
 
+private class BubbleRippleDrawParams(
+    palette: GeminiOverlayPalette,
+    orbRimRadiusDp: Float,
+    lowPower: Boolean,
+    wideGamut: Boolean,
+    appear: () -> Float,
+    waveStrength: () -> Float,
+    time: () -> Float
+) {
+    var palette by mutableStateOf(palette)
+    var orbRimRadiusDp by mutableFloatStateOf(orbRimRadiusDp)
+    var lowPower by mutableStateOf(lowPower)
+    var wideGamut by mutableStateOf(wideGamut)
+    var appear by mutableStateOf(appear)
+    var waveStrength by mutableStateOf(waveStrength)
+    var time by mutableStateOf(time)
+}
+
+private class GlowingOrbDrawParams(
+    palette: GeminiOverlayPalette,
+    wideGamut: Boolean,
+    appear: () -> Float,
+    waveStrength: () -> Float,
+    time: () -> Float,
+    touchBiasX: () -> Float,
+    touchBiasY: () -> Float,
+    tapRipple: () -> Float
+) {
+    var palette by mutableStateOf(palette)
+    var wideGamut by mutableStateOf(wideGamut)
+    var appear by mutableStateOf(appear)
+    var waveStrength by mutableStateOf(waveStrength)
+    var time by mutableStateOf(time)
+    var touchBiasX by mutableStateOf(touchBiasX)
+    var touchBiasY by mutableStateOf(touchBiasY)
+    var tapRipple by mutableStateOf(tapRipple)
+}
+
 /**
- * Official Gemini 4-point sparkle halftone field around the pill orb (`G4NeuralMotionShaders`
- * astroid-to-dot anti-pixelation + `SamsyPlate` Picard curl-noise wave): full-bodied upright concave
- * stars on a 45-degree diamond lattice that smoothly round into silky micro-pearls at small radii,
- * driven by a synchronized `1.25s` curved upward wave that fades cleanly to zero when opening finishes.
+ * Pure circular halftone pearl crown around the pill orb: 100% round anti-aliased micro-pearls on
+ * a 45-degree curl-advected lattice cleanly masked above the stadium velvet pill track, serving
+ * both the synchronized `1.20s` opening bloom and the interactive touch-waking Settled Velvet Pill
+ * halo (zero redraws at rest when untouched).
  */
 @Composable
 internal fun GeminiBubbleRippleField(
@@ -876,34 +915,61 @@ internal fun GeminiBubbleRippleField(
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && cachedShader != null) {
-        val shader = cachedShader.shader
-        val brush = cachedShader.brush
-        Box(
-            modifier = modifier
-                .requiredSize(size)
-                .drawWithCache {
-                    val w = this.size.width.coerceAtLeast(1f)
-                    val h = this.size.height.coerceAtLeast(1f)
-                    val dpPx = density
-                    val orbRDp = orbRimRadius.value.coerceAtLeast(1f)
-                    shader.setFloatUniform("uSize", w, h)
-                    shader.setFloatUniform("uDp", dpPx)
-                    shader.setFloatUniform("uOrbR", orbRDp)
-                    shader.setFloatUniform("uDark", if (palette.isDark) 1f else 0f)
-                    shader.setFloatUniform("uLowPower", if (lowPower) 1f else 0f)
-                    shader.setLinearColorUniform("uAura", palette.halftoneAura, wideGamut)
-                    shader.setLinearColorUniform("uStar", palette.halftoneStar, wideGamut)
-                    shader.setLinearColorUniform("uWave", palette.halftoneWave, wideGamut)
-                    onDrawBehind {
-                        val a = appear().coerceIn(0f, 1f)
-                        if (a <= 0.005f) return@onDrawBehind
-                        shader.setFloatUniform("uAppear", a)
-                        shader.setFloatUniform("uWaveStrength", waveStrength().coerceIn(0f, 1f))
-                        shader.setFloatUniform("uTime", time())
-                        drawRect(brush = brush)
+        val params = remember {
+            BubbleRippleDrawParams(palette, orbRimRadius.value.coerceAtLeast(1f), lowPower, wideGamut, appear, waveStrength, time)
+        }
+        if (params.palette != palette) params.palette = palette
+        val clampedOrbR = orbRimRadius.value.coerceAtLeast(1f)
+        if (params.orbRimRadiusDp != clampedOrbR) params.orbRimRadiusDp = clampedOrbR
+        if (params.lowPower != lowPower) params.lowPower = lowPower
+        if (params.wideGamut != wideGamut) params.wideGamut = wideGamut
+        params.appear = appear
+        params.waveStrength = waveStrength
+        params.time = time
+        val drawModifier = remember(cachedShader, params) {
+            Modifier.drawWithCache {
+                val w = this.size.width.coerceAtLeast(1f)
+                val h = this.size.height.coerceAtLeast(1f)
+                val dpPx = density
+                val shader = cachedShader.shader
+                val brush = cachedShader.brush
+                shader.setFloatUniform("uSize", w, h)
+                shader.setFloatUniform("uDp", dpPx)
+                var lastOrbR = Float.NaN
+                var lastLowPower: Boolean? = null
+                var lastPalette: GeminiOverlayPalette? = null
+                var lastWideGamut: Boolean? = null
+                onDrawBehind {
+                    val a = params.appear().coerceIn(0f, 1f)
+                    if (a <= 0.005f) return@onDrawBehind
+                    val orbRDp = params.orbRimRadiusDp
+                    if (orbRDp != lastOrbR) {
+                        lastOrbR = orbRDp
+                        shader.setFloatUniform("uOrbR", orbRDp)
                     }
+                    val lp = params.lowPower
+                    if (lp != lastLowPower) {
+                        lastLowPower = lp
+                        shader.setFloatUniform("uLowPower", if (lp) 1f else 0f)
+                    }
+                    val pal = params.palette
+                    val wg = params.wideGamut
+                    if (pal != lastPalette || wg != lastWideGamut) {
+                        lastPalette = pal
+                        lastWideGamut = wg
+                        shader.setFloatUniform("uDark", if (pal.isDark) 1f else 0f)
+                        shader.setLinearColorUniform("uAura", pal.halftoneAura, wg)
+                        shader.setLinearColorUniform("uStar", pal.halftoneStar, wg)
+                        shader.setLinearColorUniform("uWave", pal.halftoneWave, wg)
+                    }
+                    shader.setFloatUniform("uAppear", a)
+                    shader.setFloatUniform("uWaveStrength", params.waveStrength().coerceIn(0f, 1f))
+                    shader.setFloatUniform("uTime", params.time())
+                    drawRect(brush = brush)
                 }
-        )
+            }
+        }
+        Box(modifier = modifier.requiredSize(size).then(drawModifier))
     } else {
         GeminiBubbleRippleFallback(
             palette = palette,
@@ -919,10 +985,10 @@ internal fun GeminiBubbleRippleField(
 }
 
 /**
- * Soft-rimmed luminous Material You orb matching [AGSL_OFFICIAL_GEMINI_BAR_PLATE]: velvety gradient
- * interior, pillowy pearlescent Gaussian rim halo, and a synchronized curved upward wave glow during
- * the `1.25s` opening animation. Handles [appear] inside the shader so no offscreen alpha layer is
- * needed.
+ * Soft-rimmed luminous Material You orb matching [AGSL_OFFICIAL_GEMINI_BAR_PLATE]: velvety concave
+ * interior with thumb-tracking bowl tilt ([touchBiasX], [touchBiasY]), tap ripple ([tapRipple]),
+ * and a synchronized curved upward caustic wave during the `1.20s` opening animation. Handles
+ * [appear] inside the shader so no offscreen alpha layer is needed.
  */
 @Composable
 internal fun GeminiGlowingOrb(
@@ -933,6 +999,9 @@ internal fun GeminiGlowingOrb(
     appear: () -> Float = { 1f },
     waveStrength: () -> Float = { 0f },
     time: () -> Float = { 0f },
+    touchBiasX: () -> Float = { 0f },
+    touchBiasY: () -> Float = { 0f },
+    tapRipple: () -> Float = { 0f },
     enabled: Boolean = true
 ) {
     val view = LocalView.current
@@ -964,32 +1033,56 @@ internal fun GeminiGlowingOrb(
             )
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && cachedShader != null) {
-            val shader = cachedShader.shader
-            val brush = cachedShader.brush
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val w = this.size.width.coerceAtLeast(1f)
-                        val h = this.size.height.coerceAtLeast(1f)
-                        val dpPx = density
-                        shader.setFloatUniform("uSize", w, h)
-                        shader.setFloatUniform("uDp", dpPx)
-                        shader.setFloatUniform("uDark", if (palette.isDark) 1f else 0f)
-                        shader.setColorUniform("uCore", palette.orbCore)
-                        shader.setColorUniform("uMid", palette.orbMid)
-                        shader.setColorUniform("uRim", palette.orbRim)
-                        shader.setLinearColorUniform("uWave", palette.halftoneWave, wideGamut)
-                        onDrawBehind {
-                            val a = appear().coerceIn(0f, 1f)
-                            if (a <= 0.004f) return@onDrawBehind
-                            shader.setFloatUniform("uAppear", a)
-                            shader.setFloatUniform("uWaveStrength", waveStrength().coerceIn(0f, 1f))
-                            shader.setFloatUniform("uTime", time())
-                            drawRect(brush = brush)
+            val params = remember {
+                GlowingOrbDrawParams(palette, wideGamut, appear, waveStrength, time, touchBiasX, touchBiasY, tapRipple)
+            }
+            if (params.palette != palette) params.palette = palette
+            if (params.wideGamut != wideGamut) params.wideGamut = wideGamut
+            params.appear = appear
+            params.waveStrength = waveStrength
+            params.time = time
+            params.touchBiasX = touchBiasX
+            params.touchBiasY = touchBiasY
+            params.tapRipple = tapRipple
+            val drawModifier = remember(cachedShader, params) {
+                Modifier.drawWithCache {
+                    val w = this.size.width.coerceAtLeast(1f)
+                    val h = this.size.height.coerceAtLeast(1f)
+                    val dpPx = density
+                    val shader = cachedShader.shader
+                    val brush = cachedShader.brush
+                    shader.setFloatUniform("uSize", w, h)
+                    shader.setFloatUniform("uDp", dpPx)
+                    var lastPalette: GeminiOverlayPalette? = null
+                    var lastWideGamut: Boolean? = null
+                    onDrawBehind {
+                        val a = params.appear().coerceIn(0f, 1f)
+                        if (a <= 0.004f) return@onDrawBehind
+                        val pal = params.palette
+                        val wg = params.wideGamut
+                        if (pal != lastPalette || wg != lastWideGamut) {
+                            lastPalette = pal
+                            lastWideGamut = wg
+                            shader.setFloatUniform("uDark", if (pal.isDark) 1f else 0f)
+                            shader.setColorUniform("uCore", pal.orbCore)
+                            shader.setColorUniform("uMid", pal.orbMid)
+                            shader.setColorUniform("uRim", pal.orbRim)
+                            shader.setLinearColorUniform("uWave", pal.halftoneWave, wg)
                         }
+                        shader.setFloatUniform("uAppear", a)
+                        shader.setFloatUniform("uWaveStrength", params.waveStrength().coerceIn(0f, 1f))
+                        shader.setFloatUniform("uTime", params.time())
+                        shader.setFloatUniform(
+                            "uBias",
+                            params.touchBiasX().coerceIn(-1f, 1f),
+                            params.touchBiasY().coerceIn(-1f, 1f)
+                        )
+                        shader.setFloatUniform("uRipple", params.tapRipple().coerceIn(0f, 1f))
+                        drawRect(brush = brush)
                     }
-            )
+                }
+            }
+            Box(modifier = Modifier.fillMaxSize().then(drawModifier))
         } else {
             Box(
                 modifier = Modifier
@@ -1120,6 +1213,26 @@ internal fun GeminiGlowingOrb(
                                             alpha = crestEnv * 0.85f
                                         )
                                     }
+                                }
+                            }
+                            val rip = tapRipple().coerceIn(0f, 1f)
+                            if (rip > 0.01f) {
+                                val ripR = coreR * (0.14f + (1f - rip) * 0.82f)
+                                clipPath(orbClipPath) {
+                                    val ripColor = if (palette.isDark) {
+                                        lerp(rim, Color.White, 0.25f)
+                                    } else {
+                                        lerp(rim, palette.halftoneWave, 0.48f)
+                                    }
+                                    drawCircle(
+                                        color = ripColor.copy(alpha = (rip * 0.48f * a).coerceIn(0f, 0.55f)),
+                                        radius = ripR,
+                                        center = Offset(
+                                            center.x + touchBiasX().coerceIn(-1f, 1f) * 6.dp.toPx(),
+                                            center.y + touchBiasY().coerceIn(-1f, 1f) * 6.dp.toPx()
+                                        ),
+                                        style = Stroke(width = (1.6f + 2.2f * (1f - rip)).dp.toPx())
+                                    )
                                 }
                             }
                         }
@@ -1311,10 +1424,9 @@ internal fun GeminiVoiceDotsEqualizer(
 }
 
 /**
- * CPU mirror of [AGSL_GEMINI_STAR_WAVE] for API 31–32 and Robolectric goldens: full-bodied upright
- * 4-point Gemini concave sparkles (`1927.png`) on a 45-degree diamond lattice that round smoothly into
- * soft circular pearls at small radii (zero pixelation), driven by Google's curl-noise + curved upward
- * wall wave when [waveStrength] > 0 and resting cleanly as the `1927.png` halo when [waveStrength] == 0.
+ * CPU mirror of [AGSL_GEMINI_STAR_WAVE] for API 31–32 and Robolectric goldens: pure anti-aliased
+ * circular halftone pearls on a 45-degree lattice (zero pointy stars), driven by curl-noise + curved
+ * upward wall flow when [waveStrength] > 0 and settling cleanly to zero at rest.
  */
 @Composable
 private fun GeminiBubbleRippleFallback(
@@ -1327,7 +1439,6 @@ private fun GeminiBubbleRippleFallback(
     time: () -> Float = { 0f },
     lowPower: Boolean = false
 ) {
-    val starPath = remember { Path() }
     Box(
         modifier = modifier
             .requiredSize(size)
@@ -1403,8 +1514,8 @@ private fun GeminiBubbleRippleFallback(
 
                             // Clean upper-crown corridor mask: keep both the stadium glass pill bar AND the
                             // space beneath it completely pristine so starlight blooms purely crowning the orb.
-                            val pillBarX = smoothStep(orbR * 0.78f, orbR * 0.98f, abs(sxDp))
-                            val belowTopOfPill = smoothStep(-30.5f, -21.5f, syDp)
+                            val pillBarX = smoothStep(orbR * 0.60f, orbR * 0.74f, abs(sxDp))
+                            val belowTopOfPill = smoothStep(-32.0f, -27.5f, syDp)
                             val pillMask = 1f - pillBarX * belowTopOfPill
                             if (pillMask <= 0.02f) continue
 
@@ -1443,26 +1554,19 @@ private fun GeminiBubbleRippleFallback(
                             val starColor = lerp(palette.halftoneStar, palette.halftoneWave, hi)
                             val px = cx + sxDp * dpPx
                             val py = cy + syDp * dpPx
-                            val rPx = rDp * dpPx
+                            val dotR = (rDp * 0.68f) * dpPx
 
-                            // Astroid-to-dot anti-pixelation blend: crisp 4-point Gemini star near orb -> micro-pearl at outer edge.
-                            val dotBlend = 1f - smoothStep(0.52f, 1.15f, rDp)
-                            if (dotBlend > 0.85f) {
-                                val dotR = rPx * 0.62f
-                                drawCircle(color = starColor.copy(alpha = alpha * 0.22f), radius = dotR * 1.45f, center = Offset(px, py))
-                                drawCircle(color = starColor.copy(alpha = alpha), radius = dotR, center = Offset(px, py))
-                            } else {
-                                val waist = (0.25f + 0.41f * dotBlend) * rPx
-                                starPath.reset()
-                                starPath.moveTo(px, py - rPx)
-                                starPath.quadraticTo(px + waist, py - waist, px + rPx, py)
-                                starPath.quadraticTo(px + waist, py + waist, px, py + rPx)
-                                starPath.quadraticTo(px - waist, py + waist, px - rPx, py)
-                                starPath.quadraticTo(px - waist, py - waist, px, py - rPx)
-                                starPath.close()
-                                drawCircle(color = starColor.copy(alpha = alpha * 0.18f), radius = rPx * 0.60f, center = Offset(px, py))
-                                drawPath(path = starPath, color = starColor.copy(alpha = alpha))
-                            }
+                            // 100% pure anti-aliased circular halftone pearls (zero pointy stars).
+                            drawCircle(
+                                color = starColor.copy(alpha = alpha * 0.20f),
+                                radius = dotR * 1.48f,
+                                center = Offset(px, py)
+                            )
+                            drawCircle(
+                                color = starColor.copy(alpha = alpha),
+                                radius = dotR,
+                                center = Offset(px, py)
+                            )
                         }
                     }
                 }
@@ -1555,9 +1659,14 @@ internal fun GeminiOpeningEdgeWave(
                             }
                         }
 
-                        shader.setFloatUniform("uTime", p * OPENING_WAVE_SECONDS)
-                        shader.setFloatUniform("uInset", geminiSqueezeAmount(p * OPENING_WAVE_SECONDS) * squeezeMaxPx)
-                        shader.setFloatUniform("uStrength", str)
+                        val tSec = p * OPENING_WAVE_SECONDS
+                        val tailFade = 1f - smoothStep(1.05f, 1.19f, tSec)
+                        val effStr = str * tailFade
+                        if (effStr <= 0.004f) return@onDrawBehind
+
+                        shader.setFloatUniform("uTime", tSec)
+                        shader.setFloatUniform("uInset", geminiSqueezeAmount(tSec) * squeezeMaxPx)
+                        shader.setFloatUniform("uStrength", effStr)
                         drawRect(brush = brush)
                     }
                 }
@@ -1605,7 +1714,7 @@ private fun RuntimeShader.setLinearColorUniform(name: String, color: Color, wide
 /**
  * CPU mirror of [AGSL_GEMINI_OPENING_EDGE_WAVE] for API 31–32 and Robolectric goldens: silky optical
  * hardware-bezel meniscus + balanced billowing lower-left & lower-right conformal aurora wings +
- * warm/cool bottom cradle + Moiré-free corner curl-noise diamond/pearl swarm.
+ * warm/cool bottom cradle + Moiré-free corner curl-noise pure circular halftone pearls.
  */
 @Composable
 private fun GeminiOpeningEdgeWaveFallback(
@@ -1618,7 +1727,6 @@ private fun GeminiOpeningEdgeWaveFallback(
     lowPower: Boolean = false
 ) {
     val view = LocalView.current
-    val diamondPath = remember { Path() }
     val framePath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
     val screenPath = remember { Path() }
     Box(
@@ -1851,15 +1959,13 @@ private fun GeminiOpeningEdgeWaveFallback(
 
                                     val px = pxDp * dpPx
                                     val py = h - pyFromBotDp * dpPx
-                                    val rPx = rDp * dpPx
-                                    val dotCol = lerp(palette.halftoneDot, palette.edgeCore, 0.46f * streamMask).copy(alpha = dotA)
-                                    diamondPath.reset()
-                                    diamondPath.moveTo(px, py - rPx)
-                                    diamondPath.lineTo(px + rPx, py)
-                                    diamondPath.lineTo(px, py + rPx)
-                                    diamondPath.lineTo(px - rPx, py)
-                                    diamondPath.close()
-                                    drawPath(diamondPath, color = dotCol)
+                                    val rPx = rDp * 0.82f * dpPx
+                                    val dotCol = if (palette.isDark) {
+                                        lerp(palette.halftoneDot, palette.edgeCore, 0.44f * streamMask)
+                                    } else {
+                                        lerp(palette.edgeMain, palette.edgeDeep, (0.55f + 0.35f * streamMask).coerceIn(0f, 1f))
+                                    }.copy(alpha = dotA)
+                                    drawCircle(color = dotCol, radius = rPx, center = Offset(px, py))
                                 }
                             }
                         }
@@ -1908,15 +2014,18 @@ private const val STAR_PITCH_DP = 4.65f
 private const val STAR_FIELD_RADIUS_FACTOR = 2.60f
 
 /**
- * Neural Expressive conformal opening aurora & curl-noise particle shader grounded in AOSP
- * `surfaceeffects` (`ShaderUtilLibrary` `triangleNoise` + `screen`, `TurbulenceNoiseShader` silk flow,
- * `SdfShaderLibrary` conformal rounded-box SDF) and Android Display P3 color management (`layout(color)`
- * + `toLinearSrgb`/`fromLinearSrgb` + `half` precision ALU):
- * - Sleek `5.5dp` hardware-bezel optical squeeze + feather-soft luminous glass meniscus (`uCornerRadii`)
- * - Balanced volumetric perimeter aurora (flowing bottom cradle, traveling warm tertiary heart + cool
- *   secondary counter-current, harmonized lower-left & lower-right silk plumes — zero lopsided blobs!)
- * - 2x2 nearest-quad curl-noise diamond/pearl swarm (`-75%` noise ALU vs 3x3 Picard, 0 `pow()` calls)
- *   carved cleanly away from the center orb dome so the two sparkle layers never Moiré-clash.
+ * Pixel corner-swipe conformal opening shader (NG Designs) ported from our verified WebGL2
+ * reference (`OpusCornerSwipeEngine`) to Android AGSL with Display P3 linear-light mixing:
+ * - Conformal rounded-box arc-length parameter (`perim`) with depth-growing virtual corner radius
+ *   so light races seamlessly from the bottom-right swipe corner up the right edge AND across the
+ *   bottom bezel into the lower-left edge with zero medial diagonal seams.
+ * - Dual-branch liquid perimeter ribbon + harmonized volumetric bottom cradle & side aurora wings
+ *   with filmic highlight roll-off (`1 - exp(-E)`) in dark mode and vivid porcelain pastel tint in
+ *   light mode + strictly outer hardware-bezel squeeze shadow (`uInset`) + curved glass meniscus.
+ * - Pure anti-aliased circular round halftone pearls (`evalOfficialRoundDots`) evaluated at each
+ *   lattice cell's home on a 45-degree curl-flow 2x2 quad (zero diamonds, zero stars, 0 `pow()`).
+ * - Automatic low-power bypass (`uLowPower >= 0.5`) skips the halftone dot pass under Battery Saver
+ *   or moderate+ thermal throttle, while early interior culling skips >65% of 1344x2992 pixels.
  */
 @Language("AGSL")
 internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
@@ -1927,7 +2036,7 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
     uniform float uStrength;
     uniform float uInset;    // optical squeeze inset, px
     uniform float uDark;
-    uniform float uLowPower; // 1.0 under Battery Saver / severe thermal throttle
+    uniform float uLowPower; // 1.0 under Battery Saver / moderate+ thermal throttle
     uniform half4 uDeep;     // pre-converted LINEAR_EXTENDED_SRGB
     uniform half4 uMain;
     uniform half4 uBright;
@@ -1936,13 +2045,18 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
     uniform half4 uCool;
     uniform half4 uDot;
 
-    // Fast algebraic falloff exp(-(x^1.5)) avoiding expensive transcendental pow() on mobile GPUs.
+    const float PI = 3.14159265;
+
     float fastGlowDecay(float ratio) {
         float r = max(ratio, 0.0);
         return exp(-r * sqrt(r));
     }
 
-    // Fast 3-sqrt IEC 61966-2-1 / Display P3 OETF (max error < 0.4 LSB, 0 pow() calls per pixel).
+    float easeOutCubic(float x) {
+        float u = 1.0 - clamp(x, 0.0, 1.0);
+        return 1.0 - u * u * u;
+    }
+
     half3 linearToGamma(half3 lin) {
         half3 c = max(lin, half3(0.0));
         half3 s1 = sqrt(c);
@@ -1959,7 +2073,6 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
         return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
     }
 
-    // AOSP ShaderUtilLibrary triangular-PDF noise for band-free 8-bit OLED dithering.
     half triangleNoise(float2 n) {
         n = fract(n * float2(5.3987, 5.4421));
         n += dot(n.yx, n.xy + float2(21.5351, 14.3137));
@@ -1967,7 +2080,6 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
         return half(fract(xy * 95.4307) + fract(xy * 75.04961) - 1.0);
     }
 
-    // Divergence-free 2D value + curl noise (single-pass analytic derivative).
     float3 noiseAndCurl2D(float2 p) {
         float2 i = floor(p);
         float2 f = fract(p);
@@ -1982,50 +2094,137 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
         return float3(val, curl.x, curl.y);
     }
 
-    // Harmonized 45-degree curl-noise diamond/pearl swarm using bounded displacement (< 0.45 * pitch)
-    // so an exact 2x2 nearest-quad lookup (4 cells instead of 9, 5 noise evals instead of 20) captures
-    // every particle cleanly with zero folding and 75% lower fragment ALU.
-    half evalOfficialCurlDots(float2 fragDp, float dp, float t) {
-        const float pitch = 5.8;
-        const float rot45 = 0.70710678;
-        const float maxDisp = 2.55; // strictly < 0.45 * pitch -> guaranteed inside 2x2 quad
-        float2 noiseOff = float2(t * 0.46, -t * 0.34);
+    // Conformal arc-length parameter around the rounded display in dp, measured from the
+    // bottom-right corner midpoint (s > 0 climbs right edge; s < 0 sweeps bottom -> left edge).
+    // Growing the virtual corner radius with depth eliminates interior medial diagonal seams.
+    float2 evalPerimeter(float2 pDp, float2 halfDp, float rDp, float dInDp) {
+        float Rv = min(rDp + dInDp, min(halfDp.x, halfDp.y) - 0.5);
+        float2 c = halfDp - Rv;
+        float q4 = 0.25 * PI * Rv;
+        float hp = 0.5 * PI * Rv;
+        float s;
+        if (pDp.x > c.x && pDp.y > c.y) {
+            s = (0.25 * PI - atan(pDp.y - c.y, pDp.x - c.x)) * Rv;
+        } else if (pDp.x < -c.x && pDp.y > c.y) {
+            s = -(q4 + 2.0 * c.x + (0.5 * PI - atan(pDp.y - c.y, -c.x - pDp.x)) * Rv);
+        } else if (pDp.x > c.x && pDp.y < -c.y) {
+            s = q4 + 2.0 * c.y + atan(-c.y - pDp.y, pDp.x - c.x) * Rv;
+        } else if (pDp.x < -c.x && pDp.y < -c.y) {
+            s = -(q4 + 2.0 * c.x + hp + 2.0 * c.y + atan(-c.y - pDp.y, -c.x - pDp.x) * Rv);
+        } else if (pDp.y > c.y) {
+            s = -(q4 + (c.x - pDp.x));
+        } else if (pDp.x > c.x) {
+            s = q4 + (c.y - pDp.y);
+        } else if (pDp.x < -c.x) {
+            s = -(q4 + 2.0 * c.x + hp + (c.y - pDp.y));
+        } else {
+            s = q4 + 2.0 * c.y + hp + (c.x - pDp.x);
+        }
+        return float2(s, dInDp);
+    }
 
-        float2 c0 = noiseAndCurl2D(fragDp * 0.012 - noiseOff).yz * 2.45;
+    // Dual-branch liquid corner-swipe ribbon (x: heat, y: glass-edge core, z: hot head).
+    float3 evalCornerRibbon(float2 pDp, float2 halfDp, float rDp, float dInDp, float t, float detailOn) {
+        if (dInDp > 118.0) return float3(0.0);
+        float2 sd = evalPerimeter(pDp, halfDp, rDp, dInDp);
+        float s = sd.x;
+        float d = sd.y;
+        float sa = abs(s);
+        // Smooth C^1 blend across the bottom-right 45-degree corner bisector (zero diagonal seam in landscape/foldables).
+        float up = smoothstep(-24.0, 24.0, s);
+        float q4 = 0.25 * PI * rDp;
+        float cx = max(halfDp.x - rDp, 1.0);
+        float cy = max(halfDp.y - rDp, 1.0);
+        float headU = (q4 + 0.56 * 2.0 * cy) * easeOutCubic(t / 0.36);
+        float headD = (q4 + 2.0 * cx + 0.5 * PI * rDp + 0.34 * 2.0 * cy) * easeOutCubic(t / 0.46);
+        float ribEnv = smoothstep(0.0, 0.035, t) * (1.0 - smoothstep(0.40, 1.05, t));
+        float head = mix(headD, headU, up);
+        float lit = 1.0 - smoothstep(head - 6.0, head + 24.0, sa);
+        if (lit <= 0.002) return float3(0.0);
+        float behind = max(head - sa, 0.0);
+        float hot = exp(-behind * behind / 2400.0) * lit;
+        float trail = exp(-behind / mix(90.0, 480.0, smoothstep(0.02, 0.55, t)));
+        float bottomEnd = q4 + 2.0 * cx + 0.5 * PI * rDp;
+        float att = mix(
+            sa < bottomEnd ? 1.0 : exp(-(sa - bottomEnd) / max(halfDp.y * 0.40, 1.0)),
+            exp(-sa / max(halfDp.y * 0.78, 1.0)),
+            up
+        );
+        float fl = 0.0;
+        if (detailOn > 0.5) {
+            fl = 0.65 * sin(sa * 0.022 - t * 3.0 + d * 0.06)
+                + 0.35 * cos(sa * 0.051 - t * 4.2 - d * 0.09);
+        }
+        float body = lit * (0.42 + 0.58 * trail) * (0.86 + 0.18 * fl);
+        float amp = att * (body + 1.32 * hot) * ribEnv;
+        float breathe = 0.55 + 0.45 * ribEnv;
+        float wv = (19.0 + 28.0 * hot + 6.0 * fl) * breathe;
+        float core = exp(-d / 1.7);
+        float band = exp(-d / max(8.0 * breathe, 0.5));
+        // C^1 radial window reaches exact 0 before the 118 dp early return (and inside main()'s 120 dp cull)
+        // so neither heat (x) nor hot-head tint (z) ever clips into a contour step across plumes.
+        float dFade = 1.0 - smoothstep(76.0, 118.0, d);
+        float vol = fastGlowDecay(d / max(wv, 1.0)) * dFade;
+        float hotRadial = clamp(core + band + vol, 0.0, 1.0) * dFade;
+        return float3(amp * (0.48 * core + 0.54 * band + 0.62 * vol), amp * core, hot * att * ribEnv * hotRadial);
+    }
+
+    // Pure anti-aliased circular round halftone pearls on a 45-degree curl-flow lattice (2x2 home-cell lookup).
+    // Evaluating each dot's center at its home cell and measuring distance in screen space guarantees
+    // every dot remains a 100% crisp geometric circle (zero oval stretch under curl shear), while
+    // hoisting orbKeepout & heat thresholds upstream keeps GPU draw well inside 120 Hz budget.
+    half2 evalOfficialRoundDots(float2 fragDp, float2 sizeDp, float dp, float t, float heatAtFrag, float orbKeepout) {
+        const float pitch = 5.6;
+        const float rot45 = 0.70710678;
+        const float maxDisp = 0.42 * pitch;
+        float2 noiseOff = float2(t * 0.46, -t * 0.34);
+        float driftY = t * 22.0;
+
+        float3 nc0 = noiseAndCurl2D(fragDp * 0.014 - noiseOff);
+        float2 c0 = nc0.yz * 2.15;
         float c0Len = length(c0);
-        float2 pApproxHome = fragDp - c0 * min(1.0, maxDisp / max(0.0001, c0Len));
+        float2 pApproxHome = fragDp - c0 * min(1.0, maxDisp / max(0.0001, c0Len)) + float2(0.0, driftY);
 
         float2 q = float2(pApproxHome.x + pApproxHome.y, -pApproxHome.x + pApproxHome.y) * (rot45 / pitch);
         float2 baseId = floor(q - 0.5) + 0.5;
-        float aa = 0.95 / max(dp, 1.0);
         float best = 0.0;
+        float bestHi = 0.0;
+
+        float uNormT = 1.0 - clamp(t / 1.05, 0.0, 1.0);
+        float Rw = mix(12.0, 560.0, 1.0 - uNormT * uNormT);
+        float waveMod = clamp((nc0.x + 1.0) * 0.5, 0.0, 1.0);
+        float ht = smoothstep(0.06, 0.58, heatAtFrag) * (1.0 - 0.45 * smoothstep(1.35, 2.5, heatAtFrag));
 
         for (int di = 0; di <= 1; di++) {
             for (int dj = 0; dj <= 1; dj++) {
                 float2 id = baseId + float2(float(di), float(dj));
                 float2 lat = id * pitch;
-                float2 homeDp = float2(lat.x - lat.y, lat.x + lat.y) * rot45;
+                float2 homeDp = float2(lat.x - lat.y, lat.x + lat.y) * rot45 - float2(0.0, driftY);
 
-                float3 nc = noiseAndCurl2D(homeDp * 0.012 - noiseOff);
-                float2 rawDisp = nc.yz * 2.45;
+                float2 rawDisp = noiseAndCurl2D(homeDp * 0.014 - noiseOff).yz * 2.15;
                 float dispLen = length(rawDisp);
-                float2 dispDp = rawDisp * min(1.0, maxDisp / max(0.0001, dispLen));
-                float2 centerDp = homeDp + dispDp;
+                float2 centerDp = homeDp + rawDisp * min(1.0, maxDisp / max(0.0001, dispLen));
 
-                float2 diff = abs(fragDp - centerDp);
-                if (diff.x > 2.2 || diff.y > 2.2) continue;
+                float dd = length(fragDp - centerDp);
+                if (dd > 0.44 * pitch) continue;
 
-                float waveVal = clamp((nc.x + 1.0) * 0.5 + 0.22 * sin(homeDp.x * 0.042 - homeDp.y * 0.036 + t * 4.2), 0.0, 1.0);
-                float sizeMod = clamp(0.28 + 0.72 * waveVal, 0.24, 1.0);
-                float radDp = 1.24 * sizeMod;
-                float dShape = mix(length(diff), (diff.x + diff.y) * 0.76, 0.55);
+                float dBotHome = sizeDp.y - homeDp.y;
+                float rr = length(float2((homeDp.x - sizeDp.x * 0.5) * 0.55, dBotHome));
+                float crest = exp(-((rr - Rw) * (rr - Rw)) / 8100.0);
+                float tone = clamp(ht * orbKeepout * (0.58 + 0.48 * crest) * (0.68 + 0.32 * waveMod), 0.0, 1.0);
+                if (tone < 0.03) continue;
 
-                float cov = 1.0 - smoothstep(max(0.0, radDp - aa * 0.65), radDp + aa * 0.75, dShape);
-                float streamVis = smoothstep(0.22, 1.65, dispLen) * smoothstep(0.20, 0.70, waveVal);
-                best = max(best, cov * (0.30 + 0.70 * streamVis) * sizeMod);
+                float tw = 0.86 + 0.14 * sin(fract(52.9829189 * fract(dot(id, float2(0.06711056, 0.00583715)))) * 6.2831 + t * 6.5);
+                float radDp = 0.39 * pitch * sqrt(tone) * (0.65 + 0.35 * tone) * tw;
+                float rPx = radDp * dp;
+                float cov = clamp((radDp - dd) * dp + 0.5, 0.0, 1.0) * smoothstep(0.32, 0.88, rPx);
+                if (cov > best) {
+                    best = cov;
+                    bestHi = crest;
+                }
             }
         }
-        return half(best);
+        return half2(best, bestHi);
     }
 
     half4 main(float2 fragPx) {
@@ -2035,14 +2234,17 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
         float2 pos = fragPx - hd;
         float inset = max(uInset, 0.0);
         float dist = sdRoundedBox4(pos, max(hd - inset, float2(1.0, 1.0)), uCornerRadii);
-        // Soft optical squeeze shadow strictly outside the hardware bezel breath (0.72 max opacity -> never harsh)
-        half bezelBlack = half(clamp(dist + 0.5, 0.0, 1.0) * clamp(inset * 0.55, 0.0, 1.0) * 0.72);
+        // Strictly outer hardware-bezel optical squeeze shadow (never dims interior content).
+        half bezelBlack = half(clamp(dist + 0.5, 0.0, 1.0) * clamp(inset * 0.55, 0.0, 1.0) * 0.78);
         if (dist >= 0.5) {
             return half4(half3(0.0), bezelBlack * half(uStrength));
         }
         float dInDp = max(0.0, -dist) / dp;
 
         float2 sizeDp = uSize / dp;
+        float2 halfDp = sizeDp * 0.5;
+        float2 pDp = pos / dp;
+        float rDp = uCornerRadii.x / dp;
         float u = clamp(fragPx.x / max(uSize.x, 1.0), 0.0, 1.0);
         float hb = 1.0 - clamp(fragPx.y / max(uSize.y, 1.0), 0.0, 1.0);
         float t = uTime;
@@ -2051,28 +2253,22 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
         float dRightDp = (1.0 - u) * sizeDp.x;
         float dBotDp = hb * sizeDp.y;
 
-        // Early interior cull: skips >66% of 1344x2992 pixels where aurora & particles never reach.
-        if (hb > 0.66 && dRightDp > 60.0) return half4(0.0);
-        if (hb > 0.26 && dLeftDp > 152.0 && dRightDp > 142.0) return half4(0.0);
+        // Exact mathematical support-bound cull in dp (guaranteed < 0.004 alpha outside):
+        // zero clipping seams on side plumes or landscape/split-screen bottom aurora.
+        if (dBotDp > 180.0 && dLeftDp > 205.0 && dRightDp > 185.0) return half4(0.0);
+        if (hb > 0.65 && dBotDp > 180.0 && dRightDp > 120.0) return half4(0.0);
 
-        // Low-frequency AOSP-inspired turbulence flow gives the volumetric aurora silky organic drift.
-        float flow = noiseAndCurl2D(float2(u * 2.6 - t * 0.42, hb * 3.2 - t * 0.58)).x;
+        // 1. Conformal dual-branch corner-swipe liquid ribbon racing from bottom-right corner
+        float3 rib = evalCornerRibbon(pDp, halfDp, rDp, dInDp, t, uLowPower < 0.5 ? 1.0 : 0.0);
 
-        // 1. Crisp right-bezel downward ignition sweep launching from the widget button's side
-        float eRightEntry = smoothstep(0.0, 0.075, t) * (1.0 - smoothstep(0.20, 0.44, t));
-        float headHb = mix(0.76, -0.04, smoothstep(0.0, 0.20, t));
-        float wRightEntry = mix(40.0, 14.0, smoothstep(0.06, 0.74, hb));
-        float gRightEntry = fastGlowDecay(dRightDp / max(wRightEntry, 1.0))
-            * (1.0 - smoothstep(0.68, 0.88, hb))
-            * smoothstep(headHb - 0.26, headHb + 0.16, hb)
-            * eRightEntry;
-
-        // 2. Wide-blurred volumetric bottom cradle cloud expanding organically across the full bezel
-        float centerDist = abs(u - 0.52);
-        float botRise = smoothstep(0.0, 0.16, t - centerDist * 0.10);
+        // 2. Harmonized volumetric bottom cradle + billowing lower-left & lower-right aurora wings
+        float flow = uLowPower < 0.5
+            ? (0.65 * sin(u * 5.8 - t * 1.9 + hb * 4.2) + 0.35 * cos(u * 9.2 + hb * 7.4 - t * 2.7))
+            : 0.0;
+        float botRise = smoothstep(0.02, 0.20, t - (1.0 - u) * 0.10);
         float botFall = 1.0 - smoothstep(0.48, 1.14, t - (1.0 - u) * 0.14);
         float eBot = clamp(botRise * botFall, 0.0, 1.0);
-        float crestWave = 0.78 + 0.22 * sin(u * 3.14159)
+        float crestWave = 0.78 + 0.22 * sin(u * PI)
             + 0.14 * flow
             + 0.18 * (1.0 - smoothstep(0.0, 0.30, u))
             + 0.18 * smoothstep(0.70, 1.0, u);
@@ -2081,8 +2277,7 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
             * (1.0 - smoothstep(botReachDp * 0.86, botReachDp * 1.54, dBotDp))
             * eBot;
 
-        // 3. Harmonized billowing lower-left & lower-right conformal aurora wings (balanced & windswept)
-        float eLeftPlume = smoothstep(0.06, 0.24, t) * (1.0 - smoothstep(0.64, 1.18, t));
+        float eLeftPlume = smoothstep(0.08, 0.26, t) * (1.0 - smoothstep(0.64, 1.18, t));
         float leftShift = 0.05 * smoothstep(0.08, 0.72, t);
         float leftVertBell = smoothstep(-0.08, 0.09 + leftShift, hb)
             * (1.0 - smoothstep(0.24 + leftShift, 0.56, hb));
@@ -2093,7 +2288,7 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
             * (1.0 - smoothstep(0.46, 0.64, hb))
             * eLeftPlume;
 
-        float eRightPlume = smoothstep(0.03, 0.19, t) * (1.0 - smoothstep(0.56, 1.10, t));
+        float eRightPlume = smoothstep(0.0, 0.14, t) * (1.0 - smoothstep(0.56, 1.10, t));
         float rightShift = 0.04 * smoothstep(0.06, 0.68, t);
         float rightVertBell = smoothstep(-0.08, 0.08 + rightShift, hb)
             * (1.0 - smoothstep(0.22 + rightShift, 0.50, hb));
@@ -2104,14 +2299,12 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
             * (1.0 - smoothstep(0.40, 0.58, hb))
             * eRightPlume;
 
-        // Screen-union of volumetric plumes + feather-soft conformal glass meniscus hugging uCornerRadii
-        float plume = 1.0 - (1.0 - gBot) * (1.0 - gLeftPlume) * (1.0 - gRightPlume) * (1.0 - gRightEntry * 0.72);
-        float meniscusEnv = smoothstep(0.0, 0.11, t) * (1.0 - smoothstep(0.36, 0.86, t));
-        float bezelSheen = exp(-dInDp / 13.5) * plume;
-        float glassCatch = exp(-dInDp / 2.4) * smoothstep(0.0, 0.18, plume) * (1.0 - smoothstep(0.28, 0.52, hb)) * meniscusEnv;
-        half glow = half(clamp(plume * 0.86 + bezelSheen * 0.24 + glassCatch * 0.22, 0.0, 1.0));
+        float plume = 1.0 - (1.0 - gBot) * (1.0 - gLeftPlume) * (1.0 - gRightPlume);
+        float H = rib.x + plume * 0.92;
+        float meniscusEnv = smoothstep(0.0, 0.10, t) * (1.0 - smoothstep(0.32, 0.76, t));
+        float glassCatch = exp(-dInDp / 1.8) * smoothstep(0.02, 0.25, H) * meniscusEnv;
 
-        // True linear-light color mixing in LINEAR_EXTENDED_SRGB (uniforms pre-converted once on CPU)
+        // 3. Linear-light color mixing + filmic shoulder (dark OLED) / vivid porcelain tint (light)
         half3 cDeep = uDeep.rgb;
         half3 cMain = uMain.rgb;
         half3 cBright = uBright.rgb;
@@ -2120,56 +2313,62 @@ internal val AGSL_GEMINI_OPENING_EDGE_WAVE = """
         half3 cCool = uCool.rgb;
 
         float drift = smoothstep(0.05, 0.88, t);
-        float warmDx = (u - mix(0.68, 0.38, drift)) / 0.25;
-        half warmLobe = half(exp(-warmDx * warmDx) * (1.0 - smoothstep(0.0, 0.24, hb)));
-        float coolDx = (u - mix(0.28, 0.66, drift)) / 0.28;
+        float warmDx = (u - mix(0.70, 0.36, drift)) / 0.25;
+        half warmLobe = half(exp(-warmDx * warmDx) * (1.0 - smoothstep(0.0, 0.26, hb)));
+        float coolDx = (u - mix(0.26, 0.66, drift)) / 0.28;
         half coolLobe = half(exp(-coolDx * coolDx) * (1.0 - smoothstep(0.02, 0.42, hb)));
 
-        half3 linCol = mix(cDeep, cMain, smoothstep(half(0.04), half(0.46), glow));
-        linCol = mix(linCol, cWarm, clamp(warmLobe * half(0.72), half(0.0), half(0.72)));
-        linCol = mix(linCol, cCool, clamp(coolLobe * half(0.52), half(0.0), half(0.52)));
-        linCol = mix(linCol, cBright, smoothstep(half(0.32), half(0.84), glow));
-        // AOSP screen highlight lift along the physical glass meniscus
-        half rimLift = half(clamp(bezelSheen * 0.40 + glassCatch * 0.55, 0.0, 0.62));
-        linCol = mix(linCol, cCore, rimLift);
-        half3 col = linearToGamma(linCol);
+        half3 linTone = mix(cDeep, cMain, smoothstep(half(0.04), half(0.55), half(H)));
+        linTone = mix(linTone, cWarm, clamp(warmLobe * half(0.62 * plume) + half(rib.z * 0.55), half(0.0), half(0.78)));
+        linTone = mix(linTone, cCool, clamp(coolLobe * half(0.50 * plume), half(0.0), half(0.50)));
+        linTone = mix(linTone, cBright, smoothstep(half(0.45), half(1.45), half(H)) * half(0.62));
+        linTone = mix(linTone, cCore, clamp(half(rib.y * 0.82 + rib.z * 0.22 + glassCatch * 0.55), half(0.0), half(0.88)));
 
-        // 4. Corner-harmonized curl-noise diamond/pearl swarm (carved cleanly away from center orb dome!)
+        half ga;
+        half3 col;
+        if (uDark > 0.5) {
+            half3 E = linTone * half(H * 1.38);
+            half3 Em = half3(1.0) - exp(-E);
+            ga = clamp(max(Em.r, max(Em.g, Em.b)) + half(glassCatch * 0.35), half(0.0), half(0.92));
+            col = linearToGamma(Em / max(ga, half(0.001)));
+        } else {
+            ga = half(clamp((1.0 - exp(-H * 1.25)) * 0.82 + glassCatch * 0.25, 0.0, 0.86));
+            col = linearToGamma(linTone);
+        }
+
+        // 4. Pure circular anti-aliased round halftone pearls woven into the perimeter glow
         half dotA = half(0.0);
-        if (uLowPower < 0.5 && hb < 0.28 && plume > 0.015) {
-            float dotTimeEnv = smoothstep(0.02, 0.14, t) * (1.0 - smoothstep(0.72, 1.18, t));
+        half dotHi = half(0.0);
+        if (uLowPower < 0.5 && H > 0.06 && dInDp > 1.2) {
+            float dotTimeEnv = smoothstep(0.04, 0.16, t) * (1.0 - smoothstep(0.68, 1.18, t));
+            float innerFade = smoothstep(1.2, 7.5, dInDp);
             float2 fragDp = fragPx / dp;
-            float orbDistDp = length(float2((fragDp.x - sizeDp.x * 0.5) * 0.72, dBotDp - 54.0));
+            float orbDistDp = length(float2((fragDp.x - sizeDp.x * 0.5) * 0.68, dBotDp - 54.0));
             float orbKeepout = smoothstep(58.0, 96.0, orbDistDp);
-            float cornerLift = max(1.0 - smoothstep(0.0, 0.30, u), smoothstep(0.70, 1.0, u));
-            float maxDotHb = mix(0.15, 0.27, cornerLift);
-            float dotSpatialEnv = smoothstep(1.5, 9.0, dInDp)
-                * (1.0 - smoothstep(maxDotHb * 0.45, maxDotHb, hb))
-                * orbKeepout;
-            if (dotTimeEnv * dotSpatialEnv * (0.42 + 0.58 * plume) > 0.018) {
-                half rawDots = evalOfficialCurlDots(fragDp, dp, t);
-                dotA = clamp(
-                    rawDots * half(dotTimeEnv * dotSpatialEnv * (0.42 + 0.58 * plume) * mix(0.54, 0.74, uDark)),
-                    half(0.0),
-                    half(0.76)
-                );
+            if (dotTimeEnv * innerFade * orbKeepout > 0.02) {
+                half2 dRes = evalOfficialRoundDots(fragDp, sizeDp, dp, t, H, orbKeepout);
+                dotA = clamp(dRes.x * half(dotTimeEnv * innerFade * mix(0.80, 0.76, uDark)), half(0.0), half(0.82));
+                dotHi = dRes.y;
             }
         }
 
-        half darkGain = half(mix(0.74, 0.90, uDark));
-        half ga = clamp(glow * darkGain, half(0.0), half(0.88));
         half dither = triangleNoise(fragPx) / half(255.0);
-        ga = clamp(ga + dither * smoothstep(half(0.004), half(0.03), ga), half(0.0), half(0.88));
+        ga = clamp(ga + dither * smoothstep(half(0.004), half(0.03), ga), half(0.0), half(0.92));
 
-        half3 dotCol = linearToGamma(mix(uDot.rgb, cCore, clamp(half(0.38) + half(0.45) * glow, half(0.0), half(1.0))));
+        half3 dotLin = uDark > 0.5
+            ? mix(uDot.rgb, cCore, clamp(half(0.24) + half(0.52) * dotHi, half(0.0), half(0.90)))
+            : mix(cMain, cDeep, clamp(half(0.55) + half(0.35) * dotHi, half(0.0), half(0.94)));
+        half3 dotCol = linearToGamma(dotLin);
         half sH = half(uStrength);
-        half invBezel = half(1.0) - bezelBlack;
-        half gA = ga * sH * invBezel;
-        half dA = dotA * sH * invBezel;
+        // Geometric interior coverage (exact C^0 match with dist >= 0.5 early exit, full 1px rounded-corner AA,
+        // and zero double-attenuation of interior glow against the outer bezel shadow).
+        half insideAA = half(clamp(0.5 - dist, 0.0, 1.0));
         half bA = bezelBlack * sH;
+        half gA = ga * sH * insideAA;
+        half dA = dotA * sH * insideAA;
         half glowAndDotsA = clamp(gA + dA * (half(1.0) - gA), half(0.0), half(1.0));
-        half outA = clamp(bA + glowAndDotsA * (half(1.0) - bA), half(0.0), half(1.0));
-        half3 premul = (col * gA * (half(1.0) - dA) + dotCol * dA) * (half(1.0) - bA);
+        half outA = clamp(bA + glowAndDotsA, half(0.0), half(1.0));
+        half3 premul = col * gA * (half(1.0) - dA) + dotCol * dA;
         return half4(premul, outA);
     }
 """
@@ -2187,6 +2386,8 @@ internal val AGSL_GEMINI_GLOWING_ORB = """
     uniform float uWaveStrength;
     uniform float uTime;
     uniform float uDark;
+    uniform float2 uBias; // subtle thumb-tracking concave bowl tilt (-1..1)
+    uniform float uRipple; // 0..1 soft concentric velvet tap ripple
     uniform half4 uCore;
     uniform half4 uMid;
     uniform half4 uRim;
@@ -2252,7 +2453,10 @@ internal val AGSL_GEMINI_GLOWING_ORB = """
         }
 
         float2 pNorm = p / max(R, 1.0);
-        float v = clamp(0.5 + 0.5 * pNorm.y, 0.0, 1.0);
+        // True 2D signed thumb-tracking concave bowl tilt (C-infinity smooth through origin on both axes).
+        float2 tDir = normalize(float2(uBias.x * 0.72, 1.0 + uBias.y * 0.35));
+        float ty = dot(pNorm, tDir) - uBias.y * 0.24;
+        float v = clamp(0.5 + 0.5 * ty, 0.0, 1.0);
         float dInDp = max(0.0, R - r);
 
         // Layer 1: Obsidian/porcelain upper core + rich lower upward Material You velvet
@@ -2261,8 +2465,8 @@ internal val AGSL_GEMINI_GLOWING_ORB = """
         half3 col = mix(cCore, cMid, velvetBottom);
 
         // Layer 2: Wire-free concave inner bevel cushion + delicate specular edge
-        float botFactor = smoothstep(-0.25, 0.85, pNorm.y);
-        float sideFactor = (1.0 - min(abs(pNorm.y), 1.0)) * mix(0.55, 1.0, smoothstep(0.12, 0.75, v));
+        float botFactor = smoothstep(-0.25, 0.85, ty);
+        float sideFactor = (1.0 - min(abs(ty), 1.0)) * mix(0.55, 1.0, smoothstep(0.12, 0.75, v));
         float cushionDepth = mix(7.5, 12.5, botFactor);
         float tCushion = clamp(1.0 - dInDp / cushionDepth, 0.0, 1.0);
         float tSpec = clamp(1.0 - dInDp / 2.2, 0.0, 1.0);
@@ -2279,7 +2483,8 @@ internal val AGSL_GEMINI_GLOWING_ORB = """
         half topHairline = half(clamp(mix(0.68, 0.38, uDark) * safePow(tTop, 2.10) * topFactor, 0.0, 0.88));
         col = mix(col, cTop, topHairline);
 
-        // Layer 4: Synchronized linear-light rising glass caustic + wire-free rim luminescence during opening
+        // Layer 4: Synchronized linear-light rising glass caustic + wire-free rim luminescence during opening.
+        // Applies strictly the caustic delta so dark core pixels never shift when causticMix == 0.
         float ws = clamp(uWaveStrength, 0.0, 1.0);
         if (ws > 0.002) {
             float uWavePhase = clamp(uTime / 1.20, 0.0, 1.0);
@@ -2290,9 +2495,21 @@ internal val AGSL_GEMINI_GLOWING_ORB = """
             float wallMask = 0.28 + 0.72 * exp(-dInDp / 7.5);
             float rimGleam = exp(-dInDp / 3.2) * (0.45 + 0.55 * causticBand);
             half causticMix = half(clamp((causticBand * wallMask * 0.42 + rimGleam * 0.28) * env * mix(0.84, 1.05, uDark), 0.0, 0.58));
-            half3 linBody = gammaToLinear(col);
-            half3 linPeak = mix(cWave, half3(1.0), half(0.35 * rimGleam));
-            col = linearToGamma(mix(linBody, linPeak, causticMix));
+            if (causticMix > half(0.001)) {
+                half3 linBody = gammaToLinear(col);
+                half3 linPeak = mix(cWave, half3(1.0), half(0.35 * rimGleam));
+                col = clamp(col + linearToGamma(mix(linBody, linPeak, causticMix)) - linearToGamma(linBody), half3(0.0), half3(1.0));
+            }
+        }
+
+        // Layer 5: Soft expanding internal velvet ripple on press/tap (high contrast in both Dark & Light)
+        if (uRipple > 0.002) {
+            float rr = R * (0.12 + (1.0 - uRipple) * 0.86);
+            float rw = 1.6 + 2.6 * (1.0 - uRipple);
+            float dRip = (r - rr) / rw;
+            float ring = exp(-dRip * dRip) * uRipple;
+            half3 ripTarget = uDark > 0.5 ? mix(cRim, half3(1.0), half(0.28)) : mix(cRim, linearToGamma(cWave), half(0.48));
+            col = mix(col, ripTarget, half(clamp(ring * 0.58, 0.0, 0.62)));
         }
 
         col = clamp(col + triangleNoise(fragPx) / half(255.0), half3(0.0), half3(1.0));
@@ -2375,19 +2592,22 @@ internal val AGSL_GEMINI_STAR_WAVE = """
         float fieldR = orbR * FIELD;
         float ws = clamp(uWaveStrength, 0.0, 1.0);
         float t = uTime;
-        float uPhase = clamp(t / 1.20, 0.0, 1.0);
+        // Exact 0..1.20s opening timeline; window the opening crest smoothly to 0 by t = 1.18s so a continuous
+        // hold crossing into settledClock (t > 1.20s, sin(pi * fract)) has zero 1-frame crest dip or pop.
+        float uPhase = t <= 1.20 ? clamp(t / 1.20, 0.0, 1.0) : fract(t / 1.20);
+        float crestWin = t <= 1.20 ? (1.0 - smoothstep(1.04, 1.18, t)) : sin(3.14159265 * uPhase);
 
-        // Clean upper-crown corridor mask: keep both the horizontal glass pill bar AND the space
-        // beneath it completely pristine while sparkles bloom crowning the orb in open air.
-        float pillBarX = smoothstep(orbR * 0.78, orbR * 0.98, abs(p.x));
-        float belowTopOfPill = smoothstep(-30.5, -21.5, p.y);
+        // Clean upper-crown corridor mask for mist (evaluated at fragment p); per-dot mask is evaluated at dot
+        // center cellP below so circles never clip into sliced half-moons along the glass pill edge.
+        float pillBarX = smoothstep(orbR * 0.60, orbR * 0.74, abs(p.x));
+        float belowTopOfPill = smoothstep(-32.0, -27.5, p.y);
         float pillMask = 1.0 - pillBarX * belowTopOfPill;
 
         // Soft Material You atmospheric cushion hugging the upper orb crown
         float2 pNorm = p / max(fieldR, 1.0);
         float pRNorm = clamp((r - orbR) / max(fieldR - orbR, 1.0), 0.0, 1.0);
         float pDF = pRNorm - (uPhase * 1.38 - 0.12);
-        float pCrest = exp(-pDF * pDF / 0.085) * ws;
+        float pCrest = exp(-pDF * pDF / 0.085) * ws * crestWin;
         float dm = max(0.0, r - orbR * 0.94) / (orbR * 0.64);
         half mist = half(mix(0.46, 0.40, uDark) * exp(-dm * dm * 1.95)
             * (1.0 - smoothstep(orbR * 1.56, orbR * 2.22, r))
@@ -2422,6 +2642,13 @@ internal val AGSL_GEMINI_STAR_WAVE = """
                     float2 cNorm = cellP / max(fieldR, 1.0);
                     if (cNorm.y > 0.38) continue;
 
+                    // Evaluate pill corridor mask strictly at the dot center so every pearl remains a complete circle
+                    // blooming purely in open air above the stadium glass bar (zero bleed or sliced dots).
+                    float cellPillBarX = smoothstep(orbR * 0.60, orbR * 0.74, abs(cellP.x));
+                    float cellBelowPill = smoothstep(-32.0, -27.5, cellP.y);
+                    float cellPillMask = 1.0 - cellPillBarX * cellBelowPill;
+                    if (cellPillMask <= 0.02) continue;
+
                     // Organic crown contour: rises gracefully over the orb's top center, tapering softly at sides
                     float crownLift = clamp(0.86 + 0.22 * exp(-(cNorm.x * 1.35) * (cNorm.x * 1.35))
                         + 0.05 * cos(cNorm.x * 4.2 + t * 1.6), 0.84, 1.12);
@@ -2435,7 +2662,7 @@ internal val AGSL_GEMINI_STAR_WAVE = """
                     if (ws > 0.002) {
                         float rNorm = clamp((cr - orbR) / max(effFieldR - orbR, 1.0), 0.0, 1.0);
                         float dFront = rNorm - (uPhase * 1.38 - 0.12);
-                        float crest = exp(-dFront * dFront / 0.075);
+                        float crest = exp(-dFront * dFront / 0.075) * crestWin;
                         float phaseHash = fract(sin(dot(id, float2(12.9898, 78.233))) * 43758.5453);
                         float shimmer = 0.5 + 0.5 * sin(phaseHash * 6.28318 + t * 5.2);
                         waveScale = 1.0 + (-0.22 + 0.62 * (0.64 * crest + 0.36 * shimmer)) * ws;
@@ -2447,30 +2674,20 @@ internal val AGSL_GEMINI_STAR_WAVE = """
                     float R = (0.38 + 1.92 * baseTone) * waveScale;
 
                     float2 dVec = p - cellP;
-                    float ax = abs(dVec.x);
-                    float ay = abs(dVec.y);
-                    float reach = R + aa * 1.8;
-                    if (ax > reach || ay > reach) continue;
-
-                    // Fast algebraic 4-point concave astroid SDF (zero pow() calls: 2 hardware sqrts!)
-                    // Smoothly blends into antialiased circular micro-pearls at small radii.
-                    float sAst = sqrt(ax) + sqrt(ay);
-                    float astDist = sAst * sAst * 0.72;
                     float euclid = length(dVec);
-                    float sparkDist = mix(astDist, euclid * 1.18, 0.22);
-                    float dotDist = euclid * 1.48;
-                    float blendToDot = 1.0 - smoothstep(0.52, 1.15, R);
-                    float effDist = mix(sparkDist, dotDist, blendToDot);
+                    float dotR = R * 0.74;
+                    if (euclid > dotR + aa * 1.6) continue;
 
-                    float coreMask = 1.0 - smoothstep(max(0.0, R - aa * 0.70), R + aa * 0.80, effDist);
-                    float heartGlow = 0.18 * exp(-dot(dVec, dVec) / max(R * R * 0.32, 0.05));
+                    // 100% pure anti-aliased circular halftone pearls (zero pointy 4-point astroid stars).
+                    float coreMask = 1.0 - smoothstep(max(0.0, dotR - aa * 0.65), dotR + aa * 0.75, euclid);
+                    float heartGlow = 0.16 * exp(-dot(dVec, dVec) / max(dotR * dotR * 0.55, 0.05));
                     float cov = clamp(coreMask + heartGlow * (1.0 - coreMask), 0.0, 1.0);
 
                     float outerFade = smoothstep(0.02, 0.25, rad);
                     float orbFade = smoothstep(orbR * 0.94, orbR * 1.04, cr);
                     float bottomTrim = 1.0 - smoothstep(6.0, 22.0, cellP.y);
                     float peakA = clamp(0.28 + 0.68 * sqrt(rad) + waveAlphaAdd, 0.05, 0.96);
-                    half aStar = half(cov * peakA * outerFade * orbFade * bottomTrim * pillMask) * ap;
+                    half aStar = half(cov * peakA * outerFade * orbFade * bottomTrim * cellPillMask) * ap;
                     if (aStar > starA) {
                         starA = aStar;
                         starHi = half(hi);

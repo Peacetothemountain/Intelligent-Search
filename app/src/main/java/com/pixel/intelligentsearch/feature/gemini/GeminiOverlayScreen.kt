@@ -630,13 +630,9 @@ internal fun GeminiOverlayScreen(
                     { autoFocusAskBarProvider() && barReadyForImeState.value }
                 }
 
-                Box(
-                    contentAlignment = Alignment.BottomCenter,
-                    modifier = Modifier.graphicsLayer {
-                        alpha = (scrimAppear.value * layerAAlphaState.value).coerceIn(0f, 1f)
-                        clip = false
-                    }
-                ) {
+                // Keep the parent Box free of alpha graphicsLayer so GeminiFloatingPill shaders fade natively
+                // via uAppear/effectsAlpha without scrimAppear^2 double-alpha or an offscreen FBO clipping shadows.
+                Box(contentAlignment = Alignment.BottomCenter) {
                     if (pillMounted) {
                         Box(modifier = if (!isPillBase) Modifier.clearAndSetSemantics {} else Modifier) {
                             GeminiFloatingPill(
@@ -650,7 +646,8 @@ internal fun GeminiOverlayScreen(
                                         0f
                                     } else {
                                         val t = burstProgress.value * OPENING_WAVE_SECONDS
-                                        (geminiBubbleOpeningEnvelope(t) * burstStrength.value * scrimAppear.value)
+                                        (geminiBubbleOpeningEnvelope(t) * burstStrength.value *
+                                            scrimAppear.value * layerAAlphaState.value)
                                             .coerceIn(0f, 1f)
                                     }
                                 },
@@ -690,7 +687,7 @@ internal fun GeminiOverlayScreen(
                                 },
                                 floatingLiveAvailable = floatingLiveAvailableProvider(),
                                 onOpenCamera = onOpenCamera,
-                                effectsAlpha = { scrimAppear.value },
+                                effectsAlpha = { (scrimAppear.value * layerAAlphaState.value).coerceIn(0f, 1f) },
                                 lowPower = lowPowerShaders
                             )
                         }
@@ -705,7 +702,8 @@ internal fun GeminiOverlayScreen(
                                     val tIn = ((p - 0.06f) / 0.94f).coerceIn(0f, 1f)
                                     val ex = EmphasizedDecelerate.transform(tIn)
                                     val ey = EmphasizedDecelerate.transform((tIn * 1.65f).coerceAtMost(1f))
-                                    alpha = if (!animationsEnabled) 1f else (tIn / 0.28f).coerceIn(0f, 1f)
+                                    val barInAlpha = if (!animationsEnabled) 1f else (tIn / 0.28f).coerceIn(0f, 1f)
+                                    alpha = (barInAlpha * scrimAppear.value * layerAAlphaState.value).coerceIn(0f, 1f)
                                     transformOrigin = TransformOrigin(0.5f, 0.82f)
                                     scaleX = 0.28f + 0.72f * ex
                                     scaleY = 0.68f + 0.32f * ey

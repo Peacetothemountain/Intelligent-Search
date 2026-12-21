@@ -668,6 +668,9 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
     @Synchronized
     private fun applyThermalMitigations() {
         val level = maxOf(statusLevel, headroomLevel)
+        if (_sharedRawThermalThrottleLevel.value != level) {
+            _sharedRawThermalThrottleLevel.value = level
+        }
         val effectiveLevel = if (powerManager?.isPowerSaveMode == true && level < ThermalThrottleLevel.SEVERE) {
             ThermalThrottleLevel.SEVERE
         } else {
@@ -694,12 +697,20 @@ class ADPFThermalManager @Inject constructor(@param:ApplicationContext private v
         private const val RENDER_THREAD_INITIAL_BACKOFF_MS = 500L
 
         private val _sharedThermalThrottleLevel = MutableStateFlow(ThermalThrottleLevel.NORMAL)
+        private val _sharedRawThermalThrottleLevel = MutableStateFlow(ThermalThrottleLevel.NORMAL)
 
         /**
          * Process-wide thermal throttle state observable on frame 1 without triggering eager
-         * [ADPFThermalManager] instantiation.
+         * [ADPFThermalManager] instantiation (includes Battery Saver promotion to [ThermalThrottleLevel.SEVERE]).
          */
         val sharedThermalThrottleLevel: StateFlow<ThermalThrottleLevel> = _sharedThermalThrottleLevel.asStateFlow()
+
+        /**
+         * Process-wide physical thermal throttle state (`max(status, headroom)`) without Battery Saver
+         * promotion, so animations that implement their own 30 Hz Battery Saver fallback stay smoothly
+         * paced in Battery Saver while still freezing under true severe thermal load.
+         */
+        val sharedRawThermalThrottleLevel: StateFlow<ThermalThrottleLevel> = _sharedRawThermalThrottleLevel.asStateFlow()
 
         /** Returns the blur radius to use in pixels for [level], without requiring an [ADPFThermalManager] instance. */
         fun recommendedBlurRadius(requestedRadius: Float, level: ThermalThrottleLevel): Float {

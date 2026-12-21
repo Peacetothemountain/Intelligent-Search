@@ -54,6 +54,9 @@ import com.pixel.intelligentsearch.core.ui.RandomOneBox
 /** Test tag on the dedicated fallback `"Search [Provider] for «query»"` row. */
 internal const val FALLBACK_WEB_ROW_TAG = "fallback_web_search_row"
 
+/** Test tag on the 1-tap `"Search Google Play for «query»"` row. */
+internal const val PLAY_STORE_ROW_TAG = "play_store_search_row"
+
 /** Test tag on the privacy confirmation banner for externally seeded queries. */
 internal const val UNCONFIRMED_QUERY_BANNER_TAG = "unconfirmed_query_banner"
 
@@ -89,7 +92,11 @@ internal fun isSearchResultsEmpty(
     hasContacts: Boolean,
     hasFiles: Boolean,
     hasNotifications: Boolean,
-    hasWebRows: Boolean
+    hasWebRows: Boolean,
+    hasNaturalAppSearch: Boolean = false,
+    hasCalendarEvents: Boolean = false,
+    hasAppShortcuts: Boolean = false,
+    hasPlayStoreSearch: Boolean = false
 ): Boolean = query.isNotBlank() &&
     !isScoped &&
     !hasBestMatch &&
@@ -104,7 +111,11 @@ internal fun isSearchResultsEmpty(
     !hasContacts &&
     !hasFiles &&
     !hasNotifications &&
-    !hasWebRows
+    !hasWebRows &&
+    !hasNaturalAppSearch &&
+    !hasCalendarEvents &&
+    !hasAppShortcuts &&
+    !hasPlayStoreSearch
 
 /**
  * The result sections in display order: heaviest user weight first (apps, web, contacts, files on a tie), with
@@ -128,6 +139,26 @@ internal fun resultSectionOrder(
     ).sortedByDescending { it.second }.map { it.first }
     val after = if (settingsStrongMatch) listOf("apps") else listOf("apps", "web", "contacts")
     return sections.toMutableList().apply { add(after.maxOf { sections.indexOf(it) } + 1, "android_settings") }
+}
+
+/**
+ * Full overlay section order including `"calendar"` placed right after `"apps"` (or after `"android_settings"`
+ * on a strong settings match) so local Calendar events never push the Apps row down while still surfacing ahead
+ * of generic Web suggestions at default weights.
+ */
+internal fun overlaySectionOrder(
+    appWeight: Int,
+    webWeight: Int,
+    contactWeight: Int,
+    fileWeight: Int,
+    settingsStrongMatch: Boolean = false
+): List<String> {
+    val base = resultSectionOrder(appWeight, webWeight, contactWeight, fileWeight, settingsStrongMatch)
+    val anchor = if (settingsStrongMatch) "android_settings" else "apps"
+    val anchorIndex = base.indexOf(anchor)
+    return base.toMutableList().apply {
+        add(if (anchorIndex >= 0) anchorIndex + 1 else size, "calendar")
+    }
 }
 
 /** The icon on a suggested action, by its [DirectAction.iconType]; a type with no icon of its own falls back to the clipboard. */
@@ -217,7 +248,7 @@ private fun ResultRows(s: OverlayScope) {
     // derivedStateOf over them would compute once and never again.
     val settingsStrongMatch = uiState.androidSettings.any { it.isStrongMatch }
     val sortedResultSections = remember(appWeight, webWeight, contactWeight, fileWeight, settingsStrongMatch) {
-        resultSectionOrder(appWeight, webWeight, contactWeight, fileWeight, settingsStrongMatch)
+        overlaySectionOrder(appWeight, webWeight, contactWeight, fileWeight, settingsStrongMatch)
     }
     // Past searches first, then the engine's suggestions, as Google lists them.
     val allDisplaySuggestions = remember(uiState.query, uiState.recentSearches, settingsState.searchPreviousSearches, uiState.webSuggestions, settingsState.webResultsCount) {
@@ -316,7 +347,7 @@ private fun ResultRows(s: OverlayScope) {
                     query = uiState.query,
                     providerName = s.searchProviderName,
                     webSearchEnabled = settingsState.searchWeb,
-                    canLookUpOnline = NetworkPolicy.webAnswersAllowed(s.prefs) || uiState.askAi != null,
+                    canLookUpOnline = (settingsState.searchWeb && !NetworkPolicy.isTorEngine(settingsState.searchEngine)) || uiState.askAi != null,
                     onSearchWeb = {
                         viewModel.confirmQuery()
                         launchWebSearch(uiState.query)
@@ -451,6 +482,24 @@ private fun ResultRows(s: OverlayScope) {
                 }
             }
             resultRow(key = "direct_actions_divider", contentType = "divider") { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), thickness = 0.8.dp, modifier = Modifier.padding(horizontal = 16.dp)) }
+        }
+
+        // Zero-syntax in-app search ("youtube sourdough", "amazon usb c", "google maps coffee").
+        val naturalAppSearch = uiState.naturalAppSearch?.takeIf { uiState.query.isNotEmpty() && scoped == null }
+        if (naturalAppSearch != null) {
+            resultRow(key = ResultListKeys.NATURAL_APP_SEARCH, contentType = "direct_action") {
+                val isAiApp = com.pixel.intelligentsearch.core.bangs.AiAssistants.forBang(naturalAppSearch.bang) != null
+                DirectActionRow(
+                    title = if (isAiApp) "Ask ${naturalAppSearch.bang.name}" else "Search ${naturalAppSearch.bang.name}",
+                    subtitle = naturalAppSearch.extractedQuery,
+                    icon = if (isAiApp) Symbols.Filled.AutoAwesome else Symbols.Filled.Search,
+                    gestures = Modifier.keyboardHighlight(s, ResultListKeys.NATURAL_APP_SEARCH, DirectActionRowShape)
+                ) {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    launchNaturalAppSearch(context, s, naturalAppSearch)
+                }
+            }
         }
 
         // AI Answers: "Ask Claude" for a question, sending it only when tapped; then its answer, for this query only.
@@ -644,6 +693,8 @@ private fun ResultRows(s: OverlayScope) {
             }
         }
 
+        val calendarEvents = if (uiState.query.isNotEmpty() && scoped == null) uiState.calendarEvents else emptyList()
+        val playStoreQuery = playStoreSearchQuery(s)
         val fallbackWeb = fallbackWebQuery(
             query = uiState.query,
             searchWeb = settingsState.searchWeb,
@@ -656,6 +707,18 @@ private fun ResultRows(s: OverlayScope) {
 
         for (sec in sortedResultSections) {
             when (sec) {
+                "calendar" -> {
+                    if (calendarEvents.isNotEmpty()) {
+                        calendarResultItems(
+                            events = calendarEvents,
+                            is24Hour = viewModel.is24HourClock(),
+                            torSelected = NetworkPolicy.isTorEngine(settingsState.searchEngine),
+                            highlight = { event, shape -> Modifier.keyboardHighlight(s, ResultListKeys.calendarEvent(event), shape) },
+                            onOpenExternalUrl = { url -> openCalendarExternalUrl(context, s, url) },
+                            onOpened = { hasStartedTyping = false }
+                        )
+                    }
+                }
                 "apps" -> {
                     val isAppsEnabled = settingsState.searchApps
                     val displayApps = filteredApps
@@ -690,6 +753,14 @@ private fun ResultRows(s: OverlayScope) {
                                 }
                             }
                         }
+                    }
+                    if (isAppsEnabled && uiState.query.isNotEmpty() && scoped == null && uiState.appShortcuts.isNotEmpty()) {
+                        appShortcutResultItems(
+                            s = s,
+                            shortcuts = uiState.appShortcuts,
+                            iconPack = settingsState.activeIconPack,
+                            highlight = { shortcut, shape -> Modifier.keyboardHighlight(s, ResultListKeys.appShortcut(shortcut), shape) }
+                        )
                     }
                 }
                 "android_settings" -> {
@@ -917,11 +988,31 @@ private fun ResultRows(s: OverlayScope) {
             }
         }
 
+        // Secondary 1-tap Google Play Store fallback after the main sections when zero local matches exist.
+        if (playStoreQuery != null) {
+            resultRow(key = "play_store_header", contentType = "section_label") {
+                OverlaySectionLabel("Google Play")
+            }
+            resultRow(key = ResultListKeys.PLAY_STORE_SEARCH, contentType = "play_store_search") {
+                val shape = segmentedCardShape(0, 1)
+                PlayStoreSearchRow(
+                    query = playStoreQuery,
+                    shape = shape,
+                    modifier = Modifier.keyboardHighlight(s, ResultListKeys.PLAY_STORE_SEARCH, shape)
+                ) {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    launchPlayStoreSearch(context, s, playStoreQuery)
+                }
+            }
+        }
+
         // Search Your Notifications: matching notifications after the phone's other results.
         if (uiState.query.isNotEmpty()) notificationResultItems(
             hits = notificationHits,
             iconPack = settingsState.activeIconPack,
-            highlight = { entry, shape -> Modifier.keyboardHighlight(s, ResultListKeys.notification(entry), shape) }
+            highlight = { entry, shape -> Modifier.keyboardHighlight(s, ResultListKeys.notification(entry), shape) },
+            onClearDismissed = viewModel::clearDismissedNotifications
         ) { hasStartedTyping = false }
 
         // Clean zero-results empty state when nothing matches locally or online.
@@ -940,7 +1031,11 @@ private fun ResultRows(s: OverlayScope) {
             hasContacts = settingsState.searchContacts && filteredContacts.isNotEmpty(),
             hasFiles = settingsState.searchFiles && (filteredFiles.isNotEmpty() || uiState.fileTypeFilter != null),
             hasNotifications = notificationHits.isNotEmpty(),
-            hasWebRows = webSectionVisible
+            hasWebRows = webSectionVisible,
+            hasNaturalAppSearch = naturalAppSearch != null,
+            hasCalendarEvents = calendarEvents.isNotEmpty(),
+            hasAppShortcuts = settingsState.searchApps && uiState.query.isNotEmpty() && scoped == null && uiState.appShortcuts.isNotEmpty(),
+            hasPlayStoreSearch = playStoreQuery != null
         )
         if (showEmptyState) {
             resultRow(key = ResultListKeys.EMPTY_STATE, contentType = "empty_state") {
@@ -1117,6 +1212,69 @@ private fun FallbackWebSearchRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = Symbols.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            tint = scheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun PlayStoreSearchRow(
+    query: String,
+    shape: androidx.compose.ui.graphics.Shape,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .background(scheme.raisedContainer, shape)
+            .clip(shape)
+            .then(modifier)
+            .testTag(PLAY_STORE_ROW_TAG)
+            .expressiveRowClickable(onClick = onClick)
+            .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .background(scheme.secondaryContainer, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Symbols.Outlined.InstallMobile,
+                contentDescription = null,
+                tint = scheme.onSecondaryContainer,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Search Google Play for “$query”",
+                color = scheme.onSurface,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = GoogleSansFlex,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Find and install apps",
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                fontFamily = GoogleSansFlex,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         Spacer(modifier = Modifier.width(8.dp))
         Icon(
             imageVector = Symbols.AutoMirrored.Filled.ArrowForward,

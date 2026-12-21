@@ -6,16 +6,21 @@ import androidx.compose.runtime.getValue
 import com.pixel.intelligentsearch.core.ui.rememberAppIcon
 import com.pixel.intelligentsearch.core.ui.AppIconImage
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -26,13 +31,16 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -44,14 +52,15 @@ import com.pixel.intelligentsearch.core.glance.IndexedNotification
 import com.pixel.intelligentsearch.core.glance.NotificationAccess
 import com.pixel.intelligentsearch.core.glance.NotificationIndex
 import com.pixel.intelligentsearch.core.system.openPendingOrApp
+import com.pixel.intelligentsearch.core.theme.GoogleSansFlex
 import com.pixel.intelligentsearch.core.theme.raisedContainer
 import com.pixel.intelligentsearch.di.appEntryPoint
+import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import com.pixel.intelligentsearch.feature.settings.expressiveRowClickable
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
-
-@Volatile
-private var cachedNotificationAccessGranted: Boolean? = null
 
 /**
  * Whether Android grants this app notification access, refreshed off the main thread each time the screen resumes
@@ -73,11 +82,9 @@ internal fun rememberNotificationAccessGranted(): Boolean {
         }
         return granted
     }
-    return produceState(initialValue = cachedNotificationAccessGranted ?: false, appContext, lifecycle) {
+    return produceState(initialValue = NotificationAccess.lastKnownGranted ?: false, appContext, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val granted = withContext(Dispatchers.IO) { NotificationAccess.isGranted(appContext) }
-            cachedNotificationAccessGranted = granted
-            value = granted
+            value = withContext(Dispatchers.IO) { NotificationAccess.isGranted(appContext) }
         }
     }.value
 }
@@ -91,24 +98,41 @@ internal fun rememberNotificationAccessGranted(): Boolean {
 internal fun rememberNotificationHits(
     query: String,
     hiddenApps: Set<String>,
-    notificationAccessGranted: Boolean = rememberNotificationAccessGranted()
+    notificationAccessGranted: Boolean = rememberNotificationAccessGranted(),
+    recallDismissed: Boolean = com.pixel.intelligentsearch.core.data.SettingsManager.RECALL_DISMISSED_NOTIFICATIONS.default
 ): List<IndexedNotification> {
     val context = LocalContext.current
     val index = remember(context) { context.appEntryPoint.notificationIndex() }
-    LaunchedEffect(index, notificationAccessGranted, hiddenApps) {
-        withContext(Dispatchers.Default) { NotificationAccess.syncIndex(context.applicationContext, index) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Re-sync on every ON_RESUME (as well as setting changes) so newly OS App-Locked, hidden, or
+    // expired dismissed notifications are purged the moment the user returns from Android Settings.
+    LaunchedEffect(index, lifecycle, notificationAccessGranted, hiddenApps, recallDismissed) {
+        if (isRobolectricTest) {
+            withContext(Dispatchers.Default) { NotificationAccess.syncIndex(context.applicationContext, index) }
+        } else {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                withContext(Dispatchers.Default) { NotificationAccess.syncIndex(context.applicationContext, index) }
+            }
+        }
     }
     // Only subscribe to live notification arrivals while notification search is active and a query is typed,
     // so incoming notifications never recompose SearchOverlayScreen when the overlay sits idle.
     val active = notificationAccessGranted && query.isNotBlank()
-    return produceState(emptyList(), query, index, active, hiddenApps) {
+    return produceState(emptyList(), query, index, active, hiddenApps, recallDismissed) {
         if (!active) {
             value = emptyList()
             return@produceState
         }
-        index.entries.collect { entries ->
+        combine(index.entries, index.dismissed) { activeEntries, dismissedEntries ->
+            activeEntries to dismissedEntries
+        }.collect { (activeEntries, dismissedEntries) ->
             value = withContext(Dispatchers.Default) {
-                NotificationIndex.search(entries.filterNot { it.packageName in hiddenApps }, query)
+                NotificationIndex.searchWithDismissed(
+                    entries = activeEntries.filterNot { it.packageName in hiddenApps },
+                    dismissed = dismissedEntries.filterNot { it.packageName in hiddenApps },
+                    query = query,
+                    includeDismissed = recallDismissed
+                )
             }
         }
     }.value
@@ -123,13 +147,17 @@ internal fun LazyListScope.notificationResultItems(
     iconPack: String?,
     highlight: @Composable @androidx.compose.ui.UiComposable (IndexedNotification, Shape) -> Modifier,
     trailingContent: (@Composable @androidx.compose.ui.UiComposable (IndexedNotification) -> Unit)? = null,
+    onClearDismissed: (() -> Unit)? = null,
     onOpened: () -> Unit
 ) {
     if (hits.isEmpty()) return
     val nowBucket = (System.currentTimeMillis() / NOTIFICATION_NOW_BUCKET_MS) * NOTIFICATION_NOW_BUCKET_MS
     val distinctHits = if (hits.size <= 1) hits else hits.distinctBy { it.key }
+    val hasDismissed = distinctHits.any { it.isDismissed }
     val count = distinctHits.size
-    resultRow(key = "notifications_header", contentType = "recent_label") { NotificationsHeader() }
+    resultRow(key = "notifications_header", contentType = "recent_label") {
+        NotificationsHeader(showClearDismissed = hasDismissed && onClearDismissed != null, onClearDismissed = onClearDismissed)
+    }
     distinctHits.forEachIndexed { index, entry ->
         resultRow(key = "notification_${entry.key}", contentType = "notification") {
             val shape = segmentedCardShape(index, count)
@@ -151,8 +179,59 @@ internal fun LazyListScope.notificationResultItems(
 }
 
 @Composable
-internal fun NotificationsHeader() {
-    OverlaySectionLabel("Notifications")
+internal fun NotificationsHeader(
+    showClearDismissed: Boolean = false,
+    onClearDismissed: (() -> Unit)? = null
+) {
+    if (!showClearDismissed || onClearDismissed == null) {
+        OverlaySectionLabel("Notifications")
+        return
+    }
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically
+    ) {
+        OverlaySectionLabel("Notifications", inset = false)
+        // bouncyClickable already handles tap debouncing and click haptics (never double-trigger).
+        Box(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .bouncyClickable(shape = RoundedCornerShape(16.dp)) {
+                    onClearDismissed()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Icon(
+                    imageVector = Symbols.Outlined.DeleteSweep,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Clear Dismissed",
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 12.sp,
+                    fontFamily = GoogleSansFlex,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -184,7 +263,7 @@ internal fun NotificationResultRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        NotificationAppIcon(entry.packageName, iconPack)
+        NotificationAppIcon(entry.packageName, iconPack, dimmed = entry.isDismissed)
         Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -206,17 +285,27 @@ internal fun NotificationResultRow(
     }
 }
 
-/** A notification row's second line: "Chat · 5 min ago · Dinner at the café at 8?", leaving out what is blank. */
-internal fun notificationDetail(entry: IndexedNotification, now: Long): String =
-    listOf(entry.appLabel, Durations.ago(now - entry.postedAt), entry.text.trim())
+/** A notification row's second line: "Chat · 5 min ago · Dinner at the café at 8?" (or "Dismissed 5 min ago" for recalled ones). */
+internal fun notificationDetail(entry: IndexedNotification, now: Long): String {
+    val ageLabel = if (entry.isDismissed) {
+        val ago = Durations.ago(now - (entry.dismissedAt ?: entry.postedAt))
+        if (ago == "Now") "Dismissed just now" else "Dismissed ${ago.replaceFirstChar { it.lowercase(Locale.ROOT) }}"
+    } else {
+        Durations.ago(now - entry.postedAt)
+    }
+    return listOf(entry.appLabel, ageLabel, entry.text.trim())
         .filter { it.isNotBlank() }
         .joinToString(" · ")
+}
 
 /** The app's themed icon in a 40 dp circle, as the quick apps show it; a bell until it has loaded. */
 @Composable
-private fun NotificationAppIcon(packageName: String, iconPack: String?) {
+private fun NotificationAppIcon(packageName: String, iconPack: String?, dimmed: Boolean = false) {
     Box(
-        modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+        modifier = Modifier
+            .size(40.dp)
+            .alpha(if (dimmed) 0.72f else 1f)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         AppIconImage(rememberAppIcon(packageName, iconPack), Modifier.size(40.dp)) {

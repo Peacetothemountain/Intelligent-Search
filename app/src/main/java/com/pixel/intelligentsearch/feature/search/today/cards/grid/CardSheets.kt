@@ -304,7 +304,7 @@ private fun OrganizeSheet(
     }
     val offBuiltInKinds = remember(layout.cards, layout.hidden, state.partStatuses) {
         val visibleKinds = visibleCards.mapTo(HashSet()) { it.kind }
-        CardKind.PAGE_ORDER.filter { it in layout.hidden || it !in visibleKinds }
+        CardKind.ALL_BUILT_IN.filter { it in layout.hidden || it !in visibleKinds }
     }
     val activeUndoMsg = state.message?.takeIf { it.undo != null }
 
@@ -676,13 +676,22 @@ private fun OrganizeSheet(
                     contentType = { "hidden_card" }
                 ) { kind ->
                     val status = state.partStatusFor(kind)
-                    val isHidden = kind in layout.hidden
+                    val isAbsent = kind in layout.hidden || layout.cards.none { it.kind == kind }
+                    val isOptInUnadded = kind.optIn && kind !in layout.hidden && layout.cards.none { it.kind == kind }
                     HiddenCardRow(
                         kind = kind,
-                        detail = if (isHidden) "Hidden from Discover" else status.note,
-                        actionLabel = if (!isHidden && status.access != null) "Allow" else "Show",
+                        detail = when {
+                            isOptInUnadded -> "24-hour interactive weather dial"
+                            isAbsent -> "Hidden from Discover"
+                            else -> status.note
+                        },
+                        actionLabel = when {
+                            !isAbsent && status.access != null -> "Allow"
+                            isOptInUnadded -> "Add"
+                            else -> "Show"
+                        },
                         onShow = {
-                            if (isHidden) state.setBuiltInVisible(kind, visible = true)
+                            if (isAbsent) state.setBuiltInVisible(kind, visible = true)
                             if (status.fix != null) {
                                 if (status.access != null) close()
                                 status.fix.invoke()
@@ -1169,14 +1178,14 @@ private fun ReplaceWidgetSheet(
     }
 
     val stableBuiltInOrder = remember(targetId) {
-        CardKind.PAGE_ORDER.sortedBy { kind ->
+        CardKind.ALL_BUILT_IN.sortedBy { kind ->
             val isCurrent = targetSpec?.kind == kind
-            val hidden = kind in layout.hidden
+            val absent = kind in layout.hidden || layout.cards.none { it.kind == kind }
             val spec = layout.cards.firstOrNull { it.kind == kind }
-            val shown = !hidden && (spec == null || state.shown(spec))
+            val shown = !absent && (spec == null || state.shown(spec))
             when {
                 isCurrent -> 3
-                hidden -> 0
+                absent -> 0
                 !shown -> 1
                 else -> 2
             }
@@ -1263,14 +1272,16 @@ private fun ReplaceWidgetSheet(
                     .map { kind ->
                         val isCurrent = targetSpec?.kind == kind
                         val status = state.partStatusFor(kind)
-                        val hidden = kind in layout.hidden
-                        val onPage = !hidden && layout.cards.any { it.kind == kind && state.shown(it) }
+                        val absent = kind in layout.hidden || layout.cards.none { it.kind == kind }
+                        val isOptInUnadded = kind.optIn && kind !in layout.hidden && layout.cards.none { it.kind == kind }
+                        val onPage = !absent && layout.cards.any { it.kind == kind && state.shown(it) }
                         PartTile(
                             kind = kind,
                             showing = isCurrent,
                             note = when {
                                 isCurrent -> "Current widget"
-                                hidden -> "Hidden from page"
+                                isOptInUnadded -> "24-hour interactive dial"
+                                absent -> "Hidden from page"
                                 !onPage -> status.note
                                 else -> "Move into this spot"
                             },
@@ -1457,12 +1468,12 @@ private fun AddSheet(
 
     // Snapshot initial hidden-first ordering once per AddSheet session so bulk-toggling never jumps tiles under the thumb.
     val stableBuiltInOrder = remember {
-        CardKind.PAGE_ORDER.sortedBy { kind ->
-            val hidden = kind in layout.hidden
+        CardKind.ALL_BUILT_IN.sortedBy { kind ->
+            val absent = kind in layout.hidden || layout.cards.none { it.kind == kind }
             val spec = layout.cards.firstOrNull { it.kind == kind }
-            val shown = !hidden && (spec == null || state.shown(spec))
+            val shown = !absent && (spec == null || state.shown(spec))
             when {
-                hidden -> 0
+                absent -> 0
                 !shown -> 1
                 else -> 2
             }
@@ -1483,15 +1494,16 @@ private fun AddSheet(
 
     fun tileFor(kind: CardKind): PartTile {
         val status = state.partStatusFor(kind)
-        if (kind in layout.hidden) {
-            return PartTile(kind, showing = false, note = "Hidden from page", action = "Tap to add") {
+        val spec = layout.cards.firstOrNull { it.kind == kind }
+        if (kind in layout.hidden || spec == null) {
+            val note = if (kind.optIn && kind !in layout.hidden) "24-hour interactive dial" else "Hidden from page"
+            return PartTile(kind, showing = false, note = note, action = "Tap to add") {
                 state.setBuiltInVisible(kind, visible = true)
                 if (status.access != null) close()
                 status.fix?.invoke()
             }
         }
-        val spec = layout.cards.firstOrNull { it.kind == kind }
-        if (spec == null || state.shown(spec)) {
+        if (state.shown(spec)) {
             return PartTile(kind, showing = true, note = "On your page", action = "Tap to hide") {
                 state.setBuiltInVisible(kind, visible = false)
             }
@@ -1782,13 +1794,13 @@ private fun WebsiteTabContent(
     shape: String,
     busy: Boolean,
     error: String?,
-    buttonLabel: String = "Add website card",
-    busyLabel: String = "Adding website…",
     onUrlChanged: () -> Unit,
     onFormChange: (CardForm) -> Unit,
     onShapeChange: (String) -> Unit,
     onAdd: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    buttonLabel: String = "Add website card",
+    busyLabel: String = "Adding website…"
 ) {
     val scheme = MaterialTheme.colorScheme
     val raw by remember(urlState) { derivedStateOf { urlState.text.toString().trim() } }
@@ -2479,6 +2491,7 @@ internal fun partIcon(kind: CardKind): ImageVector = when (kind) {
     CardKind.UP_NEXT -> Symbols.Filled.Event
     CardKind.REST_OF_DAY -> Symbols.Outlined.Schedule
     CardKind.WEATHER -> Symbols.Filled.WbSunny
+    CardKind.WEATHER_DIAL -> Symbols.Outlined.Thermostat
     CardKind.TILES -> Symbols.Outlined.Timer
     CardKind.NOW_PLAYING -> Symbols.Outlined.MusicNote
     CardKind.CATCH_UP -> Symbols.Filled.Forum

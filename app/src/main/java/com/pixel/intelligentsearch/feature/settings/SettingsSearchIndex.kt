@@ -318,6 +318,16 @@ internal object SettingsSearchIndex {
             highlightKey = "Smart Clipboard Suggestions"
         ),
         SettingsSearchEntry(
+            id = "recall_dismissed_notifications",
+            title = "Recall Dismissed Notifications",
+            subtitle = "Keep Dismissed Notifications Searchable in Memory for 24 Hours.",
+            section = "Search Behavior",
+            route = Route.SearchBehavior,
+            icon = Symbols.Outlined.History,
+            synonyms = listOf("dismissed", "recall", "notification history", "notifications", "24 hours"),
+            highlightKey = "Recall Dismissed Notifications"
+        ),
+        SettingsSearchEntry(
             id = "at_a_glance",
             title = "At a Glance",
             subtitle = "Calendar, Alarms, Timer, Media and Clock on the Search Page.",

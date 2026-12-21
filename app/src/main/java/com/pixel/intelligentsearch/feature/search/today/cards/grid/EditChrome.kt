@@ -231,9 +231,9 @@ private fun TopBarPill(
     description: String,
     container: Color,
     content: Color,
-    enabled: Boolean = true,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    enabled: Boolean = true
 ) {
     Box(
         modifier = modifier

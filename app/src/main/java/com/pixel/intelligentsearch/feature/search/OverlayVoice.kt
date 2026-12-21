@@ -72,8 +72,29 @@ internal class OverlayVoice(
     /** True from the moment listening starts until the words are delivered or it is cancelled. */
     val active: Boolean get() = dictation.phase.value != Dictation.Phase.Idle
 
+    /** Current recognizer phase (`Idle`, `Starting`, `Listening`, `Finishing`). */
+    val phase: Dictation.Phase get() = dictation.phase.value
+
+    /** True while calibrated speech activity is detected (false while resting in Standby silence). */
+    val isSpeechActive: Boolean get() = dictation.isSpeechActive.value
+
+    /** Calibrated speech-gated level, 0 to 1 (strictly 0f during silence, 0..1f while speaking). */
+    val speechLevel: Float get() = dictation.speechLevel.floatValue
+
     /** The current voice level, 0 to 1, read in the draw phase so the animation follows speech without recomposing. */
     val level: Float get() = dictation.amplitude.floatValue
+
+    /** Monotonic counter bumped whenever the user commits dictation via the check button ([finish]). */
+    private val _commitSeq = androidx.compose.runtime.mutableIntStateOf(0)
+    val commitSeq: Int get() = _commitSeq.intValue
+
+    /** Monotonic [android.os.SystemClock.uptimeMillis] timestamp of the latest check-button commit. */
+    private val _commitUptimeMs = androidx.compose.runtime.mutableLongStateOf(0L)
+    val commitUptimeMs: Long get() = _commitUptimeMs.longValue
+
+    /** Monotonic counter bumped whenever dictation is explicitly cancelled via [stop]. */
+    private val _cancelSeq = androidx.compose.runtime.mutableIntStateOf(0)
+    val cancelSeq: Int get() = _cancelSeq.intValue
 
     internal var permissionGranted: () -> Boolean = { false }
 
@@ -84,10 +105,19 @@ internal class OverlayVoice(
     }
 
     /** Done speaking (the check button): stop and fill in the words. */
-    fun finish() = dictation.finish()
+    fun finish() {
+        if (phase == Dictation.Phase.Starting || phase == Dictation.Phase.Listening) {
+            _commitUptimeMs.longValue = android.os.SystemClock.uptimeMillis()
+            _commitSeq.intValue++
+        }
+        dictation.finish()
+    }
 
     /** Cancel (the close button): stop and keep nothing. */
-    fun stop() = dictation.cancel()
+    fun stop() {
+        if (active) _cancelSeq.intValue++
+        dictation.cancel()
+    }
 }
 
 /** [onHeard] gets the finished, tidied words ("" when nothing was said); [onProblem] a short message when voice failed. */

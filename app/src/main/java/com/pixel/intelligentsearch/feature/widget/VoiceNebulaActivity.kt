@@ -93,14 +93,22 @@ import com.pixel.intelligentsearch.core.security.SafeWebLaunch
 import com.pixel.intelligentsearch.core.system.GoogleApps
 import com.pixel.intelligentsearch.core.theme.IntelligentSearchTheme
 import com.pixel.intelligentsearch.core.theme.ThemeMode
+import com.pixel.intelligentsearch.core.ui.WindowFramePacing
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
+import com.pixel.intelligentsearch.core.ui.rememberPooledRuntimeShader
+import com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 import com.pixel.intelligentsearch.feature.search.SearchActivity
 import com.pixel.intelligentsearch.feature.search.today.NebulaPainter
-import com.pixel.intelligentsearch.feature.search.today.SharedLoops
+import com.pixel.intelligentsearch.feature.search.today.VoiceNebulaShaders
 import com.pixel.intelligentsearch.feature.search.today.hueOf
-import com.pixel.intelligentsearch.feature.search.today.rememberLoop
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import com.pixel.intelligentsearch.feature.search.webSearchLaunch
 import com.pixel.intelligentsearch.feature.search.webSearchTarget
 import com.pixel.intelligentsearch.feature.settings.bouncyClickable
@@ -127,6 +135,7 @@ class VoiceNebulaActivity : ComponentActivity() {
 
     internal interface AudioFeed {
         val isDeliveringSignal: Boolean
+        val hasSpectralBands: Boolean get() = false
         fun into(intent: Intent, wholeSession: Boolean = false): Intent
         fun stop()
     }
@@ -140,9 +149,15 @@ class VoiceNebulaActivity : ComponentActivity() {
 
     @android.annotation.SuppressLint("MissingPermission") // Only invoked after RECORD_AUDIO is verified.
     private fun startDefaultFeed(onSignalLost: () -> Unit, onLevel: (Float) -> Unit): AudioFeed? =
-        MicFeed.start(main = main, onSignalLost = onSignalLost, onLevel = onLevel)?.let { real ->
+        MicFeed.start(
+            main = main,
+            onSignalLost = onSignalLost,
+            onBands = { lo, mid, hi -> setBands(lo, mid, hi) },
+            onLevel = onLevel
+        )?.let { real ->
             object : AudioFeed {
                 override val isDeliveringSignal: Boolean get() = real.isDeliveringSignal
+                override val hasSpectralBands: Boolean get() = true
                 override fun into(intent: Intent, wholeSession: Boolean): Intent = real.into(intent, wholeSession)
                 override fun stop() = real.stop()
             }
@@ -154,6 +169,10 @@ class VoiceNebulaActivity : ComponentActivity() {
     private val tones by lazy { QuietEarcons(this, Handler(Looper.getMainLooper())) }
     private val audioFocus by lazy { VoiceAudioFocus(this) }
     internal val level = mutableFloatStateOf(0f)
+    // Plain Main-thread floats so 50 Hz MicFeed band callbacks never bypass lowPower 30 Hz or staticMode 0 Hz pacing.
+    private var bandLow: Float = 0f
+    private var bandMid: Float = 0f
+    private var bandHigh: Float = 0f
     internal var heard by mutableStateOf("")
     private var phase by mutableStateOf(Phase.AwaitingPermission)
     private var barTop by mutableIntStateOf(-1)
@@ -328,8 +347,18 @@ class VoiceNebulaActivity : ComponentActivity() {
         level.floatValue = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
     }
 
+    private fun setBands(low: Float, mid: Float, high: Float) {
+        bandLow = low.coerceIn(0f, 1f)
+        bandMid = mid.coerceIn(0f, 1f)
+        bandHigh = high.coerceIn(0f, 1f)
+    }
+
     private fun stopListening(abandonFocus: Boolean = true) {
         listenGeneration++
+        level.floatValue = 0f
+        bandLow = 0f
+        bandMid = 0f
+        bandHigh = 0f
         main.removeCallbacks(noWords)
         main.removeCallbacks(enough)
         main.removeCallbacks(settled)
@@ -500,45 +529,101 @@ class VoiceNebulaActivity : ComponentActivity() {
     private fun Listening(isDarkTheme: Boolean) {
         if (phase == Phase.AwaitingPermission) return
         val animations by rememberAnimationsEnabled()
-        val powerSave by com.pixel.intelligentsearch.core.ui.rememberPowerSaveMode()
-        val throttle by ADPFThermalManager.sharedThermalThrottleLevel.collectAsStateWithLifecycle()
-        val animateNebula = animations && !powerSave && throttle < ADPFThermalManager.ThermalThrottleLevel.SEVERE
-        SharedLoops(active = animateNebula) {
-            ListeningNebula(animations = animations, moving = animateNebula, isDarkTheme = isDarkTheme)
-        }
+        val powerSave by rememberPowerSaveMode()
+        // Use un-promoted raw thermal so Battery Saver steps down to crisp 30 Hz low-power rather than freezing.
+        val rawThrottle by ADPFThermalManager.sharedRawThermalThrottleLevel.collectAsStateWithLifecycle()
+        val staticMode = !animations || rawThrottle >= ADPFThermalManager.ThermalThrottleLevel.SEVERE
+        val lowPower = powerSave || rawThrottle >= ADPFThermalManager.ThermalThrottleLevel.MODERATE
+        ListeningNebula(
+            animations = animations,
+            moving = !staticMode,
+            lowPower = lowPower,
+            isDarkTheme = isDarkTheme
+        )
     }
 
     @Composable
-    private fun ListeningNebula(animations: Boolean, moving: Boolean, isDarkTheme: Boolean) {
+    private fun ListeningNebula(animations: Boolean, moving: Boolean, lowPower: Boolean, isDarkTheme: Boolean) {
         val scheme = MaterialTheme.colorScheme
-        val clock = rememberLoop(LOOP_MS, LinearEasing)
+        val lifecycleOwner = LocalLifecycleOwner.current
         val painter = remember { NebulaPainter() }
         val sound = remember { FloatArray(SOUND_VALUES) }
         val last = remember { FloatArray(1) }
+        // Smooth phase-staggered envelope followers when MicFeed spectral bands aren't active (Android 12 / fallback).
+        val fallbackEnv = remember { FloatArray(3) }
         val hue = remember(scheme.primary) { hueOf(scheme.primary) }
         val fullChristmasAurora = themeMode.isFullChristmas
         val auroraShader = if (fullChristmasAurora && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            com.pixel.intelligentsearch.core.ui.rememberPooledRuntimeShader(
-                com.pixel.intelligentsearch.core.ui.FestiveShaderPools.voiceAuroraPool
-            )
+            rememberPooledRuntimeShader(com.pixel.intelligentsearch.core.ui.FestiveShaderPools.voiceAuroraPool)
+        } else {
+            null
+        }
+        val silkShader = if (!fullChristmasAurora && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            rememberPooledRuntimeShader(VoiceNebulaShaders.pool)
         } else {
             null
         }
         val auroraEnergy = remember { FloatArray(2) } // [0]=smoothed energy, [1]=onset
+        val clockSec = remember { mutableFloatStateOf(3.4f) }
+        LaunchedEffect(moving, lowPower, lifecycleOwner) {
+            if (!moving) return@LaunchedEffect
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val pacing = if (!lowPower) WindowFramePacing.acquireHighRefreshRate(this@VoiceNebulaActivity) else null
+                try {
+                    var lastNanos = 0L
+                    val minStepNanos = if (lowPower) 29_000_000L else 0L
+                    while (isActive) {
+                        if (lowPower && lastNanos != 0L) delay(28L)
+                        withFrameNanos { frameNanos ->
+                            if (lastNanos == 0L) {
+                                lastNanos = frameNanos
+                            } else if (frameNanos - lastNanos >= minStepNanos) {
+                                val dt = ((frameNanos - lastNanos) * 1e-9f).coerceIn(0.001f, 0.05f)
+                                lastNanos = frameNanos
+                                clockSec.floatValue = (clockSec.floatValue + dt) % (LOOP_MS / 1000f)
+                            }
+                        }
+                    }
+                } finally {
+                    pacing?.release()
+                }
+            }
+        }
         val shown = remember { Animatable(0f) }
+        val commitAnim = remember { Animatable(0f) }
+        val cancelAnim = remember { Animatable(0f) }
         LaunchedEffect(phase, animations) {
-            if (phase == Phase.Listening) shown.animateTo(1f, if (animations) spring(dampingRatio = 0.7f, stiffness = 220f) else tween(0))
-            else shown.animateTo(0f, tween(if (animations) SETTLE_MS.toInt() - 40 else 0))
+            when (phase) {
+                Phase.Listening -> {
+                    commitAnim.snapTo(0f)
+                    cancelAnim.snapTo(0f)
+                    shown.animateTo(1f, if (animations) spring(dampingRatio = 0.72f, stiffness = 230f) else tween(0))
+                }
+                Phase.Searching -> {
+                    cancelAnim.snapTo(0f)
+                    val dur = if (animations) (SETTLE_MS.toInt() - 20).coerceAtLeast(1) else 0
+                    launch { commitAnim.animateTo(1f, tween(dur, easing = LinearEasing)) }
+                    shown.animateTo(0f, tween(dur))
+                }
+                Phase.Closing -> {
+                    commitAnim.snapTo(0f)
+                    val dur = if (animations) (SETTLE_MS.toInt() - 40).coerceAtLeast(1) else 0
+                    launch { cancelAnim.animateTo(1f, tween(dur, easing = LinearEasing)) }
+                    shown.animateTo(0f, tween(dur))
+                }
+                Phase.AwaitingPermission -> Unit
+            }
         }
         val density = LocalDensity.current
         val transcriptState = remember(heard, phase) {
             voiceNebulaTranscriptState(heard = heard, isListening = phase == Phase.Listening)
         }
-        val shadeCenterColor = remember(isDarkTheme) {
-            Color.Black.copy(alpha = if (isDarkTheme) 0.55f else 0.44f)
+        // Clean localized wallpaper separation halo (deep dark cushion in Dark; crisp tonal veil in Light, zero gray wash).
+        val shadeCenterColor = remember(isDarkTheme, scheme.primary) {
+            if (isDarkTheme) Color.Black.copy(alpha = 0.48f) else scheme.primary.copy(alpha = 0.06f)
         }
-        val shadeMidColor = remember(isDarkTheme) {
-            Color.Black.copy(alpha = if (isDarkTheme) 0.25f else 0.18f)
+        val shadeMidColor = remember(isDarkTheme, scheme.primary) {
+            if (isDarkTheme) Color.Black.copy(alpha = 0.20f) else scheme.primary.copy(alpha = 0.02f)
         }
         BoxWithConstraints(
             Modifier
@@ -567,13 +652,12 @@ class VoiceNebulaActivity : ComponentActivity() {
                     .fillMaxSize()
                     .drawWithCache {
                         if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind {}
-                        // Shade gathered around the nebula, wherever the bar is, so it stands out on any wallpaper.
                         val shadeBrush = Brush.radialGradient(
                             0f to shadeCenterColor,
-                            0.6f to shadeMidColor,
+                            0.56f to shadeMidColor,
                             1f to Color.Transparent,
                             center = androidx.compose.ui.geometry.Offset(size.width / 2f, centerY),
-                            radius = (size.width * 0.95f).coerceAtLeast(1f)
+                            radius = (size.width * 0.80f).coerceAtLeast(1f)
                         )
                         val auroraBoxSize = (nebulaPx * 1.48f).coerceAtLeast(1f)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && auroraShader != null) {
@@ -582,14 +666,49 @@ class VoiceNebulaActivity : ComponentActivity() {
                         }
                         onDrawBehind {
                             val a = shown.value
+                            val cp = commitAnim.value
+                            val xp = cancelAnim.value
                             drawRect(shadeBrush, alpha = a)
-                            if (a <= 0.01f) return@onDrawBehind
-                            val seconds = clock() * LOOP_MS / 1000f
-                            val l = level.floatValue
-                            sound[0] = l; sound[1] = l; sound[2] = 0.7f * l; sound[3] = 0.5f * l
-                            sound[4] = min(1f, max(0f, l - last[0]) * 4f)
+                            if (a <= 0.008f && cp <= 0.01f) return@onDrawBehind
+                            val seconds = clockSec.floatValue
+                            // Read level without Compose snapshot observation so clockSec is the sole frame-rate driver
+                            // (120 Hz normal / 30 Hz lowPower / 0 Hz staticMode under Remove Animations & SEVERE thermal).
+                            val l = if (moving) {
+                                androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { level.floatValue }
+                            } else {
+                                0f
+                            }
+                            val onset = if (moving) min(1f, max(0f, l - last[0]) * 4.5f) else 0f
                             last[0] = l
-                            val drop = if (phase == Phase.Listening) 0f else (1f - a) * settleDropPx
+                            val useRealBands = moving && feed?.isDeliveringSignal == true && feed?.hasSpectralBands == true
+                            if (useRealBands) {
+                                sound[0] = l
+                                sound[1] = bandLow
+                                sound[2] = bandMid
+                                sound[3] = bandHigh
+                                sound[4] = onset
+                            } else if (moving) {
+                                // Smooth staggered envelope fallback on Android 12 or recognizer-only RMS.
+                                fallbackEnv[0] += (l - fallbackEnv[0]) * 0.14f
+                                fallbackEnv[1] += (l - fallbackEnv[1]) * 0.34f
+                                fallbackEnv[2] += (min(1f, l * 0.55f + onset * 0.65f) - fallbackEnv[2]) * 0.50f
+                                sound[0] = l
+                                sound[1] = fallbackEnv[0]
+                                sound[2] = fallbackEnv[1]
+                                sound[3] = fallbackEnv[2]
+                                sound[4] = onset
+                            } else {
+                                sound[0] = 0f
+                                sound[1] = 0f
+                                sound[2] = 0f
+                                sound[3] = 0f
+                                sound[4] = 0f
+                            }
+                            val drop = when (phase) {
+                                Phase.Listening -> 0f
+                                Phase.Searching -> cp * settleDropPx * 1.25f
+                                else -> (1f - a) * settleDropPx
+                            }
                             if (fullChristmasAurora && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && auroraShader != null) {
                                 val targetE = if (phase == Phase.Listening) l else 0f
                                 auroraEnergy[0] += (targetE - auroraEnergy[0]) * (if (targetE > auroraEnergy[0]) 0.35f else 0.12f)
@@ -610,17 +729,22 @@ class VoiceNebulaActivity : ComponentActivity() {
                             } else {
                                 drawIntoCanvas {
                                     painter.draw(
-                                        it.nativeCanvas,
-                                        size.width / 2f,
-                                        centerY + drop,
-                                        nebulaPx,
-                                        seconds,
-                                        sound,
-                                        phase == Phase.Listening,
-                                        isDarkTheme,
-                                        hue,
-                                        moving,
-                                        a
+                                        c = it.nativeCanvas,
+                                        cx = size.width / 2f,
+                                        cy = centerY + drop,
+                                        w = nebulaPx,
+                                        t = seconds,
+                                        sound = sound,
+                                        talking = phase == Phase.Listening,
+                                        dark = isDarkTheme,
+                                        hue = hue,
+                                        moving = moving,
+                                        shown = a,
+                                        commitProgress = cp,
+                                        cancelProgress = xp,
+                                        primary = scheme.primary,
+                                        tertiary = scheme.tertiary,
+                                        silkShader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) silkShader?.shader else null
                                     )
                                 }
                             }

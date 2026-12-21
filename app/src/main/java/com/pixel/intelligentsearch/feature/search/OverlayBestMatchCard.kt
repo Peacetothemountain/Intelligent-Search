@@ -1,10 +1,13 @@
 package com.pixel.intelligentsearch.feature.search
 
+import com.pixel.intelligentsearch.core.bangs.AiAssistants
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.ui.rememberAppIcon
 import com.pixel.intelligentsearch.core.theme.raisedContainer
 import com.pixel.intelligentsearch.core.ui.AppIconImage
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
-import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import com.pixel.intelligentsearch.core.data.FileItem
 import com.pixel.intelligentsearch.core.data.ContactItem
@@ -28,7 +31,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -204,6 +209,38 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                     // Another profile's copy keeps its own (badged) icon and has no quick actions: those would open
                     // the personal app, putting the event or alarm in the wrong profile.
                     val otherProfile = match.isOtherProfile()
+                    val shortcutsRev by s.viewModel.shortcutsRevision.collectAsStateWithLifecycle()
+                    val quickShortcutsEnabled by rememberSetting(SettingsManager.SEARCH_QUICK_SHORTCUTS)
+                    val searchTrigger = remember(
+                        match.packageName,
+                        otherProfile,
+                        quickShortcutsEnabled,
+                        settingsState.searchWeb,
+                        settingsState.searchEngine,
+                        settingsState.disabledWebShortcuts,
+                        settingsState.customBangsJson,
+                        settingsState.hiddenApps
+                    ) {
+                        if (otherProfile || !quickShortcutsEnabled) null
+                        else s.viewModel.naturalSearchTriggerFor(match.packageName)
+                    }
+                    val realShortcuts = remember(
+                        match.packageName,
+                        otherProfile,
+                        shortcutsRev,
+                        searchTrigger,
+                        settingsState.searchApps,
+                        settingsState.hiddenApps
+                    ) {
+                        if (otherProfile) emptyList()
+                        else s.viewModel.shortcutsForPackage(match.packageName)
+                            .filter { it.isSystemShortcut }
+                            .let { list ->
+                                if (searchTrigger != null) list.filterNot { it.displayLabel.equals("Search", ignoreCase = true) }
+                                else list
+                            }
+                            .take(4)
+                    }
                     val iconPx = with(LocalDensity.current) { 52.dp.roundToPx() }
                     val appIcon = rememberAppIcon(
                         match.packageName,
@@ -253,33 +290,99 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                                 )
                             }
                         }
-                        if (match.actions.isNotEmpty() && !otherProfile) {
+                        val hasChips = !otherProfile && (searchTrigger != null || realShortcuts.isNotEmpty() || match.actions.isNotEmpty())
+                        if (hasChips) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                match.actions.forEach { action ->
+                                if (searchTrigger != null) {
+                                    val isAiApp = AiAssistants.forPackage(match.packageName) != null
                                     AssistChip(
                                         onClick = {
-                                            val intent = Intent(action.action)
-                                            if (action.dataUri != null) intent.data = action.dataUri.toUri()
-                                            intent.setPackage(match.packageName)
-                                            // Grows out of the app's icon, as the app itself does.
-                                            s.openApp(match.packageName, null, null, LaunchSource.tap(LaunchIconKeys.BEST_MATCH)) { launch ->
-                                                intent.sourceBounds = launch.sourceBounds
-                                                intent.addFlags(launch.intentFlags)
-                                                launchSafeIntent(context, intent, launch.options) || run {
-                                                    intent.setPackage(null)
-                                                    launchSafeIntent(context, intent, launch.options)
-                                                }
-                                            }
+                                            val prefix = "$searchTrigger "
+                                            hasStartedTyping = true
+                                            s.ui.isKeyboardDismissedByUser = false
+                                            s.ui.textFieldValue = TextFieldValue(prefix, TextRange(prefix.length))
+                                            s.viewModel.selectNaturalSearchChip(prefix)
+                                            runCatching { s.focusRequester.requestFocus() }
+                                            keyboardController?.show()
                                         },
-                                        label = { Text(action.title, color = MaterialTheme.colorScheme.onPrimaryContainer, fontFamily = GoogleSansFlex) },
-                                        colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer, labelColor = MaterialTheme.colorScheme.onPrimaryContainer),
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (isAiApp) Symbols.Filled.AutoAwesome else Symbols.Filled.Search,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (isAiApp) "Ask ${match.name}" else "Search in ${match.name}",
+                                                fontFamily = GoogleSansFlex,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        },
+                                        colors = AssistChipDefaults.assistChipColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        ),
                                         border = null,
                                         shape = RoundedCornerShape(16.dp)
                                     )
+                                }
+                                if (realShortcuts.isNotEmpty()) {
+                                    realShortcuts.forEach { shortcut ->
+                                        AssistChip(
+                                            onClick = {
+                                                launchAppShortcut(context, s, shortcut, LaunchSource.tap(LaunchIconKeys.BEST_MATCH))
+                                            },
+                                            label = {
+                                                Text(
+                                                    shortcut.displayLabel,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    fontFamily = GoogleSansFlex,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            colors = AssistChipDefaults.assistChipColors(
+                                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                labelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                            ),
+                                            border = null,
+                                            shape = RoundedCornerShape(16.dp)
+                                        )
+                                    }
+                                } else {
+                                    val fallbackActions = if (searchTrigger != null) {
+                                        match.actions.filterNot {
+                                            it.action == Intent.ACTION_SEARCH || it.title.equals("Search", ignoreCase = true)
+                                        }
+                                    } else {
+                                        match.actions
+                                    }
+                                    fallbackActions.forEach { action ->
+                                        AssistChip(
+                                            onClick = {
+                                                val intent = action.toIntent(match.packageName)
+                                                // Grows out of the app's icon, as the app itself does.
+                                                s.openApp(match.packageName, null, null, LaunchSource.tap(LaunchIconKeys.BEST_MATCH)) { launch ->
+                                                    intent.sourceBounds = launch.sourceBounds
+                                                    intent.addFlags(launch.intentFlags)
+                                                    launchSafeIntent(context, intent, launch.options) || run {
+                                                        intent.setPackage(null)
+                                                        launchSafeIntent(context, intent, launch.options)
+                                                    }
+                                                }
+                                            },
+                                            label = { Text(action.title, color = MaterialTheme.colorScheme.onPrimaryContainer, fontFamily = GoogleSansFlex) },
+                                            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer, labelColor = MaterialTheme.colorScheme.onPrimaryContainer),
+                                            border = null,
+                                            shape = RoundedCornerShape(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

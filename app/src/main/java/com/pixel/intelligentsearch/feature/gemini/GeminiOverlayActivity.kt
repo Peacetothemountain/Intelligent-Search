@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -338,6 +339,26 @@ class GeminiOverlayActivity : ComponentActivity() {
         themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
         refreshFloatingLiveAvailable()
 
+        if (savedInstanceState != null) {
+            promptText = savedInstanceState.getString(STATE_PROMPT_TEXT).orEmpty()
+            isAskBarExpanded = savedInstanceState.getBoolean(STATE_ASK_BAR_EXPANDED, false)
+            savedInstanceState.getString(STATE_PREVIOUS_MODE)?.let { name ->
+                runCatching { GeminiOverlayMode.valueOf(name) }.getOrNull()?.let { previousMode = it }
+            }
+            savedInstanceState.getString(STATE_MODE)?.let { name ->
+                runCatching { GeminiOverlayMode.valueOf(name) }.getOrNull()?.let { mode = it }
+            }
+            val savedUri = savedInstanceState.getString(STATE_ATTACHMENT_URI)
+            val savedLabel = savedInstanceState.getString(STATE_ATTACHMENT_LABEL)
+            if (!savedUri.isNullOrBlank() && !savedLabel.isNullOrBlank()) {
+                attachment = GeminiAttachment(
+                    uri = savedUri.toUri(),
+                    label = savedLabel,
+                    mimeType = savedInstanceState.getString(STATE_ATTACHMENT_MIME)
+                )
+            }
+        }
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (closing || handedOff || isFinishing) return
@@ -529,7 +550,22 @@ class GeminiOverlayActivity : ComponentActivity() {
                 )
             }
         }
-        maybeStartVoiceFromIntent(intent)
+        if (savedInstanceState == null) {
+            maybeStartVoiceFromIntent(intent)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (promptText.isNotEmpty()) outState.putString(STATE_PROMPT_TEXT, promptText)
+        outState.putString(STATE_MODE, mode.name)
+        outState.putString(STATE_PREVIOUS_MODE, previousMode.name)
+        if (isAskBarExpanded) outState.putBoolean(STATE_ASK_BAR_EXPANDED, true)
+        attachment?.let { staged ->
+            outState.putString(STATE_ATTACHMENT_URI, staged.uri.toString())
+            outState.putString(STATE_ATTACHMENT_LABEL, staged.label)
+            staged.mimeType?.let { outState.putString(STATE_ATTACHMENT_MIME, it) }
+        }
     }
 
     override fun onStart() {
@@ -602,10 +638,9 @@ class GeminiOverlayActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        restoreRefreshRateNow()
-        if (!isChangingConfigurations && !awaitingPickerOrPermission) {
-            cancelDictationIfInitialized()
-        }
+        // Intentionally do NOT cancel dictation or restore refresh rate here: Pixel Launcher widget taps
+        // immediately launch transient Theme.NoDisplay LaunchAnimationSink, triggering a brief onPause()
+        // without onStop(). Both dictation cancellation and refresh-rate restore are handled in onStop()/onDestroy().
     }
 
     override fun onStop() {
@@ -635,12 +670,18 @@ class GeminiOverlayActivity : ComponentActivity() {
             cancelDictationIfInitialized()
             answerJob?.cancel()
             attachmentJob?.cancel()
+            attachmentSubmitJob?.cancel()
+            attachmentSubmitJob = null
+            submittingAttachment = false
             finishQuietly()
         } else {
             // Cancel in-flight background work immediately when the screen turns off or locks.
             cancelDictationIfInitialized()
             answerJob?.cancel()
             attachmentJob?.cancel()
+            attachmentSubmitJob?.cancel()
+            attachmentSubmitJob = null
+            submittingAttachment = false
             if (promptText.isEmpty() && answerState == null && attachment == null) {
                 finishQuietly()
             } else {
@@ -1143,6 +1184,13 @@ class GeminiOverlayActivity : ComponentActivity() {
 
     internal companion object {
         const val EXTRA_START_VOICE = "com.pixel.intelligentsearch.extra.GEMINI_START_VOICE"
+        private const val STATE_PROMPT_TEXT = "gemini_prompt_text"
+        private const val STATE_MODE = "gemini_mode"
+        private const val STATE_PREVIOUS_MODE = "gemini_previous_mode"
+        private const val STATE_ASK_BAR_EXPANDED = "gemini_ask_bar_expanded"
+        private const val STATE_ATTACHMENT_URI = "gemini_attachment_uri"
+        private const val STATE_ATTACHMENT_LABEL = "gemini_attachment_label"
+        private const val STATE_ATTACHMENT_MIME = "gemini_attachment_mime"
         const val DISMISS_MS = 210L
         const val OPENING_ANIMATION_BOOST_MS = 1_320L
         const val MODE_MORPH_BOOST_MS = 380L

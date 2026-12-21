@@ -10,6 +10,7 @@ import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import androidx.annotation.VisibleForTesting
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -22,8 +23,21 @@ import androidx.compose.runtime.Immutable
 data class AppAction(
     val title: String,
     val action: String,
-    val dataUri: String? = null
-)
+    val dataUri: String? = null,
+    val mimeType: String? = null
+) {
+    /** Builds the activity [Intent] for this action, preserving both data URI and MIME type when set. */
+    fun toIntent(packageName: String? = null): Intent = Intent(action).apply {
+        val uri = dataUri?.takeIf { it.isNotBlank() }?.toUri()
+        val type = mimeType?.takeIf { it.isNotBlank() }
+        when {
+            uri != null && type != null -> setDataAndType(uri, type)
+            uri != null -> data = uri
+            type != null -> this.type = type
+        }
+        if (!packageName.isNullOrBlank()) setPackage(packageName)
+    }
+}
 
 enum class ProfileType {
     PERSONAL,
@@ -84,8 +98,17 @@ data class CalendarEvent(
     /** A phone number found in the event's place or notes, to call; empty when it has none. */
     val phone: String = "",
     /** The instance's end time, or [beginMillis] when unknown. */
-    val endMillis: Long = beginMillis
-)
+    val endMillis: Long = beginMillis,
+    /** Validated HTTPS video-meeting link (Google Meet, Zoom, Teams, Webex, etc.) extracted from location/description. */
+    val meetingUrl: String = ""
+) {
+    /** Pre-folded search fields computed once on construction so keystrokes avoid repeated Normalizer passes. */
+    internal val foldedTitle: String = com.pixel.intelligentsearch.core.search.QueryNormalizer.normalize(title)
+    internal val foldedLocation: String = if (location.isBlank()) "" else com.pixel.intelligentsearch.core.search.QueryNormalizer.normalize(location)
+    internal val titleTokens: List<String> = foldedTitle.split(' ').filter { it.isNotEmpty() }
+    internal val locationTokens: List<String> = if (foldedLocation.isEmpty()) emptyList() else foldedLocation.split(' ').filter { it.isNotEmpty() }
+    internal val searchTokens: List<String> = if (locationTokens.isEmpty()) titleTokens else titleTokens + locationTokens
+}
 
 @Immutable
 data class ContactItem(
@@ -670,8 +693,10 @@ object SystemDataProvider {
                     // An all-day event starts at midnight UTC, which local time would show as some odd hour.
                     val timeString = if (allDay) "All day" else timeFormat.format(java.util.Date(startTimeMillis))
 
-                    val location = if (locationIndex >= 0) placeIn(cursor.getString(locationIndex).orEmpty()) else ""
+                    val rawLocation = if (locationIndex >= 0) cursor.getString(locationIndex).orEmpty() else ""
+                    val location = placeIn(rawLocation)
                     val description = if (descriptionIndex >= 0) cursor.getString(descriptionIndex).orEmpty() else ""
+                    val combinedNotes = "$rawLocation\n$description"
                     events.add(
                         CalendarEvent(
                             title = title ?: "Event",
@@ -680,14 +705,214 @@ object SystemDataProvider {
                             beginMillis = startTimeMillis,
                             allDay = allDay,
                             location = location,
-                            phone = phoneIn(location + "\n" + description),
-                            endMillis = endTimeMillis
+                            phone = phoneIn(combinedNotes),
+                            endMillis = endTimeMillis,
+                            meetingUrl = extractMeetingUrl(combinedNotes)
                         )
                     )
                 }
             }
         } catch (_: Throwable) {}
         events
+    }
+
+    private val HTTPS_URL_REGEX = Regex("""https://[^\s<>"'()\[\]{}\\]+""", RegexOption.IGNORE_CASE)
+    private val DNS_LABEL_REGEX = Regex("""^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$""")
+    private val TRUSTED_MEETING_HOSTS = setOf(
+        "meet.google.com",
+        "zoom.us",
+        "teams.microsoft.com",
+        "teams.live.com",
+        "webex.com",
+        "meet.jit.si",
+        "whereby.com",
+        "discord.gg"
+    )
+    private const val SEARCHABLE_EVENTS_PAST_DAYS = 7L
+    private const val SEARCHABLE_EVENTS_FUTURE_DAYS = 90L
+    private const val MAX_SEARCHABLE_EVENTS = 400
+    private const val MAX_SEARCHABLE_CURSOR_ROWS = 3_000
+
+    /**
+     * Extracts the first strictly validated HTTPS video-meeting link from [text] (Google Meet, Zoom,
+     * Teams, Webex, Jitsi, Whereby, or Discord), returning an empty string if none is valid.
+     *
+     * Uses [java.net.URI] and strict ASCII DNS label validation to reject userinfo (`@`), backslashes,
+     * percent-encoded authorities (`%2f`/`%40`), non-443 ports, and malformed hostnames.
+     */
+    internal fun extractMeetingUrl(text: String): String {
+        if (text.isBlank() || !text.contains("https://", ignoreCase = true)) return ""
+        for (match in HTTPS_URL_REGEX.findAll(text)) {
+            val cleaned = match.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}')
+            if (cleaned.any { it.isISOControl() || it.isWhitespace() || it == '\\' || it == '"' || it == '\'' }) continue
+            val uri = runCatching { java.net.URI(cleaned) }.getOrNull() ?: continue
+            if (!uri.scheme.equals("https", ignoreCase = true)) continue
+            if (uri.rawUserInfo != null) continue
+            val rawAuthority = uri.rawAuthority ?: continue
+            if ('@' in rawAuthority || '%' in rawAuthority || '\\' in rawAuthority) continue
+            if (uri.port != -1 && uri.port != 443) continue
+            val rawHost = uri.host?.lowercase(java.util.Locale.ROOT) ?: continue
+            val host = rawHost.trimEnd('.')
+            if (host.isEmpty() || host.length > 253) continue
+            val labels = host.split('.')
+            if (labels.size < 2 || labels.any { !DNS_LABEL_REGEX.matches(it) }) continue
+            val rawPath = uri.rawPath.orEmpty()
+            // Require a non-root meeting path so bare homepages (e.g. "https://zoom.us" or "https://meet.google.com/")
+            // neither show a bogus Join Call chip nor shadow an actual join URL later in the description.
+            if (rawPath.length <= 1 || !rawPath.startsWith("/")) continue
+            val trusted = host in TRUSTED_MEETING_HOSTS ||
+                host.endsWith(".zoom.us") ||
+                host.endsWith(".webex.com") ||
+                (host == "discord.com" && (rawPath.startsWith("/channels/") || rawPath.startsWith("/invite/")))
+            if (!trusted) continue
+            val canonical = buildString {
+                append("https://")
+                append(host)
+                append(rawPath)
+                uri.rawQuery?.let { append('?').append(it) }
+                uri.rawFragment?.let { append('#').append(it) }
+            }
+            return canonical
+        }
+        return ""
+    }
+
+    /**
+     * Calendar event instances across a practical search window (7 days back through 90 days ahead)
+     * for in-overlay search. Requires [android.Manifest.permission.READ_CALENDAR]; returns empty if
+     * ungranted, skips hidden calendars and declined invitations, and deduplicates recurring series
+     * during cursor traversal so daily/weekday series cannot crowd out events later in the 90-day window.
+     */
+    suspend fun getSearchableEvents(context: Context): List<CalendarEvent> = withContext(Dispatchers.IO) {
+        if (context.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+            return@withContext emptyList()
+        }
+        val byEventId = LinkedHashMap<Long, CalendarEvent>()
+        val noIdEvents = ArrayList<CalendarEvent>()
+        try {
+            val zone = java.time.ZoneId.systemDefault()
+            val nowMs = System.currentTimeMillis()
+            val today = java.time.LocalDate.now(zone)
+            val pastStartDay = today.minusDays(SEARCHABLE_EVENTS_PAST_DAYS)
+            val futureEndDay = today.plusDays(SEARCHABLE_EVENTS_FUTURE_DAYS)
+            val pastWindowStart = minOf(
+                pastStartDay.atStartOfDay(zone).toInstant().toEpochMilli(),
+                pastStartDay.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+            )
+            // Start 1 day before today so all-day events stored at UTC midnight today are always included in the upcoming pass.
+            val upcomingWindowStart = minOf(
+                today.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+                today.minusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+            )
+            val futureWindowEnd = maxOf(
+                futureEndDay.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+                futureEndDay.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+            )
+
+            val projection = arrayOf(
+                CalendarContract.Instances.TITLE,
+                CalendarContract.Instances.BEGIN,
+                CalendarContract.Instances.END,
+                CalendarContract.Instances.EVENT_ID,
+                CalendarContract.Instances.ALL_DAY,
+                CalendarContract.Instances.EVENT_LOCATION,
+                CalendarContract.Instances.DESCRIPTION,
+                CalendarContract.Instances.SELF_ATTENDEE_STATUS
+            )
+            val timeFormat = android.text.format.DateFormat.getTimeFormat(context)
+            var scannedRows = 0
+
+            fun scanWindow(windowStart: Long, windowEnd: Long, sortOrder: String, wantUpcoming: Boolean) {
+                val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
+                android.content.ContentUris.appendId(builder, windowStart)
+                android.content.ContentUris.appendId(builder, windowEnd)
+                context.contentResolver.query(
+                    builder.build(),
+                    projection,
+                    "${CalendarContract.Instances.VISIBLE} = 1",
+                    null,
+                    sortOrder
+                )?.use { cursor ->
+                    val titleIndex = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
+                    val dtStartIndex = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+                    val dtEndIndex = cursor.getColumnIndex(CalendarContract.Instances.END)
+                    val eventIdIndex = cursor.getColumnIndex(CalendarContract.Instances.EVENT_ID)
+                    val allDayIndex = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
+                    val locationIndex = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
+                    val descriptionIndex = cursor.getColumnIndex(CalendarContract.Instances.DESCRIPTION)
+                    val responseIndex = cursor.getColumnIndex(CalendarContract.Instances.SELF_ATTENDEE_STATUS)
+
+                    while (cursor.moveToNext() && scannedRows < MAX_SEARCHABLE_CURSOR_ROWS) {
+                        scannedRows++
+                        if (responseIndex >= 0 && !cursor.isNull(responseIndex) &&
+                            cursor.getInt(responseIndex) == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED
+                        ) continue
+                        val title = if (titleIndex >= 0) cursor.getString(titleIndex)?.trim().orEmpty() else ""
+                        if (title.isEmpty()) continue
+                        val startMillis = if (dtStartIndex >= 0) cursor.getLong(dtStartIndex) else 0L
+                        val hasEnd = dtEndIndex >= 0 && !cursor.isNull(dtEndIndex)
+                        val endMillis = if (hasEnd) cursor.getLong(dtEndIndex) else startMillis
+                        val eventId = if (eventIdIndex >= 0) cursor.getLong(eventIdIndex) else 0L
+                        val allDay = allDayIndex >= 0 && cursor.getInt(allDayIndex) != 0
+                        val isUpcoming = com.pixel.intelligentsearch.core.search.CalendarSearchMatcher.effectiveEndMillis(
+                            startMillis, endMillis, allDay, zone
+                        ) >= nowMs
+                        if (isUpcoming != wantUpcoming) continue
+
+                        // Skip worse occurrences of an already-tracked recurring series before doing string/regex work.
+                        val existing = if (eventId > 0L) byEventId[eventId] else null
+                        if (existing != null) {
+                            val candidateBetter = com.pixel.intelligentsearch.core.search.CalendarSearchMatcher.isBetterTiming(
+                                candBegin = startMillis,
+                                candEnd = endMillis,
+                                candAllDay = allDay,
+                                currBegin = existing.beginMillis,
+                                currEnd = existing.endMillis,
+                                currAllDay = existing.allDay,
+                                nowMs = nowMs,
+                                zone = zone
+                            )
+                            if (!candidateBetter) continue
+                        } else if (byEventId.size + noIdEvents.size >= MAX_SEARCHABLE_EVENTS) {
+                            continue
+                        }
+
+                        val timeString = if (allDay) "All day" else timeFormat.format(java.util.Date(startMillis))
+                        val rawLocation = if (locationIndex >= 0) cursor.getString(locationIndex).orEmpty() else ""
+                        val location = placeIn(rawLocation)
+                        val description = if (descriptionIndex >= 0) cursor.getString(descriptionIndex).orEmpty() else ""
+                        val combinedNotes = "$rawLocation\n$description"
+                        val event = CalendarEvent(
+                            title = title,
+                            startTime = timeString,
+                            eventId = eventId,
+                            beginMillis = startMillis,
+                            allDay = allDay,
+                            location = location,
+                            phone = phoneIn(combinedNotes),
+                            endMillis = endMillis,
+                            meetingUrl = extractMeetingUrl(combinedNotes)
+                        )
+                        if (eventId > 0L) {
+                            byEventId[eventId] = event
+                        } else if (byEventId.size + noIdEvents.size < MAX_SEARCHABLE_EVENTS) {
+                            noIdEvents.add(event)
+                        }
+                    }
+                }
+            }
+
+            // Pass 1: upcoming and in-progress events first (ASC) so far-future appointments/flights are never evicted.
+            scanWindow(upcomingWindowStart, futureWindowEnd, "${CalendarContract.Instances.BEGIN} ASC", wantUpcoming = true)
+            // Pass 2: backfill recent past 7 days (DESC, most recent first) with remaining slots.
+            if (byEventId.size + noIdEvents.size < MAX_SEARCHABLE_EVENTS && scannedRows < MAX_SEARCHABLE_CURSOR_ROWS) {
+                scanWindow(pastWindowStart, nowMs, "${CalendarContract.Instances.BEGIN} DESC", wantUpcoming = false)
+            }
+        } catch (_: Throwable) {}
+        ArrayList<CalendarEvent>(byEventId.size + noIdEvents.size).apply {
+            addAll(byEventId.values)
+            addAll(noIdEvents)
+        }
     }
 
     /**
@@ -1312,6 +1537,26 @@ object SystemDataProvider {
             "com.google.android.calendar",
             "com.samsung.android.calendar" -> listOf(
                 AppAction("New Event", Intent.ACTION_INSERT, "content://com.android.calendar/events")
+            )
+            "com.google.android.GoogleCamera",
+            "com.android.camera",
+            "com.android.camera2",
+            "com.sec.android.app.camera",
+            "com.oplus.camera" -> listOf(
+                AppAction("Take Photo", android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+                AppAction("Record Video", android.provider.MediaStore.INTENT_ACTION_VIDEO_CAMERA)
+            )
+            "com.google.android.contacts",
+            "com.android.contacts",
+            "com.samsung.android.app.contacts" -> listOf(
+                AppAction(
+                    title = "New Contact",
+                    action = ContactsContract.Intents.Insert.ACTION,
+                    mimeType = ContactsContract.RawContacts.CONTENT_TYPE
+                )
+            )
+            "com.google.android.gm" -> listOf(
+                AppAction("Compose Email", Intent.ACTION_SENDTO, "mailto:")
             )
             else -> emptyList()
         }

@@ -41,5 +41,13 @@ data class ParsedBangQuery(
     val bang: SearchBang,
     val rawQuery: String,
     val extractedQuery: String,
-    val isPrefix: Boolean
+    val isPrefix: Boolean,
+    /**
+     * Whether pressing Enter or submitting via voice should auto-dispatch this match.
+     * Explicit `!` bangs always auto-dispatch (default true); zero-syntax natural matches only
+     * auto-dispatch for unambiguous brands whose app is installed (or after tapping a Best Match
+     * "Search in …" chip), keeping everyday words like "amazon", "gemini", "claude", "copilot",
+     * "perplexity", and custom names tap-only so Enter preserves web search.
+     */
+    val autoLaunchOnEnter: Boolean = true
 )

@@ -125,12 +125,14 @@ class AiKeyVault internal constructor(
         }
     }
 
-    /** Encrypts and saves [apiKey] for [provider]; false if it couldn't be stored. */
+    /** Encrypts and saves [apiKey] for [provider]; false if disallowed or if it couldn't be stored. */
     @Synchronized
     fun save(provider: AiProvider, apiKey: String): Boolean {
         // No key has spaces or control characters; a line break pasted inside one would make every Ask fail.
         val clean = apiKey.filterNot { it.isWhitespace() || it.isISOControl() }
-        if (clean.isEmpty()) return false
+        // Always block consumer OAuth/session/admin tokens at the storage boundary; cross-provider prefix
+        // mismatches are blocked in AiAnswersScreen on Save and in AiAnswers before any network request.
+        if (clean.isEmpty() || disallowedKeyReason(clean) != null) return false
         val bytes = clean.toByteArray(Charsets.UTF_8)
         return try {
             // When no provider currently has a saved key, clear any stale/unrecoverable Keystore alias before creating one.
@@ -226,6 +228,25 @@ class AiKeyVault internal constructor(
     }
 
     /**
+     * True when [provider] has a decryptable, non-blank key that passes [disallowedKeyReason] for [provider].
+     * Call off the main thread (performs Keystore decryption) so auto-fallback skips unreadable or mismatched keys.
+     */
+    @Synchronized
+    fun hasUsableKey(provider: AiProvider): Boolean {
+        if (!has(provider)) return false
+        var decrypted: ByteArray? = null
+        return try {
+            decrypted = decryptBytes(provider) ?: return false
+            val text = String(decrypted, Charsets.UTF_8)
+            text.isNotBlank() && disallowedKeyReason(text, provider) == null
+        } catch (_: Exception) {
+            false
+        } finally {
+            MemorySanitizer.wipe(decrypted)
+        }
+    }
+
+    /**
      * Removes every provider's stored ciphertext/IV and deletes the shared Keystore alias so a permanently
      * invalidated or unreadable Keystore key can be recovered cleanly on the next [save].
      */
@@ -307,6 +328,40 @@ class AiKeyVault internal constructor(
         fun mask(key: String): String {
             val tail = if (key.length >= 12) key.takeLast(4) else ""
             return "•".repeat(8) + tail
+        }
+
+        /**
+         * Returns a plain-English reason when [apiKey] uses a known consumer subscription, OAuth, or organization
+         * admin token prefix that must not be stored or sent from a third-party mobile app, or (when [provider] is
+         * supplied) when its prefix clearly belongs to a different AI provider so a key is never transmitted to the
+         * wrong vendor; returns null when allowed.
+         */
+        fun disallowedKeyReason(apiKey: String, provider: AiProvider? = null): String? {
+            val clean = apiKey.filterNot { it.isWhitespace() || it.isISOControl() }
+            if (clean.isEmpty()) return null
+            return when {
+                clean.startsWith("sk-ant-oat", ignoreCase = true) ||
+                    clean.startsWith("sk-ant-ort", ignoreCase = true) ->
+                    "Use a Claude API key from platform.claude.com, not a Claude subscription OAuth token."
+                clean.startsWith("sk-ant-admin", ignoreCase = true) ||
+                    clean.startsWith("sk-admin-", ignoreCase = true) ->
+                    "Admin API keys aren't supported. Use a standard API key instead."
+                clean.startsWith("sess-", ignoreCase = true) ->
+                    "Use an OpenAI API key from platform.openai.com, not a ChatGPT session token."
+                clean.startsWith("ya29.", ignoreCase = true) ->
+                    "Use a Gemini API key from aistudio.google.com, not a Google OAuth token."
+                provider != null && provider != AiProvider.ANTHROPIC &&
+                    clean.startsWith("sk-ant-", ignoreCase = true) ->
+                    "This looks like a Claude API key. Paste it under Claude."
+                provider != null && provider != AiProvider.GEMINI &&
+                    clean.startsWith("AIza") ->
+                    "This looks like a Gemini API key. Paste it under Gemini."
+                provider != null && provider != AiProvider.OPENAI &&
+                    clean.startsWith("sk-", ignoreCase = true) &&
+                    !clean.startsWith("sk-ant-", ignoreCase = true) ->
+                    "This looks like an OpenAI API key. Paste it under ChatGPT."
+                else -> null
+            }
         }
     }
 }

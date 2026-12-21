@@ -51,6 +51,8 @@ enum class AiProvider(
     val label: String,
     /** The product, for "Ask Claude" and the answer card. */
     val displayName: String,
+    /** The API platform name for key labels ("OpenAI" rather than "ChatGPT", matching OpenAI brand guidelines). */
+    val apiKeyName: String,
     val host: String,
     /** The models offered and what each accepts; the first is the default. */
     val specs: List<AiModel>,
@@ -59,7 +61,7 @@ enum class AiProvider(
     val keyPage: String
 ) {
     ANTHROPIC(
-        "anthropic", "Anthropic Claude", "Claude", "api.anthropic.com",
+        "anthropic", "Anthropic Claude", "Claude", "Claude", "api.anthropic.com",
         listOf(
             // Sonnet turns thinking off with "between_tools", Haiku with "disabled"; Opus and Fable can't turn it off.
             AiModel("claude-sonnet-5-5", listOf(OFF) + THINKING, OFF, fast = false),
@@ -70,7 +72,7 @@ enum class AiProvider(
         AiAssistants.CLAUDE, "platform.claude.com"
     ),
     OPENAI(
-        "openai", "OpenAI", "ChatGPT", "api.openai.com",
+        "openai", "OpenAI", "ChatGPT", "OpenAI", "api.openai.com",
         // The GPT-6 family; Terra is its fast one for clear writing. Astra and 6.1 Sol can't turn reasoning off.
         listOf(
             AiModel("gpt-6.1-terra", listOf(OFF) + THINKING, OFF, fast = true),
@@ -81,7 +83,7 @@ enum class AiProvider(
         AiAssistants.CHATGPT, "platform.openai.com"
     ),
     GEMINI(
-        "gemini", "Google Gemini", "Gemini", "generativelanguage.googleapis.com",
+        "gemini", "Google Gemini", "Gemini", "Gemini", "generativelanguage.googleapis.com",
         // Flash is Google's everyday model; Carbon and Argon are the Gemini 4 models. None can turn thinking off.
         listOf(
             AiModel("gemini-3.8-flash", GEMINI_THINKING, LOW, fast = true),

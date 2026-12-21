@@ -17,6 +17,7 @@ import javax.inject.Inject
 import com.pixel.intelligentsearch.core.data.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import java.util.Locale
 
 /** Endings far more often meant as file names than web domains, even where they are also real TLDs (.zip, .mov). */
 private val FILE_EXTENSIONS = setOf(
@@ -94,6 +95,12 @@ data class SearchUiState(
     /** Where in [query] the bang word [bangSuggestions] were found for begins; -1 when there are none. */
     val bangWordStart: Int = -1,
     val detectedBangQuery: com.pixel.intelligentsearch.core.bangs.ParsedBangQuery? = null,
+    /** Zero-syntax `"<app/service> <query>"` match (e.g. `"youtube sourdough"`), suppressed when an app name starts with the query. */
+    val naturalAppSearch: com.pixel.intelligentsearch.core.bangs.ParsedBangQuery? = null,
+    /** Matching local Calendar events (`READ_CALENDAR`), upcoming first and deduplicated by event series. */
+    val calendarEvents: List<CalendarEvent> = emptyList(),
+    /** Matching in-app shortcuts (`LauncherApps` or curated fallback), excluding hidden and Private Space apps. */
+    val appShortcuts: List<AppShortcutItem> = emptyList(),
     /** The query with an obvious typo fixed, offered as "Did you mean"; null when nothing is misspelled. */
     val spellingSuggestion: String? = null,
     /** What the user pinned, for the results' long-press menus. */
@@ -139,7 +146,7 @@ data class SearchUiState(
      */
     val askAi: com.pixel.intelligentsearch.core.ai.AiProvider?
         get() = aiOffer?.takeIf {
-            enterAction == null && guessedAction == null &&
+            enterAction == null && guessedAction == null && naturalAppSearch == null &&
                 (liveAnswer as? com.pixel.intelligentsearch.core.answers.LiveAnswer.Definition)?.query != query
         }
 }
@@ -177,6 +184,9 @@ internal fun SearchUiState.limitedTo(
     bangSuggestions = emptyList(),
     bangWordStart = -1,
     detectedBangQuery = null,
+    naturalAppSearch = null,
+    calendarEvents = emptyList(),
+    appShortcuts = emptyList(),
     spellingSuggestion = null,
     aiOffer = null,
     aiAnswer = null
@@ -191,7 +201,8 @@ internal fun SearchUiState.withoutPrivateProfile(): SearchUiState = copy(
     recentApps = recentApps.filterNot { it.inPrivateSpace },
     filteredApps = filteredApps.filterNot { it.inPrivateSpace },
     pinned = pinned.filterNot { it is AppItem && it.inPrivateSpace },
-    androidSettings = androidSettings.filterNot { it.app?.inPrivateSpace == true }
+    androidSettings = androidSettings.filterNot { it.app?.inPrivateSpace == true },
+    appShortcuts = appShortcuts.filterNot { it.inPrivateSpace }
 )
 
 /**
@@ -274,6 +285,10 @@ class SearchViewModel @Inject constructor(
     private val _fallbackAiProvider = MutableStateFlow<com.pixel.intelligentsearch.core.ai.AiProvider?>(null)
     /** Alternate AI provider with a stored key offered as a 1-tap fallback when the active provider fails. */
     val fallbackAiProvider: StateFlow<com.pixel.intelligentsearch.core.ai.AiProvider?> = _fallbackAiProvider.asStateFlow()
+
+    private val _shortcutsRevision = MutableStateFlow(0L)
+    /** Increments whenever the indexed app shortcuts change so Best Match cards refresh live shortcuts. */
+    val shortcutsRevision: StateFlow<Long> = _shortcutsRevision.asStateFlow()
 
     private val _voiceRequests = MutableStateFlow(0)
     /**
@@ -646,6 +661,29 @@ class SearchViewModel @Inject constructor(
             }
         }
 
+        // Re-run an active unscoped query when Calendar events or App Shortcuts finish indexing or refresh.
+        viewModelScope.launch {
+            corpus.calendarRevision.collect { rev ->
+                if (rev > 0L) {
+                    val state = _uiState.value
+                    if (state.query.isNotBlank() && state.scoped == null) {
+                        executeLocalSearch(state.query)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            corpus.shortcutsRevision.collect { rev ->
+                _shortcutsRevision.value = rev
+                if (rev > 0L) {
+                    val state = _uiState.value
+                    if (state.query.isNotBlank() && state.scoped == null && settingsState.value.searchApps) {
+                        executeLocalSearch(state.query)
+                    }
+                }
+            }
+        }
+
         // Pins, from the menus here or a restore. A change ranks the
         // current results again at once, so a result pinned from its menu moves to the top.
         viewModelScope.launch {
@@ -705,12 +743,20 @@ class SearchViewModel @Inject constructor(
                 val hasLocked = profiles.any { it.profileType == ProfileType.PRIVATE && it.isLocked }
                 val transitioned = previousLocked != null && hasLocked != previousLocked
                 if (hasLocked) {
-                    initialDataJob?.cancel()
-                    searchJob?.cancel()
-                    unifiedSearchCoordinator.get().purgePrivateProfileItems()
-                    _uiState.update { it.withoutPrivateProfile().copy(hasLockedPrivateSpace = true) }
                     if (transitioned) {
+                        initialDataJob?.cancel()
+                        searchJob?.cancel()
+                        unifiedSearchCoordinator.get().purgePrivateProfileItems()
+                        _uiState.update { it.withoutPrivateProfile().copy(hasLockedPrivateSpace = true) }
                         corpus.reindexApps()
+                        val activeQuery = _uiState.value.query
+                        if (activeQuery.isNotBlank()) executeLocalSearch(activeQuery)
+                        if (_uiState.value.allApps.isEmpty()) loadInitialData()
+                    } else {
+                        // Resting locked Private Space on cold/warm open: keep in-flight initialDataJob and launch
+                        // queries running while enforcing the locked flag and purging any stale private entries.
+                        unifiedSearchCoordinator.get().purgePrivateProfileItems()
+                        _uiState.update { it.withoutPrivateProfile().copy(hasLockedPrivateSpace = true) }
                     }
                 } else {
                     _uiState.update { if (!it.hasLockedPrivateSpace) it else it.copy(hasLockedPrivateSpace = false) }
@@ -818,10 +864,14 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    /** On each overlay open with file search on: picks up new files in the chosen folders; throttled. */
+    /** On each overlay open: refreshes stale files, calendar events, and app shortcuts; each domain is throttled. */
     fun refreshStaleIndexes() {
         if (!startupBootstrapStarted) return
-        corpusIndexManager.get().reindexFilesIfStale()
+        val corpus = corpusIndexManager.get()
+        val settings = settingsState.value
+        if (settings.searchFiles) corpus.reindexFilesIfStale()
+        corpus.reindexCalendarIfStale()
+        if (settings.searchApps) corpus.reindexShortcutsIfStale()
     }
 
     /** On each overlay open: re-reads app usage for ranking apps, whatever sources are on; throttled. */
@@ -866,6 +916,7 @@ class SearchViewModel @Inject constructor(
                 s.query.isNotBlank() &&
                 s.scoped == null &&
                 s.detectedBangQuery == null &&
+                s.naturalAppSearch == null &&
                 customPrefs[SettingsManager.AI_ANSWERS_ENABLED]
             ) {
                 aiAnswers.get().offerFor(s.query)
@@ -1076,6 +1127,10 @@ class SearchViewModel @Inject constructor(
 
     /** The user typed or picked [newQuery]. An edit makes the query theirs; the same text again (a cursor move) doesn't. */
     fun onQueryChanged(newQuery: String) {
+        val activeChip = chipSelectedNaturalPrefix
+        if (activeChip != null && !newQuery.lowercase(Locale.ROOT).startsWith(activeChip)) {
+            chipSelectedNaturalPrefix = null
+        }
         if (newQuery != _uiState.value.query || newQuery.isBlank()) _queryConfirmed.value = true
         updateQuery(newQuery)
     }
@@ -1085,6 +1140,7 @@ class SearchViewModel @Inject constructor(
      * unconfirmed: it is searched on the phone only until the user edits it or presses Enter ([queryConfirmed]).
      */
     fun seedQuery(query: String) {
+        chipSelectedNaturalPrefix = null
         _queryConfirmed.value = query.isBlank()
         updateQuery(query)
     }
@@ -1100,9 +1156,15 @@ class SearchViewModel @Inject constructor(
         if (customPrefs[SettingsManager.AI_ANSWERS_ENABLED]) {
             val offer = aiAnswers.get().offerFor(query)
             if (offer != null) {
-                _uiState.update { if (it.query == query && it.aiOffer == null) it.copy(aiOffer = offer) else it }
+                _uiState.update {
+                    if (it.query == query && it.aiOffer == null && it.detectedBangQuery == null && it.naturalAppSearch == null) {
+                        it.copy(aiOffer = offer)
+                    } else it
+                }
             }
         }
+        // Re-run local search now that the query is confirmed so online-only local cards (e.g. NaturalAppSearch) evaluate.
+        executeLocalSearch(query)
         if (settingsState.value.searchWeb && suggestsFor(query)) submitRemoteSearchQuery(query)
     }
 
@@ -1213,6 +1275,9 @@ class SearchViewModel @Inject constructor(
                 bangSuggestions = emptyList(),
                 bangWordStart = -1,
                 detectedBangQuery = null,
+                naturalAppSearch = null,
+                calendarEvents = emptyList(),
+                appShortcuts = emptyList(),
                 spellingSuggestion = null,
                 liveAnswer = null,
                 liveAnswerSettled = null,
@@ -1473,6 +1538,7 @@ class SearchViewModel @Inject constructor(
         val showPerfStats = debugSwitch(SettingsManager.DEBUG_SHOW_PERF_STATS)
         val forceSearchError = debugSwitch(SettingsManager.DEBUG_FORCE_SEARCH_ERROR)
         val mockLargeDataset = debugSwitch(SettingsManager.DEBUG_MOCK_LARGE_DATASET)
+        val activeChipPrefix = chipSelectedNaturalPrefix
 
         searchJob?.cancel()
         val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -1680,6 +1746,18 @@ class SearchViewModel @Inject constructor(
 
             currentCoroutineContext().ensureActive()
             val resolvedParsedBang = if (hasParsedBang) parsedBang else bangManager.get().parseBangQuery(newQuery)
+            val calendarEvents = com.pixel.intelligentsearch.core.search.CalendarSearchMatcher.search(
+                events = corpusIndexManager.get().calendarEventsSnapshot,
+                query = newQuery
+            )
+            val appShortcuts = if (settings.searchApps) {
+                com.pixel.intelligentsearch.core.search.AppShortcutMatcher.search(
+                    shortcuts = corpusIndexManager.get().appShortcutsSnapshot,
+                    query = newQuery,
+                    hiddenApps = settings.hiddenApps,
+                    hidePrivateSpace = _uiState.value.hasLockedPrivateSpace
+                )
+            } else emptyList()
             val webSuggestionsAllowed = com.pixel.intelligentsearch.core.security.NetworkPolicy.webSuggestionsAllowed(customPrefs)
             val suggestionsEnabled = webSuggestionsAllowed && suggestsFor(newQuery, resolvedParsedBang)
             if (!suggestionsEnabled && webSuggestionsAllowed && latestQueryForRemote == newQuery) {
@@ -1731,6 +1809,40 @@ class SearchViewModel @Inject constructor(
                 null
             }
 
+            val volumeSlider = unifiedResults.systemAction as? com.pixel.intelligentsearch.core.search.SystemActionRouter.ActionResult.VolumeSlider
+            val lowerNewQuery = newQuery.lowercase(Locale.ROOT)
+            val isAppInfoSettingsQuery = com.pixel.intelligentsearch.core.search.AndroidSettingsSearch.appInfoTarget(normalizedQuery) != null ||
+                androidSettings.any { it.isStrongMatch && it.app != null }
+            val naturalAppSearch = if (
+                _queryConfirmed.value &&
+                settings.searchWeb &&
+                resolvedParsedBang == null &&
+                unifiedResults.parsedIntent == null &&
+                unifiedResults.shortAction == null &&
+                (question == null || question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Wikipedia) &&
+                mathStr == null &&
+                localInstantAnswer == null &&
+                systemToggle == null &&
+                volumeSlider == null &&
+                !isAppInfoSettingsQuery
+            ) {
+                bangManager.get().parseNaturalAppSearch(newQuery)?.takeIf { parsed ->
+                    val targetHidden = parsed.bang.targetPackage != null && parsed.bang.targetPackage in settings.hiddenApps
+                    val matchesAppPrefix = normalizedQuery.isNotEmpty() && resolvedApps.any {
+                        com.pixel.intelligentsearch.core.search.QueryNormalizer.normalize(it.name).startsWith(normalizedQuery)
+                    }
+                    !targetHidden && !matchesAppPrefix
+                }?.let { parsed ->
+                    val isTor = com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(settings.searchEngine)
+                    val fromChip = activeChipPrefix != null && lowerNewQuery.startsWith(activeChipPrefix)
+                    when {
+                        isTor -> parsed.copy(autoLaunchOnEnter = false)
+                        fromChip && !parsed.autoLaunchOnEnter -> parsed.copy(autoLaunchOnEnter = true)
+                        else -> parsed
+                    }
+                }
+            } else null
+
             val elapsed = if (showPerfStats || verboseLogging) System.currentTimeMillis() - startTime else 0L
 
             currentCoroutineContext().ensureActive()
@@ -1766,10 +1878,15 @@ class SearchViewModel @Inject constructor(
                     earlierResults = earlierFor(mathStr),
                     instantAnswer = localInstantAnswer,
                     systemToggle = systemToggle,
-                    volumeSlider = unifiedResults.systemAction as? com.pixel.intelligentsearch.core.search.SystemActionRouter.ActionResult.VolumeSlider,
+                    volumeSlider = volumeSlider,
                     directActions = directActions,
                     enterAction = enterAction,
                     guessedAction = guessedAction,
+                    naturalAppSearch = naturalAppSearch,
+                    // Avoid rendering duplicate "Ask <AI>" rows when the query explicitly addresses an AI app by name.
+                    aiOffer = if (naturalAppSearch != null) null else current.aiOffer,
+                    calendarEvents = calendarEvents,
+                    appShortcuts = appShortcuts,
                     lastQueryLatency = if (showPerfStats) elapsed else 0L,
                     learnedPick = learnedPick
                 )
@@ -1786,7 +1903,10 @@ class SearchViewModel @Inject constructor(
             // unless the query is plainly the start of an app or contact name, where a dictionary would "fix" it, or the
             // device already worked out an answer to it.
             val namingSomething = resolvedApps.any { it.name.startsWith(typed, ignoreCase = true) } ||
-                shownContacts.any { it.name.startsWith(typed, ignoreCase = true) }
+                shownContacts.any { it.name.startsWith(typed, ignoreCase = true) } ||
+                calendarEvents.any { it.title.startsWith(typed, ignoreCase = true) } ||
+                appShortcuts.any { it.displayLabel.startsWith(typed, ignoreCase = true) } ||
+                naturalAppSearch?.autoLaunchOnEnter == true
             val answered = mathStr != null || localInstantAnswer?.iconType in COMPUTED_ANSWER_TYPES
             val checkSpelling = !namingSomething &&
                 SpellingSuggester.shouldCheck(newQuery, bangManager.get().getTriggerSymbol(), looksLikeWebAddress(typed), answered)
@@ -2131,7 +2251,7 @@ class SearchViewModel @Inject constructor(
 
     private fun hasAiKeyFor(provider: com.pixel.intelligentsearch.core.ai.AiProvider): Boolean =
         runCatching {
-            context.appEntryPoint.aiKeyVault().has(provider)
+            context.appEntryPoint.aiKeyVault().hasUsableKey(provider)
         }.getOrDefault(false)
 
     /**
@@ -2282,9 +2402,61 @@ class SearchViewModel @Inject constructor(
                 recentApps = state.recentApps.filterNot { it.packageName == packageName },
                 filteredApps = state.filteredApps.filterNot { it.packageName == packageName },
                 pinned = state.pinned.filterNot { it is AppItem && it.packageName == packageName },
-                androidSettings = state.androidSettings.filterNot { it.app?.packageName == packageName }
+                androidSettings = state.androidSettings.filterNot { it.app?.packageName == packageName },
+                appShortcuts = state.appShortcuts.filterNot { it.packageName == packageName },
+                naturalAppSearch = state.naturalAppSearch?.takeIf { it.bang.targetPackage != packageName }
             )
         }
+    }
+
+    /** Cached 24-hour clock flag refreshed off-Main on [loadInitialData] (avoids Main-thread IPC in composition). */
+    fun is24HourClock(): Boolean = is24HourFormat()
+
+    @Volatile
+    private var chipSelectedNaturalPrefix: String? = null
+
+    /**
+     * Marks [prefix] as explicitly chosen via a Best Match `"Search in <App>"` / `"Ask <App>"` chip
+     * so pressing Enter launches that app even for everyday-word names like Amazon, Gemini, or Claude,
+     * until the user backspaces past [prefix].
+     */
+    fun selectNaturalSearchChip(prefix: String) {
+        val normalized = prefix.trim().lowercase(Locale.ROOT)
+        chipSelectedNaturalPrefix = if (normalized.isNotEmpty()) "$normalized " else null
+        onQueryChanged(prefix)
+    }
+
+    /**
+     * Returns the natural zero-syntax trigger (e.g. `"youtube"`, `"google maps"`) for [packageName] when
+     * Web Search is enabled, Tor is not selected, the app is not hidden, and its bang is enabled.
+     */
+    fun naturalSearchTriggerFor(packageName: String): String? {
+        val settings = settingsState.value
+        if (!settings.searchWeb ||
+            com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(settings.searchEngine) ||
+            packageName in settings.hiddenApps
+        ) return null
+        return bangManager.get().naturalTriggerForPackage(packageName)
+    }
+
+    /** Returns indexed personal-profile shortcuts for [packageName], excluding hidden and Private Space apps. */
+    fun shortcutsForPackage(packageName: String): List<AppShortcutItem> {
+        val settings = settingsState.value
+        if (!settings.searchApps || packageName in settings.hiddenApps) return emptyList()
+        return corpusIndexManager.get().shortcutsForPackage(packageName).filterNot { it.inPrivateSpace }
+    }
+
+    /** Builds the native/web launch intent for a matched zero-syntax app search. */
+    fun dispatchNaturalAppSearchIntent(parsed: com.pixel.intelligentsearch.core.bangs.ParsedBangQuery): android.content.Intent =
+        bangManager.get().dispatchBangSearch(parsed)
+
+    /** Returns the validated HTTPS web URL for a matched zero-syntax app search (used under Tor). */
+    fun naturalAppSearchWebAddress(parsed: com.pixel.intelligentsearch.core.bangs.ParsedBangQuery): String =
+        bangManager.get().bangWebUri(parsed).toString()
+
+    /** Clears all recalled dismissed notifications from in-memory RAM immediately. */
+    fun clearDismissedNotifications() {
+        context.appEntryPoint.notificationIndex().clearDismissed()
     }
 
     /** Intent for a bang query such as "!yt cats", or null when [query] contains no known bang. */

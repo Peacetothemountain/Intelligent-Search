@@ -1,5 +1,6 @@
 package com.pixel.intelligentsearch.core.glance
 
+import android.app.Notification
 import android.app.PendingIntent
 import androidx.compose.runtime.Immutable
 import com.pixel.intelligentsearch.core.search.QueryNormalizer
@@ -11,9 +12,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * What the notification index keeps of one active notification: the words it shows and what tapping it does.
+ * What the notification index keeps of one notification: the words it shows and what tapping it does.
  * [chronometer] is set for a clock app's running timer or stopwatch. [newest] is what it says now: a conversation's
- * newest message, where [text] holds its last few for search, or else all of [text].
+ * newest message, where [text] holds its last few for search, or else all of [text]. [dismissedAt] is non-null
+ * when the notification was dismissed and retained in the optional 24-hour in-memory recall buffer.
  */
 @Immutable
 data class IndexedNotification(
@@ -26,8 +28,17 @@ data class IndexedNotification(
     val category: String? = null,
     val contentIntent: PendingIntent? = null,
     val chronometer: Chronometer? = null,
-    val newest: String = text
+    val newest: String = text,
+    val dismissedAt: Long? = null,
+    /** True when posted as an ongoing/foreground-service or progress-bar notification (excluded from dismissed recall). */
+    val isOngoingOrProgress: Boolean = false,
+    /** False for Work/Clone profile notifications (never retained in dismissed recall and purged if that profile pauses). */
+    val isPersonalProfile: Boolean = true,
+    /** Profile that posted this notification (null for default/personal test entries), used for per-profile sync purging. */
+    val userHandle: android.os.UserHandle? = null
 ) {
+    /** Whether this entry comes from the in-memory dismissed-notification recall buffer rather than the active shade. */
+    val isDismissed: Boolean get() = dismissedAt != null
     /** A running chronometer: a timer counting down to [baseTime], or a stopwatch counting up from it (wall clock). */
     @Immutable
     data class Chronometer(val countDown: Boolean, val baseTime: Long)
@@ -46,9 +57,14 @@ data class IndexedNotification(
 class NotificationIndex @Inject constructor() {
 
     private val _entries = MutableStateFlow<List<IndexedNotification>>(emptyList())
+    private val _dismissed = MutableStateFlow<List<IndexedNotification>>(emptyList())
+    private val dismissedSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
-    /** The indexed notifications, newest first. */
+    /** The active indexed notifications, newest first. */
     val entries: StateFlow<List<IndexedNotification>> = _entries.asStateFlow()
+
+    /** Recently dismissed notifications kept strictly in memory (up to 24 hours), newest dismissed first. */
+    val dismissed: StateFlow<List<IndexedNotification>> = _dismissed.asStateFlow()
 
     /** Adds [entry] or replaces the one with the same key (an updated notification), maintaining descending [postedAt] order in O(N). */
     fun post(entry: IndexedNotification) {
@@ -78,26 +94,95 @@ class NotificationIndex @Inject constructor() {
         }
     }
 
-    /** Removes every indexed notification belonging to [packageName]. */
+    /**
+     * Removes [key] from active notifications and, if eligible, retains it in the bounded 24-hour
+     * in-memory [dismissed] buffer (skipping ongoing timers/media/progress/service badges).
+     */
+    fun markDismissed(
+        key: String,
+        nowMs: Long = System.currentTimeMillis(),
+        retentionMs: Long = DISMISSED_RETENTION_MS
+    ) {
+        var removed: IndexedNotification? = null
+        _entries.update { current ->
+            removed = null
+            val found = current.firstOrNull { it.key == key } ?: return@update current
+            removed = found
+            current.filterNot { it.key == key }
+        }
+        val entry = removed ?: return
+        if (!isRecallable(entry)) return
+        val cutoff = nowMs - retentionMs
+        val dismissedEntry = entry.copy(
+            key = "dismissed_${entry.packageName}_${dismissedSeq.incrementAndGet()}",
+            dismissedAt = nowMs
+        )
+        _dismissed.update { current ->
+            val next = ArrayList<IndexedNotification>((current.size + 1).coerceAtMost(MAX_DISMISSED_ENTRIES))
+            next.add(dismissedEntry)
+            for (item in current) {
+                if (next.size >= MAX_DISMISSED_ENTRIES) break
+                val ts = item.dismissedAt ?: item.postedAt
+                if (ts < cutoff) continue
+                // Collapse duplicate dismissals of the same message from the same app.
+                if (item.packageName == dismissedEntry.packageName &&
+                    item.title == dismissedEntry.title &&
+                    item.text == dismissedEntry.text
+                ) continue
+                next.add(item)
+            }
+            next
+        }
+    }
+
+    /** Drops any recalled dismissed notifications older than [retentionMs]. */
+    fun pruneExpiredDismissed(
+        nowMs: Long = System.currentTimeMillis(),
+        retentionMs: Long = DISMISSED_RETENTION_MS
+    ) {
+        val cutoff = nowMs - retentionMs
+        _dismissed.update { current ->
+            if (current.none { (it.dismissedAt ?: it.postedAt) < cutoff }) current
+            else current.filter { (it.dismissedAt ?: it.postedAt) >= cutoff }
+        }
+    }
+
+    /** Clears only the in-memory dismissed-notification buffer without touching active notifications. */
+    fun clearDismissed() {
+        _dismissed.value = emptyList()
+    }
+
+    /** Removes every indexed active and dismissed notification belonging to [packageName]. */
     fun removePackage(packageName: String) {
         _entries.update { current ->
             if (current.none { it.packageName == packageName }) current
             else current.filterNot { it.packageName == packageName }
         }
+        _dismissed.update { current ->
+            if (current.none { it.packageName == packageName }) current
+            else current.filterNot { it.packageName == packageName }
+        }
     }
 
-    /** Removes every indexed notification belonging to any package in [packages]. */
+    /** Removes every indexed active and dismissed notification belonging to any package in [packages]. */
     fun removePackages(packages: Set<String>) {
         if (packages.isEmpty()) return
         _entries.update { current ->
             if (current.none { it.packageName in packages }) current
             else current.filterNot { it.packageName in packages }
         }
+        _dismissed.update { current ->
+            if (current.none { it.packageName in packages }) current
+            else current.filterNot { it.packageName in packages }
+        }
     }
 
-    /** Removes every indexed notification matching [predicate]. */
+    /** Removes every indexed active and dismissed notification matching [predicate]. */
     fun removeWhere(predicate: (IndexedNotification) -> Boolean) {
         _entries.update { current ->
+            if (current.none(predicate)) current else current.filterNot(predicate)
+        }
+        _dismissed.update { current ->
             if (current.none(predicate)) current else current.filterNot(predicate)
         }
     }
@@ -107,17 +192,41 @@ class NotificationIndex @Inject constructor() {
         _entries.value = entries.distinctBy { it.key }.sortedByDescending { it.postedAt }.take(MAX_ENTRIES)
     }
 
-    /** Forgets every notification: access revoked, the switch turned off or the listener disconnected. */
+    /** Forgets every notification (active and dismissed): access revoked, opt-in off, or listener disconnected. */
     fun clear() {
         _entries.value = emptyList()
+        _dismissed.value = emptyList()
     }
 
     companion object {
         /** More than a phone shows at once; a flood from one app can't grow the index without bound. */
         const val MAX_ENTRIES = 200
+        const val MAX_DISMISSED_ENTRIES = 100
+        const val DISMISSED_RETENTION_MS = 24L * 60L * 60L * 1000L
         const val DEFAULT_LIMIT = 4
+        const val RECALL_LIMIT = 5
         /** Queries shorter than this match nearly every notification, so they show none. */
         const val MIN_QUERY_LENGTH = 2
+
+        private val NON_RECALLABLE_CATEGORIES = setOf(
+            Notification.CATEGORY_TRANSPORT,
+            Notification.CATEGORY_PROGRESS,
+            Notification.CATEGORY_SERVICE,
+            Notification.CATEGORY_STATUS,
+            Notification.CATEGORY_SYSTEM,
+            Notification.CATEGORY_CALL,
+            Notification.CATEGORY_NAVIGATION,
+            Notification.CATEGORY_LOCATION_SHARING,
+            Notification.CATEGORY_STOPWATCH
+        )
+
+        internal fun isRecallable(entry: IndexedNotification): Boolean {
+            if (!entry.isPersonalProfile) return false
+            if (entry.isOngoingOrProgress) return false
+            if (entry.chronometer != null) return false
+            if (entry.category != null && entry.category in NON_RECALLABLE_CATEGORIES) return false
+            return entry.title.isNotBlank() || entry.text.isNotBlank()
+        }
 
         /**
          * The [entries] whose title, text or app name hold every word of [query]. A title starting with the query
@@ -136,6 +245,45 @@ class NotificationIndex @Inject constructor() {
                         .thenByDescending { it.postedAt }
                 )
                 .take(limit)
+        }
+
+        /**
+         * Searches active [entries] first and, when [includeDismissed] is true, fills remaining slots up to
+         * [limit] with non-expired matches from [dismissed] (skipping duplicates already matched as active).
+         */
+        fun searchWithDismissed(
+            entries: List<IndexedNotification>,
+            dismissed: List<IndexedNotification>,
+            query: String,
+            includeDismissed: Boolean,
+            nowMs: Long = System.currentTimeMillis(),
+            retentionMs: Long = DISMISSED_RETENTION_MS,
+            limit: Int = RECALL_LIMIT
+        ): List<IndexedNotification> {
+            val activeHits = search(entries, query, limit = limit)
+            if (!includeDismissed || dismissed.isEmpty() || activeHits.size >= limit) {
+                return activeHits
+            }
+            val cutoff = nowMs - retentionMs
+            val freshDismissed = dismissed.filter { (it.dismissedAt ?: it.postedAt) >= cutoff }
+            if (freshDismissed.isEmpty()) return activeHits
+            val folded = QueryNormalizer.normalize(query)
+            if (folded.length < MIN_QUERY_LENGTH) return activeHits
+            val words = folded.split(' ')
+            val activeFingerprints = HashSet<String>(activeHits.size * 2).apply {
+                for (hit in activeHits) add("${hit.packageName}\u0000${hit.title}\u0000${hit.text}")
+            }
+            val dismissedHits = freshDismissed
+                .filter { entry ->
+                    words.all { it in entry.searchable } &&
+                        "${entry.packageName}\u0000${entry.title}\u0000${entry.text}" !in activeFingerprints
+                }
+                .sortedWith(
+                    compareByDescending<IndexedNotification> { rank(it, folded, words.first()) }
+                        .thenByDescending { it.dismissedAt ?: it.postedAt }
+                )
+                .take(limit - activeHits.size)
+            return if (dismissedHits.isEmpty()) activeHits else activeHits + dismissedHits
         }
 
         private fun rank(entry: IndexedNotification, query: String, firstWord: String): Int = when {

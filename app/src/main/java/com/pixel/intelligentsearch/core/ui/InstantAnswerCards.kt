@@ -4,6 +4,8 @@ import androidx.compose.runtime.setValue
 import com.pixel.intelligentsearch.core.theme.raisedContainer
 import androidx.compose.runtime.getValue
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +31,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,9 +88,16 @@ private const val COLLAPSED_SENSES = 3
 /** Which of the theme's accent pairs a card's header uses, as the other OneBox cards do. */
 internal enum class AnswerTone { Primary, Secondary, Tertiary }
 
-/** The header every answer card starts with: an icon in its accent container, the kind of answer, and its title. */
+/** The header every answer card starts with: an icon (or optional live [badge]) in its accent container, the kind of answer, and its title. */
 @Composable
-internal fun AnswerHeader(icon: ImageVector, label: String, title: String, subtitle: String? = null, tone: AnswerTone) {
+internal fun AnswerHeader(
+    icon: ImageVector,
+    label: String,
+    title: String,
+    subtitle: String? = null,
+    tone: AnswerTone,
+    badge: (@Composable () -> Unit)? = null
+) {
     val scheme = MaterialTheme.colorScheme
     val container = when (tone) {
         AnswerTone.Primary -> scheme.primaryContainer
@@ -104,14 +114,47 @@ internal fun AnswerHeader(icon: ImageVector, label: String, title: String, subti
         AnswerTone.Secondary -> scheme.secondary
         AnswerTone.Tertiary -> scheme.tertiary
     }
+    val animationsEnabled by rememberAnimationsEnabled()
+    val currentIcon by rememberUpdatedState(icon)
+    val currentOnContainer by rememberUpdatedState(onContainer)
+    val lastBadgeState = remember { mutableStateOf(badge) }.apply {
+        if (badge != null && value !== badge) value = badge
+    }
+    val showCrossfade = badge != null || lastBadgeState.value != null
     Layout(
         modifier = Modifier.fillMaxWidth(),
         content = {
             Box(
-                modifier = Modifier.size(48.dp).background(container, ExpressiveCornerTokens.ShapeMedium),
+                modifier = Modifier
+                    .size(48.dp)
+                    .background(container, ExpressiveCornerTokens.ShapeMedium),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(imageVector = icon, contentDescription = null, tint = onContainer, modifier = Modifier.size(24.dp))
+                if (showCrossfade) {
+                    Crossfade(
+                        targetState = badge != null,
+                        animationSpec = tween(if (animationsEnabled) 220 else 0),
+                        label = "answer_header_badge"
+                    ) { hasBadge ->
+                        if (hasBadge) {
+                            lastBadgeState.value?.invoke()
+                        } else {
+                            Icon(
+                                imageVector = currentIcon,
+                                contentDescription = null,
+                                tint = currentOnContainer,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = onContainer,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
             // Titles wrap rather than being cut off; nothing in them is worth losing.
             Column {

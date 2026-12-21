@@ -521,7 +521,7 @@ private class TodayPageState(
 
     fun baseShown(spec: CardSpec): Boolean = when (spec.kind) {
         CardKind.UP_NEXT, CardKind.REST_OF_DAY -> upNextOn
-        CardKind.WEATHER -> weatherOn
+        CardKind.WEATHER, CardKind.WEATHER_DIAL -> weatherOn
         CardKind.TILES, CardKind.NOW_PLAYING, CardKind.TOMORROW -> true
         CardKind.CATCH_UP -> catchUpOn
         CardKind.CONTROLS -> controlsOn
@@ -536,6 +536,7 @@ private class TodayPageState(
         CardKind.UP_NEXT -> hasUpNext
         CardKind.REST_OF_DAY -> hasRestOfDay
         CardKind.WEATHER -> hasWeather
+        CardKind.WEATHER_DIAL -> weather != null
         CardKind.TILES -> hasTiles
         CardKind.NOW_PLAYING -> hasMedia
         CardKind.CATCH_UP -> hasCatchUp
@@ -565,6 +566,7 @@ private class TodayPageState(
             CardKind.LEFT_OFF -> recentSearches.firstOrNull()?.let { ShapedContent.Search(it) }
             CardKind.TOMORROW -> shapedTomorrow(context, today.plusDays(1), alarmTomorrow?.triggerAt, tomorrowWeather, tomorrowEvent)
             CardKind.WEATHER -> weather?.let { shapedWeather(context, it, nowState.value) }
+            CardKind.WEATHER_DIAL -> null
             CardKind.TILES -> timer?.let { shapedTimer(it, nowState.value) }
                 ?: alarm?.let { shapedAlarm(context, it, nowState.value) }
                 ?: delivery?.let(::shapedDelivery)
@@ -835,7 +837,7 @@ internal fun TodayPage(
                     !upNextOn -> turnOn { upNextOn = true }
                     else -> PartStatus("Shows when two or more things are left today")
                 }
-                CardKind.WEATHER -> when {
+                CardKind.WEATHER, CardKind.WEATHER_DIAL -> when {
                     !weatherOn -> turnOn { weatherOn = true }
                     weatherBlock != null -> PartStatus(
                         when (weatherBlock) {
@@ -989,6 +991,7 @@ internal fun TodayPage(
     }
 
     val density = LocalDensity.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val setUpWidget = rememberWidgetSetup(onLaunched = { setupLaunched = true })
     val addWidget = rememberWidgetAdder(
         onAdded = { id, provider, replaceCardId ->
@@ -1001,7 +1004,7 @@ internal fun TodayPage(
                     if (editState.page > 0) {
                         ((minWidthDp * density.density + editState.gap) / editState.page).coerceIn(0f, 1f)
                     } else {
-                        val pageDp = (context.resources.displayMetrics.widthPixels / density.density - 28f).coerceAtLeast(1f)
+                        val pageDp = (resources.displayMetrics.widthPixels / density.density - 28f).coerceAtLeast(1f)
                         ((minWidthDp + 10f) / (pageDp + 10f)).coerceIn(0f, 1f)
                     }
                 } else {
@@ -1679,7 +1682,14 @@ private fun TodayCardSlot(
     val editTitle = if (editState.editing) editState.editTitle(spec) else null
     when (spec.mode) {
         CardMode.NATURAL -> {
-            val own = if (spec.private) modifier.namedCard(spec, state, editState, covered) else modifier
+            // WEATHER_DIAL owns its own unified TalkBack semantics (with spoken hour + Edit Discover) when loaded;
+            // fall back to namedCard when private-covered or idle/retrying so TalkBack always has exactly 1 node.
+            val needsSlotName = if (spec.kind == CardKind.WEATHER_DIAL) {
+                covered || state.weather == null
+            } else {
+                spec.private
+            }
+            val own = if (needsSlotName) modifier.namedCard(spec, state, editState, covered) else modifier
             CoveredCard(
                 covered = covered,
                 shape = CardShape,
@@ -1692,7 +1702,9 @@ private fun TodayCardSlot(
                     idleTime = idleTime,
                     onSearch = onSearch,
                     onRetryWeather = onRetryWeather,
-                    onAskLocation = onAskLocation
+                    onAskLocation = onAskLocation,
+                    editing = editState.editing || covered,
+                    onEditDiscover = { editState.enter(spec.id) }
                 )
             }
         }
@@ -1753,7 +1765,7 @@ private fun TodayCardSlot(
                     editTitle = editTitle
                 )
                 else -> Box(modifier, propagateMinConstraints = true) {
-                    NaturalCardBody(spec, state, idleTime, onSearch, onRetryWeather, onAskLocation)
+                    NaturalCardBody(spec, state, idleTime, onSearch, onRetryWeather, onAskLocation, editing = editState.editing || covered)
                 }
             }
         }
@@ -1779,6 +1791,26 @@ private fun TodayShapedSlot(
     val isRevealed by remember(spec.id, state) { derivedStateOf { spec.id in state.effectiveRevealed } }
     val covered = spec.private && !isRevealed
     val editTitle = if (editState.editing) editState.editTitle(spec) else null
+    if (spec.kind == CardKind.WEATHER_DIAL && state.weather != null) {
+        val outlineShape = remember(spec.shape) { CardOutlineShape(spec.shape) }
+        val dialMod = if (covered) modifier.namedCard(spec, state, editState, covered) else modifier
+        CoveredBox(
+            covered = covered,
+            shape = outlineShape,
+            modifier = if (covered) dialMod.bouncyClickable { onReveal(spec) } else dialMod,
+            editTitle = editTitle
+        ) {
+            WeatherDialShapedContent(
+                report = state.weather!!,
+                outlineShape = outlineShape,
+                editing = editState.editing || covered,
+                onOpenWeather = { openWeather(context) },
+                onEditDiscover = { editState.enter(spec.id) },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
     val content = state.shapedContent(context, spec, forceCompact = forceCompact, elapsedMs = clock.elapsed())
     if (content != null) {
         ShapedCard(
@@ -1826,10 +1858,12 @@ private fun NaturalCardBody(
     idleTime: LoopReader,
     onSearch: (String) -> Unit,
     onRetryWeather: () -> Unit,
-    onAskLocation: () -> Unit
+    onAskLocation: () -> Unit,
+    editing: Boolean = false,
+    onEditDiscover: (() -> Unit)? = null
 ) {
     val kind = spec.kind
-    if (kind == CardKind.WEATHER && state.weatherFailed && state.weather == null) {
+    if ((kind == CardKind.WEATHER || kind == CardKind.WEATHER_DIAL) && state.weatherFailed && state.weather == null) {
         WeatherRetryCard(onRetry = onRetryWeather)
         return
     }
@@ -1853,6 +1887,17 @@ private fun NaturalCardBody(
         }
         CardKind.REST_OF_DAY -> RestOfDay(state.laterToday, state.readNow, state.sunset)
         CardKind.WEATHER -> state.weather?.let { WeatherAhead(it) }
+        CardKind.WEATHER_DIAL -> {
+            val context = LocalContext.current
+            state.weather?.let {
+                WeatherDialCard(
+                    report = it,
+                    editing = editing,
+                    onOpenWeather = { openWeather(context) },
+                    onEditDiscover = onEditDiscover
+                )
+            }
+        }
         CardKind.TILES -> TimerAlarmTiles(state.timer, state.alarm?.let { GlanceItem.Alarm(it) }, state.delivery, state.readNow)
         CardKind.NOW_PLAYING -> state.media?.let { NowPlaying(it, isPaused = !state.active) }
         CardKind.CATCH_UP -> LiveCatchUpCard(state.catchUp, state.readNow)

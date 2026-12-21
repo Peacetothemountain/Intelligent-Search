@@ -106,7 +106,9 @@ data class WeatherHour(
     val code: Int,
     val isDay: Boolean,
     /** The chance of rain or snow that hour, 0 to 100; null when the forecast didn't say. */
-    val precipitation: Int? = null
+    val precipitation: Int? = null,
+    /** Apparent "feels like" temperature for that hour, when reported by Open-Meteo. */
+    val feelsLike: Double? = null
 )
 
 /** One day of a forecast: its overall conditions and its high and low. */
@@ -151,7 +153,9 @@ data class WeatherReport(
     val hours: List<WeatherHour>,
     /** The day's sunrise and sunset, when the forecast gave them. */
     val sunrise: Instant? = null,
-    val sunset: Instant? = null
+    val sunset: Instant? = null,
+    /** Full calendar-day hourly forecast (`12 AM today` through `12 AM next day`, up to 25 slots) for the 24-hour Weather Dial. */
+    val dayHours: List<WeatherHour> = emptyList()
 ) {
     companion object {
         /** Hours shown on the card. */
@@ -168,13 +172,22 @@ data class WeatherReport(
             val daily = data.daily.firstOrNull { it.date == date } ?: return null
             return if (day == ForecastDay.TODAY) {
                 val thisHourInstant = nowZoned.truncatedTo(ChronoUnit.HOURS).toInstant()
+                val dayStart = todayDate.atStartOfDay(resolvedZone).toInstant()
+                val nextMidnight = todayDate.plusDays(1).atStartOfDay(resolvedZone).toInstant()
+                val fullDay = data.hourly.asSequence()
+                    .filter { hour ->
+                        val ins = hour.time.toInstant()
+                        !ins.isBefore(dayStart) && !ins.isAfter(nextMidnight)
+                    }
+                    .toList()
                 WeatherReport(
                     placeName, unit, day, data.temperature, data.feelsLike, data.code, data.isDay, daily.high, daily.low,
                     data.hourly.asSequence()
                         .filter { it.time.toInstant().isAfter(thisHourInstant) }
                         .take(HOURS_SHOWN)
                         .toList(),
-                    daily.sunrise, daily.sunset
+                    daily.sunrise, daily.sunset,
+                    dayHours = fullDay
                 )
             } else {
                 val dayStart = date.atStartOfDay(resolvedZone).toInstant()
@@ -304,6 +317,7 @@ private data class OpenMeteoCurrentDto(
 private data class OpenMeteoHourlyDto(
     val time: List<String?> = emptyList(),
     @SerialName("temperature_2m") val temperature2m: List<Double?> = emptyList(),
+    @SerialName("apparent_temperature") val apparentTemperature: List<Double?> = emptyList(),
     @SerialName("weather_code") val weatherCode: List<Double?> = emptyList(),
     @SerialName("is_day") val isDay: List<String?> = emptyList(),
     @SerialName("precipitation_probability") val precipitationProbability: List<Double?> = emptyList()
@@ -360,6 +374,7 @@ object OpenMeteoParser {
         val hourly = if (hourlyDto == null) emptyList() else {
             val times = hourlyDto.time
             val temps = hourlyDto.temperature2m
+            val feels = hourlyDto.apparentTemperature
             val codes = hourlyDto.weatherCode
             val days = hourlyDto.isDay
             val rain = hourlyDto.precipitationProbability
@@ -390,7 +405,8 @@ object OpenMeteoParser {
                     temperature = temp,
                     code = codes.getOrNull(i)?.toInt() ?: 3,
                     isDay = days.getOrNull(i).toFlag() ?: true,
-                    precipitation = rain.getOrNull(i)?.toInt()?.coerceIn(0, 100)
+                    precipitation = rain.getOrNull(i)?.toInt()?.coerceIn(0, 100),
+                    feelsLike = feels.getOrNull(i)
                 )
             }
             parsed
@@ -465,7 +481,7 @@ object OpenMeteoParser {
         append("https://api.open-meteo.com/v1/forecast?latitude=").append(HomeLocationCodec.coordinate(latitude))
         append("&longitude=").append(HomeLocationCodec.coordinate(longitude))
         append("&current=temperature_2m,apparent_temperature,weather_code,is_day")
-        append("&hourly=temperature_2m,weather_code,is_day,precipitation_probability")
+        append("&hourly=temperature_2m,apparent_temperature,weather_code,is_day,precipitation_probability")
         append("&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset")
         unit.apiValue?.let { append("&temperature_unit=").append(it) }
         append("&timezone=auto&forecast_days=2")

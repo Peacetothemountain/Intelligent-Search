@@ -79,6 +79,11 @@ internal class MicFeed private constructor(
     private val hasPendingSpeech = AtomicBoolean(false)
     private val pendingCoarseLevelBits = AtomicInteger(java.lang.Float.floatToRawIntBits(-2f))
     private val hasPendingCoarse = AtomicBoolean(false)
+    @Volatile private var onBands: ((low: Float, mid: Float, high: Float) -> Unit)? = null
+    private val pendingBandLowBits = AtomicInteger(0)
+    private val pendingBandMidBits = AtomicInteger(0)
+    private val pendingBandHighBits = AtomicInteger(0)
+    private val hasPendingBands = AtomicBoolean(false)
     private val uiDispatchQueued = AtomicBoolean(false)
 
     private val deliverFrameRunnable = Runnable {
@@ -90,6 +95,13 @@ internal class MicFeed private constructor(
                 java.lang.Float.intBitsToFloat(pendingSpeechLevelBits.get())
             )
         }
+        if (hasPendingBands.getAndSet(false)) {
+            onBands?.invoke(
+                java.lang.Float.intBitsToFloat(pendingBandLowBits.get()),
+                java.lang.Float.intBitsToFloat(pendingBandMidBits.get()),
+                java.lang.Float.intBitsToFloat(pendingBandHighBits.get())
+            )
+        }
         if (hasPendingCoarse.getAndSet(false)) {
             onLevel(java.lang.Float.intBitsToFloat(pendingCoarseLevelBits.get()))
         }
@@ -98,6 +110,8 @@ internal class MicFeed private constructor(
     private val deliverSilenceRunnable = Runnable {
         if (running) {
             onSpeechFrame?.invoke(false, 0f)
+            onBands?.invoke(0f, 0f, 0f)
+            onLevel(-2f)
         }
     }
 
@@ -259,6 +273,9 @@ internal class MicFeed private constructor(
             val speechGate = SpeechGate()
             var hpPrevIn = 0f
             var hpPrevOut = 0f
+            // Zero-alloc 1-pole crossover states for real 3-band vocal spectral splitting (Low/Mid/High).
+            var lpLow = 0f
+            var lpMid = 0f
             var silentChunks = 0
             var emittedZeroAfterSilence = false
             var pairParity = 0
@@ -274,8 +291,12 @@ internal class MicFeed private constructor(
                 }
                 var sum = 0.0
                 var hpSum = 0.0
+                var lowSum = 0.0
+                var midSum = 0.0
+                var highSum = 0.0
                 var zcr = 0
                 var prevSign = hpPrevOut >= 0f
+                val trackBands = onBands != null
                 for (i in 0 until read) {
                     val s = buffer[i].toInt()
                     sum += (s * s).toDouble()
@@ -288,6 +309,16 @@ internal class MicFeed private constructor(
                     hpPrevIn = sf
                     hpPrevOut = y
                     hpSum += (y * y).toDouble()
+                    if (trackBands) {
+                        // ~480 Hz low-pass (vowels/chest), ~1850 Hz band-pass (formants), >1850 Hz high-pass (sibilants).
+                        lpLow += LP_LOW_ALPHA * (y - lpLow)
+                        lpMid += LP_MID_ALPHA * (y - lpMid)
+                        val mid = lpMid - lpLow
+                        val high = y - lpMid
+                        lowSum += (lpLow * lpLow).toDouble()
+                        midSum += (mid * mid).toDouble()
+                        highSum += (high * high).toDouble()
+                    }
                     val sign = y >= 0f
                     if (i > 0 && sign != prevSign) zcr++
                     prevSign = sign
@@ -328,6 +359,16 @@ internal class MicFeed private constructor(
                             shouldDispatch = true
                         }
                     }
+                    if (trackBands) {
+                        val bLow = bandNorm(sqrt(lowSum / read), -48.0, 32.0)
+                        val bMid = bandNorm(sqrt(midSum / read), -50.0, 32.0)
+                        val bHigh = bandNorm(sqrt(highSum / read), -56.0, 32.0)
+                        pendingBandLowBits.set(java.lang.Float.floatToRawIntBits(bLow))
+                        pendingBandMidBits.set(java.lang.Float.floatToRawIntBits(bMid))
+                        pendingBandHighBits.set(java.lang.Float.floatToRawIntBits(bHigh))
+                        hasPendingBands.set(true)
+                        shouldDispatch = true
+                    }
                     if (emitCoarse) {
                         pendingCoarseLevelBits.set(java.lang.Float.floatToRawIntBits(coarseLevel))
                         hasPendingCoarse.set(true)
@@ -342,9 +383,7 @@ internal class MicFeed private constructor(
                     hasEmittedSpeech = true
                     lastEmittedSpeechActive = false
                     lastEmittedSpeechLevel = 0f
-                    if (onSpeechFrame != null) {
-                        main.post(deliverSilenceRunnable)
-                    }
+                    main.post(deliverSilenceRunnable)
                     notifySignalLostOnce()
                 }
                 var off = 0
@@ -378,6 +417,16 @@ internal class MicFeed private constructor(
         private const val CHUNK = RATE / 50
         /** 1-pole high-pass alpha (~160 Hz cutoff at 16 kHz). */
         private const val HP_ALPHA = 0.94f
+        /** 1-pole low-pass alpha (~480 Hz cutoff at 16 kHz) for chest/vowel warmth. */
+        private const val LP_LOW_ALPHA = 0.158f
+        /** 1-pole low-pass alpha (~1850 Hz cutoff at 16 kHz) separating mid formants from sibilants. */
+        private const val LP_MID_ALPHA = 0.421f
+
+        private fun bandNorm(rms: Double, floorDb: Double, spanDb: Double): Float {
+            if (rms < 1.0) return 0f
+            val dbfs = 20.0 * log10(rms / 32_768.0)
+            return ((dbfs - floorDb) / spanDb).toFloat().coerceIn(0f, 1f)
+        }
 
         /**
          * Starts recording for an engine to listen to, or null when this Android can't hand an engine audio or the
@@ -390,6 +439,7 @@ internal class MicFeed private constructor(
             onSpeechFrame: ((active: Boolean, level: Float) -> Unit)? = null,
             speechHint: (() -> Boolean)? = null,
             onSignalLost: (() -> Unit)? = null,
+            onBands: ((low: Float, mid: Float, high: Float) -> Unit)? = null,
             onLevel: (Float) -> Unit
         ): MicFeed? {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
@@ -398,7 +448,10 @@ internal class MicFeed private constructor(
                 pipe = ParcelFileDescriptor.createPipe()
                 // The engine reads at its own pace and stops reading once it has the words; writing never waits.
                 Os.fcntlInt(pipe[1].fileDescriptor, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
-                MicFeed(pipe[0], pipe[1], main, onLevel, onSpeechFrame, speechHint, onSignalLost).also { it.startThread() }
+                MicFeed(pipe[0], pipe[1], main, onLevel, onSpeechFrame, speechHint, onSignalLost).also {
+                    it.onBands = onBands
+                    it.startThread()
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Could not record for the speech engine", e)
                 pipe?.forEach { runCatching { it.close() } }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -79,6 +80,9 @@ class CorpusIndexManager @Inject constructor(
         private const val APP_USAGE_SNAPSHOT_TTL_MS = 30 * 1000L
         private const val CONTACTS_REFRESH_INTERVAL_MS = 60 * 1000L
         private const val CONTACTS_OBSERVER_DEBOUNCE_MS = 5000L
+        private const val CALENDAR_REFRESH_INTERVAL_MS = 5 * 60 * 1000L
+        private const val CALENDAR_OBSERVER_DEBOUNCE_MS = 3000L
+        private const val SHORTCUTS_REFRESH_INTERVAL_MS = 5 * 60 * 1000L
         private val CONTACTS_WATERMARK_PROJECTION = arrayOf(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP)
     }
 
@@ -102,8 +106,13 @@ class CorpusIndexManager @Inject constructor(
     // callbacks and therefore stay volatile.
     private val observerLock = Any()
     private var contactsObserver: ContentObserver? = null
+    private var calendarObserver: ContentObserver? = null
     private var packageChangesJob: Job? = null
     private var profileChangesJob: Job? = null
+    private var shortcutChangesJob: Job? = null
+    /** Set by LauncherApps.Callback.onShortcutsChanged so shortcuts refresh lazily on next search open instead of waking in background. */
+    @Volatile
+    private var shortcutsDirty: Boolean = false
     /** Coalesces a burst of package events (an update fires several) into one re-scan. */
     @Volatile
     private var pendingAppReindex: kotlinx.coroutines.Job? = null
@@ -124,10 +133,46 @@ class CorpusIndexManager @Inject constructor(
     private var lastContactsWatermark: Pair<Int, Long>? = null
     @Volatile
     private var contactsDebounceJob: Job? = null
+    @Volatile
+    private var calendarDebounceJob: Job? = null
     private val appsMutex = Mutex()
     private val contactsMutex = Mutex()
     private val filesMutex = Mutex()
     private val appUsageMutex = Mutex()
+    private val calendarMutex = Mutex()
+    private val shortcutsMutex = Mutex()
+
+    @Volatile
+    private var cachedCalendarEvents: List<com.pixel.intelligentsearch.core.data.CalendarEvent> = emptyList()
+    @Volatile
+    private var lastCalendarIndexAtMs = 0L
+    private val _calendarRevision = MutableStateFlow(0L)
+    /** Monotonic revision incremented whenever [calendarEventsSnapshot] changes. */
+    val calendarRevision: StateFlow<Long> = _calendarRevision.asStateFlow()
+
+    @Volatile
+    private var cachedAppShortcuts: List<com.pixel.intelligentsearch.core.data.AppShortcutItem> = emptyList()
+    @Volatile
+    private var cachedShortcutsByPackage: Map<String, List<com.pixel.intelligentsearch.core.data.AppShortcutItem>> = emptyMap()
+    @Volatile
+    private var lastShortcutsIndexAtMs = 0L
+    @Volatile
+    private var lastShortcutHostState: Boolean? = null
+    private val _shortcutsRevision = MutableStateFlow(0L)
+    /** Monotonic revision incremented whenever [appShortcutsSnapshot] changes. */
+    val shortcutsRevision: StateFlow<Long> = _shortcutsRevision.asStateFlow()
+
+    /** Lock-free read of indexed calendar events for sub-millisecond in-overlay search. */
+    val calendarEventsSnapshot: List<com.pixel.intelligentsearch.core.data.CalendarEvent>
+        get() = cachedCalendarEvents
+
+    /** Lock-free read of indexed app shortcuts for sub-millisecond in-overlay search. */
+    val appShortcutsSnapshot: List<com.pixel.intelligentsearch.core.data.AppShortcutItem>
+        get() = cachedAppShortcuts
+
+    /** Returns indexed shortcuts for personal-profile [packageName] (used by Best Match cards). */
+    fun shortcutsForPackage(packageName: String): List<com.pixel.intelligentsearch.core.data.AppShortcutItem> =
+        cachedShortcutsByPackage[packageName].orEmpty()
 
     // Folder and photo-picker choices live in settings prefs; any change there rebuilds the file index.
     // SharedPreferences keeps listeners weakly, so the listener must stay referenced from this field.
@@ -186,7 +231,8 @@ class CorpusIndexManager @Inject constructor(
                             if (isActive) _isFilesReady.value = true
                         }
                     }
-                    awaitAll(calcDeferred, selectionDeferred, appsDeferred, contactsDeferred, filesDeferred)
+                    val calendarDeferred = async { reindexCalendarInternal(onlyIfOlderThanMs = CALENDAR_REFRESH_INTERVAL_MS) }
+                    awaitAll(calcDeferred, selectionDeferred, appsDeferred, contactsDeferred, filesDeferred, calendarDeferred)
                 }
 
                 _isIndexReady.value = true
@@ -266,6 +312,45 @@ class CorpusIndexManager @Inject constructor(
         }
     }
 
+    /** Refreshes searchable calendar events when stale (or clears immediately if READ_CALENDAR was revoked). */
+    fun reindexCalendarIfStale() {
+        scope.launch(ioDispatcher) {
+            reindexCalendarInternal(onlyIfOlderThanMs = CALENDAR_REFRESH_INTERVAL_MS)
+        }
+    }
+
+    /** Refreshes searchable app shortcuts when stale or when Android shortcut-host access changed, and immediately purges OS App-Locked apps. */
+    fun reindexShortcutsIfStale() {
+        scope.launch(ioDispatcher) {
+            purgeAppLockedShortcutsInternal()
+            reindexShortcutsInternal(onlyIfOlderThanMs = SHORTCUTS_REFRESH_INTERVAL_MS)
+        }
+    }
+
+    /** Fast per-resume purge of dynamic shortcuts belonging to packages whose OS App-Lock was enabled since the last scan. */
+    private suspend fun purgeAppLockedShortcutsInternal() {
+        val current = cachedAppShortcuts
+        if (current.isEmpty()) return
+        val distinctPkgs = HashSet<String>(current.size)
+        for (item in current) distinctPkgs.add(item.packageName)
+        val lockedPkgs = HashSet<String>()
+        for (pkg in distinctPkgs) {
+            if (com.pixel.intelligentsearch.core.glance.NotificationExtractor.isAppLocked(context, pkg)) {
+                lockedPkgs.add(pkg)
+            }
+        }
+        if (lockedPkgs.isEmpty()) return
+        shortcutsMutex.withLock {
+            val latest = cachedAppShortcuts
+            val filtered = latest.filterNot { it.packageName in lockedPkgs }
+            if (filtered.size != latest.size) {
+                cachedAppShortcuts = filtered
+                cachedShortcutsByPackage = cachedShortcutsByPackage.filterKeys { it !in lockedPkgs }
+                _shortcutsRevision.update { it + 1 }
+            }
+        }
+    }
+
     /**
      * Returns a recent [sources.appUsage] snapshot shared across ranking and quick-app recents,
      * reusing the cached snapshot when younger than [maxAgeMs] and coalescing concurrent reads.
@@ -304,6 +389,7 @@ class CorpusIndexManager @Inject constructor(
     }
 
     private suspend fun reindexAppsInternal(forceRefresh: Boolean = false) {
+        var updatedAppsForShortcuts: List<com.pixel.intelligentsearch.core.data.AppItem>? = null
         appsMutex.withLock {
             try {
                 if (forceRefresh) {
@@ -313,11 +399,18 @@ class CorpusIndexManager @Inject constructor(
                 if (forceRefresh || apps !== indexedApps) {
                     searchCoordinator.get().bulkIndexApps(apps)
                     indexedApps = apps
+                    updatedAppsForShortcuts = apps
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed indexing apps", e)
+            }
+        }
+        // Scan shortcuts asynchronously AFTER releasing appsMutex so cold-start _isAppsReady flips immediately.
+        updatedAppsForShortcuts?.let { apps ->
+            scope.launch(ioDispatcher) {
+                reindexShortcutsInternal(appsOverride = apps, onlyIfOlderThanMs = null)
             }
         }
     }
@@ -477,6 +570,102 @@ class CorpusIndexManager @Inject constructor(
         }
     }
 
+    private suspend fun reindexCalendarInternal(onlyIfOlderThanMs: Long? = null) {
+        calendarMutex.withLock {
+            val hasPermission = context.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!hasPermission) {
+                val hadEvents = cachedCalendarEvents.isNotEmpty()
+                cachedCalendarEvents = emptyList()
+                lastCalendarIndexAtMs = 0L
+                if (hadEvents) _calendarRevision.update { it + 1 }
+                return
+            }
+            if (onlyIfOlderThanMs != null && lastCalendarIndexAtMs != 0L &&
+                android.os.SystemClock.elapsedRealtime() - lastCalendarIndexAtMs < onlyIfOlderThanMs
+            ) return
+            try {
+                val nextEvents = sources.calendarEvents()
+                val changed = nextEvents != cachedCalendarEvents
+                cachedCalendarEvents = nextEvents
+                lastCalendarIndexAtMs = android.os.SystemClock.elapsedRealtime()
+                if (changed) _calendarRevision.update { it + 1 }
+                watchCalendar()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed indexing calendar events: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private suspend fun reindexShortcutsInternal(
+        appsOverride: List<com.pixel.intelligentsearch.core.data.AppItem>? = null,
+        onlyIfOlderThanMs: Long? = null
+    ) {
+        shortcutsMutex.withLock {
+            val hostNow = com.pixel.intelligentsearch.core.data.AppShortcutProvider.hasShortcutHostAccess(context)
+            val hostChanged = lastShortcutHostState != null && lastShortcutHostState != hostNow
+            val wasDirty = shortcutsDirty
+            if (!wasDirty && !hostChanged && onlyIfOlderThanMs != null && lastShortcutsIndexAtMs != 0L &&
+                android.os.SystemClock.elapsedRealtime() - lastShortcutsIndexAtMs < onlyIfOlderThanMs
+            ) return
+            shortcutsDirty = false
+            try {
+                val prefs = context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
+                val searchAppsOn = prefs[SettingsManager.SEARCH_APPS]
+                val hiddenApps = prefs[SettingsManager.HIDDEN_APPS]
+                if (!searchAppsOn) {
+                    val hadShortcuts = cachedAppShortcuts.isNotEmpty()
+                    cachedAppShortcuts = emptyList()
+                    cachedShortcutsByPackage = emptyMap()
+                    lastShortcutsIndexAtMs = 0L
+                    lastShortcutHostState = hostNow
+                    if (hadShortcuts) _shortcutsRevision.update { it + 1 }
+                    return
+                }
+                val apps = appsOverride ?: indexedApps ?: sources.allApps(forceRefresh = false)
+                val shortcuts = sources.appShortcuts(apps, hiddenApps)
+                val byPkg = LinkedHashMap<String, MutableList<com.pixel.intelligentsearch.core.data.AppShortcutItem>>()
+                for (item in shortcuts) {
+                    if (item.profileType == com.pixel.intelligentsearch.core.data.ProfileType.PERSONAL) {
+                        byPkg.getOrPut(item.packageName) { ArrayList(4) }.add(item)
+                    }
+                }
+                val changed = shortcuts != cachedAppShortcuts
+                cachedAppShortcuts = shortcuts
+                cachedShortcutsByPackage = byPkg
+                lastShortcutsIndexAtMs = android.os.SystemClock.elapsedRealtime()
+                lastShortcutHostState = hostNow
+                if (changed) _shortcutsRevision.update { it + 1 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed indexing app shortcuts: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun watchCalendar(): Unit = synchronized(observerLock) {
+        if (calendarObserver != null) return
+        val observer = object : ContentObserver(mainHandler) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                super.onChange(selfChange, uri)
+                calendarDebounceJob?.cancel()
+                calendarDebounceJob = scope.launch(ioDispatcher) {
+                    delay(CALENDAR_OBSERVER_DEBOUNCE_MS)
+                    reindexCalendarInternal()
+                }
+            }
+        }
+        try {
+            context.contentResolver.registerContentObserver(android.provider.CalendarContract.Events.CONTENT_URI, true, observer)
+            calendarObserver = observer
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not register Calendar ContentObserver", e)
+        }
+    }
+
     private fun registerObservers() = synchronized(observerLock) {
         // Rebuild the file index when the user adds or removes folders, picks photos, or toggles Files search.
         try {
@@ -491,6 +680,21 @@ class CorpusIndexManager @Inject constructor(
                         }
                     } else if (key == SettingsManager.SEARCH_CONTACTS.name) {
                         reindexContacts()
+                    } else if (key == SettingsManager.HIDDEN_APPS.name || key == SettingsManager.SEARCH_APPS.name) {
+                        scope.launch(ioDispatcher) {
+                            shortcutsMutex.withLock {
+                                val hidden = prefs[SettingsManager.HIDDEN_APPS]
+                                if (hidden.isNotEmpty()) {
+                                    val filtered = cachedAppShortcuts.filterNot { it.packageName in hidden }
+                                    if (filtered.size != cachedAppShortcuts.size) {
+                                        cachedAppShortcuts = filtered
+                                        cachedShortcutsByPackage = cachedShortcutsByPackage.filterKeys { it !in hidden }
+                                        _shortcutsRevision.update { it + 1 }
+                                    }
+                                }
+                            }
+                            reindexShortcutsInternal()
+                        }
                     }
                 }
                 prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -521,12 +725,40 @@ class CorpusIndexManager @Inject constructor(
             if (profileChangesJob == null) {
                 profileChangesJob = scope.launch(ioDispatcher, start = CoroutineStart.UNDISPATCHED) {
                     profiles.profileChanges.collect { event ->
-                        if (event.kind == com.pixel.intelligentsearch.core.profile.MultiProfileManager.ProfileChangeKind.UNAVAILABLE &&
-                            profiles.isPrivateSpaceLocked()
-                        ) {
-                            searchCoordinator.get().purgePrivateProfileItems()
+                        if (event.kind == com.pixel.intelligentsearch.core.profile.MultiProfileManager.ProfileChangeKind.UNAVAILABLE) {
+                            val privateLocked = profiles.isPrivateSpaceLocked()
+                            if (privateLocked) {
+                                searchCoordinator.get().purgePrivateProfileItems()
+                            }
+                            val unavailableHandle = event.userHandle
+                            shortcutsMutex.withLock {
+                                val filtered = cachedAppShortcuts.filterNot { item ->
+                                    (privateLocked && item.inPrivateSpace) ||
+                                        (unavailableHandle != null && item.userHandle == unavailableHandle)
+                                }
+                                if (filtered.size != cachedAppShortcuts.size) {
+                                    cachedAppShortcuts = filtered
+                                    val byPkg = LinkedHashMap<String, MutableList<com.pixel.intelligentsearch.core.data.AppShortcutItem>>()
+                                    for (item in filtered) {
+                                        if (item.profileType == com.pixel.intelligentsearch.core.data.ProfileType.PERSONAL) {
+                                            byPkg.getOrPut(item.packageName) { ArrayList(4) }.add(item)
+                                        }
+                                    }
+                                    cachedShortcutsByPackage = byPkg
+                                    _shortcutsRevision.update { it + 1 }
+                                }
+                            }
                         }
                         allAppsChanged()
+                    }
+                }
+            }
+            if (shortcutChangesJob == null) {
+                shortcutChangesJob = scope.launch(ioDispatcher, start = CoroutineStart.UNDISPATCHED) {
+                    profiles.shortcutChanges.collect {
+                        // Mark stale rather than running a full multi-profile shortcut scan in the background on
+                        // every messaging notification; reindexShortcutsIfStale() refreshes lazily on next search open.
+                        shortcutsDirty = true
                     }
                 }
             }

@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -59,15 +60,24 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pixel.intelligentsearch.core.bangs.AiAssistants
 import com.pixel.intelligentsearch.core.data.AppItem
 import com.pixel.intelligentsearch.core.data.ContactItem
 import com.pixel.intelligentsearch.core.data.FileItem
+import com.pixel.intelligentsearch.core.data.ProfileType
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.search.AndroidSettingResult
+import com.pixel.intelligentsearch.core.search.CalendarSearchMatcher
 import com.pixel.intelligentsearch.core.search.ResultKeys
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens
 import com.pixel.intelligentsearch.core.ui.expressive.MatteShell
 import com.pixel.intelligentsearch.core.util.findActivity
@@ -252,6 +262,38 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
         is NavTarget.Result -> when (val item = target.item) {
             is AppItem -> {
                 val otherProfile = item.isOtherProfile()
+                val shortcutsRev by s.viewModel.shortcutsRevision.collectAsStateWithLifecycle()
+                val quickShortcutsEnabled by rememberSetting(SettingsManager.SEARCH_QUICK_SHORTCUTS)
+                val searchTrigger = remember(
+                    item.packageName,
+                    otherProfile,
+                    quickShortcutsEnabled,
+                    s.settingsState.searchWeb,
+                    s.settingsState.searchEngine,
+                    s.settingsState.disabledWebShortcuts,
+                    s.settingsState.customBangsJson,
+                    s.settingsState.hiddenApps
+                ) {
+                    if (otherProfile || !quickShortcutsEnabled) null
+                    else s.viewModel.naturalSearchTriggerFor(item.packageName)
+                }
+                val realShortcuts = remember(
+                    item.packageName,
+                    otherProfile,
+                    shortcutsRev,
+                    searchTrigger,
+                    s.settingsState.searchApps,
+                    s.settingsState.hiddenApps
+                ) {
+                    if (otherProfile) emptyList()
+                    else s.viewModel.shortcutsForPackage(item.packageName)
+                        .filter { it.isSystemShortcut }
+                        .let { list ->
+                            if (searchTrigger != null) list.filterNot { it.displayLabel.equals("Search", ignoreCase = true) }
+                            else list
+                        }
+                        .take(4)
+                }
                 DetailAppIcon(item, s.settingsState.activeIconPack, otherProfile, Modifier.launchIcon(s.launchIcons, LaunchIconKeys.DETAIL))
                 DetailTitle(item.name, item.profileKindLabel())
                 val configuration = LocalConfiguration.current
@@ -264,18 +306,47 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                         s.ui.highlightedKey = null
                         openResult(context, s, item, LaunchSource.tap(LaunchIconKeys.DETAIL))
                     }
+                    if (!otherProfile && searchTrigger != null) {
+                        val isAiApp = AiAssistants.forPackage(item.packageName) != null
+                        DetailAction(
+                            label = if (isAiApp) "Ask ${item.name}" else "Search in ${item.name}",
+                            icon = if (isAiApp) Symbols.Outlined.AutoAwesome else Symbols.Outlined.Search
+                        ) {
+                            val prefix = "$searchTrigger "
+                            s.ui.hasStartedTyping = true
+                            s.ui.isKeyboardDismissedByUser = false
+                            s.ui.textFieldValue = TextFieldValue(prefix, TextRange(prefix.length))
+                            s.viewModel.selectNaturalSearchChip(prefix)
+                            runCatching { s.focusRequester.requestFocus() }
+                            keyboardController?.show()
+                        }
+                    }
                     if (!otherProfile) {
-                        item.actions.forEach { action ->
-                            DetailAction(action.title, Symbols.Outlined.AutoAwesome) {
-                                val intent = Intent(action.action)
-                                if (action.dataUri != null) intent.data = action.dataUri.toUri()
-                                intent.setPackage(item.packageName)
-                                s.openApp(item.packageName, null, null, LaunchSource.tap(LaunchIconKeys.DETAIL)) { launch ->
-                                    intent.sourceBounds = launch.sourceBounds
-                                    intent.addFlags(launch.intentFlags)
-                                    launchSafeIntent(context, intent, launch.options) || run {
-                                        intent.setPackage(null)
-                                        launchSafeIntent(context, intent, launch.options)
+                        if (realShortcuts.isNotEmpty()) {
+                            realShortcuts.forEach { shortcut ->
+                                DetailAction(shortcut.displayLabel, Symbols.Filled.Bolt) {
+                                    s.ui.highlightedKey = null
+                                    launchAppShortcut(context, s, shortcut, LaunchSource.tap(LaunchIconKeys.DETAIL))
+                                }
+                            }
+                        } else {
+                            val fallbackActions = if (searchTrigger != null) {
+                                item.actions.filterNot {
+                                    it.action == Intent.ACTION_SEARCH || it.title.equals("Search", ignoreCase = true)
+                                }
+                            } else {
+                                item.actions
+                            }
+                            fallbackActions.forEach { action ->
+                                DetailAction(action.title, Symbols.Outlined.AutoAwesome) {
+                                    val intent = action.toIntent(item.packageName)
+                                    s.openApp(item.packageName, null, null, LaunchSource.tap(LaunchIconKeys.DETAIL)) { launch ->
+                                        intent.sourceBounds = launch.sourceBounds
+                                        intent.addFlags(launch.intentFlags)
+                                        launchSafeIntent(context, intent, launch.options) || run {
+                                            intent.setPackage(null)
+                                            launchSafeIntent(context, intent, launch.options)
+                                        }
                                     }
                                 }
                             }
@@ -428,11 +499,95 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
         }
         is NavTarget.Notification -> {
             val entry = target.entry
-            AppIconImage(rememberAppIcon(entry.packageName, s.settingsState.activeIconPack), Modifier.size(DETAIL_PICTURE_SIZE)) {
+            AppIconImage(
+                rememberAppIcon(entry.packageName, s.settingsState.activeIconPack),
+                Modifier.size(DETAIL_PICTURE_SIZE).alpha(if (entry.isDismissed) 0.72f else 1f)
+            ) {
                 DetailSymbol(Symbols.Outlined.Notifications)
             }
             DetailTitle(entry.title.ifBlank { entry.appLabel }, notificationDetail(entry, System.currentTimeMillis()))
             DetailActions { DetailAction("Open", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open) }
+        }
+        is NavTarget.NaturalAppSearch -> {
+            val isAiApp = AiAssistants.forBang(target.parsed.bang) != null
+            DetailSymbol(if (isAiApp) Symbols.Outlined.AutoAwesome else Symbols.Outlined.Search)
+            DetailTitle(
+                target.parsed.extractedQuery,
+                if (isAiApp) "Ask ${target.parsed.bang.name}" else "Search in ${target.parsed.bang.name}"
+            )
+            DetailActions {
+                DetailAction(
+                    label = if (isAiApp) "Ask ${target.parsed.bang.name}" else "Search ${target.parsed.bang.name}",
+                    icon = Symbols.AutoMirrored.Outlined.ArrowForward,
+                    emphasized = true,
+                    onClick = open
+                )
+            }
+        }
+        is NavTarget.PlayStoreSearch -> {
+            DetailSymbol(Symbols.Outlined.InstallMobile)
+            DetailTitle(target.query, "Search Google Play")
+            DetailActions {
+                DetailAction("Search Google Play", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open)
+            }
+        }
+        is NavTarget.CalendarEventTarget -> {
+            val event = target.event
+            val torSelected = NetworkPolicy.isTorEngine(s.settingsState.searchEngine)
+            DetailSymbol(Symbols.Outlined.CalendarMonth)
+            DetailTitle(event.title, calendarEventSubtitle(event, System.currentTimeMillis(), s.viewModel.is24HourClock()))
+            DetailActions {
+                DetailAction("Open Event", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open)
+                if (event.meetingUrl.isNotBlank()) {
+                    DetailAction("Join Call", Symbols.Filled.Link) {
+                        s.ui.hasStartedTyping = false
+                        hideKeyboard()
+                        openCalendarExternalUrl(context, s, event.meetingUrl)
+                    }
+                }
+                if (CalendarSearchMatcher.hasPhysicalLocation(event.location)) {
+                    val trimmedLocation = event.location.trim()
+                    DetailAction("Directions", Symbols.Filled.Directions) {
+                        s.ui.hasStartedTyping = false
+                        hideKeyboard()
+                        if (torSelected) {
+                            openCalendarExternalUrl(context, s, CalendarSearchMatcher.directionsWebUrl(trimmedLocation))
+                        } else {
+                            val opened = launchSafeIntent(context, CalendarSearchMatcher.directionsIntent(trimmedLocation))
+                            if (!opened) openCalendarExternalUrl(context, s, CalendarSearchMatcher.directionsWebUrl(trimmedLocation))
+                        }
+                    }
+                }
+            }
+        }
+        is NavTarget.AppShortcut -> {
+            val shortcut = target.shortcut
+            val otherProfile = shortcut.profileType != ProfileType.PERSONAL
+            val iconPx = with(LocalDensity.current) { DETAIL_PICTURE_SIZE.roundToPx() }
+            val appIcon = rememberAppIcon(
+                packageName = shortcut.packageName,
+                iconPack = s.settingsState.activeIconPack,
+                otherProfile = otherProfile,
+                sizePx = iconPx,
+                userHandle = shortcut.userHandle
+            )
+            AppIconImage(
+                appIcon,
+                Modifier.size(DETAIL_PICTURE_SIZE).launchIcon(s.launchIcons, LaunchIconKeys.DETAIL)
+            ) { DetailSymbol(Symbols.Filled.Bolt) }
+            val subtitle = when (shortcut.profileType) {
+                ProfileType.WORK -> "${shortcut.appLabel} · Work"
+                ProfileType.CLONE -> "${shortcut.appLabel} · Clone"
+                else -> shortcut.appLabel
+            }
+            DetailTitle(shortcut.displayLabel, subtitle)
+            DetailActions {
+                DetailAction("Open Shortcut", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true) {
+                    s.ui.highlightedKey = null
+                    hideKeyboard()
+                    launchAppShortcut(context, s, shortcut, LaunchSource.tap(LaunchIconKeys.DETAIL))
+                }
+            }
         }
         is NavTarget.Answer, is NavTarget.Glance -> Unit // shown whole in the list, or as their other forms (OverlayDetailPane)
     }

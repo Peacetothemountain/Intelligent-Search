@@ -98,6 +98,11 @@ class MultiProfileManager @Inject constructor(
      */
     val changedPackages: SharedFlow<Set<String>?> = _changedPackages
 
+    private val _shortcutChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Fires when an app publishes or removes dynamic/manifest/pinned shortcuts. */
+    val shortcutChanges: SharedFlow<Unit> = _shortcutChanges
+
     /** Monotonic counter bumped on bulk package availability events so [com.pixel.intelligentsearch.core.search.CorpusIndexManager] triggers a full rescan. */
     internal val fullRescanVersion = AtomicLong(0L)
 
@@ -177,6 +182,14 @@ class MultiProfileManager @Inject constructor(
         override fun onPackagesUnsuspended(packageNames: Array<out String>, user: UserHandle) {
             packageNames.forEach { SystemDataProvider.appChanged(it, user) }
             notifyPackageChanged(packageNames.toSet().ifEmpty { null })
+        }
+
+        override fun onShortcutsChanged(
+            packageName: String,
+            shortcuts: MutableList<android.content.pm.ShortcutInfo>,
+            user: UserHandle
+        ) {
+            _shortcutChanges.tryEmit(Unit)
         }
     }
 

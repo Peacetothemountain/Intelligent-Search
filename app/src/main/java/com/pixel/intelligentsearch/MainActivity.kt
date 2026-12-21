@@ -44,6 +44,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
     lateinit var historyDao: dagger.Lazy<com.pixel.intelligentsearch.core.data.HistoryDao>
 
     private val searchViewModel: SearchViewModel by viewModels()
+    private var openPacingHandle: com.pixel.intelligentsearch.core.ui.WindowFramePacing.PacingHandle? = null
     private val adpfThermalManager by lazy { com.pixel.intelligentsearch.core.performance.ADPFThermalManager.getInstance(this) }
     private val frameMetricsMonitor by lazy { com.pixel.intelligentsearch.core.performance.FrameMetricsMonitor(adpfThermalManager) }
     private var perfMonitoringAttached = false
@@ -411,6 +412,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             searchViewModel.onQueryChanged("")
         }
         window.decorView.removeCallbacks(attachPerfMonitoring)
+        releaseOpenPacing()
         if (perfMonitoringAttached) {
             perfMonitoringAttached = false
             frameMetricsMonitor.detach()
@@ -755,7 +757,8 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         // Intentionally NOT setShowWhenLocked(true): the overlay surfaces contacts, files and
         // history, so Android must require device unlock before it is shown from the keyguard.
         if (!startInDiscover) {
-            com.pixel.intelligentsearch.core.ui.WindowFramePacing.setHighRefreshRateCategory(this)
+            openPacingHandle?.release()
+            openPacingHandle = com.pixel.intelligentsearch.core.ui.WindowFramePacing.acquireHighRefreshRate(this)
         }
         applySoftInputMode(keyboardVisible = keyboardVisibleOnOpen(prefs))
         super.onCreate(savedInstanceState)
@@ -835,6 +838,18 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             // Skip creating SearchViewModel eagerly before setContent when no calculator shortcut extra is present (default is false).
             if (savedInstanceState == null && hasBooleanOrStringTrueExtra(launchIntent, com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR)) {
                 applyCalculatorRequest(launchIntent)
+            }
+            if (savedInstanceState != null) {
+                val restoredQuery = savedInstanceState.getString(STATE_ACTIVE_QUERY).orEmpty()
+                if (restoredQuery.isNotEmpty() && searchViewModel.uiState.value.query.isEmpty()) {
+                    val restoredConfirmed = savedInstanceState.getBoolean(STATE_QUERY_CONFIRMED, true)
+                    if (restoredConfirmed) searchViewModel.onQueryChanged(restoredQuery)
+                    else searchViewModel.seedQuery(restoredQuery)
+                }
+                if (savedInstanceState.getBoolean(STATE_CALCULATOR_KEYBOARD, false)) {
+                    if (!searchViewModel.calculatorKeyboard.value) searchViewModel.setCalculatorKeyboard(true)
+                    applySoftInputMode(keyboardVisible = false)
+                }
             }
             clearConsumedOneShotExtras()
         } else {
@@ -1080,6 +1095,11 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         !startInDiscover &&
             !com.pixel.intelligentsearch.feature.settings.TutorialManager.isTutorialActive(prefs) &&
             com.pixel.intelligentsearch.feature.search.keyboardUpOnOpen(prefs)
+
+    internal fun releaseOpenPacing() {
+        openPacingHandle?.release()
+        openPacingHandle = null
+    }
 
     private fun applySoftInputMode(keyboardVisible: Boolean) {
         @Suppress("DEPRECATION")
@@ -1646,6 +1666,16 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_AWAITING_SPEECH, awaitingSpeech)
         outState.putBoolean(STATE_KEPT_OPEN_FOR_LOCAL_QUERY, keptOpenForLocalQuery)
+        if (!startInDiscover) {
+            val activeQuery = searchViewModel.uiState.value.query
+            if (activeQuery.isNotEmpty()) {
+                outState.putString(STATE_ACTIVE_QUERY, activeQuery)
+                outState.putBoolean(STATE_QUERY_CONFIRMED, searchViewModel.queryConfirmed.value)
+            }
+            if (searchViewModel.calculatorKeyboard.value) {
+                outState.putBoolean(STATE_CALCULATOR_KEYBOARD, true)
+            }
+        }
         if (pendingDiscoverWidgetId != 0) {
             outState.putInt(STATE_PENDING_DISCOVER_WIDGET_ID, pendingDiscoverWidgetId)
             pendingDiscoverWidgetProvider?.let { outState.putString(STATE_PENDING_DISCOVER_WIDGET_PROVIDER, it) }
@@ -1743,6 +1773,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         /** Whether a recreated search is still waiting for its speech recognizer's words ([awaitingSpeech]). */
         private const val STATE_AWAITING_SPEECH = "awaiting_speech"
         private const val STATE_KEPT_OPEN_FOR_LOCAL_QUERY = "kept_open_for_local_query"
+        private const val STATE_ACTIVE_QUERY = "active_query"
+        private const val STATE_QUERY_CONFIRMED = "query_confirmed"
+        private const val STATE_CALCULATOR_KEYBOARD = "calculator_keyboard"
         private const val STATE_PENDING_DISCOVER_WIDGET_ID = "pending_discover_widget_id"
         private const val STATE_PENDING_DISCOVER_WIDGET_PROVIDER = "pending_discover_widget_provider"
         private const val STATE_PENDING_DISCOVER_REPLACE_CARD_ID = "pending_discover_replace_card_id"

@@ -296,6 +296,9 @@ class App : Application() {
             if (includeWidgetBitmaps) {
                 com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.clear()
                 com.pixel.intelligentsearch.core.ui.clearFestiveShaderPools()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    com.pixel.intelligentsearch.feature.search.today.VoiceNebulaShaders.clearIfInitialized()
+                }
             } else {
                 com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.trimIdle()
             }
@@ -738,6 +741,12 @@ class App : Application() {
     private fun warmupServices() {
         appScope.get().launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
+                // Ensure ADPF thermal monitoring is active even on cold starts into SettingsActivity,
+                // GeminiOverlayActivity, or VoiceNebulaActivity (not only when MainActivity opens).
+                runCatching {
+                    val adpf = ADPFThermalManager.getInstance(this@App)
+                    if (hasVisibleUi) adpf.onAppForeground() else adpf.onAppBackground()
+                }
                 DynamicThemeDetector.ensureObserverRegistered(this@App)
                 DynamicThemeDetector.getThemeState(this@App)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -791,6 +800,7 @@ class App : Application() {
                         runCatching {
                             com.pixel.intelligentsearch.feature.search.prewarmListeningFieldShader()
                             com.pixel.intelligentsearch.feature.search.today.prewarmIdleGlowShaders()
+                            com.pixel.intelligentsearch.feature.search.today.prewarmVoiceNebulaShader()
                             com.pixel.intelligentsearch.feature.tabs.ui.prewarmProgressiveBlurShader()
                             if (prewarmMatrix) {
                                 com.pixel.intelligentsearch.feature.search.prewarmMatrixSparkleShader()

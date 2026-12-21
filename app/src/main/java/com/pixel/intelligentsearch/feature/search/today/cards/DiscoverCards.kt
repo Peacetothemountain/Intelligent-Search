@@ -20,10 +20,18 @@ import kotlinx.coroutines.flow.StateFlow
  * have a small design that re-forms around a Material shape. [minCardDp] is the narrowest the full card design still
  * reads well at.
  */
-internal enum class CardKind(val key: String, val builtIn: Boolean, val shaped: Boolean, val label: String, val minCardDp: Int) {
+internal enum class CardKind(
+    val key: String,
+    val builtIn: Boolean,
+    val shaped: Boolean,
+    val label: String,
+    val minCardDp: Int,
+    val optIn: Boolean = false
+) {
     UP_NEXT("up_next", true, true, "Up next", 280),
     REST_OF_DAY("rest_of_day", true, true, "Rest of your day", 290),
     WEATHER("weather", true, true, "Weather ahead", 270),
+    WEATHER_DIAL("weather_dial", true, true, "Weather dial", 280, optIn = true),
     TILES("tiles", true, true, "Timer, alarm and package", 290),
     NOW_PLAYING("now_playing", true, true, "Now playing", 250),
     CATCH_UP("catch_up", true, true, "Catch up", 260),
@@ -39,8 +47,11 @@ internal enum class CardKind(val key: String, val builtIn: Boolean, val shaped: 
     companion object {
         fun of(key: String): CardKind? = entries.firstOrNull { it.key == key }
 
-        /** The built-in cards in today's page order: Discover's default layout. */
+        /** The default built-in cards in today's page order: Discover's default layout. */
         val PAGE_ORDER = listOf(UP_NEXT, REST_OF_DAY, WEATHER, TILES, NOW_PLAYING, CATCH_UP, CONTROLS, PHONE, LEFT_OFF, WORD, YEAR, TOMORROW)
+
+        /** Every built-in card, including opt-in options (like [WEATHER_DIAL]) offered in Add / Organize / Replace sheets. */
+        val ALL_BUILT_IN = listOf(UP_NEXT, REST_OF_DAY, WEATHER, WEATHER_DIAL, TILES, NOW_PLAYING, CATCH_UP, CONTROLS, PHONE, LEFT_OFF, WORD, YEAR, TOMORROW)
     }
 }
 

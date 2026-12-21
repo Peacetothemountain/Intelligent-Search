@@ -1465,7 +1465,8 @@ internal class DiscoverEditState(
     internal fun setBuiltInVisible(kind: CardKind, visible: Boolean) {
         if (!kind.builtIn) return
         if (visible) {
-            if (kind !in layout.hidden) return
+            val alreadyPresent = layout.cards.any { it.kind == kind }
+            if (kind !in layout.hidden && alreadyPresent) return
             val spec = CardSpec(id = kind.key, kind = kind)
             commit(DiscoverLayout(layout.cards.filter { it.id != spec.id } + spec, layout.hidden - kind))
             announce("${kind.label} shown")

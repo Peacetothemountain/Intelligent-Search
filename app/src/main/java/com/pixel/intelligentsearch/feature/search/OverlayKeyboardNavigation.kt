@@ -31,12 +31,17 @@ import com.pixel.intelligentsearch.core.ai.AiAnswers
 import com.pixel.intelligentsearch.core.ai.AiProvider
 import com.pixel.intelligentsearch.core.answers.LiveAnswer
 import com.pixel.intelligentsearch.core.bangs.AiAssistants
+import com.pixel.intelligentsearch.core.bangs.NaturalAppSearch
+import com.pixel.intelligentsearch.core.bangs.ParsedBangQuery
 import com.pixel.intelligentsearch.core.data.AppItem
+import com.pixel.intelligentsearch.core.data.AppShortcutItem
+import com.pixel.intelligentsearch.core.data.CalendarEvent
 import com.pixel.intelligentsearch.core.data.ContactItem
 import com.pixel.intelligentsearch.core.data.FileItem
 import com.pixel.intelligentsearch.core.data.FileTypeGroup
 import com.pixel.intelligentsearch.core.data.WebSuggestion
 import com.pixel.intelligentsearch.core.search.AndroidSettingResult
+import com.pixel.intelligentsearch.core.search.CalendarSearchMatcher
 import com.pixel.intelligentsearch.core.search.ResultKeys
 import com.pixel.intelligentsearch.core.search.SearchScope
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveCornerTokens
@@ -91,6 +96,18 @@ internal sealed interface NavTarget {
 
     /** An item in the At a Glance card: opens what it is about ([openGlanceItem]). */
     data class Glance(val item: GlanceItem) : NavTarget
+
+    /** Zero-syntax `"<app/service> <query>"` search (e.g. `"youtube sourdough"`). */
+    data class NaturalAppSearch(val parsed: ParsedBangQuery) : NavTarget
+
+    /** 1-tap Google Play Store search fallback when zero local matches exist. */
+    data class PlayStoreSearch(val query: String) : NavTarget
+
+    /** A matching local Calendar event: opens the event in the Calendar app. */
+    data class CalendarEventTarget(val event: CalendarEvent) : NavTarget
+
+    /** A matching in-app shortcut: launches via `LauncherApps` or its curated intent. */
+    data class AppShortcut(val shortcut: AppShortcutItem) : NavTarget
 }
 
 /** The main action of an instant answer's card. */
@@ -260,10 +277,16 @@ internal object ResultListKeys {
     const val UNCONFIRMED_QUERY_BANNER = "unconfirmed_query_banner"
     /** Clean zero-results empty state card. */
     const val EMPTY_STATE = "empty_search_state"
+    /** Zero-syntax `"<app/service> <query>"` action row. */
+    const val NATURAL_APP_SEARCH = "natural_app_search"
+    /** 1-tap Google Play Store search fallback row. */
+    const val PLAY_STORE_SEARCH = "play_store_search"
 
     fun directAction(action: DirectAction) = "direct_action_${action.title}_${action.subtitle}"
     fun recent(query: String) = "recent_$query"
     fun app(app: AppItem) = LaunchIconKeys.app(app)
+    fun appShortcut(shortcut: AppShortcutItem) = "shortcut_${shortcut.uniqueKey}"
+    fun calendarEvent(event: CalendarEvent) = "calendar_${event.eventId}_${event.beginMillis}"
     fun setting(setting: AndroidSettingResult) = "android_setting_${setting.id}"
     fun suggestion(query: String) = "sugg_$query"
     fun contact(contact: ContactItem) = "contact_${contact.lookupUri.ifBlank { "${contact.name}_${contact.phoneNumber}" }}"
@@ -296,6 +319,8 @@ internal data class NavSources(
     val scopeWebQuery: String? = null,
     val spellingSuggestion: String? = null,
     val directActions: List<DirectAction> = emptyList(),
+    /** Zero-syntax `"<app/service> <query>"` search action. */
+    val naturalAppSearch: ParsedBangQuery? = null,
     /** AI Answers' offer for the query's question, shown as the "Ask" row while there is no [aiAnswer]. */
     val aiAsk: Pair<AiProvider, String>? = null,
     /** The AI answer for this query, whose card's main action is "Continue in". */
@@ -306,8 +331,14 @@ internal data class NavSources(
     val pinned: List<Any> = emptyList(),
     val recents: List<String> = emptyList(),
     val answers: List<Pair<String, AnswerAction>> = emptyList(),
+    /** Matching local Calendar events, placed before generic web suggestions. */
+    val calendarEvents: List<CalendarEvent> = emptyList(),
     val sectionOrder: List<String> = emptyList(),
     val apps: List<AppItem> = emptyList(),
+    /** Matching in-app shortcuts rendered inside the Apps section. */
+    val appShortcuts: List<AppShortcutItem> = emptyList(),
+    /** 1-tap Google Play Store fallback query when no local apps/results matched. */
+    val playStoreQuery: String? = null,
     val androidSettings: List<AndroidSettingResult> = emptyList(),
     /** Dedicated fallback web search query when web search is enabled and no identical suggestion leads [suggestions]. */
     val fallbackWebQuery: String? = null,
@@ -332,6 +363,7 @@ internal data class NavSources(
         }
         spellingSuggestion?.let { single(ResultListKeys.DID_YOU_MEAN, NavTarget.Correction(it)) }
         directActions.distinctBy(ResultListKeys::directAction).forEach { single(ResultListKeys.directAction(it), NavTarget.Action(it)) }
+        naturalAppSearch?.let { single(ResultListKeys.NATURAL_APP_SEARCH, NavTarget.NaturalAppSearch(it)) }
         val answer = aiAnswer
         if (answer != null) {
             val action = when (answer) {
@@ -357,9 +389,17 @@ internal data class NavSources(
         recents.distinct().forEach { single(ResultListKeys.recent(it), NavTarget.WebQuery(it, isRecent = true)) }
         answers.forEach { (key, action) -> single(key, NavTarget.Answer(action)) }
         for (section in sectionOrder) when (section) {
-            "apps" -> if (apps.isNotEmpty()) add(apps.distinctBy(ResultListKeys::app).map { app ->
-                NavStop(ResultListKeys.inRow(ResultListKeys.APPS_ROW, ResultListKeys.app(app)), ResultListKeys.APPS_ROW, NavTarget.Result(app, LaunchIconKeys.app(app)))
-            })
+            "calendar" -> calendarEvents.distinctBy(ResultListKeys::calendarEvent).forEach {
+                single(ResultListKeys.calendarEvent(it), NavTarget.CalendarEventTarget(it))
+            }
+            "apps" -> {
+                if (apps.isNotEmpty()) add(apps.distinctBy(ResultListKeys::app).map { app ->
+                    NavStop(ResultListKeys.inRow(ResultListKeys.APPS_ROW, ResultListKeys.app(app)), ResultListKeys.APPS_ROW, NavTarget.Result(app, LaunchIconKeys.app(app)))
+                })
+                appShortcuts.distinctBy(ResultListKeys::appShortcut).forEach {
+                    single(ResultListKeys.appShortcut(it), NavTarget.AppShortcut(it))
+                }
+            }
             "android_settings" -> androidSettings.distinctBy(ResultListKeys::setting).forEach { single(ResultListKeys.setting(it), NavTarget.Result(it)) }
             "web" -> {
                 fallbackWebQuery?.let { single(ResultListKeys.FALLBACK_WEB_SEARCH, NavTarget.WebQuery(it)) }
@@ -379,6 +419,7 @@ internal data class NavSources(
                 files.distinctBy(ResultListKeys::file).forEach { single(ResultListKeys.file(it), NavTarget.Result(it)) }
             }
         }
+        playStoreQuery?.let { single(ResultListKeys.PLAY_STORE_SEARCH, NavTarget.PlayStoreSearch(it)) }
         notifications.distinctBy { it.key }.forEach { single(ResultListKeys.notification(it), NavTarget.Notification(it)) }
     }
 }
@@ -446,6 +487,44 @@ internal fun calculatorAppIntent(context: android.content.Context): Intent? =
     Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR)
         .takeIf { runCatching { context.packageManager.resolveActivity(it, 0) }.getOrNull() != null }
 
+/**
+ * Shared single-source-of-truth check for the 1-tap `"Search Google Play for «query»"` row, used by both
+ * [navSources] and [OverlaySearchResults] so visual layout and keyboard navigation never drift.
+ */
+internal fun playStoreSearchQuery(s: OverlayScope): String? {
+    if (!s.queryConfirmed) return null
+    val uiState = s.resultsUiState
+    val settings = s.settingsState
+    if ("com.android.vending" in settings.hiddenApps) return null
+    val hasLocalMatches = s.bestMatch != null ||
+        (settings.searchApps && s.filteredApps.isNotEmpty()) ||
+        (settings.searchApps && uiState.appShortcuts.isNotEmpty()) ||
+        (settings.searchContacts && s.filteredContacts.isNotEmpty()) ||
+        (settings.searchFiles && (s.filteredFiles.isNotEmpty() || uiState.fileTypeFilter != null)) ||
+        uiState.androidSettings.isNotEmpty() ||
+        uiState.calendarEvents.isNotEmpty() ||
+        s.notificationHits.isNotEmpty()
+    val hasSpecialResults = uiState.detectedBangQuery != null ||
+        uiState.naturalAppSearch != null ||
+        uiState.mathResult != null ||
+        uiState.instantAnswer != null ||
+        uiState.liveAnswer?.takeIf { it.query == uiState.query } != null ||
+        uiState.systemToggle != null ||
+        uiState.volumeSlider != null ||
+        uiState.directActions.isNotEmpty() ||
+        uiState.askAi != null ||
+        s.hasAiAnswer
+    return NaturalAppSearch.playStoreFallbackQuery(
+        query = uiState.query,
+        searchApps = settings.searchApps,
+        searchWeb = settings.searchWeb,
+        torSelected = com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(settings.searchEngine),
+        isScoped = uiState.scoped != null,
+        hasLocalMatches = hasLocalMatches,
+        hasSpecialResults = hasSpecialResults
+    )
+}
+
 /** What the keyboard can reach in the overlay [s] shows now, mirroring OverlaySearchResults' sections. */
 internal fun navSources(s: OverlayScope): NavSources {
     val uiState = s.resultsUiState
@@ -475,6 +554,7 @@ internal fun navSources(s: OverlayScope): NavSources {
         },
         spellingSuggestion = uiState.spellingSuggestion,
         directActions = uiState.directActions,
+        naturalAppSearch = if (query.isNotEmpty() && uiState.scoped == null) uiState.naturalAppSearch else null,
         aiAsk = uiState.askAi?.let { provider -> AiAnswers.questionIn(query)?.let { provider to it } },
         aiAnswer = s.aiAnswerNav,
         glance = if (query.isEmpty()) s.glanceItems else emptyList(),
@@ -482,8 +562,11 @@ internal fun navSources(s: OverlayScope): NavSources {
         pinned = if (query.isEmpty()) uiState.pinned else emptyList(),
         recents = if (settings.searchPreviousSearches && query.isEmpty()) s.distinctRecents else emptyList(),
         answers = answers,
-        sectionOrder = resultSectionOrder(s.appWeight, s.webWeight, s.contactWeight, s.fileWeight, uiState.androidSettings.any { it.isStrongMatch }),
+        calendarEvents = if (query.isNotEmpty() && uiState.scoped == null) uiState.calendarEvents else emptyList(),
+        sectionOrder = overlaySectionOrder(s.appWeight, s.webWeight, s.contactWeight, s.fileWeight, uiState.androidSettings.any { it.isStrongMatch }),
         apps = if (settings.searchApps) s.filteredApps else emptyList(),
+        appShortcuts = if (settings.searchApps && query.isNotEmpty() && uiState.scoped == null) uiState.appShortcuts else emptyList(),
+        playStoreQuery = playStoreSearchQuery(s),
         androidSettings = if (query.isNotEmpty()) uiState.androidSettings else emptyList(),
         fallbackWebQuery = fallbackWebQuery(query, settings.searchWeb, uiState.scoped != null, webSuggestions),
         suggestions = webSuggestions,
@@ -535,6 +618,67 @@ internal fun directActionMissingAppMessage(action: DirectAction): String = when 
     "media" -> "Install a music app to play this."
     "search" -> NO_WEB_SEARCH_APP_MESSAGE
     else -> "No app on this phone can open this."
+}
+
+/**
+ * Launches a matched zero-syntax app search (`"youtube sourdough"`, `"amazon usb c"`).
+ * Under Tor, routes strictly through Tor Browser using the bang's validated HTTPS URL and never launches native apps.
+ */
+internal fun launchNaturalAppSearch(
+    context: Context,
+    viewModel: SearchViewModel,
+    ui: OverlayUiState,
+    settingsState: com.pixel.intelligentsearch.core.data.IntelligentSearchSettings,
+    parsed: ParsedBangQuery
+) {
+    ui.hasStartedTyping = false
+    viewModel.confirmQuery()
+    val engine = settingsState.searchEngine
+    if (com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(engine)) {
+        val webAddress = viewModel.naturalAppSearchWebAddress(parsed)
+        when (val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, webAddress, engine)) {
+            is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open -> {
+                viewModel.addSearchHistory(parsed.rawQuery)
+                viewModel.onQueryChanged("")
+                if (!launchSafeIntent(context, launch.intent)) ui.showTorInstallPopup = true
+            }
+            else -> ui.showTorInstallPopup = true
+        }
+        return
+    }
+    val intent = viewModel.dispatchNaturalAppSearchIntent(parsed)
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    viewModel.addSearchHistory(parsed.rawQuery)
+    viewModel.onQueryChanged("")
+    if (!launchSafeIntent(context, intent)) {
+        android.widget.Toast.makeText(context, NO_WEB_SEARCH_APP_MESSAGE, android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+internal fun launchNaturalAppSearch(
+    context: Context,
+    s: OverlayScope,
+    parsed: ParsedBangQuery
+) = launchNaturalAppSearch(context, s.viewModel, s.ui, s.settingsState, parsed)
+
+/** Opens Google Play Store search for [query] (never called while Tor is the selected search engine). */
+internal fun launchPlayStoreSearch(
+    context: Context,
+    s: OverlayScope,
+    query: String
+) {
+    if (com.pixel.intelligentsearch.core.security.NetworkPolicy.isTorEngine(s.settingsState.searchEngine)) {
+        s.ui.showTorInstallPopup = true
+        return
+    }
+    s.ui.hasStartedTyping = false
+    s.viewModel.confirmQuery()
+    s.viewModel.addSearchHistory(query)
+    s.viewModel.onQueryChanged("")
+    val intent = NaturalAppSearch.playStoreSearchIntent(context, query)
+    if (!launchSafeIntent(context, intent)) {
+        android.widget.Toast.makeText(context, NO_WEB_SEARCH_APP_MESSAGE, android.widget.Toast.LENGTH_SHORT).show()
+    }
 }
 
 /** Opens [target] as tapping its row (or its card's main button) would. */
@@ -599,6 +743,18 @@ internal fun openNavTarget(context: Context, s: OverlayScope, target: NavTarget)
             s.ui.hasStartedTyping = false
             openGlanceItem(context, target.item)
         }
+        is NavTarget.NaturalAppSearch -> launchNaturalAppSearch(context, s, target.parsed)
+        is NavTarget.PlayStoreSearch -> launchPlayStoreSearch(context, s, target.query)
+        is NavTarget.CalendarEventTarget -> {
+            s.ui.hasStartedTyping = false
+            launchSafeIntent(context, CalendarSearchMatcher.openEventIntent(target.event))
+        }
+        is NavTarget.AppShortcut -> launchAppShortcut(
+            context = context,
+            s = s,
+            shortcut = target.shortcut,
+            source = LaunchSource.keyboard(ResultListKeys.appShortcut(target.shortcut))
+        )
     }
 }
 

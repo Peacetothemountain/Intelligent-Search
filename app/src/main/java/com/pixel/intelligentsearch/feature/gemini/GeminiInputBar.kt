@@ -12,9 +12,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import com.pixel.intelligentsearch.core.ai.AiProvider
+import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import com.pixel.intelligentsearch.core.ui.decodeSampledBitmap
+import com.pixel.intelligentsearch.feature.search.AI_REPORT_ADDRESS
 import com.pixel.intelligentsearch.feature.search.MarkdownBlock
+import com.pixel.intelligentsearch.feature.search.ReportAiAnswerDialog
+import com.pixel.intelligentsearch.feature.search.aiAnswerReportIntent
 import com.pixel.intelligentsearch.feature.search.parseMarkdownBlocks
+import com.pixel.intelligentsearch.feature.search.rememberAiModel
 import com.pixel.intelligentsearch.feature.search.renderMarkdownTextBlock
 import com.pixel.intelligentsearch.feature.settings.IconButton
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +92,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -1469,11 +1475,30 @@ private fun GeminiAnswerContent(
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val animationsEnabled by rememberAnimationsEnabled()
+    val model = rememberAiModel(answerState.provider)
+    var reported by rememberSaveable(answerState.provider, answerState.question) { mutableStateOf(false) }
+    var reporting by remember { mutableStateOf(false) }
     var isExpanded by remember(answerState.provider, answerState.question) { mutableStateOf(false) }
-    val blocks = remember(answerState) {
-        if (answerState is AiAnswerState.Answer) parseMarkdownBlocks(answerState.text) else emptyList()
+    if (reporting && answerState is AiAnswerState.Answer) {
+        ReportAiAnswerDialog(
+            onDismiss = { reporting = false },
+            onReport = { reason ->
+                reporting = false
+                reported = true
+                if (!launchSafeIntent(context, aiAnswerReportIntent(answerState, model, reason))) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "No email app found. Send your report to $AI_REPORT_ADDRESS.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        )
     }
-    val isExpandable = answerState is AiAnswerState.Answer && (
+    val blocks = remember(answerState, reported) {
+        if (answerState is AiAnswerState.Answer && !reported) parseMarkdownBlocks(answerState.text) else emptyList()
+    }
+    val isExpandable = answerState is AiAnswerState.Answer && !reported && (
         answerState.text.length >= ANSWER_EXPAND_CHAR_THRESHOLD ||
             answerState.text.count { it == '\n' } >= ANSWER_EXPAND_NEWLINE_THRESHOLD
         )
@@ -1520,61 +1545,70 @@ private fun GeminiAnswerContent(
                         color = scheme.primary
                     )
                 }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = maxBodyHeight)
-                        .verticalScroll(rememberScrollState())
-                        .then(
-                            if (answerState.done) {
-                                Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                            } else {
-                                Modifier
-                            }
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SelectionContainer {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            blocks.forEach { block ->
-                                when (block) {
-                                    is MarkdownBlock.CodeBlock -> GeminiCodeBlockCard(
-                                        block = block,
-                                        onCopy = { onCopyAnswer(block.code) }
-                                    )
-                                    is MarkdownBlock.TextBlock -> {
-                                        val styled = remember(
-                                            block,
-                                            scheme.surfaceContainerHighest,
-                                            scheme.primary,
-                                            openLink
-                                        ) {
-                                            renderMarkdownTextBlock(
-                                                block = block,
-                                                codeBackground = scheme.surfaceContainerHighest,
-                                                linkColor = scheme.primary,
-                                                onOpenUrl = openLink
+                if (reported) {
+                    Text(
+                        text = "You reported this answer, so it's hidden.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = maxBodyHeight)
+                            .verticalScroll(rememberScrollState())
+                            .then(
+                                if (answerState.done) {
+                                    Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SelectionContainer {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                blocks.forEach { block ->
+                                    when (block) {
+                                        is MarkdownBlock.CodeBlock -> GeminiCodeBlockCard(
+                                            block = block,
+                                            onCopy = { onCopyAnswer(block.code) }
+                                        )
+                                        is MarkdownBlock.TextBlock -> {
+                                            val styled = remember(
+                                                block,
+                                                scheme.surfaceContainerHighest,
+                                                scheme.primary,
+                                                openLink
+                                            ) {
+                                                renderMarkdownTextBlock(
+                                                    block = block,
+                                                    codeBackground = scheme.surfaceContainerHighest,
+                                                    linkColor = scheme.primary,
+                                                    onOpenUrl = openLink
+                                                )
+                                            }
+                                            Text(
+                                                text = styled,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = scheme.onSurface
                                             )
                                         }
-                                        Text(
-                                            text = styled,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = scheme.onSurface
-                                        )
                                     }
                                 }
                             }
                         }
-                    }
-                    if (answerState.done && answerState.truncated) {
-                        Text(
-                            text = "Answer was cut short.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant
-                        )
+                        if (answerState.done && answerState.truncated) {
+                            Text(
+                                text = "Answer was cut short.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 if (isExpandable || answerState.done) {
@@ -1600,7 +1634,7 @@ private fun GeminiAnswerContent(
                                 Text(if (isExpanded) "Collapse" else "Expand")
                             }
                         }
-                        if (answerState.done) {
+                        if (answerState.done && !reported) {
                             TextButton(
                                 onClick = { onCopyAnswer(answerState.text) },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -1609,6 +1643,8 @@ private fun GeminiAnswerContent(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Copy")
                             }
+                        }
+                        if (answerState.done) {
                             TextButton(
                                 onClick = { onContinueInGemini(answerState.question) },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -1616,6 +1652,16 @@ private fun GeminiAnswerContent(
                                 Icon(Symbols.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Open in ${answerState.provider.displayName}")
+                            }
+                        }
+                        if (answerState.done && !reported) {
+                            TextButton(
+                                onClick = { reporting = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Symbols.Outlined.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Report")
                             }
                         }
                     }

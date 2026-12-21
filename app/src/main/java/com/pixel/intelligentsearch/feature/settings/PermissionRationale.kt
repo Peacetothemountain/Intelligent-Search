@@ -315,17 +315,17 @@ internal fun contactsAllowed(context: android.content.Context): Boolean =
 
 /** What At a Glance's Calendar Events and Discover's event cards say before Android asks for the calendar. */
 internal const val CALENDAR_RATIONALE =
-    "Intelligent Search needs your calendar to show your upcoming events in At a Glance and on Discover. Your " +
-        "calendar stays on your phone, except your next event's address if you turn on Leave-By Time, which " +
-        "Android's own map lookup finds to tell you when to leave."
+    "Intelligent Search needs your calendar to search your events and show upcoming ones in At a Glance and on " +
+        "Discover. Your calendar stays on your phone, except your next event's address if you turn on Leave-By " +
+        "Time, which Android's own map lookup finds to tell you when to leave."
 
 private val CALENDAR_PROMPT = PermissionPrompt(
     permission = Manifest.permission.READ_CALENDAR,
     askTitle = "Allow Calendar Access?",
     askText = CALENDAR_RATIONALE,
     offTitle = "Calendar Access Is Off",
-    offText = "Calendar access for Intelligent Search is turned off. Allow it in Android settings to see your " +
-        "upcoming events in At a Glance and on Discover."
+    offText = "Calendar access for Intelligent Search is turned off. Allow it in Android settings to search your " +
+        "events and see upcoming ones in At a Glance and on Discover."
 )
 
 /** The calendar, asked only as At a Glance's Calendar Events is turned on (setup no longer asks for it). */

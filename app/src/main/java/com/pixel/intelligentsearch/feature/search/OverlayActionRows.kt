@@ -6,7 +6,6 @@ import com.pixel.intelligentsearch.core.ui.AnswerChips
 import com.pixel.intelligentsearch.core.ui.AnswerChip
 import com.pixel.intelligentsearch.core.ui.AnswerCard
 import com.pixel.intelligentsearch.core.ui.copyAnswerText
-import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveLoadingIndicator
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -221,7 +220,7 @@ internal fun AiAnswerCard(
             }
         )
     }
-    val blocks = remember(state) {
+    val blocks = remember(state, reported) {
         if (state is AiAnswerState.Answer && !reported) parseMarkdownBlocks(state.text) else emptyList()
     }
     val isLongAnswer = state is AiAnswerState.Answer && state.done && !reported && (
@@ -232,13 +231,25 @@ internal fun AiAnswerCard(
     val isStreaming = state is AiAnswerState.Asking || (state is AiAnswerState.Answer && !state.done)
     val animate by rememberAnimationsEnabled()
 
+    val liveMedallionMode = when {
+        state is AiAnswerState.Asking -> com.pixel.intelligentsearch.core.ui.ParticlePresenceMode.Converging
+        state is AiAnswerState.Answer && !state.done -> com.pixel.intelligentsearch.core.ui.ParticlePresenceMode.DraftingMobius
+        else -> null
+    }
+    val headerBadge = remember(liveMedallionMode) {
+        liveMedallionMode?.let { mode ->
+            @Composable { com.pixel.intelligentsearch.core.ui.ParticlePresenceMedallion(mode = mode) }
+        }
+    }
+
     AnswerCard(modifier) {
         AnswerHeader(
             icon = Symbols.Filled.AutoAwesome,
             label = state.provider.displayName.uppercase(),
             title = state.question,
             subtitle = model,
-            tone = AnswerTone.Primary
+            tone = AnswerTone.Primary,
+            badge = headerBadge
         )
         Spacer(modifier = Modifier.height(12.dp))
         when (state) {
@@ -363,20 +374,16 @@ internal fun AiAnswerCard(
 
 @Composable
 private fun AiThinkingRow(providerName: String) {
-    Row(
+    // The header medallion already carries the live Converging animation; keep the body row calm
+    // and readable without a competing second spinner.
+    Text(
+        text = "Asking $providerName…",
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
             .fillMaxWidth()
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        ExpressiveLoadingIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-        Text(
-            text = "Asking $providerName…",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+            .semantics { liveRegion = LiveRegionMode.Polite }
+    )
 }
 
 @Composable
@@ -720,7 +727,7 @@ internal fun aiAnswerReportIntent(answer: AiAnswerState.Answer, model: String, r
 
 /** Asks why an AI answer is being reported; [onReport] gets the reason. */
 @Composable
-private fun ReportAiAnswerDialog(onDismiss: () -> Unit, onReport: (AiReportReason) -> Unit) {
+internal fun ReportAiAnswerDialog(onDismiss: () -> Unit, onReport: (AiReportReason) -> Unit) {
     var reason by remember { mutableStateOf(AiReportReason.Offensive) }
     AlertDialog(
         onDismissRequest = onDismiss,

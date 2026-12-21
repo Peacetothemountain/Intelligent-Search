@@ -349,13 +349,13 @@ internal const val UNREADABLE_KEY_WARNING_TEXT = "Key Can't Be Read."
 private const val MASKED_KEY_PLACEHOLDER = "••••••••••••"
 
 private fun missingKeySubtitle(provider: AiProvider): String =
-    "Add Your ${provider.displayName} API Key Below to Ask."
+    "Add Your ${provider.apiKeyName} API Key Below to Ask."
 
 private fun keyEntrySupportingText(provider: AiProvider): String =
     "Create One at ${provider.keyPage}."
 
 private fun privacySubtitle(provider: AiProvider): String =
-    "Only the Question You Tap Ask on Is Sent to ${provider.host} over HTTPS. Your Key Goes Only There."
+    "Only the Question You Tap Ask on Is Sent over HTTPS, to ${provider.host} or Another Provider You Saved a Key for if It Can't Answer. Each Key Goes Only to Its Provider."
 
 private fun unsupportedSpeedSubtitle(provider: AiProvider): String {
     val fastSpecs = provider.specs.filter { it.fast }
@@ -426,7 +426,7 @@ private fun ApiKeySlotRow(
                     lineLimits = TextFieldLineLimits.SingleLine,
                     label = {
                         Text(
-                            text = "${provider.displayName} API Key",
+                            text = "${provider.apiKeyName} API Key",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -456,7 +456,7 @@ private fun ApiKeySlotRow(
                     isError = true,
                     label = {
                         Text(
-                            text = "${provider.displayName} API Key",
+                            text = "${provider.apiKeyName} API Key",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -475,7 +475,7 @@ private fun ApiKeySlotRow(
                     inputTransformation = KeyCharacters,
                     label = {
                         Text(
-                            text = "${provider.displayName} API Key",
+                            text = "${provider.apiKeyName} API Key",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -504,8 +504,13 @@ private fun ApiKeySlotRow(
             enabled = !isBusy && typed.text.isNotBlank(),
             onClick = {
                 if (isBusy) return@TextButton
-                isBusy = true
                 val key = typed.text.toString()
+                val rejected = AiKeyVault.disallowedKeyReason(key, provider)
+                if (rejected != null) {
+                    Toast.makeText(context, rejected, Toast.LENGTH_LONG).show()
+                    return@TextButton
+                }
+                isBusy = true
                 scope.launch {
                     try {
                         val ok = if (isRobolectric) {
@@ -540,7 +545,7 @@ private fun ApiKeySlotRow(
                 TextButton(
                     modifier = Modifier
                         .defaultMinSize(minWidth = actionMinWidth)
-                        .semantics { contentDescription = "Remove ${provider.displayName} API Key" },
+                        .semantics { contentDescription = "Remove ${provider.apiKeyName} API Key" },
                     enabled = !isBusy,
                     onClick = {
                         if (isBusy) return@TextButton
@@ -576,7 +581,7 @@ private fun ApiKeySlotRow(
                     TextButton(
                         modifier = Modifier
                             .defaultMinSize(minWidth = actionMinWidth)
-                            .semantics { contentDescription = "Clear unreadable ${provider.displayName} API Key" },
+                            .semantics { contentDescription = "Clear unreadable ${provider.apiKeyName} API Key" },
                         enabled = !isBusy,
                         onClick = {
                             if (isBusy) return@TextButton

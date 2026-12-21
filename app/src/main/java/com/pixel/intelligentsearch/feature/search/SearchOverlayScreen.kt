@@ -98,10 +98,12 @@ import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.haptics.TactileSonicEngine
 import com.pixel.intelligentsearch.core.haptics.rememberScrollDetentController
 import com.pixel.intelligentsearch.core.haptics.rememberTactileSonicEngine
+import com.pixel.intelligentsearch.core.performance.ADPFThermalManager
 import com.pixel.intelligentsearch.core.system.launchSafeIntent
 import com.pixel.intelligentsearch.core.ui.WindowFramePacing
 import com.pixel.intelligentsearch.core.ui.expressive.ExpressiveMotionTokens
 import com.pixel.intelligentsearch.core.ui.progressiveEdgeBlur
+import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.core.ui.TorBrowserInstallDialog
 import com.pixel.intelligentsearch.core.util.findActivity
 import com.pixel.intelligentsearch.core.util.isRobolectricTest
@@ -713,6 +715,13 @@ private fun rememberOverlayActions(
                         viewModel.addSearchHistory(submittedQuery)
                         openWebAddress(results.instantAnswer.title)
                     }
+                    // Zero-syntax in-app search ("youtube sourdough", etc.): auto-launch on Enter only for
+                    // unambiguous installed brands or after tapping a Best Match "Search in …" chip.
+                    results.naturalAppSearch?.autoLaunchOnEnter == true -> {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                        launchNaturalAppSearch(context, viewModel, ui, settingsState, results.naturalAppSearch)
+                    }
                     // "wifi", "bluetooth": the Android Settings page leading the results opens, as tapping it does.
                     setting != null -> {
                         ui.hasStartedTyping = false
@@ -748,6 +757,7 @@ private fun rememberOverlayActions(
         // The user typed on meanwhile; then these words are theirs no longer.
         if (results.query != spoken) return@speak true
         val opens = results.enterAction?.intent != null ||
+            (results.naturalAppSearch?.autoLaunchOnEnter == true && !VoiceAnswers.mayAnswer(results)) ||
             bestMatchIn(results, visibleAppsIn(results, settingsState.hiddenApps), settingsState, appWeight, contactWeight, fileWeight) != null ||
             viewModel.resolveBangIntent(spoken) != null
         if (opens || !VoiceAnswers.mayAnswer(results)) return@speak false
@@ -832,10 +842,11 @@ private fun SearchOverlayLifecycleEffects(
         try {
             session.overlayProgressAnim.animateTo(1f, ExpressiveMotionTokens.Spatial.ExpressiveDefault())
         } finally {
-            // Also when a pull takes over mid-way: the entrance has had its turn either way.
+            // Release strictly our own ref-counted handles so a fast dismiss drag or predictive back
+            // started during the entrance window never drops out of 120 Hz mid-gesture.
             session.hasEntered = true
             entrancePacing.release()
-            WindowFramePacing.restoreDefaultRefreshRate(act)
+            blurHost?.releaseOpenPacing()
         }
     }
 
@@ -920,15 +931,37 @@ private fun SearchOverlayLifecycleEffects(
         if (!viewModel.takeVoiceRequest()) return@LaunchedEffect
         // A second gesture while already listening must not throw away the words heard so far.
         if (voice.active) return@LaunchedEffect
+        session.spokenQuery = null
         ui.isKeyboardDismissedByUser = true
         voice.start()
     }
 
     // The check button's "go": once the results for the spoken words are in, an answer to them stays on screen; with
-    // none, they are acted on exactly as Enter would.
+    // none, they are acted on exactly as Enter would. External launches wait for the orb's convergence beat so the
+    // animation finishes visibly while local results compute in parallel underneath (0 ms wait if animations are off).
+    val convergenceAnimsOn by rememberAnimationsEnabled()
+    val convergenceThermal by ADPFThermalManager.sharedRawThermalThrottleLevel.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(session.spokenQuery) {
         val spoken = session.spokenQuery ?: return@LaunchedEffect
-        if (!actions.answeredOnScreen(spoken)) actions.submitWhenSettled(spoken, true)
+        if (!actions.answeredOnScreen(spoken)) {
+            val commitAt = voice.commitUptimeMs
+            if (commitAt > 0L && convergenceAnimsOn && convergenceThermal < ADPFThermalManager.ThermalThrottleLevel.SEVERE) {
+                val elapsed = android.os.SystemClock.uptimeMillis() - commitAt
+                val remaining = (CONVERGENCE_EXTERNAL_LAUNCH_MS - elapsed).coerceIn(0L, CONVERGENCE_EXTERNAL_LAUNCH_MS)
+                if (remaining > 0L) kotlinx.coroutines.delay(remaining)
+            }
+            // Abort external launch if the user typed, re-opened voice, opened Discover, backed out, or backgrounded.
+            if (session.isOpening &&
+                !session.exitingByBack &&
+                !ui.todayOpen &&
+                !voice.active &&
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                viewModel.uiState.value.query == spoken
+            ) {
+                actions.submitWhenSettled(spoken, true)
+            }
+        }
         session.spokenQuery = null
     }
 
@@ -949,10 +982,11 @@ private fun SearchOverlayLifecycleEffects(
         }
     }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
+            if (event == Lifecycle.Event.ON_STOP) {
+                session.spokenQuery = null
+            } else if (event == Lifecycle.Event.ON_PAUSE) {
                 ui.hasStartedTyping = false
             } else if (event == Lifecycle.Event.ON_RESUME) {
                 // What was typed is still there after a permission prompt or page the user comes back from (it is
@@ -968,12 +1002,10 @@ private fun SearchOverlayLifecycleEffects(
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
                 }
-                // Each return brings quick apps, upcoming events and contacts up to date, and app usage for ranking.
+                // Each return brings quick apps, upcoming events, contacts, shortcuts and files up to date.
                 viewModel.reloadOnResume()
                 viewModel.refreshAppUsage()
-                if (settingsState.searchFiles) {
-                    viewModel.refreshStaleIndexes()
-                }
+                viewModel.refreshStaleIndexes()
                 val forceTut = prefs[SettingsManager.DEBUG_UNLOCKED] && prefs[SettingsManager.FORCE_TUTORIAL]
                 if (forceTut) {
                     TutorialManager.resetForForceTutorial(prefs)
@@ -1012,8 +1044,10 @@ private fun SearchOverlayLifecycleEffects(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            // Rebuilt for a change on the phone (a keyboard plugged in), the overlay is the same search: it keeps it.
-            if (context.findActivity()?.isChangingConfigurations != true) {
+            // Rebuilt for a config change or non-finishing destruction (e.g., process death while stopped behind Settings
+            // or screen-off): preserve the active query unless the activity is actually finishing.
+            val act = context.findActivity()
+            if (act == null || act.isFinishing) {
                 ui.hasStartedTyping = false
                 viewModel.onQueryChanged("")
             }
@@ -1021,13 +1055,10 @@ private fun SearchOverlayLifecycleEffects(
         }
     }
 
-    val backSwipes = remember { java.util.concurrent.atomic.AtomicInteger() }
     PredictiveBackHandler(enabled = !session.showTutorial) { progressFlow ->
-        val swipe = backSwipes.incrementAndGet()
         var committed = false
+        val backPacing = WindowFramePacing.acquireHighRefreshRate(context.findActivity())
         try {
-            val act = context.findActivity()
-            WindowFramePacing.setHighRefreshRateCategory(act)
             progressFlow.collect { backEvent ->
                 session.predictiveBackEdge = backEvent.swipeEdge
                 val fluidProgress = FastOutSlowInEasing.transform(backEvent.progress)
@@ -1077,11 +1108,7 @@ private fun SearchOverlayLifecycleEffects(
                 }
             }
         } finally {
-            // A swipe started while this one sprang back is already running at the high rate; resetting here
-            // would drop it to the normal rate (and switch touch boost off) for the rest of that swipe.
-            if (backSwipes.get() == swipe) {
-                WindowFramePacing.restoreDefaultRefreshRate(context.findActivity())
-            }
+            backPacing.release()
         }
     }
 }
@@ -1153,9 +1180,10 @@ private fun rememberOverlayScope(
     )
     // A search limited to one kind of result ("@jo") lists no notifications.
     val notificationHits = rememberNotificationHits(
-        if (uiState.scoped == null) uiState.query else "",
-        settingsState.hiddenApps,
-        notificationAccessGranted = notificationAccessGranted
+        query = if (uiState.scoped == null) uiState.query else "",
+        hiddenApps = settingsState.hiddenApps,
+        notificationAccessGranted = notificationAccessGranted,
+        recallDismissed = settingsState.recallDismissedNotifications
     )
     val enteredForIdleShaders = session.hasEntered || isRobolectricTest
 
@@ -1418,6 +1446,7 @@ private fun SearchOverlayPanelContainer(
                 searchBarContent,
                 quickAppPanelContent,
                 searchResultsContent,
+                voice,
                 session.overlayProgressAnim,
                 session.searchResultsListState
             ) {
@@ -1431,6 +1460,7 @@ private fun SearchOverlayPanelContainer(
                         density = density,
                         overlayProgressAnim = session.overlayProgressAnim,
                         searchResultsListState = session.searchResultsListState,
+                        voice = voice,
                         searchBarContent = searchBarContent,
                         quickAppPanelContent = quickAppPanelContent,
                         searchResultsContent = searchResultsContent,
@@ -1505,6 +1535,7 @@ private fun SearchOverlayColumnBody(
     density: Density,
     overlayProgressAnim: Animatable<Float, AnimationVector1D>,
     searchResultsListState: LazyListState,
+    voice: OverlayVoice,
     searchBarContent: @Composable () -> Unit,
     quickAppPanelContent: @Composable () -> Unit,
     searchResultsContent: @Composable () -> Unit,
@@ -1542,6 +1573,11 @@ private fun SearchOverlayColumnBody(
                     }
             ) {
                 searchResultsContent()
+                OverlayVoiceOrbStage(
+                    voice = voice,
+                    modifier = Modifier.fillMaxSize(),
+                    featherTopEdge = true
+                )
             }
         } else {
             // Keep TalkBack traversal logical (Search Bar -> Quick Apps -> Results) even when the bar sits at the bottom.
@@ -1561,18 +1597,22 @@ private fun SearchOverlayColumnBody(
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                         translationY = -(1f - a) * contentOffsetPx
                     }
-                    // Android 18 progressive blur: dissolves words as they scroll under the bottom search pill
-                    // and as they leave at the top, evaluated in draw without nesting two LazyColumn passes.
-                    // Deferred until the ~250ms opening spring settles so cold start avoids allocating an
-                    // offscreen layer and compiling MaskedBlurPasses mid-entrance while the keyboard rises.
-                    .progressiveEdgeBlur(
-                        topEnabled = { edgeBlurReady && searchResultsListState.canScrollBackward },
-                        bottomEnabled = { edgeBlurReady && searchResultsListState.canScrollForward },
-                        edgeHeight = 18.dp,
-                        maxBlur = 10.dp
-                    )
             ) {
-                searchResultsContent()
+                // Keep progressiveEdgeBlur strictly on the scrollable results child so 120 Hz OverlayVoiceOrbStage
+                // frames never re-trigger Android 18's masked edge-blur pass or blur the orb's outer silhouette.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .progressiveEdgeBlur(
+                            topEnabled = { edgeBlurReady && searchResultsListState.canScrollBackward },
+                            bottomEnabled = { edgeBlurReady && searchResultsListState.canScrollForward },
+                            edgeHeight = 18.dp,
+                            maxBlur = 10.dp
+                        )
+                ) {
+                    searchResultsContent()
+                }
+                OverlayVoiceOrbStage(voice = voice, modifier = Modifier.fillMaxSize())
             }
             Box(
                 modifier = Modifier
@@ -1708,6 +1748,7 @@ private fun Modifier.overlayDismissDrag(
     val dragSnaps = kotlinx.coroutines.channels.Channel<Float>(kotlinx.coroutines.channels.Channel.CONFLATED)
     var snapRunner: kotlinx.coroutines.Job? = null
     var settleJob: kotlinx.coroutines.Job? = null
+    var dragPacing: WindowFramePacing.PacingHandle? = null
     var dragSeq = 0
     var dragActive = false
     // Where the pull has the panel now, followed both ways: changing their mind, the user pushes it back.
@@ -1743,130 +1784,142 @@ private fun Modifier.overlayDismissDrag(
             }
         }
     }
-    detectVerticalDragGestures(
-        onDragStart = {
-            if (!canDragDismiss()) {
+    try {
+        detectVerticalDragGestures(
+            onDragStart = {
+                if (!canDragDismiss()) {
+                    dragActive = false
+                    return@detectVerticalDragGestures
+                }
+                dragActive = true
+                dragSeq++
+                settleJob?.cancel()
+                settleJob = null
+                dragPacing?.release()
+                dragPacing = WindowFramePacing.acquireHighRefreshRate(act)
+                dragProgress = session.overlayProgressAnim.value
+                pulled = false
+                keyboardHiddenByDrag = false
+                velocityTracker.resetTracking()
+            },
+            onDragEnd = {
+                if (!dragActive) return@detectVerticalDragGestures
                 dragActive = false
-                return@detectVerticalDragGestures
-            }
-            dragActive = true
-            dragSeq++
-            settleJob?.cancel()
-            settleJob = null
-            WindowFramePacing.setHighRefreshRateCategory(act)
-            dragProgress = session.overlayProgressAnim.value
-            pulled = false
-            keyboardHiddenByDrag = false
-            velocityTracker.resetTracking()
-        },
-        onDragEnd = {
-            if (!dragActive) return@detectVerticalDragGestures
-            dragActive = false
-            val mySeq = dragSeq
-            val commitThreshold = 0.75f
-            val still = android.os.SystemClock.uptimeMillis() - lastMoveAt > STILL_BEFORE_RELEASE_MS
-            val releaseVelocity = if (still) 0f else velocityTracker.calculateVelocity().y
-            if (!pulled) {
-                if (dragProgress < 0.99f) {
+                val mySeq = dragSeq
+                val pacingHandle = dragPacing
+                dragPacing = null
+                val commitThreshold = 0.75f
+                val still = android.os.SystemClock.uptimeMillis() - lastMoveAt > STILL_BEFORE_RELEASE_MS
+                val releaseVelocity = if (still) 0f else velocityTracker.calculateVelocity().y
+                if (!pulled) {
+                    if (dragProgress < 0.99f) {
+                        settleJob = coroutineScope.launch {
+                            try {
+                                snapRunner?.cancel()
+                                snapRunner = null
+                                session.overlayProgressAnim.animateTo(
+                                    1f,
+                                    animationSpec = ExpressiveMotionTokens.criticallyDampedSpring()
+                                )
+                                if (dragSeq == mySeq) {
+                                    session.transitionState.targetState = true
+                                    restoreKeyboard()
+                                }
+                            } finally {
+                                pacingHandle?.release()
+                            }
+                        }
+                    } else {
+                        pacingHandle?.release()
+                    }
+                } else {
                     settleJob = coroutineScope.launch {
                         try {
+                            val opens = when {
+                                releaseVelocity > flingVelocity && dragProgress < flingCloseBelow -> false
+                                releaseVelocity < -flingVelocity -> true
+                                else -> dragProgress > commitThreshold
+                            }
+                            val target = if (opens) 1f else 0f
                             snapRunner?.cancel()
                             snapRunner = null
+                            // A pull that closes is felt like a tap or Back that closes.
+                            if (!opens && session.transitionState.targetState) sensoryEngine.overlayDismiss(view)
                             session.overlayProgressAnim.animateTo(
-                                1f,
+                                targetValue = target,
+                                initialVelocity = -releaseVelocity / maxDragDistance,
                                 animationSpec = ExpressiveMotionTokens.criticallyDampedSpring()
                             )
                             if (dragSeq == mySeq) {
-                                session.transitionState.targetState = true
-                                restoreKeyboard()
+                                if (target == 0f) {
+                                    viewModel.onQueryChanged("")
+                                    finishWithoutTransition(act)
+                                } else {
+                                    // A pull that caught a closing panel and put it back leaves it open.
+                                    session.transitionState.targetState = true
+                                    restoreKeyboard()
+                                }
                             }
                         } finally {
-                            if (dragSeq == mySeq) WindowFramePacing.restoreDefaultRefreshRate(act)
+                            pacingHandle?.release()
                         }
                     }
-                } else if (dragSeq == mySeq) {
-                    WindowFramePacing.restoreDefaultRefreshRate(act)
                 }
-            } else {
+            },
+            onDragCancel = {
+                if (!dragActive) return@detectVerticalDragGestures
+                dragActive = false
+                val mySeq = dragSeq
+                val pacingHandle = dragPacing
+                dragPacing = null
                 settleJob = coroutineScope.launch {
                     try {
-                        val opens = when {
-                            releaseVelocity > flingVelocity && dragProgress < flingCloseBelow -> false
-                            releaseVelocity < -flingVelocity -> true
-                            else -> dragProgress > commitThreshold
-                        }
-                        val target = if (opens) 1f else 0f
                         snapRunner?.cancel()
                         snapRunner = null
-                        // A pull that closes is felt like a tap or Back that closes.
-                        if (!opens && session.transitionState.targetState) sensoryEngine.overlayDismiss(view)
                         session.overlayProgressAnim.animateTo(
-                            targetValue = target,
-                            initialVelocity = -releaseVelocity / maxDragDistance,
+                            1f,
                             animationSpec = ExpressiveMotionTokens.criticallyDampedSpring()
                         )
                         if (dragSeq == mySeq) {
-                            if (target == 0f) {
-                                viewModel.onQueryChanged("")
-                                finishWithoutTransition(act)
-                            } else {
-                                // A pull that caught a closing panel and put it back leaves it open.
-                                session.transitionState.targetState = true
-                                restoreKeyboard()
-                            }
+                            session.transitionState.targetState = true
+                            restoreKeyboard()
                         }
                     } finally {
-                        if (dragSeq == mySeq) WindowFramePacing.restoreDefaultRefreshRate(act)
+                        pacingHandle?.release()
                     }
                 }
-            }
-        },
-        onDragCancel = {
-            if (!dragActive) return@detectVerticalDragGestures
-            dragActive = false
-            val mySeq = dragSeq
-            settleJob = coroutineScope.launch {
-                try {
-                    snapRunner?.cancel()
-                    snapRunner = null
-                    session.overlayProgressAnim.animateTo(
-                        1f,
-                        animationSpec = ExpressiveMotionTokens.criticallyDampedSpring()
-                    )
-                    if (dragSeq == mySeq) {
-                        session.transitionState.targetState = true
+            },
+            onVerticalDrag = { change, dragAmount ->
+                if (!dragActive || !canDragDismiss()) return@detectVerticalDragGestures
+                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                lastMoveAt = change.uptimeMillis
+                // Down pulls the panel away; up moves it back once pulled, or catches a closing panel.
+                if (dragAmount > 0 || pulled || (dragAmount < 0 && dragProgress < 0.99f)) {
+                    pulled = true
+                    change.consume()
+                    WindowFramePacing.setContentVelocity(view, dragAmount * 60f)
+                    val deltaProgress = dragAmount / maxDragDistance
+                    val newProgress = (dragProgress - deltaProgress).coerceIn(0f, 1f)
+                    dragProgress = newProgress
+                    ensureSnapRunner()
+                    dragSnaps.trySend(newProgress)
+                    if (newProgress < 0.95f && !ui.isKeyboardDismissedByUser) {
+                        ui.isKeyboardDismissedByUser = true
+                        keyboardHiddenByDrag = true
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                    } else if (newProgress >= 0.98f) {
                         restoreKeyboard()
                     }
-                } finally {
-                    if (dragSeq == mySeq) WindowFramePacing.restoreDefaultRefreshRate(act)
                 }
             }
-        },
-        onVerticalDrag = { change, dragAmount ->
-            if (!dragActive || !canDragDismiss()) return@detectVerticalDragGestures
-            velocityTracker.addPosition(change.uptimeMillis, change.position)
-            lastMoveAt = change.uptimeMillis
-            // Down pulls the panel away; up moves it back once pulled, or catches a closing panel.
-            if (dragAmount > 0 || pulled || (dragAmount < 0 && dragProgress < 0.99f)) {
-                pulled = true
-                change.consume()
-                WindowFramePacing.setContentVelocity(view, dragAmount * 60f)
-                val deltaProgress = dragAmount / maxDragDistance
-                val newProgress = (dragProgress - deltaProgress).coerceIn(0f, 1f)
-                dragProgress = newProgress
-                ensureSnapRunner()
-                dragSnaps.trySend(newProgress)
-                if (newProgress < 0.95f && !ui.isKeyboardDismissedByUser) {
-                    ui.isKeyboardDismissedByUser = true
-                    keyboardHiddenByDrag = true
-                    focusManager.clearFocus(force = true)
-                    keyboardController?.hide()
-                } else if (newProgress >= 0.98f) {
-                    restoreKeyboard()
-                }
-            }
-        }
-    )
+        )
+    } finally {
+        dragPacing?.release()
+        dragPacing = null
+        snapRunner?.cancel()
+        snapRunner = null
+    }
 }
 
 /** A finger still this long (ms) before it lifts lets the panel go with no speed: a release, not a fling. */

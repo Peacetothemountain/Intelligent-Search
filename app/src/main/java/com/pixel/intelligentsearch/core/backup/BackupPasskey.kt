@@ -7,6 +7,7 @@ import android.security.keystore.KeyInfo
 import android.util.Log
 import com.pixel.intelligentsearch.core.security.BiometricSearchGate
 import com.pixel.intelligentsearch.core.security.MemorySanitizer
+import com.pixel.intelligentsearch.core.security.StrongBoxSecurityManager
 import com.pixel.intelligentsearch.di.appEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -48,16 +49,26 @@ class BackupPasskey internal constructor(
     private var wrapKeyForSlot: ((Int) -> SecretKey)? = null
     private var forgetWrapKeyForSlot: ((Int) -> Unit)? = null
 
+    constructor(context: Context, manager: StrongBoxSecurityManager) : this(
+        context,
+        { manager.getOrCreateSymmetricKey(WRAP_KEY_ALIAS, purgeIfUnrecoverable = false).first },
+        forgetWrapKey = { manager.deleteKey(WRAP_KEY_ALIAS) }
+    ) {
+        wrapKeyForSlot = { slot ->
+            manager.getOrCreateSymmetricKey(wrapAlias(slot), purgeIfUnrecoverable = false).first
+        }
+        forgetWrapKeyForSlot = { slot -> manager.deleteKey(wrapAlias(slot)) }
+    }
+
     constructor(context: Context) : this(
         context,
         { context.appEntryPoint.strongBoxSecurityManager().getOrCreateSymmetricKey(WRAP_KEY_ALIAS, purgeIfUnrecoverable = false).first },
         forgetWrapKey = { context.appEntryPoint.strongBoxSecurityManager().deleteKey(WRAP_KEY_ALIAS) }
     ) {
-        val manager = context.appEntryPoint.strongBoxSecurityManager()
         wrapKeyForSlot = { slot ->
-            manager.getOrCreateSymmetricKey(wrapAlias(slot), purgeIfUnrecoverable = false).first
+            context.appEntryPoint.strongBoxSecurityManager().getOrCreateSymmetricKey(wrapAlias(slot), purgeIfUnrecoverable = false).first
         }
-        forgetWrapKeyForSlot = { slot -> manager.deleteKey(wrapAlias(slot)) }
+        forgetWrapKeyForSlot = { slot -> context.appEntryPoint.strongBoxSecurityManager().deleteKey(wrapAlias(slot)) }
     }
 
     private val state = context.getSharedPreferences(STATE_FILE, Context.MODE_PRIVATE)

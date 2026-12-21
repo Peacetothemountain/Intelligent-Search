@@ -26,6 +26,10 @@ interface DeviceSearchSources {
     /** Suggestions already fetched for [query], or null when none are cached. */
     fun cachedWebSuggestions(query: String, engine: String): List<WebSuggestion>?
     suspend fun webSuggestions(query: String, engine: String): List<WebSuggestion>
+    /** Searchable upcoming/recent calendar events when READ_CALENDAR is granted; defaults empty in fakes. */
+    suspend fun calendarEvents(): List<CalendarEvent> = emptyList()
+    /** Searchable app shortcuts from LauncherApps or verified curated actions; defaults empty in fakes. */
+    suspend fun appShortcuts(apps: List<AppItem>, hiddenApps: Set<String>): List<AppShortcutItem> = emptyList()
 }
 
 /**
@@ -52,6 +56,9 @@ class DeviceSearchSourcesImpl @Inject constructor(
     override suspend fun contacts(query: String): List<ContactItem> = SystemDataProvider.getContacts(context, query)
     override fun cachedWebSuggestions(query: String, engine: String): List<WebSuggestion>? = WebSearchProvider.getCachedSuggestions(query, engine)
     override suspend fun webSuggestions(query: String, engine: String): List<WebSuggestion> = web.suggestions(query, engine)
+    override suspend fun calendarEvents(): List<CalendarEvent> = SystemDataProvider.getSearchableEvents(context)
+    override suspend fun appShortcuts(apps: List<AppItem>, hiddenApps: Set<String>): List<AppShortcutItem> =
+        AppShortcutProvider.loadShortcuts(context, apps, hiddenApps)
 }
 
 @Module

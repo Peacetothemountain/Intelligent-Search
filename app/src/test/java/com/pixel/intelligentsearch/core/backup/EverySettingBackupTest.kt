@@ -55,7 +55,8 @@ class EverySettingBackupTest {
         SettingsManager.CONTACT_DIRECT_CALL,
         SettingsManager.NOTIFICATION_SHORTCUT,
         SettingsManager.FLOATING_SEARCH_BUTTON,
-        SettingsManager.ASSISTANT_STARTS_WITH_VOICE
+        SettingsManager.ASSISTANT_STARTS_WITH_VOICE,
+        SettingsManager.RECALL_DISMISSED_NOTIFICATIONS
     )
 
     /**

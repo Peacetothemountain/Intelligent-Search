@@ -1384,7 +1384,9 @@ private fun CardHost(
             } ?: emptyList()
         }
     } else {
-        val named = (spec.mode == CardMode.NATURAL || (spec.mode == CardMode.BOX && spec.kind == CardKind.APP)) && !spec.private
+        val named = (spec.mode == CardMode.NATURAL || (spec.mode == CardMode.BOX && spec.kind == CardKind.APP)) &&
+            !spec.private &&
+            spec.kind != CardKind.WEATHER_DIAL
         Modifier.semantics {
             traversalIndex = index.toFloat()
             if (named) {

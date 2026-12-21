@@ -166,7 +166,7 @@ internal class CardLayoutStore(context: Context) {
             return now
         }
         val present = now.cards.mapTo(HashSet()) { it.kind }
-        val additions = CardKind.PAGE_ORDER.filter { it in kinds && it !in present }.map {
+        val additions = CardKind.ALL_BUILT_IN.filter { it in kinds && it !in present }.map {
             CardSpec(id = it.key, kind = it)
         }
         return now.copy(cards = now.cards + additions, hidden = remainingHidden)

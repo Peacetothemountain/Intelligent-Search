@@ -1016,6 +1016,7 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                     )
                     val bucketMask = bucketMaskFromSizes(extractHostSizes(options))
                     val widths = widthsForMask(bucketMask)
+                    var drawnBucketMask = bucketMask
 
                     val responsiveViews = toResponsiveRemoteViews(buildViews(appWidgetId, isMaterialYou, widths))
                     try {
@@ -1033,11 +1034,12 @@ open class SearchWidgetProvider : AppWidgetProvider() {
                             widths = listOf(fallbackWidth)
                         ).getValue(fallbackWidth)
                         appWidgetManager.updateAppWidget(appWidgetId, fallbackViews)
+                        drawnBucketMask = bucketMaskFromSizes(listOf(fallbackWidth))
                     }
                     lastDrawnWidgetState[appWidgetId] = DrawnWidgetState(
                         isMaterialYou = isMaterialYou,
                         isSearchBoxCategory = isSearchBoxCategory(options),
-                        bucketMask = bucketMask
+                        bucketMask = drawnBucketMask
                     )
                 } catch (e: Throwable) {
                     Log.e(TAG, "Failed to update widget $appWidgetId", e)

@@ -107,6 +107,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
                 },
                 Symbols.Filled.WbSunny,
                 kinds = setOf(CardKind.WEATHER),
+                alternateKinds = setOf(CardKind.WEATHER_DIAL),
                 enabled = weatherBlock == null,
                 last = true
             )
@@ -215,6 +216,7 @@ private fun PartRow(
     subtitle: String,
     icon: Any,
     kinds: Set<CardKind> = emptySet(),
+    alternateKinds: Set<CardKind> = emptySet(),
     enabled: Boolean = true,
     last: Boolean = false
 ) {
@@ -222,7 +224,8 @@ private fun PartRow(
     val store = remember(context) { cardLayoutStore(context.applicationContext) }
     val layout by store.layout.collectAsStateWithLifecycle()
     var on by rememberSetting(key)
-    val visibleInLayout = kinds.isEmpty() || kinds.any { it !in layout.hidden }
+    val hasAlternateOnPage = alternateKinds.isNotEmpty() && layout.cards.any { it.kind in alternateKinds }
+    val visibleInLayout = kinds.isEmpty() || hasAlternateOnPage || kinds.any { it !in layout.hidden }
     SettingsRowToggle(
         title = title,
         subtitle = subtitle,
@@ -231,7 +234,7 @@ private fun PartRow(
         isChecked = on && visibleInLayout && enabled,
         onCheckedChange = { next ->
             on = next
-            if (next && kinds.isNotEmpty()) {
+            if (next && kinds.isNotEmpty() && !hasAlternateOnPage) {
                 store.unhideKinds(kinds)
             }
         },

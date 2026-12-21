@@ -4,7 +4,10 @@ import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.glance.NotificationAccess
 import com.pixel.intelligentsearch.core.navigation.Route
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
+import com.pixel.intelligentsearch.di.appEntryPoint
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,8 +20,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -26,6 +31,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** What turning on Smart Clipboard Suggestions gives the user, and when the app looks at what they copied. */
 internal const val SMART_CLIPBOARD_DIALOG_TEXT =
@@ -89,6 +100,27 @@ internal fun SearchBehaviorScreen(
 
             SettingsSectionHeader("Layout and Suggestions")
             var bottomSearch by rememberSetting(SettingsManager.BOTTOM_SEARCH)
+            val appContext = remember(context) { context.applicationContext ?: context }
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            val notificationAccess = if (isRobolectricTest) {
+                var granted by remember(appContext) { mutableStateOf(NotificationAccess.isGranted(appContext)) }
+                DisposableEffect(lifecycle, appContext) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            granted = NotificationAccess.isGranted(appContext)
+                        }
+                    }
+                    lifecycle.addObserver(observer)
+                    onDispose { lifecycle.removeObserver(observer) }
+                }
+                granted
+            } else {
+                produceState(initialValue = NotificationAccess.lastKnownGranted ?: false, appContext, lifecycle) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        value = withContext(Dispatchers.IO) { NotificationAccess.isGranted(appContext) }
+                    }
+                }.value
+            }
             SegmentedSettingsCard {
                 item {
                     SettingsRowToggle(
@@ -137,6 +169,23 @@ internal fun SearchBehaviorScreen(
                         onClick = { onNavigate(Route.AppSearch) },
                         showDivider = false
                     )
+                }
+                attached(visible = notificationAccess) {
+                    item {
+                        var recallDismissed by rememberSetting(SettingsManager.RECALL_DISMISSED_NOTIFICATIONS) {
+                            if (!prefs[SettingsManager.RECALL_DISMISSED_NOTIFICATIONS]) {
+                                context.appEntryPoint.notificationIndex().clearDismissed()
+                            }
+                        }
+                        SettingsRowToggle(
+                            title = "Recall Dismissed Notifications",
+                            subtitle = "Keep Dismissed Notifications Searchable in Memory for 24 Hours.",
+                            icon = Symbols.Outlined.History,
+                            isChecked = recallDismissed,
+                            onCheckedChange = { recallDismissed = it },
+                            showDivider = false
+                        )
+                    }
                 }
             }
 

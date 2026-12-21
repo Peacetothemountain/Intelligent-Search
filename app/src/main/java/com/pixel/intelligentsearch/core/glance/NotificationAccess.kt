@@ -17,6 +17,11 @@ import com.pixel.intelligentsearch.core.data.settings.get
  */
 object NotificationAccess {
 
+    /** Last observed grant state in this process so screens avoid a 1-frame layout shift before IO check completes. */
+    @Volatile
+    var lastKnownGranted: Boolean? = null
+        private set
+
     /** The app's one notification listener, which Android's Notification Access screen lists and grants. */
     fun component(context: Context): ComponentName = NotificationAccessListener.component(context)
 
@@ -24,7 +29,7 @@ object NotificationAccess {
     fun isGranted(context: Context): Boolean = runCatching {
         context.getSystemService(NotificationManager::class.java)
             ?.isNotificationListenerAccessGranted(component(context)) == true
-    }.getOrDefault(false)
+    }.getOrDefault(false).also { lastKnownGranted = it }
 
     /** Android's page for granting this app's listener, or the list of all listeners where the page is missing. */
     fun settingsIntents(context: Context): List<Intent> = listOf(
@@ -54,10 +59,26 @@ object NotificationAccess {
             index.clear()
             return
         }
-        val hidden = runCatching { SettingsManager.storedPrefs(context)[SettingsManager.HIDDEN_APPS] }
-            .getOrDefault(emptySet())
+        val storedPrefs = runCatching { SettingsManager.storedPrefs(context) }.getOrNull()
+        val hidden = storedPrefs?.let { runCatching { it[SettingsManager.HIDDEN_APPS] }.getOrNull() }
+            .orEmpty()
+        val recallEnabled = storedPrefs?.let {
+            runCatching { it[SettingsManager.RECALL_DISMISSED_NOTIFICATIONS] }.getOrNull()
+        } ?: SettingsManager.RECALL_DISMISSED_NOTIFICATIONS.default
+        if (!recallEnabled) {
+            index.clearDismissed()
+        } else {
+            index.pruneExpiredDismissed()
+        }
+        val allowedProfiles = HashMap<android.os.UserHandle, Boolean>()
+        val lockedPackages = HashMap<String, Boolean>()
         index.removeWhere { entry ->
-            entry.packageName in hidden || isAppLocked(entry.packageName)
+            val profileBlocked = entry.userHandle?.let { handle ->
+                !allowedProfiles.getOrPut(handle) { NotificationExtractor.isAllowedSecondaryProfile(context, handle) }
+            } ?: false
+            entry.packageName in hidden ||
+                lockedPackages.getOrPut(entry.packageName) { isAppLocked(entry.packageName) } ||
+                profileBlocked
         }
     }
 }

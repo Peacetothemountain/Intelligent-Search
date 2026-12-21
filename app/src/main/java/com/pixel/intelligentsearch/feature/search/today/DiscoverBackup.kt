@@ -9,8 +9,9 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.dayModesForBackup
 import com.pixel.intelligentsearch.feature.search.today.cards.grid.layoutForBackup
-import com.pixel.intelligentsearch.feature.search.today.cards.grid.restoreLayout
+import com.pixel.intelligentsearch.feature.search.today.cards.grid.restoreDiscoverLayouts
 import org.json.JSONObject
 import javax.inject.Inject
 
@@ -26,12 +27,14 @@ class DiscoverBackup @Inject constructor(@param:ApplicationContext private val c
     private companion object {
         const val LAYOUT = "layout"
         const val CONTROLS = "controls"
+        const val DAY_MODES = "day_modes"
     }
 
     override fun export(): String {
         val root = JSONObject()
         layoutForBackup(context)?.let { root.put(LAYOUT, it) }
         savedQuickControls(context)?.let { root.put(CONTROLS, it) }
+        dayModesForBackup(context)?.let { root.put(DAY_MODES, it) }
         return if (root.length() == 0) "" else root.toString()
     }
 
@@ -49,8 +52,15 @@ class DiscoverBackup @Inject constructor(@param:ApplicationContext private val c
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return 0
         val allowLocalSiteCards = NetworkPolicy.siteBlock(SettingsManager.storedPrefs(context)) == null
         var restored = 0
-        root.optString(LAYOUT).takeIf { it.isNotEmpty() }?.let {
-            if (restoreLayout(context, it, allowLocalSiteCards = allowLocalSiteCards)) restored++
+        val layoutJson = root.optString(LAYOUT).takeIf { it.isNotEmpty() }
+        val dayModesJson = root.optString(DAY_MODES).takeIf { it.isNotEmpty() }
+        if (layoutJson != null || dayModesJson != null) {
+            restored += restoreDiscoverLayouts(
+                context = context,
+                layoutJson = layoutJson,
+                dayModesJson = dayModesJson,
+                allowLocalSiteCards = allowLocalSiteCards
+            )
         }
         root.optString(CONTROLS).takeIf { it.isNotEmpty() }?.let { if (restoreQuickControls(context, it)) restored++ }
         return restored

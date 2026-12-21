@@ -770,6 +770,9 @@ class App : Application() {
                     // redraw them from the user's real settings now that they are readable.
                     widgetUpdater.get().updateAll()
                 }
+                if (com.pixel.intelligentsearch.core.system.CompoundModeManager.hasPersistedSnapshot(this@App)) {
+                    runCatching { appEntryPoint.compoundModeManager().hydrateAndReconcileBlocking() }
+                }
                 val maintenance = getSharedPreferences(MAINTENANCE_PREFS, MODE_PRIVATE)
                 if (maintenance.getInt(KEY_LEGACY_CRASH_LOG_VERSION, -1) != BuildConfig.VERSION_CODE) {
                     deleteLegacyCrashLog()

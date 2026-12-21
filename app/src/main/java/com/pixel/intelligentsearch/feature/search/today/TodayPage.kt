@@ -50,6 +50,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +119,8 @@ import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.glance.AndroidGlanceSource
 import com.pixel.intelligentsearch.core.glance.GLANCE_EVENT_WINDOW_MS
 import com.pixel.intelligentsearch.core.glance.GlanceAlarm
+import com.pixel.intelligentsearch.feature.search.today.cards.DayModesState
+import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverDayMode
 import com.pixel.intelligentsearch.core.glance.GlanceBirthday
 import com.pixel.intelligentsearch.core.glance.GlanceItem
 import com.pixel.intelligentsearch.core.glance.GlanceMedia
@@ -460,6 +463,12 @@ private class TodayPageState(
         if (all.isEmpty()) emptyList() else all.filter { !it.allDay && it.beginMillis > nowState.value }
     }
 
+    /** Today's timed events including in-progress meetings for the 24-hour Day Arc dial. */
+    val dayArcEvents: List<CalendarEvent> by derivedStateOf {
+        val all = snapshotState.value.events
+        if (all.isEmpty()) emptyList() else all.filter { !it.allDay }
+    }
+
     val upNext: CalendarEvent? by derivedStateOf {
         if (!upNextOn) null else events.firstOrNull()?.takeIf { it.beginMillis - nowState.value < GLANCE_EVENT_WINDOW_MS }
     }
@@ -521,9 +530,9 @@ private class TodayPageState(
     val hasTomorrow: Boolean by derivedStateOf { alarmTomorrow != null || tomorrowWeather != null || tomorrowEvent != null }
 
     fun baseShown(spec: CardSpec): Boolean = when (spec.kind) {
-        CardKind.UP_NEXT, CardKind.REST_OF_DAY -> upNextOn
+        CardKind.UP_NEXT, CardKind.REST_OF_DAY, CardKind.DAY_ARC_DIAL -> upNextOn
         CardKind.WEATHER, CardKind.WEATHER_DIAL -> weatherOn
-        CardKind.TILES, CardKind.NOW_PLAYING, CardKind.TOMORROW -> true
+        CardKind.FOCUS_DIAL, CardKind.TILES, CardKind.NOW_PLAYING, CardKind.TOMORROW -> true
         CardKind.CATCH_UP -> catchUpOn
         CardKind.CONTROLS -> controlsOn
         CardKind.PHONE -> phoneOn
@@ -536,8 +545,10 @@ private class TodayPageState(
     fun hasContent(spec: CardSpec): Boolean = when (spec.kind) {
         CardKind.UP_NEXT -> hasUpNext
         CardKind.REST_OF_DAY -> hasRestOfDay
+        CardKind.DAY_ARC_DIAL -> partStatus(CardKind.DAY_ARC_DIAL).access == null
         CardKind.WEATHER -> hasWeather
         CardKind.WEATHER_DIAL -> weather != null
+        CardKind.FOCUS_DIAL -> true
         CardKind.TILES -> hasTiles
         CardKind.NOW_PLAYING -> hasMedia
         CardKind.CATCH_UP -> hasCatchUp
@@ -563,11 +574,13 @@ private class TodayPageState(
         return when (spec.kind) {
             CardKind.UP_NEXT -> upNext?.let { shapedEvent(context, it, nowState.value) }
             CardKind.REST_OF_DAY -> shapedAgenda(context, laterToday, sunset)
+            CardKind.DAY_ARC_DIAL -> null
             CardKind.CATCH_UP -> shapedCatchUp(catchUp)
             CardKind.LEFT_OFF -> recentSearches.firstOrNull()?.let { ShapedContent.Search(it) }
             CardKind.TOMORROW -> shapedTomorrow(context, today.plusDays(1), alarmTomorrow?.triggerAt, tomorrowWeather, tomorrowEvent)
             CardKind.WEATHER -> weather?.let { shapedWeather(context, it, nowState.value) }
             CardKind.WEATHER_DIAL -> null
+            CardKind.FOCUS_DIAL -> null
             CardKind.TILES -> timer?.let { shapedTimer(it, nowState.value) }
                 ?: alarm?.let { shapedAlarm(context, it, nowState.value) }
                 ?: delivery?.let(::shapedDelivery)
@@ -776,8 +789,7 @@ internal fun TodayPage(
     }
     LaunchedEffect(cardsLoaded, widgetIds) {
         if (!cardsLoaded) return@LaunchedEffect
-        val saved = cardStore.layout.value.cards.filter { it.kind == CardKind.APP }.map { it.widgetId }.toSet()
-        widgets.keepOnly(saved + widgetIds + editState.pendingWidgets)
+        widgets.keepOnly(cardStore.allReferencedWidgetIds() + widgetIds + editState.pendingWidgets)
     }
 
     // Isolated observer for app card icons so widget map emissions never recompose TodayPage.
@@ -838,6 +850,12 @@ internal fun TodayPage(
                     !upNextOn -> turnOn { upNextOn = true }
                     else -> PartStatus("Shows when two or more things are left today")
                 }
+                CardKind.DAY_ARC_DIAL -> when {
+                    !calendarOk -> calendarNeeded
+                    !upNextOn -> turnOn { upNextOn = true }
+                    else -> PartStatus("Interactive 24-hour schedule dial")
+                }
+                CardKind.FOCUS_DIAL -> PartStatus("Twist to set a Focus timer with automatic restore")
                 CardKind.WEATHER, CardKind.WEATHER_DIAL -> when {
                     !weatherOn -> turnOn { weatherOn = true }
                     weatherBlock != null -> PartStatus(
@@ -925,7 +943,14 @@ internal fun TodayPage(
     val removeCard: (CardSpec) -> Unit = remember(cardStore, widgets, siteSource) {
         { spec ->
             cardStore.edit { now -> now.copy(cards = now.cards.filterNot { it.id == spec.id }) }
-            forgetCard(spec, cardStore.layout.value, widgets, siteSource)
+            forgetCard(
+                spec = spec,
+                layout = cardStore.layout.value,
+                widgets = widgets,
+                sites = siteSource,
+                allReferencedWidgetIds = cardStore.allReferencedWidgetIds(),
+                allReferencedSiteUrls = cardStore.allReferencedSiteUrls()
+            )
         }
     }
 
@@ -1199,6 +1224,44 @@ internal fun TodayPage(
                                     }
                                 }
                             }
+                            val dayModesState by cardStore.dayModes.collectAsStateWithLifecycle()
+                            LaunchedEffect(active, editState.editing, dayModesState.enabled, dayModesState.autoSwitch) {
+                                if (active && !editState.editing && dayModesState.enabled && dayModesState.autoSwitch) {
+                                    cardStore.syncAutoDayMode(pageState.readNow())
+                                }
+                            }
+                            if (editState.editing || dayModesState.enabled) {
+                                DiscoverDayModesBar(
+                                    state = dayModesState,
+                                    editing = editState.editing,
+                                    onToggleEnabled = cardStore::setDayModesEnabled,
+                                    onToggleAuto = { auto ->
+                                        val cur = cardStore.dayModes.value
+                                        val nowMs = System.currentTimeMillis()
+                                        val willSwitch = cardStore.isLoaded.value &&
+                                            auto &&
+                                            cur.enabled &&
+                                            DiscoverDayMode.forLocalTime(nowMs) != cur.activeMode
+                                        if (editState.editing && willSwitch) {
+                                            editState.prepareForDayModeSwitch()
+                                        }
+                                        cardStore.setDayModesAutoSwitch(auto, nowMs)
+                                        if (editState.editing && cardStore.dayModes.value.activeMode != cur.activeMode) {
+                                            editState.rebaseForDayMode(cardStore.layout.value)
+                                        }
+                                    },
+                                    onSelectMode = { mode ->
+                                        if (!cardStore.isLoaded.value || cardStore.dayModes.value.activeMode == mode) {
+                                            return@DiscoverDayModesBar
+                                        }
+                                        if (editState.editing) editState.prepareForDayModeSwitch()
+                                        cardStore.selectDayMode(mode)
+                                        if (editState.editing) {
+                                            editState.rebaseForDayMode(cardStore.layout.value)
+                                        }
+                                    }
+                                )
+                            }
                             val glanceClock = LocalGlanceClock.current
                             IdleClockScope(layout = cardLayout, state = pageState, editing = editState.editing, active = active) { idleTime ->
                                 DiscoverGrid(
@@ -1360,7 +1423,16 @@ internal fun TodayPage(
                     }
                 )
             },
-            onRemoveCustom = { forgetCard(it, cardStore.layout.value, widgets, siteSource) },
+            onRemoveCustom = {
+                forgetCard(
+                    spec = it,
+                    layout = cardStore.layout.value,
+                    widgets = widgets,
+                    sites = siteSource,
+                    allReferencedWidgetIds = cardStore.allReferencedWidgetIds(),
+                    allReferencedSiteUrls = cardStore.allReferencedSiteUrls()
+                )
+            },
             modifier = Modifier.fillMaxSize().semantics { traversalIndex = -1f }
         )
     }
@@ -1684,12 +1756,13 @@ private fun TodayCardSlot(
     val editTitle = if (editState.editing) editState.editTitle(spec) else null
     when (spec.mode) {
         CardMode.NATURAL -> {
-            // WEATHER_DIAL owns its own unified TalkBack semantics (with spoken hour + Edit Discover) when loaded;
+            // Tactile dials own their own unified TalkBack semantics (with spoken state + Edit Discover) when loaded;
             // fall back to namedCard when private-covered or idle/retrying so TalkBack always has exactly 1 node.
-            val needsSlotName = if (spec.kind == CardKind.WEATHER_DIAL) {
-                covered || state.weather == null
-            } else {
-                spec.private
+            val needsSlotName = when (spec.kind) {
+                CardKind.WEATHER_DIAL -> covered || state.weather == null
+                CardKind.DAY_ARC_DIAL -> covered || !state.hasContent(spec)
+                CardKind.FOCUS_DIAL -> covered
+                else -> spec.private
             }
             val own = if (needsSlotName) modifier.namedCard(spec, state, editState, covered) else modifier
             CoveredCard(
@@ -1813,6 +1886,186 @@ private fun TodayShapedSlot(
         }
         return
     }
+    if (spec.kind == CardKind.DAY_ARC_DIAL && state.hasContent(spec)) {
+        val outlineShape = remember(spec.shape) { CardOutlineShape(spec.shape) }
+        val dialMod = if (covered) modifier.namedCard(spec, state, editState, covered) else modifier
+        CoveredBox(
+            covered = covered,
+            shape = outlineShape,
+            modifier = if (covered) dialMod.bouncyClickable { onReveal(spec) } else dialMod,
+            editTitle = editTitle
+        ) {
+            DayArcDialShapedContent(
+                events = state.dayArcEvents,
+                weather = state.weather,
+                sunsetMs = state.sunset,
+                nowMs = state.readNow(),
+                outlineShape = outlineShape,
+                editing = editState.editing || covered,
+                onEditDiscover = { editState.enter(spec.id) },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+    if (spec.kind == CardKind.FOCUS_DIAL) {
+        val outlineShape = remember(spec.shape) { CardOutlineShape(spec.shape) }
+        val dialMod = if (covered) modifier.namedCard(spec, state, editState, covered) else modifier
+        CoveredBox(
+            covered = covered,
+            shape = outlineShape,
+            modifier = if (covered) dialMod.bouncyClickable { onReveal(spec) } else dialMod,
+            editTitle = editTitle
+        ) {
+            FocusDialShapedContent(
+                outlineShape = outlineShape,
+                editing = editState.editing || covered,
+                onEditDiscover = { editState.enter(spec.id) },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+    if (spec.kind == CardKind.NOW_PLAYING && state.media != null && !covered && !editState.editing) {
+        val media = state.media!!
+        val view = androidx.compose.ui.platform.LocalView.current
+        val overlayLock = LocalOverlayGestureLock.current
+        val mediaLifecycle = LocalLifecycleOwner.current
+        var scrubbing by remember(media.title, media.artist) { mutableStateOf(false) }
+        var scrubFraction by remember(media.title, media.artist) { mutableFloatStateOf(0f) }
+        var lastScrubDetent by remember(media.title, media.artist) { mutableIntStateOf(-1) }
+        var pendingSeekFraction by remember(media.title, media.artist) { mutableFloatStateOf(0f) }
+        var pendingSeekUntilElapsed by remember(media.title, media.artist) { mutableLongStateOf(0L) }
+        var playbackTick by remember(media.title, media.artist) { mutableIntStateOf(0) }
+
+        LaunchedEffect(mediaLifecycle, media.isPlaying, media.progress, scrubbing, state.active) {
+            if (!media.isPlaying || media.progress == null || scrubbing || !state.active) return@LaunchedEffect
+            mediaLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(1_000L)
+                    playbackTick++
+                }
+            }
+        }
+        LaunchedEffect(pendingSeekUntilElapsed) {
+            if (pendingSeekUntilElapsed <= 0L) return@LaunchedEffect
+            val waitMs = (pendingSeekUntilElapsed - clock.elapsed()).coerceAtLeast(0L)
+            if (waitMs > 0L) delay(waitMs)
+            pendingSeekUntilElapsed = 0L
+        }
+
+        @Suppress("UNUSED_EXPRESSION")
+        playbackTick
+        val nowElapsed = clock.elapsed()
+        val optimisticOverride = when {
+            scrubbing -> scrubFraction
+            nowElapsed < pendingSeekUntilElapsed -> pendingSeekFraction
+            else -> null
+        }
+        val mediaContent = shapedMedia(
+            media = media,
+            elapsedMs = nowElapsed,
+            scrubFractionOverride = optimisticOverride,
+            scrubbing = scrubbing
+        )
+
+        fun livePositionNowMs(): Long {
+            val prog = media.progress ?: return 0L
+            val t = clock.elapsed()
+            if (t < pendingSeekUntilElapsed) {
+                return (pendingSeekFraction * prog.durationMs).toLong().coerceIn(0L, prog.durationMs)
+            }
+            return com.pixel.intelligentsearch.core.system.MediaSessionAccess.livePositionMs(prog, t)
+        }
+
+        val canScrub = media.progress?.canSeek == true && mediaContent.durationMs > 0L && mediaContent.progress != null
+        val rimMod = if (canScrub) {
+            val baseLabel = cardLabel(spec.copy(private = false), state.appsState.value, state.sitesState.value)
+            modifier
+                .materialDialRotaryGesture(
+                    enabled = true,
+                    overlayLock = overlayLock,
+                    canDrag = true,
+                    requireOuterRingForDrag = true,
+                    onTurnStart = {
+                        val dur = media.progress.durationMs.coerceAtLeast(1L)
+                        scrubbing = true
+                        scrubFraction = (livePositionNowMs().toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                        lastScrubDetent = (scrubFraction * 20f).toInt()
+                    },
+                    onTurnDelta = { deltaRad ->
+                        if (!scrubbing) return@materialDialRotaryGesture
+                        scrubFraction = (scrubFraction + deltaRad / DIAL_TAU).coerceIn(0f, 1f)
+                        val det = (scrubFraction * 20f).toInt()
+                        if (det != lastScrubDetent) {
+                            lastScrubDetent = det
+                            com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.get(context).performFanPass(view)
+                        }
+                    },
+                    onTurnEnd = {
+                        if (!scrubbing) return@materialDialRotaryGesture
+                        val dur = media.progress.durationMs.coerceAtLeast(0L)
+                        val targetFrac = scrubFraction.coerceIn(0f, 1f)
+                        val targetMs = (targetFrac * dur).toLong().coerceIn(0L, dur)
+                        scrubbing = false
+                        pendingSeekFraction = targetFrac
+                        pendingSeekUntilElapsed = clock.elapsed() + 650L
+                        media.controls.seekTo(targetMs)
+                    },
+                    onCenterTap = {
+                        if (media.isPlaying) media.controls.pause() else media.controls.play()
+                        com.pixel.intelligentsearch.core.haptics.PixelHapticEngine.get(context).performFanLand(view)
+                    },
+                    onOuterTap = {
+                        media.controls.open(context)
+                    }
+                )
+                .semantics {
+                    contentDescription = listOfNotNull(baseLabel, shapedSpoken(mediaContent)).joinToString(", ")
+                    customActions = listOf(
+                        CustomAccessibilityAction(if (media.isPlaying) "Pause" else "Play") {
+                            if (media.isPlaying) media.controls.pause() else media.controls.play()
+                            true
+                        },
+                        CustomAccessibilityAction("Seek forward 15 seconds") {
+                            val dur = media.progress.durationMs.coerceAtLeast(1L)
+                            val nextMs = (livePositionNowMs() + 15_000L).coerceAtMost(dur)
+                            pendingSeekFraction = (nextMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                            pendingSeekUntilElapsed = clock.elapsed() + 650L
+                            media.controls.seekTo(nextMs)
+                            true
+                        },
+                        CustomAccessibilityAction("Seek back 15 seconds") {
+                            val dur = media.progress.durationMs.coerceAtLeast(1L)
+                            val nextMs = (livePositionNowMs() - 15_000L).coerceAtLeast(0L)
+                            pendingSeekFraction = (nextMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                            pendingSeekUntilElapsed = clock.elapsed() + 650L
+                            media.controls.seekTo(nextMs)
+                            true
+                        },
+                        CustomAccessibilityAction("Open player") {
+                            media.controls.open(context)
+                            true
+                        },
+                        CustomAccessibilityAction("Edit Discover") {
+                            editState.enter(spec.id)
+                            true
+                        }
+                    )
+                }
+        } else {
+            modifier.cardTapAction(spec, mediaContent, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget)
+        }
+        ShapedCard(
+            content = mediaContent,
+            shape = spec.shape,
+            private = spec.private,
+            revealed = isRevealed,
+            editTitle = editTitle,
+            modifier = rimMod
+        )
+        return
+    }
     val content = state.shapedContent(context, spec, forceCompact = forceCompact, elapsedMs = clock.elapsed())
     if (content != null) {
         ShapedCard(
@@ -1888,6 +2141,14 @@ private fun NaturalCardBody(
             UpNextCard(nextEvent, state.readNow, trip, askLocation)
         }
         CardKind.REST_OF_DAY -> RestOfDay(state.laterToday, state.readNow, state.sunset)
+        CardKind.DAY_ARC_DIAL -> DayArcDialCard(
+            events = state.dayArcEvents,
+            weather = state.weather,
+            sunsetMs = state.sunset,
+            nowMs = state.readNow(),
+            editing = editing,
+            onEditDiscover = onEditDiscover
+        )
         CardKind.WEATHER -> state.weather?.let { WeatherAhead(it) }
         CardKind.WEATHER_DIAL -> {
             val context = LocalContext.current
@@ -1900,6 +2161,10 @@ private fun NaturalCardBody(
                 )
             }
         }
+        CardKind.FOCUS_DIAL -> FocusDialCard(
+            editing = editing,
+            onEditDiscover = onEditDiscover
+        )
         CardKind.TILES -> TimerAlarmTiles(state.timer, state.alarm?.let { GlanceItem.Alarm(it) }, state.delivery, state.readNow)
         CardKind.NOW_PLAYING -> state.media?.let { NowPlaying(it, isPaused = !state.active) }
         CardKind.CATCH_UP -> LiveCatchUpCard(state.catchUp, state.readNow)
@@ -2265,4 +2530,92 @@ private fun GreetingSun(
         pulse = pulse,
         modifier = modifier
     )
+}
+
+/**
+ * Opt-in Discover Day Modes switcher (Workday / Evening / Weekend).
+ * Rendered strictly in Edit Mode (to turn Day Modes on/off and customize each mode's layout) or
+ * while browsing once the user explicitly enables Day Modes (zero pixels in default layouts).
+ */
+@Composable
+private fun DiscoverDayModesBar(
+    state: DayModesState,
+    editing: Boolean,
+    onToggleEnabled: (Boolean) -> Unit,
+    onToggleAuto: (Boolean) -> Unit,
+    onSelectMode: (DiscoverDayMode) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (editing) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                DialPillButton(
+                    label = if (state.enabled) "Day Modes On" else "Enable Day Modes",
+                    icon = Symbols.Outlined.Schedule,
+                    emphasized = state.enabled
+                ) { onToggleEnabled(!state.enabled) }
+                if (state.enabled) {
+                    DialPillButton(
+                        label = "Auto by Time",
+                        toggledOn = state.autoSwitch
+                    ) { onToggleAuto(!state.autoSwitch) }
+                }
+            }
+        }
+        if (state.enabled) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (mode in DiscoverDayMode.entries) {
+                    val selected = state.activeMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .bouncyClickable(
+                                shape = RoundedCornerShape(16.dp),
+                                role = androidx.compose.ui.semantics.Role.Tab
+                            ) { onSelectMode(mode) }
+                            .semantics {
+                                contentDescription = "${mode.label} layout"
+                                stateDescription = if (selected) "Selected" else "Not selected"
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 34.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

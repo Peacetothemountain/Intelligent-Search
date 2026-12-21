@@ -203,6 +203,7 @@ internal class Stage(val type: CardType) {
     /** The shape's class and name, for the slot renderer. */
     var shapeName = "circle"
 
+    internal var lastMediaTurn = 0f
     private var fit = 1f
     private var inContent = false
     private val measure = PathMeasure()
@@ -364,6 +365,15 @@ internal class Stage(val type: CardType) {
     fun gauge(at: Float, color: Color, width: Float, fraction: Float, trackAlpha: Float = 0.08f, track: Color = colors.on) {
         edge(at, track.copy(alpha = trackAlpha), width)
         edgeSpan(at, color, width, 0f, fraction)
+    }
+
+    /** The point [fraction] of the way round the outline at [at], clockwise from the top. */
+    fun edgePoint(at: Float, fraction: Float): Offset {
+        measure.setPath(outline.path(at), false)
+        val length = measure.length
+        if (length <= 0f) return Offset(MID, MID)
+        val f = if (fraction.isNaN()) 0f else fraction.coerceIn(0f, 1f)
+        return measure.getPosition(f * length)
     }
 
     /** Calls [block] with each of [n] points spaced evenly round the outline at [at], from the top, clockwise. */

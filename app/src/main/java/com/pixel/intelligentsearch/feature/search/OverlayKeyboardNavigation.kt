@@ -509,6 +509,7 @@ internal fun playStoreSearchQuery(s: OverlayScope): String? {
         uiState.mathResult != null ||
         uiState.instantAnswer != null ||
         uiState.liveAnswer?.takeIf { it.query == uiState.query } != null ||
+        uiState.compoundModeRequest != null ||
         uiState.systemToggle != null ||
         uiState.volumeSlider != null ||
         uiState.directActions.isNotEmpty() ||

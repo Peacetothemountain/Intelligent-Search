@@ -392,6 +392,16 @@ private fun ResultRows(s: OverlayScope) {
             }
         }
 
+        val compoundModeRequest = uiState.compoundModeRequest
+        if (compoundModeRequest != null) {
+            resultRow(key = "compound_mode_${compoundModeRequest.kind.key}", contentType = "compound_mode") {
+                OverlayCompoundModeCard(
+                    request = compoundModeRequest,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+            }
+        }
+
         val systemToggle = uiState.systemToggle
         if (systemToggle != null) {
             resultRow(key = "system_toggle_card_${systemToggle.id}", contentType = "system_toggle") {
@@ -1062,7 +1072,7 @@ private fun ResultRows(s: OverlayScope) {
             hasAiSection = hasAiAnswer || (aiOffer != null && question != null),
             hasMath = uiState.mathResult != null,
             hasAnswer = liveAnswer != null || instantAnswer != null,
-            hasSystemCard = systemToggle != null || volumeSlider != null,
+            hasSystemCard = compoundModeRequest != null || systemToggle != null || volumeSlider != null,
             hasDirectActions = uiState.directActions.isNotEmpty(),
             hasSpelling = uiState.spellingSuggestion != null,
             hasApps = settingsState.searchApps && filteredApps.isNotEmpty(),

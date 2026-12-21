@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.luminance
 import com.pixel.intelligentsearch.feature.search.today.cards.ShapedContent
 import kotlin.math.max
 import kotlin.math.min
@@ -261,12 +262,24 @@ internal fun Stage.delivery(c: ShapedContent.Delivery) {
 }
 
 /**
- * What is playing: the artwork as a record spinning while it plays, a shade at the bottom, the progress as an edge
- * gauge, Play or Pause in the middle and the title curving along the bottom.
+ * What is playing: the artwork as a record spinning while it plays, a shade at the bottom, dynamic
+ * album-art HCT tinted rim progress with subtle cadence shimmer and physical scrub thumb, Play or
+ * Pause in the middle, and either the live scrub timestamp HUD or curved title along the bottom.
  */
 internal fun Stage.media(c: ShapedContent.Media) {
-    // The record turns with the card's ambient time, which holds still (at no turn at all) without an ambient slot.
-    val turn = if (c.playing) (now % AMBIENT_PERIOD_MS) / AMBIENT_PERIOD_MS * 7f * 360f else 0f
+    // The record turns with the card's ambient time while playing and holds its angle while scrubbing (zero jump to 0°).
+    val turn = when {
+        c.playing && !c.scrubbing ->
+            ((now % AMBIENT_PERIOD_MS) / AMBIENT_PERIOD_MS * 7f * 360f).also { lastMediaTurn = it }
+        c.scrubbing -> lastMediaTurn
+        else -> 0f.also { lastMediaTurn = 0f }
+    }
+    val accent = c.accentArgb?.let(::Color) ?: colors.acc
+    val buttonInk = if (accent.luminance() > 0.28f) Color(0xFF16181F) else Color.White
+    val cadencePulse = if (c.playing && !c.scrubbing) {
+        val phase = (now / 1000f) * 3.4f
+        (0.5f + 0.5f * kotlin.math.sin(phase) * kotlin.math.sin(phase * 0.5f)).coerceIn(0f, 1f)
+    } else 0f
     clipped {
         scope.rotate(turn, Offset(MID, MID)) {
             val art = c.artwork
@@ -274,7 +287,7 @@ internal fun Stage.media(c: ShapedContent.Media) {
                 image(art, MID, MID, DESIGN)
             } else {
                 drawCircle(
-                    mediaDiscBrush(colors.acc),
+                    mediaDiscBrush(accent),
                     110f,
                     Offset(MID, MID),
                     alpha = alpha
@@ -293,18 +306,29 @@ internal fun Stage.media(c: ShapedContent.Media) {
             alpha = alpha
         )
     }
-    c.progress?.let { gauge(0.9f, Color.White, 4f, it.coerceIn(0f, 1f) * p(100f, 900f), trackAlpha = 0.19f, track = Color.White) }
+    c.progress?.let { rawProg ->
+        val prog = rawProg.coerceIn(0f, 1f)
+        // Quantize ambient cadence stroke width to 2 cached values (4.0f / 4.8f) so Stage.roundStroke stays 0-alloc!
+        val strokeWidth = if (c.scrubbing) 6.2f else if (cadencePulse > 0.5f) 4.8f else 4.0f
+        val sweepFrac = if (c.scrubbing) prog else prog * p(100f, 900f)
+        gauge(0.90f, accent, strokeWidth, sweepFrac, trackAlpha = if (c.scrubbing) 0.28f else 0.19f, track = Color.White)
+        // Tactile circular scrub thumb riding flush along the exact outline path (works on clover8, arch, squircle, circle)
+        val thumbPos = edgePoint(0.90f, sweepFrac)
+        scope.drawCircle(Color.White.copy(alpha = alpha), if (c.scrubbing) 6.5f else 4.2f, thumbPos)
+        scope.drawCircle(accent.copy(alpha = alpha), if (c.scrubbing) 3.0f else 1.8f, thumbPos)
+    }
     content {
         if (iconLegible(42f)) {
-            scope.drawCircle(dim(colors.acc), 21f, Offset(MID, MID))
+            scope.drawCircle(dim(accent), 21f, Offset(MID, MID))
             if (c.playing) {
-                scope.drawRoundRect(dim(colors.ink), Offset(MID - 6f, MID - 7f), Size(4f, 14f), MEDIA_PAUSE_CORNER)
-                scope.drawRoundRect(dim(colors.ink), Offset(MID + 2f, MID - 7f), Size(4f, 14f), MEDIA_PAUSE_CORNER)
+                scope.drawRoundRect(dim(buttonInk), Offset(MID - 6f, MID - 7f), Size(4f, 14f), MEDIA_PAUSE_CORNER)
+                scope.drawRoundRect(dim(buttonInk), Offset(MID + 2f, MID - 7f), Size(4f, 14f), MEDIA_PAUSE_CORNER)
             } else {
-                scope.drawPath(MEDIA_PLAY_PATH, dim(colors.ink))
+                scope.drawPath(MEDIA_PLAY_PATH, dim(buttonInk))
             }
         }
-        curved(c.title, 12f, Color.White, top = false, inset = 0.74f, weight = W_MEDIUM, main = true)
+        val bottomLabel = c.scrubLabel ?: c.title
+        curved(bottomLabel, 12f, Color.White, top = false, inset = 0.74f, weight = if (c.scrubbing) W_BOLD else W_MEDIUM, main = true)
     }
 }
 

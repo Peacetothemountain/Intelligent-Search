@@ -700,10 +700,7 @@ class DiscoverOverlayService : Service() {
                             Log.w(TAG, "Failed to hand off overlay action to DiscoverActivity", it)
                             if (handedWidgetId != 0) {
                                 val store = com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(service)
-                                val inLayout = store.isLoaded.value && store.layout.value.cards.any { card ->
-                                    card.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP &&
-                                        card.widgetId == handedWidgetId
-                                }
+                                val inLayout = store.isLoaded.value && handedWidgetId in store.allReferencedWidgetIds()
                                 if (inLayout) {
                                     androidWidgetCards(service).releaseAddHold(handedWidgetId)
                                 } else {

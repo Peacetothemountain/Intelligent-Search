@@ -32,6 +32,8 @@ internal enum class CardKind(
     REST_OF_DAY("rest_of_day", true, true, "Rest of your day", 290),
     WEATHER("weather", true, true, "Weather ahead", 270),
     WEATHER_DIAL("weather_dial", true, true, "Weather dial", 280, optIn = true),
+    DAY_ARC_DIAL("day_arc_dial", true, true, "24-hour day arc", 280, optIn = true),
+    FOCUS_DIAL("focus_dial", true, true, "Focus dial", 280, optIn = true),
     TILES("tiles", true, true, "Timer, alarm and package", 290),
     NOW_PLAYING("now_playing", true, true, "Now playing", 250),
     CATCH_UP("catch_up", true, true, "Catch up", 260),
@@ -50,8 +52,8 @@ internal enum class CardKind(
         /** The default built-in cards in today's page order: Discover's default layout. */
         val PAGE_ORDER = listOf(UP_NEXT, REST_OF_DAY, WEATHER, TILES, NOW_PLAYING, CATCH_UP, CONTROLS, PHONE, LEFT_OFF, WORD, YEAR, TOMORROW)
 
-        /** Every built-in card, including opt-in options (like [WEATHER_DIAL]) offered in Add / Organize / Replace sheets. */
-        val ALL_BUILT_IN = listOf(UP_NEXT, REST_OF_DAY, WEATHER, WEATHER_DIAL, TILES, NOW_PLAYING, CATCH_UP, CONTROLS, PHONE, LEFT_OFF, WORD, YEAR, TOMORROW)
+        /** Every built-in card, including opt-in options (like tactile dials) offered in Add / Organize / Replace sheets. */
+        val ALL_BUILT_IN = listOf(UP_NEXT, REST_OF_DAY, DAY_ARC_DIAL, WEATHER, WEATHER_DIAL, FOCUS_DIAL, TILES, NOW_PLAYING, CATCH_UP, CONTROLS, PHONE, LEFT_OFF, WORD, YEAR, TOMORROW)
     }
 }
 
@@ -117,6 +119,32 @@ internal enum class DiscoverLayoutPreset(val key: String, val label: String, val
     CLASSIC("classic", "Classic", "Full-width stacked cards"),
     COMPACT("compact", "Compact", "Shaped tiles for fast scanning")
 }
+
+/** Named Discover "Day Modes" layouts the user can optionally save & switch between. */
+internal enum class DiscoverDayMode(val key: String, val label: String) {
+    WORKDAY("workday", "Workday"),
+    EVENING("evening", "Evening"),
+    WEEKEND("weekend", "Weekend");
+
+    companion object {
+        fun of(key: String?): DiscoverDayMode? = entries.firstOrNull { it.key == key }
+
+        /** Picks the mode matching the local day-of-week & hour for optional auto-switching. */
+        fun forLocalTime(nowMs: Long = System.currentTimeMillis()): DiscoverDayMode {
+            val zdt = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.systemDefault())
+            val dow = zdt.dayOfWeek
+            if (dow == java.time.DayOfWeek.SATURDAY || dow == java.time.DayOfWeek.SUNDAY) return WEEKEND
+            return if (zdt.hour in 6..17) WORKDAY else EVENING
+        }
+    }
+}
+
+@Immutable
+internal data class DayModesState(
+    val enabled: Boolean = false,
+    val activeMode: DiscoverDayMode = DiscoverDayMode.WORKDAY,
+    val autoSwitch: Boolean = false
+)
 
 /**
  * The page's cards, top to bottom, and the built-in kinds the user hid (added back from Add card). Each card falls up
@@ -392,8 +420,18 @@ internal sealed interface ShapedContent {
     /** A package on its way: [headline] ("Arriving today") and [detail]. */
     data class Delivery(val headline: String, val detail: String) : ShapedContent
 
-    /** What is playing: [title], [artist], its [artwork], [progress] (0 to 1, null when unknown) and whether it is [playing]. */
-    data class Media(val title: String, val artist: String, val artwork: ImageBitmap?, val progress: Float?, val playing: Boolean) : ShapedContent
+    /** What is playing: [title], [artist], its [artwork], [progress] (0 to 1, null when unknown), [playing], [durationMs], optional album-art [accentArgb], and live rim-[scrubbing] HUD state. */
+    data class Media(
+        val title: String,
+        val artist: String,
+        val artwork: ImageBitmap?,
+        val progress: Float?,
+        val playing: Boolean,
+        val durationMs: Long = 0L,
+        val accentArgb: Int? = null,
+        val scrubbing: Boolean = false,
+        val scrubLabel: String? = null
+    ) : ShapedContent
 
     /** The battery at [level] percent, [charging] or not, with a [detail] ("Full by 4:10 PM"). */
     data class Battery(val level: Int, val charging: Boolean, val detail: String) : ShapedContent

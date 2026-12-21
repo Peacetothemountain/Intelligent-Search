@@ -176,24 +176,31 @@ class AndroidGlanceSource(
         val playing = MediaSessionAccess.playingState(playback?.state, playback?.lastPositionUpdateTime, SystemClock.elapsedRealtime()) == true
         val artist = glanceArtistOf(metadata)
         val appLabel = appLabelOf(packageName)
+        val (artworkImg, accentArgb) = artworks.artworkAndAccent(packageName, title, metadata)
         return GlanceMedia(
             title = title,
             artist = artist,
             appLabel = appLabel,
             packageName = packageName,
             isPlaying = playing,
-            artwork = artworks.artwork(packageName, title, metadata),
+            artwork = artworkImg,
             controls = SessionControls(controller),
-            progress = MediaSessionAccess.progressOf(metadata, playback)
+            progress = MediaSessionAccess.progressOf(metadata, playback),
+            accentArgb = accentArgb
         )
     }
 
-    /** The last artwork scaled down, so state changes (play, pause) don't scale the same picture again. */
+    /** The last artwork scaled down + its dominant HCT accent, computed once off-Main per cover. */
     private class ArtworkCache {
         private var key: String? = null
         private var image: androidx.compose.ui.graphics.ImageBitmap? = null
+        private var accentArgb: Int? = null
 
-        fun artwork(packageName: String, title: String, metadata: MediaMetadata): androidx.compose.ui.graphics.ImageBitmap? {
+        fun artworkAndAccent(
+            packageName: String,
+            title: String,
+            metadata: MediaMetadata
+        ): Pair<androidx.compose.ui.graphics.ImageBitmap?, Int?> {
             val bitmap = metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
                 ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
@@ -203,11 +210,41 @@ class AndroidGlanceSource(
             } else {
                 "$packageName|$title|$album|${bitmap?.let(::artworkFingerprint)}"
             }
-            if (newKey == key) return image
+            if (newKey == key) return image to accentArgb
             key = newKey
-            image = bitmap?.let { scaledGlanceArtwork(it, ARTWORK_PX) }?.asImageBitmap()
-            return image
+            val scaled = bitmap?.let { scaledGlanceArtwork(it, ARTWORK_PX) }
+            accentArgb = scaled?.let(::extractGlanceArtworkAccent)
+            image = scaled?.asImageBitmap()
+            return image to accentArgb
         }
+
+        private fun extractGlanceArtworkAccent(bitmap: Bitmap): Int? = runCatching {
+            if (bitmap.isRecycled || bitmap.width < 4 || bitmap.height < 4 || bitmap.config == Bitmap.Config.HARDWARE) {
+                return@runCatching null
+            }
+            val w = bitmap.width
+            val h = bitmap.height
+            var bestHue = -1.0
+            var bestChroma = 0.0
+            val steps = 8
+            for (sy in 0 until steps) {
+                val y = ((sy + 0.5f) * h / steps).toInt().coerceIn(0, h - 1)
+                for (sx in 0 until steps) {
+                    val x = ((sx + 0.5f) * w / steps).toInt().coerceIn(0, w - 1)
+                    val px = bitmap[x, y]
+                    if ((px ushr 24) >= 180) {
+                        val hct = com.pixel.intelligentsearch.core.theme.mcu.Hct.fromInt(px)
+                        if (hct.tone in 18.0..88.0 && hct.chroma > bestChroma) {
+                            bestChroma = hct.chroma
+                            bestHue = hct.hue
+                        }
+                    }
+                }
+            }
+            if (bestHue >= 0.0 && bestChroma >= 18.0) {
+                com.pixel.intelligentsearch.core.theme.mcu.Hct.from(bestHue, bestChroma.coerceIn(32.0, 62.0), 74.0).toInt()
+            } else null
+        }.getOrNull()
 
         private fun artworkFingerprint(bitmap: Bitmap): String {
             if (bitmap.isRecycled) return "recycled"

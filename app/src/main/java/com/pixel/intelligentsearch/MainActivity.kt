@@ -27,6 +27,7 @@ import android.app.SearchManager
 
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.feature.search.SearchViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import androidx.core.graphics.drawable.toDrawable
@@ -1369,14 +1370,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                 now.copy(cards = now.cards + newCard)
             }
         }
-        if (removedOldWidgetId != 0) cards.remove(removedOldWidgetId)
+        if (removedOldWidgetId != 0 && !isDiscoverWidgetInLayout(removedOldWidgetId)) {
+            cards.remove(removedOldWidgetId)
+        }
     }
 
     private fun isDiscoverWidgetInLayout(widgetId: Int): Boolean =
-        com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
-            .layout.value.cards.any {
-                it.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP && it.widgetId == widgetId
-            }
+        widgetId in com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
+            .allReferencedWidgetIds()
 
     private val discoverPermissionLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
@@ -1384,6 +1385,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         awayGrantingAccess = false
         if (results[android.Manifest.permission.READ_CALENDAR] == true) {
             settingsManager.set(SettingsManager.TODAY_UP_NEXT, true)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            results[android.Manifest.permission.POST_NOTIFICATIONS] == true
+        ) {
+            applicationContext.appEntryPoint.compoundModeManager()
+                .updateOptions(com.pixel.intelligentsearch.core.system.CompoundModeKind.FOCUS) {
+                    it.copy(showLiveUpdate = true)
+                }
         }
     }
 
@@ -1449,9 +1458,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         val store = com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
         val density = resources.displayMetrics.density
         val finish: () -> Unit = {
-            val alreadyInLayout = store.layout.value.cards.any {
-                it.kind == com.pixel.intelligentsearch.feature.search.today.cards.CardKind.APP && it.widgetId == widgetId
-            }
+            val alreadyInLayout = isDiscoverWidgetInLayout(widgetId)
             if (resultCode == RESULT_OK) {
                 if (alreadyInLayout) {
                     cards.releaseAddHold(widgetId)
@@ -1743,10 +1750,13 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
 
         private const val REQUEST_DISCOVER_HOST_WIDGET_SETUP = 0x15D2
 
-        private val ALLOWED_DISCOVER_PERMISSIONS = setOf(
-            android.Manifest.permission.READ_CALENDAR,
-            android.Manifest.permission.ACCESS_COARSE_LOCATION
-        )
+        private val ALLOWED_DISCOVER_PERMISSIONS = buildSet {
+            add(android.Manifest.permission.READ_CALENDAR)
+            add(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
 
         private val DISCOVER_PENDING_ACTION_EXTRAS = listOf(
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_ACTION,

@@ -2492,6 +2492,8 @@ internal fun partIcon(kind: CardKind): ImageVector = when (kind) {
     CardKind.REST_OF_DAY -> Symbols.Outlined.Schedule
     CardKind.WEATHER -> Symbols.Filled.WbSunny
     CardKind.WEATHER_DIAL -> Symbols.Outlined.Thermostat
+    CardKind.DAY_ARC_DIAL -> Symbols.Outlined.Schedule
+    CardKind.FOCUS_DIAL -> Symbols.Outlined.Timer
     CardKind.TILES -> Symbols.Outlined.Timer
     CardKind.NOW_PLAYING -> Symbols.Outlined.MusicNote
     CardKind.CATCH_UP -> Symbols.Filled.Forum

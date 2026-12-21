@@ -93,15 +93,37 @@ internal fun shapedAlarm(context: Context, alarm: GlanceAlarm, now: Long): Shape
     )
 }
 
-/** What is playing, with how far through the track it is now. */
-internal fun shapedMedia(media: GlanceMedia, elapsedMs: Long = SystemClock.elapsedRealtime()): ShapedContent.Media {
-    val progress = media.progress?.let { p ->
+/** What is playing, with how far through the track it is now and its off-Main album-art HCT accent. */
+internal fun shapedMedia(
+    media: GlanceMedia,
+    elapsedMs: Long = SystemClock.elapsedRealtime(),
+    scrubFractionOverride: Float? = null,
+    scrubbing: Boolean = false
+): ShapedContent.Media {
+    val durationMs = media.progress?.durationMs?.coerceAtLeast(0L) ?: 0L
+    val computedProgress = media.progress?.let { p ->
         if (p.durationMs <= 0L) null else {
             val moved = ((elapsedMs - p.updatedAtElapsed) * p.speed).toLong()
             ((p.positionMs + moved).toFloat() / p.durationMs).coerceIn(0f, 1f)
         }
     }
-    return ShapedContent.Media(media.title, media.artist, media.artwork, progress, media.isPlaying)
+    val progress = scrubFractionOverride?.coerceIn(0f, 1f) ?: computedProgress
+    val scrubLabel = if (scrubbing && progress != null && durationMs > 0L) {
+        val posSec = ((progress * durationMs) / 1000f).roundToInt().coerceAtLeast(0)
+        val durSec = (durationMs / 1000L).toInt().coerceAtLeast(1)
+        String.format(java.util.Locale.US, "%d:%02d / %d:%02d", posSec / 60, posSec % 60, durSec / 60, durSec % 60)
+    } else null
+    return ShapedContent.Media(
+        title = media.title,
+        artist = media.artist,
+        artwork = media.artwork,
+        progress = progress,
+        playing = media.isPlaying,
+        durationMs = durationMs,
+        accentArgb = media.accentArgb,
+        scrubbing = scrubbing,
+        scrubLabel = scrubLabel
+    )
 }
 
 /** The battery now, in the battery tile's own words. */

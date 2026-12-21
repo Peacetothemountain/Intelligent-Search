@@ -118,12 +118,23 @@ internal fun forgetCard(
     layout: DiscoverLayout,
     widgets: WidgetCards,
     sites: SiteCards,
-    skipSelf: Boolean = false
+    skipSelf: Boolean = false,
+    allReferencedWidgetIds: Set<Int>? = null,
+    allReferencedSiteUrls: Set<String>? = null
 ) {
     val active = if (skipSelf) layout.cards.filter { it.id != spec.id } else layout.cards
     when (spec.kind) {
-        CardKind.APP -> if (spec.widgetId != 0 && active.none { it.widgetId == spec.widgetId }) widgets.remove(spec.widgetId)
-        CardKind.SITE -> spec.url?.takeIf { url -> active.none { it.url == url } }?.let(sites::remove)
+        CardKind.APP -> if (
+            spec.widgetId != 0 &&
+            active.none { it.widgetId == spec.widgetId } &&
+            (allReferencedWidgetIds == null || spec.widgetId !in allReferencedWidgetIds)
+        ) {
+            widgets.remove(spec.widgetId)
+        }
+        CardKind.SITE -> spec.url?.takeIf { url ->
+            active.none { it.url == url } &&
+                (allReferencedSiteUrls == null || url !in allReferencedSiteUrls)
+        }?.let(sites::remove)
         else -> Unit
     }
 }

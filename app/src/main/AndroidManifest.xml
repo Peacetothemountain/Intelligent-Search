@@ -11,6 +11,8 @@
     <!-- Launch Portal: the optional Notification Shortcut (asked for when switched on, Android 13+) and the optional
          floating search button, drawn over other apps once the user allows it on Android's page. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16+ Live Updates (Notification.ProgressStyle) promoted status-bar / lock-screen countdown chip. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
     <!-- Set Timer and Set Alarm: the Clock app only takes a timer or an alarm to confirm from apps that declare this.
@@ -563,6 +565,11 @@
         <service
             android:name=".feature.search.today.cards.widget.WidgetReaderService"
             android:process=":reader"
+            android:exported="false" />
+
+        <!-- Handles +5 min, End & Restore, and Dismiss actions from Live Updates progress pills (internal only). -->
+        <receiver
+            android:name="com.pixel.intelligentsearch.core.glance.LiveUpdateActionReceiver"
             android:exported="false" />
 
         <!-- Runs the scheduled jobs (AppJobs.kt); only JobScheduler may bind it. -->

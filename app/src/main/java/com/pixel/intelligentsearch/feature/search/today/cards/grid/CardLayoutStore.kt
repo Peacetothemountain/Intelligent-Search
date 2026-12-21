@@ -10,6 +10,8 @@ import com.pixel.intelligentsearch.feature.search.today.cards.CardKind
 import com.pixel.intelligentsearch.feature.search.today.cards.CardForm
 import com.pixel.intelligentsearch.feature.search.today.cards.CardFrame
 import com.pixel.intelligentsearch.feature.search.today.cards.CardSpec
+import com.pixel.intelligentsearch.feature.search.today.cards.DayModesState
+import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverDayMode
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayout
 import com.pixel.intelligentsearch.feature.search.today.cards.DiscoverLayoutPreset
 import com.pixel.intelligentsearch.feature.search.today.cards.site.AndroidSiteCards
@@ -37,6 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** The preferences file Discover's layout is kept in. */
 private const val FILE = "discover_cards"
 private const val KEY = "layout"
+private const val KEY_DAY_MODES = "day_modes_v1"
 private const val VERSION = 3
 
 /**
@@ -54,9 +57,12 @@ internal class CardLayoutStore(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val state = MutableStateFlow(DiscoverLayout.DEFAULT)
     private val loadedState = MutableStateFlow(false)
+    private val dayModesFlow = MutableStateFlow(DayModesState())
+    private val modeLayouts = java.util.EnumMap<DiscoverDayMode, DiscoverLayout>(DiscoverDayMode::class.java)
     private val lock = Any()
     private val writeLock = Any()
     private var loaded = false
+    private var manualOverrideBucket: DiscoverDayMode? = null
     @Volatile
     internal var hasPersisted = false
         private set
@@ -66,27 +72,87 @@ internal class CardLayoutStore(context: Context) {
     /** The layout now: the default until the saved one has been read. */
     val layout: StateFlow<DiscoverLayout> = state.asStateFlow()
 
+    /** Opt-in Discover Day Modes state (Workday / Evening / Weekend saved layouts). */
+    val dayModes: StateFlow<DayModesState> = dayModesFlow.asStateFlow()
+
     /** Whether the saved layout has been read, so [layout] is the user's own. */
     val isLoaded: StateFlow<Boolean> = loadedState.asStateFlow()
 
     init {
         scope.launch {
-            val raw = prefs().getString(KEY, null)
-            val saved = decodeLayout(raw)
             val edited = synchronized(lock) {
-                if (loaded) return@synchronized false
-                var next = saved
-                for (change in waiting) next = change(next)
-                val any = waiting.isNotEmpty()
-                waiting.clear()
-                loaded = true
-                if (raw != null || any) hasPersisted = true
-                state.value = normalizedLayout(next)
-                loadedState.value = true
-                any
+                ensureLoadedLocked()
             }
             if (edited) save()
         }
+    }
+
+    /**
+     * Loads both [KEY] and [KEY_DAY_MODES] from SharedPreferences if not yet loaded, draining any
+     * [waiting] edits. Must be called under [lock]. Returns true if queued edits modified disk state.
+     */
+    private fun ensureLoadedLocked(): Boolean {
+        if (loaded) return false
+        val p = prefs()
+        val raw = p.getString(KEY, null)
+        val saved = decodeLayout(raw)
+        val rawDayModes = p.getString(KEY_DAY_MODES, null)
+        val parsedDayModes = decodeDayModesBlob(rawDayModes)
+        var next = saved
+        if (parsedDayModes != null) {
+            modeLayouts.clear()
+            modeLayouts.putAll(parsedDayModes.layouts)
+            val cfg = parsedDayModes.config
+            val active = if (cfg.enabled && cfg.autoSwitch) {
+                DiscoverDayMode.forLocalTime()
+            } else cfg.activeMode
+            dayModesFlow.value = cfg.copy(activeMode = active)
+            if (cfg.enabled) {
+                next = modeLayouts[active] ?: saved
+            }
+        }
+        for (change in waiting) next = change(next)
+        val any = waiting.isNotEmpty()
+        waiting.clear()
+        loaded = true
+        if (raw != null || rawDayModes != null || any) hasPersisted = true
+        val normalized = normalizedLayout(next)
+        if (dayModesFlow.value.enabled) {
+            modeLayouts[dayModesFlow.value.activeMode] = normalized
+        }
+        state.value = normalized
+        loadedState.value = true
+        return any
+    }
+
+    /** Every widget ID referenced by the active layout OR any saved Day Mode layout (prevents deleting inactive modes' widgets). */
+    fun allReferencedWidgetIds(): Set<Int> = synchronized(lock) {
+        val out = HashSet<Int>()
+        for (card in state.value.cards) {
+            if (card.kind == CardKind.APP && card.widgetId != 0) out += card.widgetId
+        }
+        for (lay in modeLayouts.values) {
+            for (card in lay.cards) {
+                if (card.kind == CardKind.APP && card.widgetId != 0) out += card.widgetId
+            }
+        }
+        out
+    }
+
+    /** Every site URL (raw & normalized) referenced by the active layout OR any saved Day Mode layout. */
+    fun allReferencedSiteUrls(): Set<String> = synchronized(lock) {
+        val out = HashSet<String>()
+        fun collect(lay: DiscoverLayout) {
+            for (card in lay.cards) {
+                if (card.kind == CardKind.SITE && !card.url.isNullOrBlank()) {
+                    out += card.url
+                    (normalizeSiteAddress(card.url) as? SiteAddressResult.Ok)?.let { out += it.address.url }
+                }
+            }
+        }
+        collect(state.value)
+        for (lay in modeLayouts.values) collect(lay)
+        out
     }
 
     /** Makes [layout] Discover's layout, tidied ([normalizedLayout]) and saved; ignored until the saved one is read. */
@@ -94,7 +160,11 @@ internal class CardLayoutStore(context: Context) {
         synchronized(lock) {
             if (!loaded) return
             hasPersisted = true
-            state.value = normalizedLayout(layout)
+            val next = normalizedLayout(layout)
+            state.value = next
+            if (dayModesFlow.value.enabled) {
+                modeLayouts[dayModesFlow.value.activeMode] = next
+            }
         }
         save()
     }
@@ -107,9 +177,255 @@ internal class CardLayoutStore(context: Context) {
                 return
             }
             hasPersisted = true
-            state.value = normalizedLayout(change(state.value))
+            val next = normalizedLayout(change(state.value))
+            state.value = next
+            if (dayModesFlow.value.enabled) {
+                modeLayouts[dayModesFlow.value.activeMode] = next
+            }
         }
         save()
+    }
+
+    /** Turns opt-in Discover Day Modes (Workday / Evening / Weekend) on or off without losing any cards. */
+    fun setDayModesEnabled(enabled: Boolean) {
+        synchronized(lock) {
+            if (!loaded) return
+            val cur = dayModesFlow.value
+            if (cur.enabled == enabled) return
+            hasPersisted = true
+            if (enabled) {
+                val base = state.value
+                for (mode in DiscoverDayMode.entries) {
+                    if (mode !in modeLayouts) modeLayouts[mode] = base
+                }
+                modeLayouts[cur.activeMode] = base
+            }
+            dayModesFlow.value = cur.copy(enabled = enabled)
+        }
+        save()
+    }
+
+    /** Enables or disables automatic Workday / Evening / Weekend switching by local clock. */
+    fun setDayModesAutoSwitch(autoSwitch: Boolean, nowMs: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            if (!loaded) return
+            val cur = dayModesFlow.value
+            if (cur.autoSwitch == autoSwitch) return
+            hasPersisted = true
+            manualOverrideBucket = null
+            val nextMode = if (cur.enabled && autoSwitch) DiscoverDayMode.forLocalTime(nowMs) else cur.activeMode
+            if (cur.enabled && nextMode != cur.activeMode) {
+                modeLayouts[cur.activeMode] = state.value
+                state.value = normalizedLayout(modeLayouts[nextMode] ?: state.value)
+            }
+            dayModesFlow.value = cur.copy(autoSwitch = autoSwitch, activeMode = nextMode)
+        }
+        save()
+    }
+
+    /** Switches Discover immediately to [mode]'s saved layout (saving the outgoing mode first). */
+    fun selectDayMode(mode: DiscoverDayMode) {
+        val changed = synchronized(lock) {
+            if (!loaded) return@synchronized false
+            val cur = dayModesFlow.value
+            if (!cur.enabled || cur.activeMode == mode) return@synchronized false
+            hasPersisted = true
+            val naturalBucket = DiscoverDayMode.forLocalTime()
+            manualOverrideBucket = if (cur.autoSwitch && mode != naturalBucket) naturalBucket else null
+            modeLayouts[cur.activeMode] = state.value
+            val target = normalizedLayout(modeLayouts[mode] ?: state.value)
+            modeLayouts[mode] = target
+            dayModesFlow.value = cur.copy(activeMode = mode)
+            state.value = target
+            true
+        }
+        if (changed) save()
+    }
+
+    /**
+     * Applies the local-time Day Mode when both Day Modes and Auto-Switch are enabled,
+     * respecting a user's manual mode selection until the clock enters the next time bucket.
+     */
+    fun syncAutoDayMode(nowMs: Long = System.currentTimeMillis()) {
+        val changed = synchronized(lock) {
+            if (!loaded) return@synchronized false
+            val cur = dayModesFlow.value
+            if (!cur.enabled || !cur.autoSwitch) return@synchronized false
+            val desired = DiscoverDayMode.forLocalTime(nowMs)
+            if (manualOverrideBucket == desired) return@synchronized false
+            manualOverrideBucket = null
+            if (desired == cur.activeMode) return@synchronized false
+            hasPersisted = true
+            modeLayouts[cur.activeMode] = state.value
+            val target = normalizedLayout(modeLayouts[desired] ?: state.value)
+            modeLayouts[desired] = target
+            dayModesFlow.value = cur.copy(activeMode = desired)
+            state.value = target
+            true
+        }
+        if (changed) save()
+    }
+
+    internal fun exportDayModesSnapshot(stripAppCards: Boolean): String? = synchronized(lock) {
+        val cfg = dayModesFlow.value
+        if (!cfg.enabled && modeLayouts.isEmpty()) return null
+        val snapshotLayouts = java.util.EnumMap<DiscoverDayMode, DiscoverLayout>(DiscoverDayMode::class.java)
+        for ((m, lay) in modeLayouts) {
+            snapshotLayouts[m] = if (stripAppCards) lay.copy(cards = lay.cards.filter { it.kind != CardKind.APP }) else lay
+        }
+        encodeDayModesBlob(cfg, snapshotLayouts)
+    }
+
+    internal fun restoreDayModesAndCommit(
+        config: DayModesState,
+        sanitizedLayouts: Map<DiscoverDayMode, DiscoverLayout>
+    ) {
+        synchronized(writeLock) {
+            val layoutSnap: String
+            val dmSnap: String?
+            synchronized(lock) {
+                ensureLoadedLocked()
+                hasPersisted = true
+                manualOverrideBucket = null
+                modeLayouts.clear()
+                for ((m, lay) in sanitizedLayouts) {
+                    modeLayouts[m] = normalizedLayout(lay)
+                }
+                dayModesFlow.value = config
+                if (config.enabled) {
+                    modeLayouts[config.activeMode]?.let { state.value = it }
+                }
+                layoutSnap = encodeLayout(state.value)
+                dmSnap = exportDayModesSnapshot(stripAppCards = false)
+            }
+            prefs().edit(commit = true) {
+                putString(KEY, layoutSnap)
+                if (dmSnap != null) putString(KEY_DAY_MODES, dmSnap) else remove(KEY_DAY_MODES)
+            }
+        }
+    }
+
+    /**
+     * Atomically restores Discover's primary layout and/or Day Modes from backup under [writeLock] + [lock],
+     * reading all existing local APP/SITE cards across ALL modes BEFORE mutating, sanitizing against
+     * [allowLocalSiteCards], disabling stale Day Modes when restoring a layout-only pre-Day-Modes backup,
+     * committing synchronously, and returning `(restoredParts, siteUrlsToEvict)`.
+     */
+    internal fun restoreBackupAtomically(
+        parsedLayout: DiscoverLayout?,
+        parsedDayModes: DecodedDayModes?,
+        allowLocalSiteCards: Boolean
+    ): Pair<Int, List<String>> {
+        if (parsedLayout == null && parsedDayModes == null) return 0 to emptyList()
+        synchronized(writeLock) {
+            val layoutSnap: String
+            val dmSnap: String?
+            val urlsToRemove = ArrayList<String>()
+            val restoredParts = (if (parsedLayout != null) 1 else 0) + (if (parsedDayModes != null) 1 else 0)
+            synchronized(lock) {
+                ensureLoadedLocked()
+                val localSiteUrls = HashSet<String>()
+                val priorRawSiteUrls = LinkedHashSet<String>()
+                val localAppCardsByWidgetId = LinkedHashMap<Int, CardSpec>()
+                val localAppCardsByMode = java.util.EnumMap<DiscoverDayMode, List<CardSpec>>(DiscoverDayMode::class.java)
+
+                fun collectLocal(lay: DiscoverLayout) {
+                    for (card in lay.cards) {
+                        if (card.kind == CardKind.APP && card.widgetId != 0) {
+                            localAppCardsByWidgetId.putIfAbsent(card.widgetId, card)
+                        } else if (card.kind == CardKind.SITE && !card.url.isNullOrBlank()) {
+                            priorRawSiteUrls += card.url
+                            if (allowLocalSiteCards) {
+                                localSiteUrls += (normalizeSiteAddress(card.url) as? SiteAddressResult.Ok)?.address?.url
+                                    ?: card.url
+                            }
+                        }
+                    }
+                }
+                collectLocal(state.value)
+                for ((m, lay) in modeLayouts) {
+                    collectLocal(lay)
+                    localAppCardsByMode[m] = lay.cards.filter { it.kind == CardKind.APP }
+                }
+                val allLocalApps = localAppCardsByWidgetId.values.toList()
+
+                fun sanitize(lay: DiscoverLayout, preservedApps: List<CardSpec>): DiscoverLayout {
+                    val clean = lay.cards.mapNotNull { card ->
+                        when (card.kind) {
+                            CardKind.APP -> null
+                            CardKind.SITE -> if (allowLocalSiteCards) {
+                                (normalizeSiteAddress(card.url.orEmpty()) as? SiteAddressResult.Ok)
+                                    ?.takeIf { it.address.url in localSiteUrls }
+                                    ?.let { card.copy(url = it.address.url) }
+                            } else null
+                            else -> card
+                        }
+                    }
+                    return normalizedLayout(DiscoverLayout(clean + preservedApps, lay.hidden))
+                }
+
+                hasPersisted = true
+                manualOverrideBucket = null
+
+                if (parsedDayModes != null) {
+                    val sanitizedModes = java.util.EnumMap<DiscoverDayMode, DiscoverLayout>(DiscoverDayMode::class.java)
+                    val placedWidgetIds = HashSet<Int>()
+                    for ((m, lay) in parsedDayModes.layouts) {
+                        val modeApps = localAppCardsByMode[m].orEmpty()
+                        modeApps.forEach { if (it.widgetId != 0) placedWidgetIds += it.widgetId }
+                        sanitizedModes[m] = sanitize(lay, modeApps)
+                    }
+                    val orphanApps = allLocalApps.filter { it.widgetId !in placedWidgetIds }
+                    val cfg = parsedDayModes.config
+                    modeLayouts.clear()
+                    modeLayouts.putAll(sanitizedModes)
+                    dayModesFlow.value = cfg
+                    if (cfg.enabled) {
+                        val activeLay = sanitizedModes[cfg.activeMode]
+                            ?: parsedLayout?.let { sanitize(it, emptyList()) }
+                            ?: sanitize(state.value, emptyList())
+                        val mergedActive = if (orphanApps.isNotEmpty()) {
+                            normalizedLayout(activeLay.copy(cards = activeLay.cards + orphanApps))
+                        } else activeLay
+                        modeLayouts[cfg.activeMode] = mergedActive
+                        state.value = mergedActive
+                    } else if (parsedLayout != null) {
+                        state.value = sanitize(parsedLayout, allLocalApps)
+                    }
+                } else if (parsedLayout != null) {
+                    // Layout-only backup (e.g. from before Day Modes existed): clear stale Day Modes so cold start
+                    // doesn't immediately revert the restored layout to an old Workday/Evening blob.
+                    modeLayouts.clear()
+                    dayModesFlow.value = DayModesState()
+                    state.value = sanitize(parsedLayout, allLocalApps)
+                }
+
+                val acceptedNormalized = HashSet<String>()
+                fun collectAccepted(lay: DiscoverLayout) {
+                    for (card in lay.cards) {
+                        if (card.kind == CardKind.SITE && !card.url.isNullOrBlank()) {
+                            acceptedNormalized += (normalizeSiteAddress(card.url) as? SiteAddressResult.Ok)?.address?.url
+                                ?: card.url
+                        }
+                    }
+                }
+                collectAccepted(state.value)
+                for (lay in modeLayouts.values) collectAccepted(lay)
+
+                for (rawUrl in priorRawSiteUrls) {
+                    val normalized = (normalizeSiteAddress(rawUrl) as? SiteAddressResult.Ok)?.address?.url ?: rawUrl
+                    if (normalized !in acceptedNormalized) urlsToRemove += rawUrl
+                }
+
+                layoutSnap = encodeLayout(state.value)
+                dmSnap = exportDayModesSnapshot(stripAppCards = false)
+            }
+            prefs().edit(commit = true) {
+                putString(KEY, layoutSnap)
+                if (dmSnap != null) putString(KEY_DAY_MODES, dmSnap) else remove(KEY_DAY_MODES)
+            }
+            return restoredParts to urlsToRemove
+        }
     }
 
     /**
@@ -118,23 +434,24 @@ internal class CardLayoutStore(context: Context) {
      */
     internal fun editAndCommit(change: (DiscoverLayout) -> DiscoverLayout): Pair<DiscoverLayout, DiscoverLayout> {
         synchronized(writeLock) {
-            val (before, after) = synchronized(lock) {
-                val base = if (loaded) {
-                    state.value
-                } else {
-                    var initial = decodeLayout(prefs().getString(KEY, null))
-                    for (pending in waiting) initial = pending(initial)
-                    waiting.clear()
-                    loaded = true
-                    loadedState.value = true
-                    normalizedLayout(initial)
-                }
-                val next = normalizedLayout(change(base))
+            val before: DiscoverLayout
+            val after: DiscoverLayout
+            val dmSnap: String?
+            synchronized(lock) {
+                ensureLoadedLocked()
+                before = state.value
+                after = normalizedLayout(change(before))
                 hasPersisted = true
-                state.value = next
-                base to next
+                state.value = after
+                if (dayModesFlow.value.enabled) {
+                    modeLayouts[dayModesFlow.value.activeMode] = after
+                }
+                dmSnap = exportDayModesSnapshot(stripAppCards = false)
             }
-            prefs().edit(commit = true) { putString(KEY, encodeLayout(after)) }
+            prefs().edit(commit = true) {
+                putString(KEY, encodeLayout(after))
+                if (dmSnap != null) putString(KEY_DAY_MODES, dmSnap) else remove(KEY_DAY_MODES)
+            }
             return before to after
         }
     }
@@ -154,6 +471,9 @@ internal class CardLayoutStore(context: Context) {
             } else {
                 hasPersisted = true
                 state.value = updated
+                if (dayModesFlow.value.enabled) {
+                    modeLayouts[dayModesFlow.value.activeMode] = updated
+                }
                 true
             }
         }
@@ -182,7 +502,7 @@ internal class CardLayoutStore(context: Context) {
         applyPreset(DiscoverLayoutPreset.CLASSIC)
     }
 
-    /** Coalesced off-main writes serialized under [writeLock], always saving the latest layout snapshot. */
+    /** Coalesced off-main writes serialized under [writeLock], always saving the latest layout and Day Modes snapshot. */
     private fun save() {
         if (!savePending.compareAndSet(false, true)) return
         scope.launch {
@@ -190,7 +510,11 @@ internal class CardLayoutStore(context: Context) {
                 savePending.set(false)
                 synchronized(writeLock) {
                     val snapshot = encodeLayout(state.value)
-                    prefs().edit { putString(KEY, snapshot) }
+                    val dmSnap = exportDayModesSnapshot(stripAppCards = false)
+                    prefs().edit {
+                        putString(KEY, snapshot)
+                        if (dmSnap != null) putString(KEY_DAY_MODES, dmSnap) else remove(KEY_DAY_MODES)
+                    }
                 }
                 if (!savePending.get()) break
             }
@@ -294,6 +618,105 @@ internal fun restoreLayout(
     urlsToRemove.forEach(sites::remove)
     return true
 }
+
+internal data class DecodedDayModes(
+    val config: DayModesState,
+    val layouts: Map<DiscoverDayMode, DiscoverLayout>
+)
+
+private fun encodeDayModesBlob(
+    config: DayModesState,
+    layouts: Map<DiscoverDayMode, DiscoverLayout>
+): String {
+    val modesObj = JSONObject()
+    for ((mode, layout) in layouts) {
+        modesObj.put(mode.key, JSONObject(encodeLayout(layout)))
+    }
+    return JSONObject()
+        .put("version", 1)
+        .put("enabled", config.enabled)
+        .put("active", config.activeMode.key)
+        .put("autoSwitch", config.autoSwitch)
+        .put("modes", modesObj)
+        .toString()
+}
+
+private fun decodeDayModesBlob(json: String?): DecodedDayModes? {
+    if (json.isNullOrBlank() || json.length > MAX_BACKUP_LAYOUT) return null
+    return runCatching {
+        val root = JSONObject(json)
+        if (root.optInt("version", 0) != 1) return null
+        if (!root.has("enabled")) return null
+        val modesObj = root.optJSONObject("modes") ?: return null
+        val enabled = root.optBoolean("enabled", false)
+        val active = DiscoverDayMode.of(root.optString("active")) ?: DiscoverDayMode.WORKDAY
+        val autoSwitch = root.optBoolean("autoSwitch", false)
+        val layouts = java.util.EnumMap<DiscoverDayMode, DiscoverLayout>(DiscoverDayMode::class.java)
+        for (mode in DiscoverDayMode.entries) {
+            val mObj = modesObj.optJSONObject(mode.key) ?: continue
+            if (mObj.optInt("version", 0) > VERSION) return null
+            if (mObj.optJSONArray("cards") == null) continue
+            layouts[mode] = decodeLayout(mObj.toString())
+        }
+        DecodedDayModes(DayModesState(enabled, active, autoSwitch), layouts)
+    }.getOrNull()
+}
+
+/**
+ * Atomically restores Discover's primary layout and/or Day Modes from backup, keeping every
+ * local device-bound APP widget and pre-existing consented local SITE card across all modes.
+ */
+internal fun restoreDiscoverLayouts(
+    context: Context,
+    layoutJson: String?,
+    dayModesJson: String?,
+    allowLocalSiteCards: Boolean = NetworkPolicy.siteBlock(SettingsManager.storedPrefs(context)) == null
+): Int {
+    val parsedLayout = layoutJson?.takeIf { it.isNotBlank() && it.length <= MAX_BACKUP_LAYOUT }?.let { raw ->
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return@let null
+        if (root.optJSONArray("cards") == null) return@let null
+        if (root.optInt("version", 0) > VERSION) return@let null
+        decodeLayout(raw)
+    }
+    val parsedDayModes = dayModesJson?.let { decodeDayModesBlob(it) }
+    if (parsedLayout == null && parsedDayModes == null) return 0
+
+    val (restoredParts, urlsToRemove) = cardLayoutStore(context).restoreBackupAtomically(
+        parsedLayout = parsedLayout,
+        parsedDayModes = parsedDayModes,
+        allowLocalSiteCards = allowLocalSiteCards
+    )
+    if (urlsToRemove.isNotEmpty()) {
+        val sites = AndroidSiteCards.get(context)
+        urlsToRemove.forEach(sites::remove)
+    }
+    return restoredParts
+}
+
+/** Exports opt-in Discover Day Modes for encrypted backup, stripping device-bound APP widget cards. */
+internal fun dayModesForBackup(context: Context): String? {
+    val active = instance?.takeIf { it.isLoaded.value && it.hasPersisted }
+    if (active != null) return active.exportDayModesSnapshot(stripAppCards = true)
+    val raw = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_DAY_MODES, null) ?: return null
+    val decoded = decodeDayModesBlob(raw) ?: return null
+    val stripped = decoded.layouts.mapValues { (_, lay) -> lay.copy(cards = lay.cards.filter { it.kind != CardKind.APP }) }
+    return encodeDayModesBlob(decoded.config, stripped)
+}
+
+/**
+ * Restores Discover Day Modes from backup JSON with the exact same APP-widget exclusion and
+ * anti-beacon SITE-URL allowlist applied to every saved mode layout.
+ */
+internal fun restoreDayModes(
+    context: Context,
+    json: String,
+    allowLocalSiteCards: Boolean = NetworkPolicy.siteBlock(SettingsManager.storedPrefs(context)) == null
+): Boolean = restoreDiscoverLayouts(
+    context = context,
+    layoutJson = null,
+    dayModesJson = json,
+    allowLocalSiteCards = allowLocalSiteCards
+) > 0
 
 /** A new id for one of the user's own cards, unique for the card's life. */
 internal fun newCardId(): String = "card-" + UUID.randomUUID().toString()

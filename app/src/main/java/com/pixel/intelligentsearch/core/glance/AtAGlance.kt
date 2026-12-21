@@ -45,7 +45,9 @@ data class GlanceMedia(
     val artwork: ImageBitmap?,
     val controls: MediaControls,
     /** The track's length and position, for the seek bar; null when the session has no length (a live stream). */
-    val progress: MediaSessionAccess.Progress? = null
+    val progress: MediaSessionAccess.Progress? = null,
+    /** Dominant album-art HCT accent ARGB computed once off-Main by [AndroidGlanceSource], or null. */
+    val accentArgb: Int? = null
 )
 
 /** Play, pause, skip and seek for a [GlanceMedia]; equal for the same session, so a fresh snapshot doesn't redraw the card. */

@@ -81,6 +81,7 @@ data class SearchUiState(
     /** Results kept from earlier calculations, newest first, for the calculator card to offer back. */
     val earlierResults: List<com.pixel.intelligentsearch.core.search.CalculatorMemory.Entry> = emptyList(),
     val instantAnswer: InstantAnswer? = null,
+    val compoundModeRequest: com.pixel.intelligentsearch.core.system.CompoundModeRequest? = null,
     val systemToggle: com.pixel.intelligentsearch.core.ui.SystemToggleUiState? = null,
     val volumeSlider: com.pixel.intelligentsearch.core.search.SystemActionRouter.ActionResult.VolumeSlider? = null,
     val directActions: List<DirectAction> = emptyList(),
@@ -185,6 +186,7 @@ internal fun SearchUiState.limitedTo(
     mathResult = null,
     instantAnswer = null,
     liveAnswer = null,
+    compoundModeRequest = null,
     systemToggle = null,
     volumeSlider = null,
     directActions = emptyList(),
@@ -1515,6 +1517,7 @@ class SearchViewModel @Inject constructor(
                 mathResult = null,
                 mathAns = null,
                 instantAnswer = null,
+                compoundModeRequest = null,
                 systemToggle = null,
                 volumeSlider = null,
                 bangSuggestions = emptyList(),
@@ -2054,6 +2057,7 @@ class SearchViewModel @Inject constructor(
                 null
             }
 
+            val compoundModeRequest = com.pixel.intelligentsearch.core.system.CompoundModeParser.parse(newQuery)
             val volumeSlider = unifiedResults.systemAction as? com.pixel.intelligentsearch.core.search.SystemActionRouter.ActionResult.VolumeSlider
             val lowerNewQuery = newQuery.lowercase(Locale.ROOT)
             val isAppInfoSettingsQuery = com.pixel.intelligentsearch.core.search.AndroidSettingsSearch.appInfoTarget(normalizedQuery) != null ||
@@ -2067,6 +2071,7 @@ class SearchViewModel @Inject constructor(
                 (question == null || question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Wikipedia) &&
                 mathStr == null &&
                 localInstantAnswer == null &&
+                compoundModeRequest == null &&
                 systemToggle == null &&
                 volumeSlider == null &&
                 !isAppInfoSettingsQuery
@@ -2122,6 +2127,7 @@ class SearchViewModel @Inject constructor(
                     mathAns = mathAnsFor(newQuery, mathStr),
                     earlierResults = earlierFor(mathStr),
                     instantAnswer = localInstantAnswer,
+                    compoundModeRequest = compoundModeRequest,
                     systemToggle = systemToggle,
                     volumeSlider = volumeSlider,
                     directActions = directActions,

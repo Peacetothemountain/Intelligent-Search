@@ -70,6 +70,8 @@ internal fun leastMainUnits(kind: CardKind): Float = when (kind) {
     CardKind.REST_OF_DAY -> 44f
     CardKind.WEATHER -> 38f
     CardKind.WEATHER_DIAL -> 38f
+    CardKind.DAY_ARC_DIAL -> 36f
+    CardKind.FOCUS_DIAL -> 36f
     CardKind.TILES -> 15f
     CardKind.NOW_PLAYING -> 12f
     CardKind.CATCH_UP -> 44f

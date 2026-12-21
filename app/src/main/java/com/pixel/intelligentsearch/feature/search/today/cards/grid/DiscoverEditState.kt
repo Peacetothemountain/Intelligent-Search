@@ -504,6 +504,42 @@ internal class DiscoverEditState(
     }
 
     /**
+     * Commits any active gesture and reconciles outgoing custom-card removals BEFORE [CardLayoutStore]
+     * switches Day Modes so `end()` writes to the outgoing mode rather than overwriting the incoming one.
+     */
+    internal fun prepareForDayModeSwitch() {
+        if (!editing) return
+        if (active != null) end()
+        flushRemoval()
+    }
+
+    /**
+     * Rebases Edit Mode cleanly AFTER [CardLayoutStore] switches Discover Day Modes (Workday / Evening /
+     * Weekend), resetting undo/redo, selection, and toast state to [newLayout] and recording [newLayout]'s
+     * card IDs as internal so [DiscoverGrid] never mistakes existing cards in the incoming mode as newly added.
+     */
+    internal fun rebaseForDayMode(newLayout: DiscoverLayout) {
+        if (!editing) {
+            layout = newLayout
+            return
+        }
+        undoStack.clear()
+        redoStack.clear()
+        selectedId = null
+        strip = null
+        replaceTargetId = null
+        sheet = null
+        message = null
+        lastInternalCardIds = newLayout.cards.map { it.id }
+        editedSinceEnter = false
+        rebasedAfterLoad = true
+        savedOnEnter = newLayout
+        layout = newLayout
+        trackCustomCards(newLayout.cards)
+        refreshDerivedFlags()
+    }
+
+    /**
      * Starts editing with [id] selected. It plays no haptic of its own: the Edit button plays its tap's, and a long
      * press or pinch plays one as it takes the card ([beginMove], [beginPinch]).
      *

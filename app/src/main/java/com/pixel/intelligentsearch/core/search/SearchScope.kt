@@ -42,6 +42,10 @@ data class ScopedQuery(val scope: SearchScope, val rest: String) {
             if (shortcutTrigger?.firstOrNull() == marker) return null
             val rest = query.substring(1).trim()
             if (scope == SearchScope.CONTACTS && rest.firstOrNull()?.isDigit() == true) return null
+            // Keep #RGB / #RRGGBB / #AARRGGBB hex color literals (with no space after '#') available for Color Studio.
+            if (scope == SearchScope.FILES && query.length >= 4 && !query[1].isWhitespace() &&
+                SearchMiniInstrumentParser.parseColor(query.trim()) != null
+            ) return null
             return ScopedQuery(scope, rest)
         }
     }

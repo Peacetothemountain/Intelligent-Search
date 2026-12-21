@@ -46,6 +46,7 @@ interface AppEntryPoint {
     fun nativeAppPredictionProvider(): com.pixel.intelligentsearch.core.system.NativeAppPredictionProvider
     fun compoundModeManager(): com.pixel.intelligentsearch.core.system.CompoundModeManager
     fun liveUpdateNotifier(): com.pixel.intelligentsearch.core.glance.LiveUpdateNotifier
+    fun fileContentIndex(): com.pixel.intelligentsearch.core.files.FileContentIndex
 }
 
 /** The [AppEntryPoint] for this context's application. */

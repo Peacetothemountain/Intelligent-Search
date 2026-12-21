@@ -277,7 +277,7 @@ fun SearchOverlayScreen(
     )
 
     val maxDragDistance = with(density) { 400.dp.toPx() }
-    val canDragDismiss by rememberUpdatedState(!session.showTutorial && !ui.todayOpen)
+    val canDragDismiss by rememberUpdatedState(!session.showTutorial && !ui.todayOpen && ui.quickLookFile == null)
     val openingBlurPx = with(density) { 28.dp.toPx() }
     val openingBlurCache = remember { OpeningBlurEffectCache() }
 
@@ -923,6 +923,7 @@ private fun SearchOverlayLifecycleEffects(
             ui.todayClosesAtOnce = true
             ui.todayOpen = false
         }
+        ui.quickLookFile = null
     }
 
     val voiceRequests by viewModel.voiceRequests.collectAsStateWithLifecycle()
@@ -971,10 +972,10 @@ private fun SearchOverlayLifecycleEffects(
     LaunchedEffect(windowInfo.isWindowFocused) {
         if (windowInfo.isWindowFocused) viewModel.refreshClipboardActions()
     }
-    // The keyboard never rises over the listening bar or in-app calculator keypad, and never steals focus from an active inline reply composer.
+    // The keyboard never rises over the listening bar, Quick Look sheet, or in-app calculator keypad, and never steals focus from an active inline reply composer.
     // Intentionally omit ui.inlineComposerActive from keys so closing an inline reply never bounces the search keyboard back open.
-    LaunchedEffect(windowInfo.isWindowFocused, session.isOpening, session.showTutorial, isKeyboardDisabled, ui.isKeyboardDismissedByUser, voice.active, calculatorKeyboard) {
-        if (voice.active || calculatorKeyboard) {
+    LaunchedEffect(windowInfo.isWindowFocused, session.isOpening, session.showTutorial, isKeyboardDisabled, ui.isKeyboardDismissedByUser, voice.active, calculatorKeyboard, ui.quickLookFile) {
+        if (voice.active || calculatorKeyboard || ui.quickLookFile != null) {
             keyboardController?.hide()
         } else if (windowInfo.isWindowFocused && session.isOpening && !isKeyboardDisabled && !session.showTutorial && !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !viewModel.calculatorKeyboard.value) {
             try {
@@ -1034,7 +1035,7 @@ private fun SearchOverlayLifecycleEffects(
                     if (session.hasEntered) session.overlayProgressAnim.snapTo(1f)
                 }
 
-                if (session.showTutorial) {
+                if (session.showTutorial || ui.quickLookFile != null) {
                     keyboardController?.hide()
                 } else if (!isKeyboardDisabled && !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !viewModel.calculatorKeyboard.value) {
                     try {
@@ -1495,7 +1496,8 @@ private fun SearchOverlayPanelContainer(
             // The field had the keyboard before the move, so it keeps it after, as the overlay's own rules say.
             LaunchedEffect(listDetail) {
                 if (windowInfo.isWindowFocused && session.isOpening && !isKeyboardDisabled && !session.showTutorial &&
-                    !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !voice.active && !viewModel.calculatorKeyboard.value
+                    !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !voice.active &&
+                    ui.quickLookFile == null && !viewModel.calculatorKeyboard.value
                 ) {
                     try {
                         session.focusRequester.requestFocus()
@@ -1743,6 +1745,16 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
     if (ui.showTorInstallPopup) {
         TorBrowserInstallDialog(
             onDismiss = { ui.showTorInstallPopup = false }
+        )
+    }
+
+    val quickLookFile = ui.quickLookFile
+    if (quickLookFile != null) {
+        OverlayQuickLookSheet(
+            file = quickLookFile,
+            highlightQuery = ui.fieldText,
+            prefs = prefs,
+            onDismiss = { ui.quickLookFile = null }
         )
     }
 }

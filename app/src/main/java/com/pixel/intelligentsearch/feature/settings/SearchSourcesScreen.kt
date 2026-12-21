@@ -133,6 +133,16 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                                 isChecked = searchFiles,
                                 onCheckedChange = { isChecked ->
                                     searchFiles = isChecked
+                                    if (!isChecked) {
+                                        runCatching {
+                                            val app = context.applicationContext
+                                            val ep = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                                                app,
+                                                com.pixel.intelligentsearch.di.AppEntryPoint::class.java
+                                            )
+                                            ep.applicationScope().launch { ep.fileContentIndex().syncWithSettings(app, pruneRevoked = true) }
+                                        }
+                                    }
                                 },
                                 onClick = { onNavigate(Route.FileSearch) },
                                 showDivider = false

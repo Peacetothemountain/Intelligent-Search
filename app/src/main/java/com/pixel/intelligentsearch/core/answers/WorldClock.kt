@@ -24,8 +24,45 @@ import java.util.Locale
  */
 class WorldClock(private val clock: Clock? = null, private val locale: Locale? = null) {
 
-    /** An answer: [title] for the card's large line (a time), [subtitle] under it saying where and which day. */
-    data class TimeAnswer(val title: String, val subtitle: String)
+    /**
+     * An answer: [title] for the card's large line (a time), [subtitle] under it saying where and which day.
+     * Interactive World-Clock Overlap metadata lives outside the primary constructor so data-class equality
+     * stays strictly on ([title], [subtitle]) across callers and tests.
+     */
+    data class TimeAnswer(val title: String, val subtitle: String) {
+        var zoneId: String? = null
+            private set
+        var placeLabel: String? = null
+            private set
+        var sourceZoneId: String? = null
+            private set
+        var sourceLabel: String? = null
+            private set
+        var initialEpochMillis: Long? = null
+            private set
+        var isLiveClock: Boolean = true
+            private set
+
+        companion object {
+            fun withInstrument(
+                title: String,
+                subtitle: String,
+                zoneId: String?,
+                placeLabel: String?,
+                sourceZoneId: String? = null,
+                sourceLabel: String? = null,
+                initialEpochMillis: Long? = null,
+                isLiveClock: Boolean = true
+            ): TimeAnswer = TimeAnswer(title, subtitle).apply {
+                this.zoneId = zoneId
+                this.placeLabel = placeLabel
+                this.sourceZoneId = sourceZoneId
+                this.sourceLabel = sourceLabel
+                this.initialEpochMillis = initialEpochMillis
+                this.isLiveClock = isLiveClock
+            }
+        }
+    }
 
     /**
      * A zone a query named, with how its name is shown ("Tokyo", "PST"). A zone abbreviation for a region that keeps
@@ -92,7 +129,18 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
             dayOffset > 1L -> " · +$dayOffset days"
             else -> " · $dayOffset days"
         }
-        return TimeAnswer(time(there.toLocalTime(), is24Hour), "Current time in ${place.labelAt(now)}$day")
+        val labelAtNow = place.labelAt(now)
+        val isDifferentZone = place.zone.rules.getOffset(now) != localZone.rules.getOffset(now) || place.zone != localZone
+        return TimeAnswer.withInstrument(
+            title = time(there.toLocalTime(), is24Hour),
+            subtitle = "Current time in $labelAtNow$day",
+            zoneId = if (isDifferentZone) place.zone.id else null,
+            placeLabel = if (isDifferentZone) labelAtNow else null,
+            sourceZoneId = if (isDifferentZone) localZone.id else null,
+            sourceLabel = null,
+            initialEpochMillis = now.toEpochMilli(),
+            isLiveClock = true
+        )
     }
 
     /**
@@ -107,17 +155,23 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
             val timeOfDay = clockTime(twoZone.groupValues[1]) ?: return null
             val from = resolveWithLocal(twoZone.groupValues[2], explicit = explicitLead, localZone = localZone) ?: return null
             val to = resolveWithLocal(twoZone.groupValues[3], explicit = true, localZone = localZone) ?: return null
-            return formatConversion(timeOfDay, from, to, is24Hour)
+            return formatConversion(timeOfDay, from, to, is24Hour, localZone)
         }
         if (" in " in query || " to " in query || " into " in query) return null
         val singleZone = LOCAL_CONVERSION_REGEX.matchEntire(query) ?: return null
         val timeOfDay = clockTime(singleZone.groupValues[1]) ?: return null
         val from = resolve(singleZone.groupValues[2], explicit = explicitLead) ?: return null
         val to = Place(localZone, "local time", isLocal = true)
-        return formatConversion(timeOfDay, from, to, is24Hour)
+        return formatConversion(timeOfDay, from, to, is24Hour, localZone)
     }
 
-    private fun formatConversion(timeOfDay: LocalTime, from: Place, to: Place, is24Hour: Boolean): TimeAnswer {
+    private fun formatConversion(
+        timeOfDay: LocalTime,
+        from: Place,
+        to: Place,
+        is24Hour: Boolean,
+        localZone: ZoneId
+    ): TimeAnswer {
         val fromDate = now().atZone(from.zone).toLocalDate()
         val start = ZonedDateTime.of(fromDate, timeOfDay, from.zone)
         val end = start.withZoneSameInstant(to.zone)
@@ -132,7 +186,38 @@ class WorldClock(private val clock: Clock? = null, private val locale: Locale? =
         val instant = start.toInstant()
         val targetLabel = if (to.isLocal) "Local time$day" else "In ${to.labelAt(instant)}$day"
         val sourceLabel = if (from.isLocal) "local" else from.labelAt(instant)
-        return TimeAnswer(time(end.toLocalTime(), is24Hour), "$targetLabel · ${time(timeOfDay, is24Hour)} $sourceLabel")
+        val isDifferentZones = from.zone != to.zone || from.zone.rules.getOffset(instant) != to.zone.rules.getOffset(instant)
+        val instrumentSourceZone = when {
+            !isDifferentZones -> null
+            to.isLocal -> localZone.id
+            from.isLocal -> localZone.id
+            else -> from.zone.id
+        }
+        val instrumentSourceLabel = when {
+            !isDifferentZones -> null
+            to.isLocal || from.isLocal -> null // renders as "Your Time"
+            else -> from.labelAt(instant)
+        }
+        val instrumentTargetZone = when {
+            !isDifferentZones -> null
+            to.isLocal -> from.zone.id
+            else -> to.zone.id
+        }
+        val instrumentTargetLabel = when {
+            !isDifferentZones -> null
+            to.isLocal -> from.labelAt(instant)
+            else -> to.labelAt(instant)
+        }
+        return TimeAnswer.withInstrument(
+            title = time(end.toLocalTime(), is24Hour),
+            subtitle = "$targetLabel · ${time(timeOfDay, is24Hour)} $sourceLabel",
+            zoneId = instrumentTargetZone,
+            placeLabel = instrumentTargetLabel,
+            sourceZoneId = instrumentSourceZone,
+            sourceLabel = instrumentSourceLabel,
+            initialEpochMillis = instant.toEpochMilli(),
+            isLiveClock = false
+        )
     }
 
     private fun resolveWithLocal(text: String, explicit: Boolean, localZone: ZoneId): Place? {

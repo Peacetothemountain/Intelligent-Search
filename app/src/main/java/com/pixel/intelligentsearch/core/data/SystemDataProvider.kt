@@ -155,7 +155,11 @@ data class FileItem(
     val path: String,
     val mimeType: String,
     val uri: String,
-    val lastModifiedMs: Long = 0L
+    val lastModifiedMs: Long = 0L,
+    /** Matched FTS5 document text snippet (with `\uE001`/`\uE002` highlight sentinels), or null for filename-only hits. */
+    val contentSnippet: String? = null,
+    /** 1-based matched page/section number for FTS5 content hits (0 when matched by filename only). */
+    val matchedPage: Int = 0
 ) {
     /** Extension-stripped normalized filename tokens, computed lazily once for O(1) Person Hub matching. */
     internal val normalizedBaseTokens: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {

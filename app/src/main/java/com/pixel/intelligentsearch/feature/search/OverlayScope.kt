@@ -79,6 +79,8 @@ internal class OverlayUiState(
     var showDebugPill by mutableStateOf(false)
     var showHistoryClearedSnackbar by mutableStateOf(false)
     var showTorInstallPopup by mutableStateOf(false)
+    /** File currently open in the inline Quick Look bottom sheet, or null when dismissed. */
+    var quickLookFile by mutableStateOf<FileItem?>(null)
     /** The result the arrow keys have highlighted ([NavStop.key]); null while the search field alone has focus. */
     var highlightedKey by mutableStateOf<String?>(null)
     /** The result a touch user picked to inspect in the expanded-screen detail pane; null to follow the top result. */

@@ -23,7 +23,10 @@ internal object VoiceAnswers {
             is LiveAnswer.Wikipedia -> live.summary.extract.isNotBlank()
             is LiveAnswer.Translation, is LiveAnswer.WeatherNeedsLocation, null -> false
         }
-        return answered || state.mathResult != null || state.instantAnswer?.iconType in ANSWER_CARDS
+        return answered || state.mathResult != null ||
+            state.miniInstrument != null ||
+            state.compoundModeRequest != null ||
+            state.instantAnswer?.iconType in ANSWER_CARDS
     }
 
     /** True when [state] shows, or can still get, an answer to its query. */

@@ -51,6 +51,7 @@ class CorpusIndexManager @Inject constructor(
     @param:ApplicationScope private val scope: CoroutineScope,
     private val multiProfileManager: dagger.Lazy<com.pixel.intelligentsearch.core.profile.MultiProfileManager>,
     private val selectionMemory: dagger.Lazy<SelectionMemory>,
+    private val fileContentIndex: dagger.Lazy<com.pixel.intelligentsearch.core.files.FileContentIndex>,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
     /** Outside Hilt (tests): builds without explicit MultiProfileManager / SelectionMemory injection. */
@@ -69,6 +70,7 @@ class CorpusIndexManager @Inject constructor(
         scope = scope,
         multiProfileManager = dagger.Lazy { multiProfileManager },
         selectionMemory = dagger.Lazy { SelectionMemory(context) },
+        fileContentIndex = dagger.Lazy { com.pixel.intelligentsearch.core.files.FileContentIndex(context) },
         ioDispatcher = ioDispatcher
     )
 
@@ -166,12 +168,19 @@ class CorpusIndexManager @Inject constructor(
     private var cachedContacts: List<com.pixel.intelligentsearch.core.data.ContactItem> = emptyList()
     @Volatile
     private var cachedFiles: List<com.pixel.intelligentsearch.core.data.FileItem> = emptyList()
+    @Volatile
+    private var cachedFileUris: Set<String> = emptySet()
+    @Volatile
+    private var contentIndexJob: Job? = null
     private val _contactsRevision = MutableStateFlow(0L)
     /** Monotonic revision incremented whenever [contactsSnapshot] changes. */
     val contactsRevision: StateFlow<Long> = _contactsRevision.asStateFlow()
     private val _filesRevision = MutableStateFlow(0L)
     /** Monotonic revision incremented whenever [filesSnapshot] changes. */
     val filesRevision: StateFlow<Long> = _filesRevision.asStateFlow()
+    private val _fileContentRevision = MutableStateFlow(0L)
+    /** Monotonic revision incremented when async FTS5 file content indexing finishes a new batch. */
+    val fileContentRevision: StateFlow<Long> = _fileContentRevision.asStateFlow()
 
     /** Lock-free read of indexed contacts for Person Hub resolution. */
     val contactsSnapshot: List<com.pixel.intelligentsearch.core.data.ContactItem>
@@ -180,6 +189,10 @@ class CorpusIndexManager @Inject constructor(
     /** Lock-free read of indexed files for Person Hub resolution. */
     val filesSnapshot: List<com.pixel.intelligentsearch.core.data.FileItem>
         get() = cachedFiles
+
+    /** Lock-free read of active granted/visible file URIs used to gate FTS5 content search hits. */
+    val fileUrisSnapshot: Set<String>
+        get() = cachedFileUris
 
     /** Lock-free read of indexed calendar events for sub-millisecond in-overlay search. */
     val calendarEventsSnapshot: List<com.pixel.intelligentsearch.core.data.CalendarEvent>
@@ -530,9 +543,14 @@ class CorpusIndexManager @Inject constructor(
             try {
                 val prefs = context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
                 if (!UserGrantedFiles.isFileSearchEnabled(prefs)) {
-                    // Files search is off: drop the index instead of walking storage for nothing.
+                    // Files search is off: drop the index + FTS5 content cache and cancel idle indexing.
+                    contentIndexJob?.cancel()
+                    contentIndexJob = null
+                    com.pixel.intelligentsearch.AppJob.FILE_CONTENT_INDEX.cancel(context)
+                    fileContentIndex.get().clearAll()
                     if (lastFilesCount != 0) {
                         cachedFiles = emptyList()
+                        cachedFileUris = emptySet()
                         searchCoordinator.get().replaceFiles(emptyList())
                         _filesRevision.update { it + 1 }
                         lastFilesCount = 0
@@ -552,12 +570,43 @@ class CorpusIndexManager @Inject constructor(
                     }
                     val files = (granted + ownMedia).distinctBy { it.uri }
                     val fp = computeFilesFingerprint(files)
-                    if (files.size != lastFilesCount || fp != lastFilesFingerprint) {
+                    val changed = files.size != lastFilesCount || fp != lastFilesFingerprint
+                    if (changed) {
                         cachedFiles = files
+                        cachedFileUris = files.mapTo(HashSet(files.size * 2)) { it.uri }
                         searchCoordinator.get().replaceFiles(files)
                         _filesRevision.update { it + 1 }
                         lastFilesCount = files.size
                         lastFilesFingerprint = fp
+                    }
+                    // Run a short off-Main incremental FTS5 pass on newest documents and keep the idle job scheduled.
+                    if (files.isNotEmpty()) {
+                        com.pixel.intelligentsearch.AppJob.FILE_CONTENT_INDEX.schedule(context, keepExisting = true) {
+                            setRequiresDeviceIdle(true)
+                            setRequiresBatteryNotLow(true)
+                            setPeriodic(6L * 60L * 60L * 1000L)
+                            setPersisted(true)
+                        }
+                        if (changed || contentIndexJob == null) {
+                            contentIndexJob?.cancel()
+                            contentIndexJob = scope.launch(ioDispatcher) {
+                                val updated = runCatching {
+                                    fileContentIndex.get().indexFilesIncremental(
+                                        files = files,
+                                        maxFilesToExtract = 25,
+                                        timeBudgetMs = 2_500L
+                                    )
+                                }.getOrDefault(0)
+                                if (updated > 0) {
+                                    _fileContentRevision.update { it + 1 }
+                                }
+                            }
+                        }
+                    } else {
+                        contentIndexJob?.cancel()
+                        contentIndexJob = null
+                        com.pixel.intelligentsearch.AppJob.FILE_CONTENT_INDEX.cancel(context)
+                        fileContentIndex.get().clearAll()
                     }
                     Log.d(TAG, "Indexed ${files.size} files (${granted.size} from chosen folders and photos)")
                 }

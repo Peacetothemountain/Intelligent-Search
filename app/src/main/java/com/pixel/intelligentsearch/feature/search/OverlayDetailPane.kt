@@ -433,10 +433,17 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
                     modified?.let { DateFormat.getMediumDateFormat(context).format(Date(it)) }?.let { add("Modified $it") }
                 }.joinToString(" · ")
                 DetailTitle(item.name, subtitle.ifBlank { null })
+                val canQuickLook = com.pixel.intelligentsearch.core.files.FileTextExtractor.isQuickLookSupported(item)
                 val fileKey = ResultKeys.file(item)
                 val isPinned = s.resultsUiState.shortcuts.isPinned(fileKey)
                 DetailActions {
                     DetailAction("Open", Symbols.AutoMirrored.Outlined.ArrowForward, emphasized = true, onClick = open)
+                    if (canQuickLook) {
+                        DetailAction("Quick Look", Symbols.Outlined.Visibility) {
+                            hideKeyboard()
+                            s.ui.quickLookFile = item
+                        }
+                    }
                     DetailAction("Share", Symbols.Outlined.Share) {
                         s.ui.hasStartedTyping = false
                         hideKeyboard()

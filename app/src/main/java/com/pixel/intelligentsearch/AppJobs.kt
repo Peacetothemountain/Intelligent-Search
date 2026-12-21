@@ -11,6 +11,7 @@ import android.os.PersistableBundle
 import android.util.Log
 import com.pixel.intelligentsearch.core.backup.AutoBackup
 import com.pixel.intelligentsearch.core.currency.CurrencyRateWork
+import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.feature.widget.WidgetDoodles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -54,6 +55,12 @@ enum class AppJob(val id: Int) {
     WELLBEING_CATCH_UP(1010) {
         override suspend fun run(context: Context, extras: PersistableBundle) =
             com.pixel.intelligentsearch.core.wellbeing.WellbeingCatchUp.run(context)
+    },
+    /** Incremental on-device FTS5 document text indexing for user-granted files while idle. */
+    FILE_CONTENT_INDEX(1011) {
+        override suspend fun run(context: Context, extras: PersistableBundle) {
+            context.appEntryPoint.fileContentIndex().runScheduledIndex(context)
+        }
     };
 
     abstract suspend fun run(context: Context, extras: PersistableBundle)

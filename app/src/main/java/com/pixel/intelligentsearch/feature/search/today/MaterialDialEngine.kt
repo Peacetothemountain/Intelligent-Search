@@ -36,6 +36,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -407,17 +409,20 @@ internal fun DialPillButton(
     icon: ImageVector? = null,
     emphasized: Boolean = false,
     toggledOn: Boolean? = null,
+    enabled: Boolean = true,
     contentDesc: String = label,
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val containerColor = when {
+        !enabled -> scheme.surfaceContainerHigh.copy(alpha = 0.42f)
         emphasized -> scheme.primaryContainer
         toggledOn == true -> scheme.secondaryContainer
         toggledOn == false -> scheme.surfaceContainerHigh.copy(alpha = 0.72f)
-        else -> scheme.surfaceContainerHigh
+        else -> scheme.surfaceContainerHighest
     }
     val contentColor = when {
+        !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.45f)
         emphasized -> scheme.onPrimaryContainer
         toggledOn == true -> scheme.onSecondaryContainer
         else -> scheme.onSurfaceVariant
@@ -426,7 +431,16 @@ internal fun DialPillButton(
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .bouncyClickable(shape = pillShape, role = Role.Button, onClick = onClick)
+            .then(
+                if (enabled) {
+                    Modifier.bouncyClickable(shape = pillShape, role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier.semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        disabled()
+                    }
+                }
+            )
             .semantics {
                 contentDescription = contentDesc
                 if (toggledOn != null) {

@@ -54,6 +54,17 @@ internal object StartupSync {
         currencyRates.syncSchedule()
         // Wellbeing's daily catch-up, while it has a summary to keep.
         com.pixel.intelligentsearch.core.wellbeing.WellbeingCatchUp.syncSchedule(context)
+        // Reconcile the on-device FTS5 file content index & periodic idle job with live File Search settings.
+        try {
+            val app = context.applicationContext
+            val ep = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                app,
+                com.pixel.intelligentsearch.di.AppEntryPoint::class.java
+            )
+            ep.fileContentIndex().syncWithSettings(app, pruneRevoked = false)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {}
         // Saved definitions and forecasts: clear once when turned off, and throttle expiry pruning to 6h when kept.
         val settingsPrefs = context.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         val kept = NetworkPolicy.webAnswersKept(settingsPrefs)

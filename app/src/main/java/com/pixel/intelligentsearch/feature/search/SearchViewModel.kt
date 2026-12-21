@@ -61,7 +61,11 @@ data class InstantAnswer(
     /** What a tap on the card copies, for an answer that is something to copy (the phone's network address). */
     val copyText: String? = null,
     /** The answer in one sentence, for saying aloud after a voice search ("41 days until Friday, December 25, 2026"). */
-    val spoken: String? = null
+    val spoken: String? = null,
+    /** Optional interactive Currency Stepper metadata (swap currencies & quick amounts). */
+    val currencyInstrument: com.pixel.intelligentsearch.core.search.CurrencyInstrumentData? = null,
+    /** Optional interactive World-Clock Overlap Scrubber metadata (24h twilight bar + Schedule Meeting). */
+    val worldClockInstrument: com.pixel.intelligentsearch.core.search.WorldClockInstrumentData? = null
 )
 
 @androidx.compose.runtime.Immutable
@@ -81,6 +85,7 @@ data class SearchUiState(
     /** Results kept from earlier calculations, newest first, for the calculator card to offer back. */
     val earlierResults: List<com.pixel.intelligentsearch.core.search.CalculatorMemory.Entry> = emptyList(),
     val instantAnswer: InstantAnswer? = null,
+    val miniInstrument: com.pixel.intelligentsearch.core.search.SearchMiniInstrument? = null,
     val compoundModeRequest: com.pixel.intelligentsearch.core.system.CompoundModeRequest? = null,
     val systemToggle: com.pixel.intelligentsearch.core.ui.SystemToggleUiState? = null,
     val volumeSlider: com.pixel.intelligentsearch.core.search.SystemActionRouter.ActionResult.VolumeSlider? = null,
@@ -157,6 +162,7 @@ data class SearchUiState(
     val askAi: com.pixel.intelligentsearch.core.ai.AiProvider?
         get() = aiOffer?.takeIf {
             enterAction == null && guessedAction == null && naturalAppSearch == null &&
+                miniInstrument == null && compoundModeRequest == null &&
                 (liveAnswer as? com.pixel.intelligentsearch.core.answers.LiveAnswer.Definition)?.query != query
         }
 }
@@ -185,6 +191,7 @@ internal fun SearchUiState.limitedTo(
     webSuggestions = emptyList(),
     mathResult = null,
     instantAnswer = null,
+    miniInstrument = null,
     liveAnswer = null,
     compoundModeRequest = null,
     systemToggle = null,
@@ -272,6 +279,7 @@ class SearchViewModel @Inject constructor(
     private val instantAnswers: dagger.Lazy<com.pixel.intelligentsearch.core.answers.LiveAnswerEngine>,
     private val aiAnswers: dagger.Lazy<com.pixel.intelligentsearch.core.ai.AiAnswers>,
     private val selectionMemory: dagger.Lazy<com.pixel.intelligentsearch.core.search.SelectionMemory>,
+    private val fileContentIndex: dagger.Lazy<com.pixel.intelligentsearch.core.files.FileContentIndex>,
     @param:com.pixel.intelligentsearch.di.IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     @param:com.pixel.intelligentsearch.di.DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher
 ) : ViewModel() {
@@ -719,6 +727,17 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch {
             corpus.filesRevision.collect { rev ->
                 if (rev > 0L) _personHubCorpusRevision.update { it + 1 }
+            }
+        }
+        viewModelScope.launch {
+            corpus.fileContentRevision.collect { rev ->
+                if (rev > 0L) {
+                    val state = _uiState.value
+                    val wantsFiles = state.scoped == null || state.scoped.scope == com.pixel.intelligentsearch.core.search.SearchScope.FILES
+                    if (state.query.isNotBlank() && settingsState.value.searchFiles && wantsFiles) {
+                        executeLocalSearch(state.query)
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -1517,6 +1536,7 @@ class SearchViewModel @Inject constructor(
                 mathResult = null,
                 mathAns = null,
                 instantAnswer = null,
+                miniInstrument = null,
                 compoundModeRequest = null,
                 systemToggle = null,
                 volumeSlider = null,
@@ -1721,14 +1741,21 @@ class SearchViewModel @Inject constructor(
                     contacts = (if (indexed.isNotEmpty() || corpusIndexManager.get().isContactsReady.value) indexed else sources.get().contacts(words))
                         .take(settings.contactResultsCount)
                 }
-                com.pixel.intelligentsearch.core.search.SearchScope.FILES ->
-                    files = unifiedSearchCoordinator.get().searchResultsOnly(
+                com.pixel.intelligentsearch.core.search.SearchScope.FILES -> {
+                    val byName = unifiedSearchCoordinator.get().searchResultsOnly(
                         rawQuery = words,
                         includeApps = false,
                         includeContacts = false,
                         includeFiles = true,
                         isActiveCheck = { this@launch.isActive }
                     ).files.take(settings.fileResultsCount)
+                    files = mergeFileContentHits(
+                        filenameMatches = byName,
+                        queryText = words,
+                        groupFilter = null,
+                        limit = settings.fileResultsCount
+                    )
+                }
                 com.pixel.intelligentsearch.core.search.SearchScope.SETTINGS -> {
                     // No app's or person's name holds a page back here: settings are all that was asked for. An App
                     // Info page is offered when the words ask for one outright ("app info chrome").
@@ -1957,12 +1984,22 @@ class SearchViewModel @Inject constructor(
             } else emptyList()
 
             currentCoroutineContext().ensureActive()
-            val localFiles = if (!settings.searchFiles) {
+            val localFilesByName = if (!settings.searchFiles) {
                 emptyList()
             } else if (fileTypeQuery != null) {
                 coordinator.searchFilesOfType(fileTypeQuery.rest, fileTypeQuery.group).take(settings.fileResultsCount)
             } else {
                 unifiedResults.files.take(settings.fileResultsCount)
+            }
+            val localFiles = if (!settings.searchFiles) {
+                emptyList()
+            } else {
+                mergeFileContentHits(
+                    filenameMatches = localFilesByName,
+                    queryText = fileTypeQuery?.rest ?: newQuery,
+                    groupFilter = fileTypeQuery?.group,
+                    limit = settings.fileResultsCount
+                )
             }
             // Debug menu: pad the lists past their usual caps to exercise long results.
             val shownContacts = if (mockLargeDataset) localContacts + DebugMocks.contacts else localContacts
@@ -2026,7 +2063,25 @@ class SearchViewModel @Inject constructor(
                 val rates = unitConv.currencyRates
                 if (rates != null) {
                     ensureObservingCurrencyRates(rates)
-                    InstantAnswer(unitConv.formatted, rates.sourceLabel(), "currency")
+                    val unitRate = rates.convert(
+                        1.0,
+                        unitConv.fromUnit.lowercase(Locale.ROOT),
+                        unitConv.toUnit.lowercase(Locale.ROOT)
+                    ) ?: if (unitConv.fromValue != 0.0) unitConv.toValue / unitConv.fromValue else 0.0
+                    val currencyData = com.pixel.intelligentsearch.core.search.CurrencyInstrumentData(
+                        amount = unitConv.fromValue,
+                        fromCode = unitConv.fromUnit.uppercase(Locale.ROOT),
+                        toCode = unitConv.toUnit.uppercase(Locale.ROOT),
+                        convertedAmount = unitConv.toValue,
+                        unitRate = unitRate,
+                        ratesLabel = rates.sourceLabel()
+                    )
+                    InstantAnswer(
+                        title = unitConv.formatted,
+                        subtitle = rates.sourceLabel(),
+                        iconType = "currency",
+                        currencyInstrument = currencyData
+                    )
                 } else {
                     InstantAnswer(unitConv.formatted, "Unit Conversion", "conversion")
                 }
@@ -2034,7 +2089,21 @@ class SearchViewModel @Inject constructor(
                 InstantAnswer(dateAnswer.title, dateAnswer.subtitle, "date", spoken = dateAnswer.text)
             } else if (unifiedResults.timeAnswer != null) {
                 // "time", "tokyo time", "time in PST", "3pm PST in IST": unknown places get no answer, not the local time.
-                unifiedResults.timeAnswer.let { InstantAnswer(it.title, it.subtitle, "time") }
+                unifiedResults.timeAnswer.let { ans ->
+                    val z = ans.zoneId
+                    val label = ans.placeLabel
+                    val overlap = if (z != null && label != null) {
+                        com.pixel.intelligentsearch.core.search.WorldClockInstrumentData(
+                            targetZoneId = z,
+                            targetLabel = label,
+                            sourceZoneId = ans.sourceZoneId,
+                            sourceLabel = ans.sourceLabel,
+                            initialEpochMillis = ans.initialEpochMillis,
+                            isLiveClock = ans.isLiveClock
+                        )
+                    } else null
+                    InstantAnswer(ans.title, ans.subtitle, "time", worldClockInstrument = overlap)
+                }
             } else if (unifiedResults.randomAnswer != null && settings.searchCalculator) {
                 // A coin, dice or a random number: drawn like a calculation, so it follows the Calculator switch too.
                 unifiedResults.randomAnswer.let { InstantAnswer(it.title, it.subtitle, "random") }
@@ -2058,6 +2127,11 @@ class SearchViewModel @Inject constructor(
             }
 
             val compoundModeRequest = com.pixel.intelligentsearch.core.system.CompoundModeParser.parse(newQuery)
+            val miniInstrument = if (mathStr == null && localInstantAnswer == null && compoundModeRequest == null) {
+                com.pixel.intelligentsearch.core.search.SearchMiniInstrumentParser.parse(newQuery)?.takeIf { inst ->
+                    inst !is com.pixel.intelligentsearch.core.search.SearchMiniInstrument.TipSplit || settings.searchCalculator
+                }
+            } else null
             val volumeSlider = unifiedResults.systemAction as? com.pixel.intelligentsearch.core.search.SystemActionRouter.ActionResult.VolumeSlider
             val lowerNewQuery = newQuery.lowercase(Locale.ROOT)
             val isAppInfoSettingsQuery = com.pixel.intelligentsearch.core.search.AndroidSettingsSearch.appInfoTarget(normalizedQuery) != null ||
@@ -2071,6 +2145,7 @@ class SearchViewModel @Inject constructor(
                 (question == null || question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Wikipedia) &&
                 mathStr == null &&
                 localInstantAnswer == null &&
+                miniInstrument == null &&
                 compoundModeRequest == null &&
                 systemToggle == null &&
                 volumeSlider == null &&
@@ -2127,6 +2202,7 @@ class SearchViewModel @Inject constructor(
                     mathAns = mathAnsFor(newQuery, mathStr),
                     earlierResults = earlierFor(mathStr),
                     instantAnswer = localInstantAnswer,
+                    miniInstrument = miniInstrument,
                     compoundModeRequest = compoundModeRequest,
                     systemToggle = systemToggle,
                     volumeSlider = volumeSlider,
@@ -2158,7 +2234,10 @@ class SearchViewModel @Inject constructor(
                 calendarEvents.any { it.title.startsWith(typed, ignoreCase = true) } ||
                 appShortcuts.any { it.displayLabel.startsWith(typed, ignoreCase = true) } ||
                 naturalAppSearch?.autoLaunchOnEnter == true
-            val answered = mathStr != null || localInstantAnswer?.iconType in COMPUTED_ANSWER_TYPES
+            val answered = mathStr != null ||
+                miniInstrument != null ||
+                compoundModeRequest != null ||
+                localInstantAnswer?.iconType in COMPUTED_ANSWER_TYPES
             val checkSpelling = !namingSomething &&
                 SpellingSuggester.shouldCheck(newQuery, bangManager.get().getTriggerSymbol(), looksLikeWebAddress(typed), answered)
             if (checkSpelling) {
@@ -2171,6 +2250,67 @@ class SearchViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    private suspend fun mergeFileContentHits(
+        filenameMatches: List<FileItem>,
+        queryText: String,
+        groupFilter: com.pixel.intelligentsearch.core.data.FileTypeGroup?,
+        limit: Int
+    ): List<FileItem> {
+        val trimmed = queryText.trim()
+        if (limit <= 0 || trimmed.length < com.pixel.intelligentsearch.core.files.FileContentIndex.MIN_QUERY_LENGTH) {
+            return filenameMatches
+        }
+        val corpus = corpusIndexManager.get()
+        // Pre-filter allowed URIs by file-type group before SQLite scans so "pdf <term>" is never starved by .txt/.docx hits.
+        val allowedUris = if (groupFilter == null) {
+            corpus.fileUrisSnapshot
+        } else {
+            val snapshot = corpus.filesSnapshot
+            if (snapshot.isEmpty()) return filenameMatches
+            snapshot.asSequence()
+                .filter { com.pixel.intelligentsearch.core.data.FileTypes.groupOf(it) == groupFilter }
+                .mapTo(HashSet()) { it.uri }
+        }
+        if (allowedUris.isEmpty()) return filenameMatches
+        val filteredHits = fileContentIndex.get().search(
+            rawQuery = trimmed,
+            limit = (limit * 2).coerceIn(4, 16),
+            allowedUris = allowedUris
+        )
+        if (filteredHits.isEmpty()) return filenameMatches
+
+        val hitsByUri = HashMap<String, com.pixel.intelligentsearch.core.files.FileContentHit>(filteredHits.size * 2)
+        for (hit in filteredHits) hitsByUri[hit.uri] = hit
+
+        val merged = ArrayList<FileItem>(limit)
+        val seenUris = HashSet<String>(limit * 2)
+        for (file in filenameMatches) {
+            if (merged.size >= limit) break
+            val hit = hitsByUri[file.uri]
+            merged.add(
+                if (hit != null) file.copy(contentSnippet = hit.snippet, matchedPage = hit.matchedPage)
+                else file
+            )
+            seenUris.add(file.uri)
+        }
+        for (hit in filteredHits) {
+            if (merged.size >= limit) break
+            if (!seenUris.add(hit.uri)) continue
+            merged.add(
+                FileItem(
+                    name = hit.name,
+                    path = hit.path,
+                    mimeType = hit.mimeType,
+                    uri = hit.uri,
+                    lastModifiedMs = hit.lastModifiedMs,
+                    contentSnippet = hit.snippet,
+                    matchedPage = hit.matchedPage
+                )
+            )
+        }
+        return merged
     }
 
     /** Works the current query's instant answer out again: after a permission or location change. */

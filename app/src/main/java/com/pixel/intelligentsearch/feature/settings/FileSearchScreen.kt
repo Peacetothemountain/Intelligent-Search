@@ -99,7 +99,18 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     // access isn't kept: indexing reaches it through the chosen folder's own.
     val excludePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            val message = when (UserGrantedFiles.addExcludedFolder(prefs, uri.toString())) {
+            val result = UserGrantedFiles.addExcludedFolder(prefs, uri.toString())
+            if (result == UserGrantedFiles.ExcludeResult.ADDED) {
+                runCatching {
+                    val app = context.applicationContext
+                    val ep = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                        app,
+                        com.pixel.intelligentsearch.di.AppEntryPoint::class.java
+                    )
+                    ep.applicationScope().launch { ep.fileContentIndex().syncWithSettings(app, pruneRevoked = true) }
+                }
+            }
+            val message = when (result) {
                 UserGrantedFiles.ExcludeResult.ADDED -> "Subfolder skipped in search."
                 UserGrantedFiles.ExcludeResult.ALREADY_EXCLUDED -> "That folder is already skipped."
                 UserGrantedFiles.ExcludeResult.NOT_INSIDE_A_CHOSEN_FOLDER -> "Pick a folder inside one of the folders you search."
@@ -160,9 +171,23 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearMedia = false
-                    scope.launch {
-                        withContext(Dispatchers.IO) { UserGrantedFiles.clearMedia(context, prefs) }
-                        mediaCount = 0
+                    val app = context.applicationContext
+                    runCatching {
+                        val ep = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                            app,
+                            com.pixel.intelligentsearch.di.AppEntryPoint::class.java
+                        )
+                        ep.applicationScope().launch(Dispatchers.IO) {
+                            UserGrantedFiles.clearMedia(app, prefs)
+                            val remainingMedia = UserGrantedFiles.mediaUris(prefs).size
+                            withContext(Dispatchers.Main) { mediaCount = remainingMedia }
+                            ep.fileContentIndex().syncWithSettings(app, pruneRevoked = true)
+                        }
+                    }.onFailure {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { UserGrantedFiles.clearMedia(app, prefs) }
+                            mediaCount = 0
+                        }
                     }
                 }) { Text("Clear") }
             },
@@ -181,9 +206,23 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     folderPendingRemoval = null
-                    scope.launch {
-                        withContext(Dispatchers.IO) { UserGrantedFiles.removeFolder(context, prefs, uri) }
-                        folderUris = UserGrantedFiles.folderUris(prefs)
+                    val app = context.applicationContext
+                    runCatching {
+                        val ep = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                            app,
+                            com.pixel.intelligentsearch.di.AppEntryPoint::class.java
+                        )
+                        ep.applicationScope().launch(Dispatchers.IO) {
+                            UserGrantedFiles.removeFolder(app, prefs, uri)
+                            val remaining = UserGrantedFiles.folderUris(prefs)
+                            withContext(Dispatchers.Main) { folderUris = remaining }
+                            ep.fileContentIndex().syncWithSettings(app, pruneRevoked = true)
+                        }
+                    }.onFailure {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { UserGrantedFiles.removeFolder(app, prefs, uri) }
+                            folderUris = UserGrantedFiles.folderUris(prefs)
+                        }
                     }
                 }) { Text("Remove") }
             },
@@ -214,7 +253,19 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
             PausedSourceBanner(
                 sourceName = "File",
                 isChecked = searchFiles,
-                onCheckedChange = { searchFiles = it }
+                onCheckedChange = { enabled ->
+                    searchFiles = enabled
+                    if (!enabled) {
+                        runCatching {
+                            val app = context.applicationContext
+                            val ep = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                                app,
+                                com.pixel.intelligentsearch.di.AppEntryPoint::class.java
+                            )
+                            ep.applicationScope().launch { ep.fileContentIndex().syncWithSettings(app, pruneRevoked = true) }
+                        }
+                    }
+                }
             )
             SegmentedSettingsCard {
                 item { FileSearchScopeNote() }

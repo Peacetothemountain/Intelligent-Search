@@ -402,6 +402,30 @@ private fun ResultRows(s: OverlayScope) {
             }
         }
 
+        val miniInstrument = uiState.miniInstrument
+        if (miniInstrument != null) {
+            resultRow(key = "mini_instrument_${miniInstrument::class.simpleName}", contentType = "mini_instrument") {
+                when (miniInstrument) {
+                    is com.pixel.intelligentsearch.core.search.SearchMiniInstrument.TipSplit -> TipSplitInstrumentCard(
+                        data = miniInstrument,
+                        onFeedIntoCalculator = { expr ->
+                            s.ui.textFieldValue = androidx.compose.ui.text.input.TextFieldValue(
+                                text = expr,
+                                selection = androidx.compose.ui.text.TextRange(expr.length)
+                            )
+                            viewModel.onQueryChanged(expr)
+                            viewModel.setCalculatorKeyboard(true)
+                        },
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                    is com.pixel.intelligentsearch.core.search.SearchMiniInstrument.ColorStudio -> ColorStudioCard(
+                        data = miniInstrument,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
+            }
+        }
+
         val systemToggle = uiState.systemToggle
         if (systemToggle != null) {
             resultRow(key = "system_toggle_card_${systemToggle.id}", contentType = "system_toggle") {
@@ -999,7 +1023,8 @@ private fun ResultRows(s: OverlayScope) {
                             resultRow(key = itemKey, contentType = "file") {
                                 val shape = segmentedCardShape(index, count)
                                 ResultMenuBox(s, ResultMenuTarget.File(file)) { openMenu ->
-                                    Row(
+                                    val canQuickLook = com.pixel.intelligentsearch.core.files.FileTextExtractor.isQuickLookSupported(file)
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp)
@@ -1007,26 +1032,88 @@ private fun ResultRows(s: OverlayScope) {
                                             .background(MaterialTheme.colorScheme.raisedContainer, shape)
                                             .clip(shape)
                                             .keyboardHighlight(s, itemKey, shape)
-                                            .moreOptions(openMenu)
-                                            .expressiveRowClickable(onLongClick = openMenu) {
-                                                hasStartedTyping = false
-                                                focusManager.clearFocus(force = true)
-                                                keyboardController?.hide()
-                                                viewModel.recordOpened(file)
-                                                openFileResult(context, s.prefs, file)
-                                            }
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        FileResultPicture(s, file) {
-                                            Box(modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                                                Icon(imageVector = Symbols.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .moreOptions(openMenu)
+                                                .expressiveRowClickable(onLongClick = openMenu) {
+                                                    hasStartedTyping = false
+                                                    focusManager.clearFocus(force = true)
+                                                    keyboardController?.hide()
+                                                    viewModel.recordOpened(file)
+                                                    openFileResult(context, s.prefs, file)
+                                                }
+                                                .padding(
+                                                    start = 16.dp,
+                                                    end = if (canQuickLook) 6.dp else 16.dp,
+                                                    top = if (canQuickLook) 8.dp else 10.dp,
+                                                    bottom = if (file.contentSnippet != null) 4.dp else if (canQuickLook) 8.dp else 10.dp
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            FileResultPicture(s, file) {
+                                                Box(modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                                                    Icon(imageVector = Symbols.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(14.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(file.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                val locLabel = buildString {
+                                                    append(fileLocationLabel(file))
+                                                    if (file.matchedPage > 0) append(" · Page ${file.matchedPage}")
+                                                }
+                                                Text(locLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            if (canQuickLook) {
+                                                IconButton(
+                                                    onClick = {
+                                                        focusManager.clearFocus(force = true)
+                                                        keyboardController?.hide()
+                                                        s.ui.quickLookFile = file
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Symbols.Outlined.Visibility,
+                                                        contentDescription = "Quick Look ${file.name}",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
                                             }
                                         }
-                                        Spacer(modifier = Modifier.width(14.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(file.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(fileLocationLabel(file), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontFamily = GoogleSansFlex, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val snippet = file.contentSnippet
+                                        if (!snippet.isNullOrBlank()) {
+                                            val scheme = MaterialTheme.colorScheme
+                                            val styledSnippet = remember(snippet, scheme.primaryContainer, scheme.onPrimaryContainer) {
+                                                formatFtsSnippet(snippet, scheme.primaryContainer, scheme.onPrimaryContainer)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(scheme.surfaceContainerLow)
+                                                    .then(
+                                                        if (canQuickLook) {
+                                                            Modifier.bouncyClickable(shape = RoundedCornerShape(12.dp)) {
+                                                                focusManager.clearFocus(force = true)
+                                                                keyboardController?.hide()
+                                                                s.ui.quickLookFile = file
+                                                            }
+                                                        } else Modifier
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = styledSnippet,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1071,7 +1158,7 @@ private fun ResultRows(s: OverlayScope) {
             hasBestMatch = bestMatch != null,
             hasAiSection = hasAiAnswer || (aiOffer != null && question != null),
             hasMath = uiState.mathResult != null,
-            hasAnswer = liveAnswer != null || instantAnswer != null,
+            hasAnswer = liveAnswer != null || instantAnswer != null || miniInstrument != null,
             hasSystemCard = compoundModeRequest != null || systemToggle != null || volumeSlider != null,
             hasDirectActions = uiState.directActions.isNotEmpty(),
             hasSpelling = uiState.spellingSuggestion != null,
@@ -1407,12 +1494,27 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
             ConversionOneBox(conversionText = instantAnswer.title)
         }
         "currency" -> {
-            ConversionOneBox(
-                conversionText = instantAnswer.title,
-                ratesLabel = instantAnswer.subtitle,
-                header = "CURRENCY CONVERSION",
-                clipLabel = "Currency Conversion"
-            )
+            val fx = instantAnswer.currencyInstrument
+            if (fx != null) {
+                CurrencyStepperCard(
+                    data = fx,
+                    onFeedIntoCalculator = { expr ->
+                        s.ui.textFieldValue = androidx.compose.ui.text.input.TextFieldValue(
+                            text = expr,
+                            selection = androidx.compose.ui.text.TextRange(expr.length)
+                        )
+                        s.viewModel.onQueryChanged(expr)
+                        s.viewModel.setCalculatorKeyboard(true)
+                    }
+                )
+            } else {
+                ConversionOneBox(
+                    conversionText = instantAnswer.title,
+                    ratesLabel = instantAnswer.subtitle,
+                    header = "CURRENCY CONVERSION",
+                    clipLabel = "Currency Conversion"
+                )
+            }
         }
         "dictionary" -> {
             DictionaryOneBox(
@@ -1441,21 +1543,34 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
             )
         }
         "weather", "time" -> {
-            TimeWeatherOneBox(
-                title = instantAnswer.title,
-                subtitle = instantAnswer.subtitle,
-                iconType = instantAnswer.iconType,
-                onClick = {
-                    s.ui.hasStartedTyping = false
-                    if (instantAnswer.iconType == "time") {
+            val wc = instantAnswer.worldClockInstrument
+            if (instantAnswer.iconType == "time" && wc != null) {
+                WorldClockOverlapCard(
+                    data = wc,
+                    is24Hour = s.viewModel.is24HourClock(),
+                    onCloseKeyboard = {
+                        s.ui.hasStartedTyping = false
                         focusManager.clearFocus(force = true)
                         keyboardController?.hide()
-                        launchSafeIntent(context, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
-                    } else {
-                        s.launchWebSearch(s.resultsUiState.query)
                     }
-                }
-            )
+                )
+            } else {
+                TimeWeatherOneBox(
+                    title = instantAnswer.title,
+                    subtitle = instantAnswer.subtitle,
+                    iconType = instantAnswer.iconType,
+                    onClick = {
+                        s.ui.hasStartedTyping = false
+                        if (instantAnswer.iconType == "time") {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            launchSafeIntent(context, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
+                        } else {
+                            s.launchWebSearch(s.resultsUiState.query)
+                        }
+                    }
+                )
+            }
         }
         "storage" -> {
             TimeWeatherOneBox(
@@ -1534,4 +1649,48 @@ internal fun OverlayRandomInstantAnswer(
         },
         modifier = modifier
     )
+}
+
+/**
+ * Formats an FTS5 snippet containing private-use highlight delimiters (`\uE001`..`\uE002`) into an
+ * [androidx.compose.ui.text.AnnotatedString] with bold primary-container spans, safely stripping unmatched markers.
+ */
+internal fun formatFtsSnippet(
+    snippet: String,
+    highlightBg: androidx.compose.ui.graphics.Color,
+    highlightFg: androidx.compose.ui.graphics.Color
+): androidx.compose.ui.text.AnnotatedString = androidx.compose.ui.text.buildAnnotatedString {
+    val markStart = com.pixel.intelligentsearch.core.files.FileContentIndex.SNIPPET_MARK_START
+    val markEnd = com.pixel.intelligentsearch.core.files.FileContentIndex.SNIPPET_MARK_END
+    val endStr = markEnd.toString()
+    val startStr = markStart.toString()
+    var cursor = 0
+    while (cursor < snippet.length) {
+        val start = snippet.indexOf(markStart, cursor)
+        if (start < 0) {
+            append(snippet.substring(cursor).replace(endStr, ""))
+            break
+        }
+        if (start > cursor) {
+            append(snippet.substring(cursor, start).replace(endStr, ""))
+        }
+        val end = snippet.indexOf(markEnd, start + 1)
+        if (end < 0) {
+            append(snippet.substring(start + 1).replace(startStr, ""))
+            break
+        }
+        val match = snippet.substring(start + 1, end)
+        if (match.isNotEmpty()) {
+            pushStyle(
+                androidx.compose.ui.text.SpanStyle(
+                    fontWeight = FontWeight.Bold,
+                    background = highlightBg,
+                    color = highlightFg
+                )
+            )
+            append(match)
+            pop()
+        }
+        cursor = end + 1
+    }
 }

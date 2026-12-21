@@ -26,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -397,61 +398,117 @@ internal fun OverlayBestMatchCard(s: OverlayScope, bestMatch: Any) {
                     }
                 }
                 is FileItem -> ResultMenuBox(s, ResultMenuTarget.File(match)) { openMenu ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .moreOptions(openMenu)
-                            .bouncyClickable(onLongClick = openMenu) {
-                                hasStartedTyping = false
-                                focusManager.clearFocus(force = true)
-                                keyboardController?.hide()
-                                s.viewModel.recordOpened(match)
-                                openFileResult(context, s.prefs, match)
+                    val canQuickLook = com.pixel.intelligentsearch.core.files.FileTextExtractor.isQuickLookSupported(match)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .moreOptions(openMenu)
+                                .bouncyClickable(onLongClick = openMenu) {
+                                    hasStartedTyping = false
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                    s.viewModel.recordOpened(match)
+                                    openFileResult(context, s.prefs, match)
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FileResultPicture(s, match, size = 48.dp) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Symbols.AutoMirrored.Filled.InsertDriveFile,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FileResultPicture(s, match, size = 48.dp) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    match.name,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 16.sp,
+                                    fontFamily = GoogleSansFlex,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val locLabel = buildString {
+                                    append(fileLocationLabel(match))
+                                    if (match.matchedPage > 0) append(" · Page ${match.matchedPage}")
+                                }
+                                Text(
+                                    locLabel,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    fontFamily = GoogleSansFlex,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (canQuickLook) {
+                                com.pixel.intelligentsearch.feature.settings.IconButton(
+                                    onClick = {
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        s.ui.quickLookFile = match
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Symbols.Outlined.Visibility,
+                                        contentDescription = "Quick Look ${match.name}",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Icon(
-                                    imageVector = Symbols.AutoMirrored.Filled.InsertDriveFile,
+                                    imageVector = Symbols.AutoMirrored.Filled.ArrowForward,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                match.name,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 16.sp,
-                                fontFamily = GoogleSansFlex,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                fileLocationLabel(match),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 12.sp,
-                                fontFamily = GoogleSansFlex,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        val snippet = match.contentSnippet
+                        if (!snippet.isNullOrBlank()) {
+                            val scheme = MaterialTheme.colorScheme
+                            val styledSnippet = remember(snippet, scheme.primaryContainer, scheme.onPrimaryContainer) {
+                                formatFtsSnippet(snippet, scheme.primaryContainer, scheme.onPrimaryContainer)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(scheme.surfaceContainerLow)
+                                    .then(
+                                        if (canQuickLook) {
+                                            Modifier.bouncyClickable(shape = RoundedCornerShape(12.dp)) {
+                                                focusManager.clearFocus(force = true)
+                                                keyboardController?.hide()
+                                                s.ui.quickLookFile = match
+                                            }
+                                        } else Modifier
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = styledSnippet,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Symbols.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
                 }
             }

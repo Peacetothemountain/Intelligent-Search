@@ -66,8 +66,11 @@ import javax.inject.Inject
  *
  * - Opens in the compact 5-control pill with a synchronized `1.20s` conformal bezel aurora wave and
  *   orb starlight crown (which fade cleanly to zero once opening finishes), staying in
- *   [GeminiOverlayMode.Pill] until the user interacts (tap orb / swipe up -> `AskBar`, tap mic ->
- *   `VoiceBar`, tap `+` -> `AttachSheet`).
+ *   [GeminiOverlayMode.Pill] until the user interacts (tap orb / swipe up -> `AskBar`, tap `+` ->
+ *   `AttachSheet`, tap mic -> hands off to Google's floating Gemini voice overlay via
+ *   `SearchManager.launchAssist` with `invocation_type = 1` when no inline AI Answers key is set,
+ *   or opens in-overlay `VoiceBar` when inline AI Answers is active, prompt/attachment is staged,
+ *   Tor is active, or floating assistant hand-off is unavailable).
  * - Mouth icon (`AskBar` & `VoiceBar`), Pill `[↑]`, `"Share screen with Live"` chip, and `+ → Screen`
  *   tile ALL launch Google's floating Gemini Live hand-off (`SearchManager.launchAssist` via
  *   `GeminiOverlayHandoff.openGeminiLive`) and NEVER open the full-screen Gemini app.
@@ -762,6 +765,9 @@ class GeminiOverlayActivity : ComponentActivity() {
             }
             return
         }
+        if (shouldHandOffToFloatingGeminiVoice() && handOffGeminiVoice()) {
+            return
+        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             hideKeyboard()
             startListening()
@@ -777,6 +783,40 @@ class GeminiOverlayActivity : ComponentActivity() {
                     transitionToMode(GeminiOverlayMode.VoiceBar)
                 }
         }
+    }
+
+    /**
+     * When no inline AI Answers API key is active, no prompt or attachment is staged in our overlay,
+     * Tor isn't selected, and Google holds `ROLE_ASSISTANT`, handing straight off to Google's floating
+     * Gemini voice overlay (`invocation_type = 1`) lets Gemini listen and execute the spoken query
+     * directly over the screen rather than dropping an unsubmitted draft into the full-screen Gemini app.
+     */
+    private fun shouldHandOffToFloatingGeminiVoice(): Boolean {
+        if (promptText.isNotBlank() || attachment != null || answerState != null) return false
+        val prefs = SettingsManager.storedPrefs(this)
+        if (NetworkPolicy.torSelected(prefs)) return false
+        if (NetworkPolicy.aiBlock(prefs) == null && aiAnswersLazy.get().unavailableReason() == null) {
+            return false
+        }
+        return GeminiOverlayHandoff.canLaunchFloatingVoice(this)
+    }
+
+    private fun handOffGeminiVoice(): Boolean {
+        if (closing || handedOff || isFinishing || awaitingPickerOrPermission) return false
+        handedOff = true
+        mainHandler.removeCallbacks(finishDismissRunnable)
+        hideKeyboard()
+        cancelDictationIfInitialized()
+        answerJob?.cancel()
+        attachmentJob?.cancel()
+        window.decorView.alpha = 0f
+        if (!GeminiOverlayHandoff.openGeminiVoice(this)) {
+            handedOff = false
+            window.decorView.alpha = 1f
+            return false
+        }
+        finishQuietly()
+        return true
     }
 
     private fun startListening() {

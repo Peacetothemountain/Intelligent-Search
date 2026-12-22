@@ -831,6 +831,13 @@ class GeminiOverlayTest {
             controller.setup()
             compose.waitForIdle()
             org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+            // Stage a tool prefix so tapping Mic enters in-overlay VoiceBar rather than handing empty Mic off to floating Gemini Voice
+            compose.onNodeWithTag(GEMINI_OVERLAY_ADD_TAG).performClick()
+            compose.waitForIdle()
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+            compose.onNodeWithText("Create images").performClick()
+            compose.waitForIdle()
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
             compose.onNodeWithTag(GEMINI_OVERLAY_MIC_TAG).performClick()
             compose.waitForIdle()
             org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))

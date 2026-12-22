@@ -87,6 +87,12 @@ class Dictation(private val context: Context) {
      * there for the rest of this session rather than trying the online engine again.
      */
     private var stayOnDevice = false
+    /**
+     * Whether to record locally via [MicFeed] (`EXTRA_AUDIO_SOURCE`) on Android 13+. Automatically cleared
+     * for the rest of the session if [MicFeed] loses signal or the recognizer rejects fed audio, falling
+     * back seamlessly to direct recognizer microphone capture.
+     */
+    private var useFedAudio = true
     /** Counts recognizers made, so an answer about languages that comes back late for an old one is ignored. */
     private var generation = 0
     /** Whether the recognizer now in use has been told to listen (by the language answer or its timeout). */
@@ -120,6 +126,7 @@ class Dictation(private val context: Context) {
         languageChecked = false
         onDeviceFallback = null
         stayOnDevice = false
+        useFedAudio = true
         phase.value = Phase.Starting
         main.postDelayed(maxLength, MAX_LENGTH_MS)
         audioFocus.request()
@@ -160,6 +167,7 @@ class Dictation(private val context: Context) {
         release()
         audioFocus.abandon()
         live = false
+        useFedAudio = true
         resetSpeechGateState()
         phase.value = Phase.Idle
         amplitude.floatValue = 0f
@@ -180,17 +188,36 @@ class Dictation(private val context: Context) {
     }
 
     @android.annotation.SuppressLint("MissingPermission") // start() checked the microphone.
-    private fun startMicFeed(): MicFeed? = MicFeed.start(
-        main = main,
-        onSpeechFrame = { active, level ->
-            isSpeechActive.value = active
-            speechLevel.floatValue = level
-        },
-        speechHint = {
-            engineSpeechActive || (SystemClock.uptimeMillis() - lastPartialWordAtMs) < ENGINE_HINT_WINDOW_MS
-        },
-        onLevel = { amplitude.floatValue = computeAmplitudeStep(amplitude.floatValue, normalizeRmsDb(it)) }
-    )
+    private fun startMicFeed(): MicFeed? {
+        if (!useFedAudio) return null
+        val feedGen = generation
+        return MicFeed.start(
+            main = main,
+            onSignalLost = {
+                if (feedGen == generation && useFedAudio && (phase.value == Phase.Starting || phase.value == Phase.Listening)) {
+                    retryWithoutFedAudio()
+                }
+            },
+            onSpeechFrame = { active, level ->
+                isSpeechActive.value = active
+                speechLevel.floatValue = level
+            },
+            speechHint = {
+                engineSpeechActive || (SystemClock.uptimeMillis() - lastPartialWordAtMs) < ENGINE_HINT_WINDOW_MS
+            },
+            onLevel = { amplitude.floatValue = computeAmplitudeStep(amplitude.floatValue, normalizeRmsDb(it)) }
+        )
+    }
+
+    private fun retryWithoutFedAudio() {
+        Log.i(TAG, "MicFeed signal lost or rejected; retrying with direct recognizer microphone")
+        useFedAudio = false
+        if (pending.isNotBlank()) {
+            heard += pending
+            pending = ""
+        }
+        listen(keepFeed = false)
+    }
 
     private fun torOnlyOnDevice(): Boolean =
         com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
@@ -200,6 +227,7 @@ class Dictation(private val context: Context) {
     private fun listen(keepFeed: Boolean = false) {
         release(keepFeed = keepFeed)
         live = false
+        useFedAudio = true
         resetSpeechGateState()
         // Guard early onRmsChanged bursts that some recognizers emit before onReadyForSpeech.
         rmsWarmupUntilMs = SystemClock.uptimeMillis() + 150L
@@ -247,7 +275,7 @@ class Dictation(private val context: Context) {
         // Start MicFeed immediately (before async checkLanguages) so the live equalizer reacts within ~20ms
         // and the opening syllable buffers into the kernel pipe while language support resolves. Reuse an
         // already-running un-handed-off feed across on-device/online fallback so AudioRecord is opened once.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && feed?.isRunning != true) {
+        if (useFedAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && feed?.isRunning != true) {
             feed?.stop()
             feed = startMicFeed()
         }
@@ -390,7 +418,7 @@ class Dictation(private val context: Context) {
         main.removeCallbacks(languageTimeout)
         if (recognizer !== r || listeningStarted) return
         listeningStarted = true
-        if (feed?.isRunning != true) {
+        if (useFedAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && feed?.isRunning != true) {
             feed?.stop()
             feed = startMicFeed()
         }
@@ -479,6 +507,7 @@ class Dictation(private val context: Context) {
             sessionEnded()
         }
         override fun onError(error: Int) {
+            val wasLive = live
             engineSpeechActive = false
             live = false
             Log.i(TAG, "Recognizer error $error in phase ${phase.value}, failures=$failures")
@@ -486,7 +515,23 @@ class Dictation(private val context: Context) {
             if (phase.value == Phase.Finishing) { deliver(); return }
             when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail("Allow the microphone to search by voice.")
-                SpeechRecognizer.ERROR_AUDIO -> fail("The microphone isn't available right now.")
+                SpeechRecognizer.ERROR_AUDIO -> {
+                    if (feed != null && feed?.isDeliveringSignal != true && useFedAudio) {
+                        retryWithoutFedAudio()
+                    } else {
+                        fail("The microphone isn't available right now.")
+                    }
+                }
+                SpeechRecognizer.ERROR_CLIENT -> {
+                    if (feed != null && useFedAudio && (!wasLive || feed?.isDeliveringSignal != true)) {
+                        retryWithoutFedAudio()
+                    } else {
+                        failures++
+                        if (onDevice) invalidateLanguageSupportCache()
+                        if (failures >= 2 && !preferDefaultEngine && !stayOnDevice) useOnlineEngine()
+                        if (failures > 6) fail("Voice search stopped. Tap the mic to try again.") else sessionEnded()
+                    }
+                }
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
                     invalidateLanguageSupportCache()
                     // The on-device engine lacks the language: Google's online engine knows far more. The online
@@ -615,6 +660,7 @@ class Dictation(private val context: Context) {
         release()
         audioFocus.abandon()
         live = false
+        useFedAudio = true
         resetSpeechGateState()
         phase.value = Phase.Idle
         amplitude.floatValue = 0f

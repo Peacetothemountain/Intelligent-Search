@@ -43,6 +43,14 @@ internal object GeminiOverlayHandoff {
     internal const val EXTRA_INVOCATION_TIME_MS = "invocation_time_ms"
 
     /**
+     * `AssistUtils.INVOCATION_TYPE_GESTURE` (`1`).
+     * Inside AGSA's `VoiceInteractionSession.onShow(Bundle, int)`, `invocation_type = 1` opens
+     * Google's floating Ask Gemini voice overlay over the current screen, immediately listening and
+     * executing the spoken query directly inside Gemini.
+     */
+    internal const val INVOCATION_TYPE_GESTURE = 1
+
+    /**
      * `AssistUtils.INVOCATION_TYPE_POWER_BUTTON_LONG_PRESS` (`6`).
      * Inside AGSA's `VoiceInteractionSession.onShow(Bundle, int)`, `invocation_type = 6` routes to
      * `FloatyActivity` in `ConversationMode` directly when the power button is configured for Live,
@@ -275,6 +283,18 @@ internal object GeminiOverlayHandoff {
 
     /**
      * Builds the `SearchManager.launchAssist` arguments that instruct AGSA's `VoiceInteractionSession`
+     * to open Google's floating Ask Gemini voice overlay over the current screen (`invocation_type = 1`),
+     * listening immediately and executing the spoken Gemini search directly.
+     */
+    internal fun buildGeminiVoiceAssistBundle(
+        invocationTimeMs: Long = SystemClock.elapsedRealtime()
+    ): Bundle = Bundle().apply {
+        putInt(EXTRA_INVOCATION_TYPE, INVOCATION_TYPE_GESTURE)
+        putLong(EXTRA_INVOCATION_TIME_MS, invocationTimeMs)
+    }
+
+    /**
+     * Builds the `SearchManager.launchAssist` arguments that instruct AGSA's `VoiceInteractionSession`
      * to open `FloatyActivity` directly in `RobinRouterArgs$Floaty$ConversationMode` (the official
      * floating blue-and-black Gemini Live capsule overlay).
      */
@@ -284,6 +304,14 @@ internal object GeminiOverlayHandoff {
         putInt(EXTRA_INVOCATION_TYPE, INVOCATION_TYPE_POWER_BUTTON_LONG_PRESS)
         putLong(EXTRA_INVOCATION_TIME_MS, invocationTimeMs)
     }
+
+    /**
+     * Whether Google's floating Gemini voice overlay (`SearchManager.launchAssist` with
+     * `invocation_type = 1`) can be invoked right now: requires another app (neither
+     * Intelligent Search nor "None") to hold `ROLE_ASSISTANT` and `SearchManager.launchAssist(Bundle)`
+     * to be available.
+     */
+    fun canLaunchFloatingVoice(context: Context): Boolean = canLaunchFloatingLive(context)
 
     /**
      * Whether Google's floating Gemini Live overlay (`SearchManager.launchAssist` with
@@ -300,6 +328,14 @@ internal object GeminiOverlayHandoff {
     }
 
     /**
+     * Launches Google's official floating Gemini voice overlay (`SearchManager.launchAssist` with
+     * `invocation_type = 1`) over the current screen so Google's Gemini listens and executes the
+     * spoken query directly without dropping into an unsubmitted full-screen Gemini draft.
+     */
+    fun openGeminiVoice(context: Context): Boolean =
+        invokeFloatingAssist(context, buildGeminiVoiceAssistBundle(), "floating Gemini voice")
+
+    /**
      * Launches Google's official floating Gemini Live overlay (`FloatyActivity` in `ConversationMode`,
      * with the floating blue-and-black Live capsule over the current screen) via
      * `SearchManager.launchAssist` (`invocation_type = 6`).
@@ -309,7 +345,10 @@ internal object GeminiOverlayHandoff {
      * opens the full-screen Gemini app (`preferFloaty = false`), and never uses `invocation_type = 1`
      * (which reopens the corner-swipe `Ask Gemini` bar).
      */
-    fun openGeminiLive(context: Context): Boolean {
+    fun openGeminiLive(context: Context): Boolean =
+        invokeFloatingAssist(context, buildGeminiLiveAssistBundle(), "floating Gemini Live")
+
+    private fun invokeFloatingAssist(context: Context, args: Bundle, label: String): Boolean {
         if (com.pixel.intelligentsearch.core.security.NetworkPolicy.torSelected(
                 com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(context)
             )
@@ -320,7 +359,6 @@ internal object GeminiOverlayHandoff {
         if (launchAssistAvailableOverride == false) {
             return false
         }
-        val args = buildGeminiLiveAssistBundle()
         launchAssistOverride?.let { override ->
             return override(args)
         }
@@ -330,7 +368,7 @@ internal object GeminiOverlayHandoff {
             launchAssist.invoke(searchManager, args)
             true
         } catch (e: Throwable) {
-            Log.w(TAG, "SearchManager.launchAssist for floating Gemini Live failed", e)
+            Log.w(TAG, "SearchManager.launchAssist for $label failed", e)
             false
         }
     }

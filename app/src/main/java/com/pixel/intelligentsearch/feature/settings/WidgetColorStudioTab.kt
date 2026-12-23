@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -480,7 +481,7 @@ private fun SearchBarPalette(
                     .height(48.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                    .clickable {
+                    .bouncyClickable(shape = RoundedCornerShape(24.dp), role = Role.Button) {
                         tempHexInput = customColorHex
                         showHexInput = true
                     }
@@ -838,7 +839,7 @@ private fun CustomIconColorsCard(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                                 shape = RoundedCornerShape(20.dp)
                             )
-                            .bouncyClickable(shape = RoundedCornerShape(20.dp)) {
+                            .bouncyClickable(shape = RoundedCornerShape(20.dp), role = Role.DropdownList) {
                                 elementDropdownExpanded = true
                             }
                             .padding(horizontal = 16.dp),
@@ -861,7 +862,7 @@ private fun CustomIconColorsCard(
                         )
                         Icon(
                             imageVector = if (elementDropdownExpanded) Symbols.Filled.ArrowDropUp else Symbols.Filled.ArrowDropDown,
-                            contentDescription = "Dropdown",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -1011,7 +1012,7 @@ private fun CustomIconColorsCard(
                     .height(48.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                    .clickable {
+                    .bouncyClickable(shape = RoundedCornerShape(24.dp), role = Role.Button) {
                         tempCustomHexInput = activeHex
                         showCustomHexDialog = true
                     }

@@ -176,6 +176,7 @@ class VoiceNebulaActivity : ComponentActivity() {
     internal var heard by mutableStateOf("")
     private var phase by mutableStateOf(Phase.AwaitingPermission)
     private var awaitingPermissionPrompt: Boolean = false
+    private var micRationaleBefore: Boolean = false
     private var barTop by mutableIntStateOf(-1)
     private var barBottom by mutableIntStateOf(-1)
     private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
@@ -185,12 +186,30 @@ class VoiceNebulaActivity : ComponentActivity() {
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         awaitingPermissionPrompt = false
         if (granted) {
+            com.pixel.intelligentsearch.feature.settings.forgetDecline(this, Manifest.permission.RECORD_AUDIO)
             if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
                 finishQuietly()
                 return@registerForActivityResult
             }
             phase = Phase.Listening
             listen()
+        } else if (com.pixel.intelligentsearch.feature.settings.declinedForGood(
+                this,
+                Manifest.permission.RECORD_AUDIO,
+                micRationaleBefore
+            )
+        ) {
+            android.widget.Toast.makeText(
+                this,
+                "Allow microphone access in Settings for voice search.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            val appSettings = Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", packageName, null)
+            )
+            com.pixel.intelligentsearch.core.system.openSettingsPageToGrant(this, appSettings)
+            finishQuietly()
         } else if (torActiveCached) {
             android.widget.Toast.makeText(this, "Microphone permission is required for voice search.", android.widget.Toast.LENGTH_SHORT).show()
             finishQuietly()
@@ -200,6 +219,7 @@ class VoiceNebulaActivity : ComponentActivity() {
     }
 
     private fun requestMicPermissionOrFinish() {
+        micRationaleBefore = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
         awaitingPermissionPrompt = true
         runCatching { askMic.launch(Manifest.permission.RECORD_AUDIO) }.onFailure {
             awaitingPermissionPrompt = false
@@ -936,16 +956,9 @@ internal fun VoiceNebulaTranscriptPill(
                     if (state.canTapToSubmit) {
                         Modifier.bouncyClickable(shape = pillShape, role = Role.Button, onClickLabel = "Search now", onClick = onSubmit)
                     } else {
-                        Modifier.clip(pillShape)
+                        Modifier.clip(pillShape).semantics(mergeDescendants = true) {}
                     }
                 )
-                .semantics(mergeDescendants = true) {
-                    contentDescription = if (state.canTapToSubmit) {
-                        "${state.displayText}. Double-tap to search now."
-                    } else {
-                        state.displayText
-                    }
-                }
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)

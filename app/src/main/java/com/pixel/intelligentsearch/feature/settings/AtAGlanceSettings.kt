@@ -20,8 +20,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,9 +44,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.data.SettingsManager
 import com.pixel.intelligentsearch.core.data.settings.rememberSetting
 import com.pixel.intelligentsearch.core.glance.NotificationAccess
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.pixel.intelligentsearch.feature.search.ClockFaceMotion
 import com.pixel.intelligentsearch.feature.search.GlanceClock
 import com.pixel.intelligentsearch.feature.search.GlanceClockFace
@@ -83,16 +89,36 @@ internal data class GlancePrerequisites(
 @Composable
 internal fun AtAGlanceSettingsCard() {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
     val searchContacts by rememberSetting(SettingsManager.SEARCH_CONTACTS)
     // Granted or revoked in Android's settings while away: read again on the way back.
-    var notificationAccess by remember { mutableStateOf(NotificationAccess.isGranted(context)) }
+    var notifRefreshToken by remember { mutableIntStateOf(0) }
     var contactsPermission by remember { mutableStateOf(contactsAllowed(context)) }
     var calendarPermission by remember { mutableStateOf(calendarAllowed(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycle = lifecycleOwner.lifecycle
+    val notificationAccess = if (isRobolectricTest) {
+        var granted by remember(appContext, notifRefreshToken) { mutableStateOf(NotificationAccess.isGranted(appContext)) }
+        DisposableEffect(lifecycle, appContext) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    granted = NotificationAccess.isGranted(appContext)
+                }
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
+        }
+        granted
+    } else {
+        produceState(initialValue = NotificationAccess.lastKnownGranted ?: false, appContext, lifecycle, notifRefreshToken) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                value = withContext(Dispatchers.IO) { NotificationAccess.isGranted(appContext) }
+            }
+        }.value
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                notificationAccess = NotificationAccess.isGranted(context)
                 contactsPermission = contactsAllowed(context)
                 calendarPermission = calendarAllowed(context)
             }
@@ -109,7 +135,7 @@ internal fun AtAGlanceSettingsCard() {
     var showClock by rememberSetting(SettingsManager.GLANCE_CLOCK)
     // Timers and media share the one notification access grant.
     val timersAccess = rememberNotificationAccessRequest { granted ->
-        notificationAccess = NotificationAccess.isGranted(context)
+        notifRefreshToken++
         if (granted) {
             timers = true
             NotificationAccess.start(context)
@@ -117,7 +143,7 @@ internal fun AtAGlanceSettingsCard() {
     }
     NotificationAccessDialog(timersAccess)
     val mediaAccess = rememberNotificationAccessRequest { granted ->
-        notificationAccess = NotificationAccess.isGranted(context)
+        notifRefreshToken++
         if (granted) {
             media = true
             NotificationAccess.start(context)

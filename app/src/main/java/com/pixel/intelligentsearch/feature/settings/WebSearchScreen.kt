@@ -258,8 +258,22 @@ private fun AiAnswersRow(onOpen: () -> Unit) {
     val aiOn by rememberSetting(SettingsManager.AI_ANSWERS_ENABLED)
     val providerId by rememberSetting(SettingsManager.AI_PROVIDER)
     val provider = com.pixel.intelligentsearch.core.ai.AiProvider.fromId(providerId)
-    // A preferences lookup, no decrypting. Read again whenever this page comes back, as it does from AI Answers.
-    val hasKey = remember(provider) { context.appEntryPoint.aiKeyVault().has(provider) }
+    // Check key presence off the main thread (and skip completely while AI Answers is off).
+    val hasKey by produceState(
+        initialValue = if (aiOn) (context.appEntryPoint.aiKeyVault().peekPresence()?.get(provider) ?: true) else false,
+        provider,
+        aiOn
+    ) {
+        if (!aiOn) {
+            value = false
+            return@produceState
+        }
+        value = if (isRobolectricTest) {
+            context.appEntryPoint.aiKeyVault().has(provider)
+        } else {
+            withContext(Dispatchers.IO) { context.appEntryPoint.aiKeyVault().has(provider) }
+        }
+    }
     SettingsRow(
         title = "AI Answers",
         subtitle = com.pixel.intelligentsearch.core.security.NetworkPolicy.aiBlock(web, searchEngine)

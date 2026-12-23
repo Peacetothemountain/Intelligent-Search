@@ -1021,7 +1021,7 @@ fun SearchPillsScreen(
                                                 ) {
                                                     Icon(
                                                         imageVector = Symbols.Outlined.DragHandle,
-                                                        contentDescription = "Drag to reorder",
+                                                        contentDescription = null,
                                                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                                     )
                                                 }

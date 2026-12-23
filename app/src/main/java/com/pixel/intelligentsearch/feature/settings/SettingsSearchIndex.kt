@@ -191,6 +191,16 @@ internal object SettingsSearchIndex {
             synonyms = listOf("hide", "private", "biometric", "lock", "exclude apps")
         ),
         SettingsSearchEntry(
+            id = "fuzzy_search",
+            title = "Fuzzy Search",
+            subtitle = "Match Close Typo Spellings When Searching Your Apps.",
+            section = "Search Sources › Apps",
+            route = Route.AppSearch,
+            icon = Symbols.Outlined.Spellcheck,
+            synonyms = listOf("fuzzy", "typos", "spelling", "typo", "approximate", "apps"),
+            highlightKey = "Fuzzy Search"
+        ),
+        SettingsSearchEntry(
             id = "search_pills",
             title = "Search Pills",
             subtitle = "Choose Apps and Profiles Shown in Your Quick App Panel.",
@@ -257,7 +267,17 @@ internal object SettingsSearchIndex {
             section = "Search Sources › Contacts",
             route = Route.ContactSearch,
             icon = Symbols.Outlined.Contacts,
-            synonyms = listOf("people", "phonebook", "call", "direct call", "sms", "whatsapp", "contacts permission")
+            synonyms = listOf("people", "phonebook", "call", "direct call", "sms", "whatsapp", "contacts permission", "share with assistants")
+        ),
+        SettingsSearchEntry(
+            id = "contact_share_with_assistants",
+            title = "Share Contacts with Assistants",
+            subtitle = "Let Digital Assistants Search Your Contacts Through App Functions.",
+            section = "Search Sources › Contacts",
+            route = Route.ContactSearch,
+            icon = Symbols.Outlined.Contacts,
+            synonyms = listOf("share with assistants", "app functions", "assistants", "gemini", "contacts"),
+            highlightKey = "Share with Assistants"
         ),
         SettingsSearchEntry(
             id = "file_search",
@@ -266,7 +286,17 @@ internal object SettingsSearchIndex {
             section = "Search Sources › Files",
             route = Route.FileSearch,
             icon = Symbols.Outlined.Folder,
-            synonyms = listOf("documents", "pdf", "downloads", "photos", "videos", "storage", "folders", "exclude", "open files with", "thumbnails")
+            synonyms = listOf("documents", "pdf", "downloads", "photos", "videos", "storage", "folders", "exclude", "open files with", "thumbnails", "share with assistants")
+        ),
+        SettingsSearchEntry(
+            id = "file_share_with_assistants",
+            title = "Share Files with Assistants",
+            subtitle = "Let Digital Assistants Search Your Chosen Folders Through App Functions.",
+            section = "Search Sources › Files",
+            route = Route.FileSearch,
+            icon = Symbols.Outlined.Folder,
+            synonyms = listOf("share with assistants", "app functions", "assistants", "gemini", "files"),
+            highlightKey = "Share with Assistants"
         ),
 
         // Search Behavior
@@ -277,7 +307,7 @@ internal object SettingsSearchIndex {
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.Tune,
-            synonyms = listOf("behavior", "layout", "keyboard", "voice", "at a glance", "overlay", "fuzzy", "clipboard")
+            synonyms = listOf("behavior", "layout", "keyboard", "voice", "at a glance", "overlay", "clipboard")
         ),
         SettingsSearchEntry(
             id = "bottom_search_bar",
@@ -309,12 +339,12 @@ internal object SettingsSearchIndex {
         ),
         SettingsSearchEntry(
             id = "smart_clipboard",
-            title = "Smart Clipboard and Fuzzy Search",
-            subtitle = "Suggest Copied Links or Numbers and Match Close Typo Spellings.",
+            title = "Smart Clipboard Suggestions",
+            subtitle = "Suggest Actions for Copied Links, Numbers, Math, Colors or Images.",
             section = "Search Behavior",
             route = Route.SearchBehavior,
             icon = Symbols.Outlined.ContentPaste,
-            synonyms = listOf("clipboard", "paste", "fuzzy", "typos", "spelling", "smart clipboard"),
+            synonyms = listOf("clipboard", "paste", "smart clipboard"),
             highlightKey = "Smart Clipboard Suggestions"
         ),
         SettingsSearchEntry(
@@ -393,7 +423,7 @@ internal object SettingsSearchIndex {
             section = "Launch Portal",
             route = Route.LaunchPortal,
             icon = Symbols.Outlined.RocketLaunch,
-            synonyms = listOf("tile", "floating button", "bubble", "notification shortcut", "assist", "corner swipe", "gemini", "share with assistants")
+            synonyms = listOf("tile", "floating button", "bubble", "notification shortcut", "assist", "corner swipe", "gemini")
         ),
 
         // Backup and Security

@@ -217,10 +217,8 @@ internal fun BackupRestoreScreen(
             activeAuthSignal?.cancel()
             activeAuthSignal = null
             resolvingPassphrase = false
-            pendingExport?.let { req ->
-                pendingExport = null
-                withContext(NonCancellable + Dispatchers.IO) { deleteIfNothingWritten(context.applicationContext, req.uri) }
-            }
+            // Keep pendingExport intact across >30s SAF-picker relock so export runs once the user
+            // re-unlocks; DisposableEffect.onDispose still removes the 0-byte file if they cancel & leave.
             return@LaunchedEffect
         }
         refreshSavedOnChip()

@@ -952,7 +952,7 @@ internal fun InstalledAppList(apps: List<Pair<String, String>>?, onPick: (appNam
                         if (loadedBitmap != null) {
                             Image(
                                 bitmap = loadedBitmap,
-                                contentDescription = appName,
+                                contentDescription = null,
                                 modifier = Modifier
                                     .size(28.dp)
                                     .clip(RoundedCornerShape(6.dp))

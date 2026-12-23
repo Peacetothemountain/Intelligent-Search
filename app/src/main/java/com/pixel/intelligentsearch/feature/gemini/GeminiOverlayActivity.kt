@@ -281,18 +281,38 @@ class GeminiOverlayActivity : ComponentActivity() {
         }
     }
 
+    private var micRationaleBefore: Boolean = false
+
     private val requestMicPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         mainHandler.removeCallbacks(pickerWaitWatchdog)
         awaitingPickerOrPermission = false
         leftWhileWaiting = false
-        if (granted) startListening()
-        else {
+        if (granted) {
+            com.pixel.intelligentsearch.feature.settings.forgetDecline(this, Manifest.permission.RECORD_AUDIO)
+            startListening()
+        } else {
             autoFocusAskBar = false
             hideKeyboard()
-            statusMessage = "Allow microphone access to speak to Gemini."
+            val permanentlyDenied = com.pixel.intelligentsearch.feature.settings.declinedForGood(
+                this,
+                Manifest.permission.RECORD_AUDIO,
+                micRationaleBefore
+            )
+            statusMessage = if (permanentlyDenied) {
+                "Allow microphone access in Settings to speak to Gemini."
+            } else {
+                "Allow microphone access to speak to Gemini."
+            }
             transitionToMode(GeminiOverlayMode.VoiceBar)
+            if (permanentlyDenied) {
+                val appSettings = Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", packageName, null)
+                )
+                com.pixel.intelligentsearch.core.system.openSettingsPageToGrant(this, appSettings)
+            }
         }
     }
 
@@ -773,6 +793,7 @@ class GeminiOverlayActivity : ComponentActivity() {
             startListening()
         } else {
             hideKeyboard()
+            micRationaleBefore = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
             awaitingPickerOrPermission = true
             runCatching { requestMicPermission.launch(Manifest.permission.RECORD_AUDIO) }
                 .onFailure {

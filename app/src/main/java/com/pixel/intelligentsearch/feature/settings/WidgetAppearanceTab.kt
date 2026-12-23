@@ -92,7 +92,7 @@ internal fun WidgetAppearanceTab(
                 customIcon = {
                     Image(
                         painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_g_logo_colored),
-                        contentDescription = "G Icon",
+                        contentDescription = null,
                         modifier = Modifier.size(24.dp)
                     )
                 },
@@ -162,7 +162,7 @@ internal fun WidgetAppearanceTab(
                         val pose = remember { ActionIconPose() }
                         Icon(
                             Symbols.Filled.Close,
-                            contentDescription = "None",
+                            contentDescription = null,
                             modifier = Modifier
                                 .size(22.dp)
                                 .clipAround(4.dp)

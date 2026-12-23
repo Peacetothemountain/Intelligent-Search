@@ -515,7 +515,12 @@ private fun ColumnScope.DetailContent(s: OverlayScope, target: NavTarget) {
         is NavTarget.Notification -> {
             val entry = target.entry
             AppIconImage(
-                rememberAppIcon(entry.packageName, s.settingsState.activeIconPack),
+                rememberAppIcon(
+                    entry.packageName,
+                    s.settingsState.activeIconPack,
+                    otherProfile = !entry.isPersonalProfile,
+                    userHandle = entry.userHandle
+                ),
                 Modifier.size(DETAIL_PICTURE_SIZE).alpha(if (entry.isDismissed) 0.72f else 1f)
             ) {
                 DetailSymbol(Symbols.Outlined.Notifications)

@@ -47,8 +47,11 @@ object NotificationTriage {
             val results = Bundle(1).apply { putCharSequence(reply.resultKey, text) }
             val remoteInput = RemoteInput.Builder(reply.resultKey).build()
             RemoteInput.addResultsToIntent(arrayOf(remoteInput), fillIn, results)
-            sendWithBalOptIn(context, reply.pendingIntent, fillIn)
-            ReplyResult.Sent
+            if (sendWithBalOptIn(context, reply.pendingIntent, fillIn)) {
+                ReplyResult.Sent
+            } else {
+                fallbackOpenReply(context, entry)
+            }
         } catch (_: PendingIntent.CanceledException) {
             fallbackOpenReply(context, entry)
         } catch (_: SecurityException) {
@@ -66,10 +69,15 @@ object NotificationTriage {
     ): ActionResult {
         if (entry.isDismissed) return ActionResult.Failed
         return try {
-            sendWithBalOptIn(context, action.pendingIntent, fillIn = null)
-            ActionResult.Executed
+            if (sendWithBalOptIn(context, action.pendingIntent, fillIn = null)) {
+                ActionResult.Executed
+            } else if (openPendingOrApp(context, entry.contentIntent, entry.packageName, userHandle = entry.userHandle)) {
+                ActionResult.FallbackOpened
+            } else {
+                ActionResult.Failed
+            }
         } catch (_: PendingIntent.CanceledException) {
-            if (openPendingOrApp(context, entry.contentIntent, entry.packageName)) {
+            if (openPendingOrApp(context, entry.contentIntent, entry.packageName, userHandle = entry.userHandle)) {
                 ActionResult.FallbackOpened
             } else {
                 ActionResult.Failed
@@ -87,9 +95,10 @@ object NotificationTriage {
         return NotificationAccessListener.dismissActive(entry.key)
     }
 
-    private fun sendWithBalOptIn(context: Context, pendingIntent: PendingIntent, fillIn: Intent?) {
+    private fun sendWithBalOptIn(context: Context, pendingIntent: PendingIntent, fillIn: Intent?): Boolean {
+        // Route Activity PendingIntents through Launch.kt so ComesBackContext waits behind opened apps in Discover.
         if (pendingIntent.isActivity) {
-            OutgoingLaunch.mark()
+            return com.pixel.intelligentsearch.core.system.sendPendingIntent(context, pendingIntent, fillIn)
         }
         val options = when {
             Build.VERSION.SDK_INT >= 36 -> ActivityOptions.makeBasic()
@@ -101,10 +110,11 @@ object NotificationTriage {
             else -> null
         }
         pendingIntent.send(context, 0, fillIn, null, null, null, options)
+        return true
     }
 
     private fun fallbackOpenReply(context: Context, entry: IndexedNotification): ReplyResult =
-        if (openPendingOrApp(context, entry.contentIntent, entry.packageName)) {
+        if (openPendingOrApp(context, entry.contentIntent, entry.packageName, userHandle = entry.userHandle)) {
             ReplyResult.FallbackOpened
         } else {
             ReplyResult.Failed

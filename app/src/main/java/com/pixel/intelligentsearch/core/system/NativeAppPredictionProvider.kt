@@ -112,9 +112,11 @@ class NativeAppPredictionProvider @Inject constructor(
         val targetCount = limit.coerceAtLeast(1)
         val sourceApps = allApps ?: SystemDataProvider.getAllApps(context)
         val selfPkg = context.packageName
+        val myUser = android.os.Process.myUserHandle()
         val visibleApps = sourceApps.filter {
-            !it.isPrivateProfile &&
-                it.profileType != ProfileType.PRIVATE &&
+            it.profileType == ProfileType.PERSONAL &&
+                !it.isPrivateProfile &&
+                (it.userHandle == null || it.userHandle == myUser) &&
                 it.packageName !in hiddenApps &&
                 it.packageName != selfPkg
         }

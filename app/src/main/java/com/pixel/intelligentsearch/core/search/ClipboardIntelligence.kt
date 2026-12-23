@@ -124,10 +124,14 @@ object ClipboardIntelligence {
         RegexOption.IGNORE_CASE
     )
 
-    private val MATH_OPERATOR_REGEX = Regex("[+\\-*/×÷^%]")
+    private val MATH_OPERATOR_REGEX = Regex("[+\\-\u2212*/×÷^%]")
     private val DATE_OR_VERSION_REGEX = Regex("^\\d{1,4}[-/.]\\d{1,2}[-/.]\\d{1,4}$")
     private val SHORT_DATE_REGEX = Regex("^(0?[1-9]|1[0-2])/(0?[1-9]|[12]\\d|3[01])$")
     private val PHONE_LIKE_REGEX = Regex("^[+]?[\\d\\s().-]{7,18}$")
+
+    /** Whether [text] matches a date or dotted version number (e.g. `2026-12-23`, `2026.12.23`, `12/25`). */
+    fun isDateOrVersion(text: String): Boolean =
+        DATE_OR_VERSION_REGEX.matches(text) || SHORT_DATE_REGEX.matches(text)
 
     /**
      * Strict fallback street-address pattern (used only when Android TextClassifier did not confirm TYPE_ADDRESS).
@@ -326,9 +330,12 @@ object ClipboardIntelligence {
         if (text.length !in 3..64) return null
         if (!MATH_OPERATOR_REGEX.containsMatchIn(text)) return null
         if (DATE_OR_VERSION_REGEX.matches(text) || SHORT_DATE_REGEX.matches(text)) return null
-        // Guard against domestic and international phone numbers ("555-0199", "+49 (171)-555-0199") being evaluated as math.
+        // Guard against domestic and international phone numbers ("555-0199", "+49 (171)-555-0199") being evaluated as math,
+        // while allowing explicit arithmetic subtractions with spaced minus ("1000 - 250") or decimals ("123.45 - 67.89").
         val bodyWithoutLeadingPlus = if (text.startsWith('+')) text.substring(1) else text
-        if (PHONE_LIKE_REGEX.matches(text) &&
+        val looksLikeArithmeticMinus = " - " in text || '\u2212' in text || ('.' in text && '-' in text)
+        if (!looksLikeArithmeticMinus &&
+            PHONE_LIKE_REGEX.matches(text) &&
             !bodyWithoutLeadingPlus.any { it == '+' || it == '*' || it == '/' || it == '×' || it == '÷' || it == '^' || it == '%' }
         ) {
             return null

@@ -277,7 +277,7 @@ internal fun DeliveryTile(delivery: TodayDelivery, modifier: Modifier) {
             .heightIn(min = 108.dp)
             .clip(CardShape)
             .background(scheme.surfaceContainer.copy(alpha = CARD_ALPHA))
-            .bouncyClickable(shape = CardShape) { openPendingOrApp(context, delivery.entry.contentIntent, delivery.entry.packageName) }
+            .bouncyClickable(shape = CardShape) { openPendingOrApp(context, delivery.entry.contentIntent, delivery.entry.packageName, userHandle = delivery.entry.userHandle) }
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
         TileLabel(Symbols.Filled.LocalShipping, "Package")
@@ -763,6 +763,7 @@ internal fun CatchUp(entries: List<IndexedNotification>, now: Long) {
         Card(modifier = Modifier.animateContentSize(), padding = 6) {
             CardLabel(Symbols.Filled.Forum, "Catch up", detail = "${entries.size} new", modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp))
             rows.forEachIndexed { i, entry ->
+                androidx.compose.runtime.key(entry.key) {
                 val icon = when (entry.category) {
                     Notification.CATEGORY_MISSED_CALL -> Symbols.Filled.Call
                     Notification.CATEGORY_EMAIL -> Symbols.Filled.Email
@@ -772,7 +773,7 @@ internal fun CatchUp(entries: List<IndexedNotification>, now: Long) {
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .bouncyClickable(shape = RoundedCornerShape(18.dp)) { openPendingOrApp(context, entry.contentIntent, entry.packageName) }
+                        .bouncyClickable(shape = RoundedCornerShape(18.dp)) { openPendingOrApp(context, entry.contentIntent, entry.packageName, userHandle = entry.userHandle) }
                         .padding(horizontal = 8.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -807,6 +808,7 @@ internal fun CatchUp(entries: List<IndexedNotification>, now: Long) {
                 }
                 if (i < rows.lastIndex) {
                     Box(Modifier.fillMaxWidth().padding(start = 60.dp, end = 8.dp).height(1.dp).background(scheme.outlineVariant.copy(alpha = 0.5f)))
+                }
                 }
             }
             if (canExpand) {

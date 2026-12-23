@@ -225,9 +225,14 @@ class SelectionMemory internal constructor(
 
     /**
      * The result picked most for exactly [query], when it was picked at least [BEST_MATCH_MIN_PICKS] times (decayed),
-     * so one stray tap doesn't take over the Best Match. Null otherwise.
+     * so one stray tap doesn't take over the Best Match. Entries belonging to [excludePackages] are skipped so hidden
+     * apps can never block a visible runner-up. Null otherwise.
      */
-    fun topPick(query: String, now: Long = clock()): String? {
+    fun topPick(
+        query: String,
+        now: Long = clock(),
+        excludePackages: Set<String> = emptySet()
+    ): String? {
         val normalized = normalizeQuery(query)
         if (normalized.isEmpty()) return null
         val pairs = snapshot()?.picksByQuery?.get(normalized) ?: return null
@@ -235,6 +240,7 @@ class SelectionMemory internal constructor(
         var bestWeight = BEST_MATCH_MIN_PICKS
         for (i in pairs.indices) {
             val (key, pick) = pairs[i]
+            if (excludePackages.isNotEmpty() && ResultKeys.appPackage(key) in excludePackages) continue
             val weight = decayed(pick.weight, pick.atMs, now)
             if (weight >= bestWeight) {
                 best = key
@@ -242,6 +248,19 @@ class SelectionMemory internal constructor(
             }
         }
         return best
+    }
+
+    /** Removes every persisted entry belonging to any package in [packages] (e.g. when apps are hidden). */
+    fun purgePackages(packages: Set<String>) {
+        if (packages.isEmpty()) return
+        val prefs = store() ?: return
+        synchronized(lock) {
+            val before = entries()
+            val after = before.filterKeys { key -> ResultKeys.appPackage(key) !in packages }
+            if (after.size != before.size) {
+                save(prefs, after)
+            }
+        }
     }
 
     /** Forgets what was typed for every result (the search history was cleared) and returns what was kept, for undo. */

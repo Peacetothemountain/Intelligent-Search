@@ -50,7 +50,7 @@ object SearchScoringEngine {
     }
 
     // Constants for Match Scoring
-    private const val SCORE_EXACT_MATCH = 1000.0f
+    private const val SCORE_EXACT_MATCH = 1600.0f
     private const val SCORE_PREFIX_MAX = 600.0f
     private const val SCORE_ACRONYM_MATCH = 500.0f
     private const val SCORE_MULTI_WORD_PREFIX_MAX = 450.0f
@@ -75,11 +75,11 @@ object SearchScoringEngine {
     private const val FAVORITE_BONUS = 150.0f
 
     /**
-     * More than any unpinned result can reach (an exact match, 1000, plus frequency and recency, about 900, the most
+     * More than any unpinned result can reach (an exact match, 1600, plus frequency and recency, about 900, the most
      * learned picks add, 900, and a star, 150), so a pinned result that matches the query at all ranks first in its
      * domain, as Pin to Top promises.
      */
-    private const val PIN_BONUS = 4000.0f
+    private const val PIN_BONUS = 5000.0f
 
     // Half-life durations in milliseconds
     private const val HALF_LIFE_APP_MS = 48.0 * 60 * 60 * 1000 // 48 hours

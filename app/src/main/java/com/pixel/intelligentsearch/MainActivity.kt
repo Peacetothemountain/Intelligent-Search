@@ -1020,11 +1020,12 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                                             android.util.Log.e("MainActivity", "App launch failed: ${e.javaClass.simpleName}") // no package name: it may be a hidden or Private Space app
                                             false
                                         }
-                                        // A Private Space app leaves no trace: its launches aren't counted for suggestions.
+                                        // Private Space, Work, and Clone launches stay out of Personal quick-app predictions.
+                                        val isPersonalUser = user == null || user == android.os.Process.myUserHandle()
                                         val inPrivateSpace = profiles.profilesState.value.any {
                                             it.userHandle == user && it.profileType == com.pixel.intelligentsearch.core.data.ProfileType.PRIVATE
                                         }
-                                        if (opened && !inPrivateSpace) searchViewModel.notifyAppLaunch(packageName)
+                                        if (opened && isPersonalUser && !inPrivateSpace) searchViewModel.notifyAppLaunch(packageName)
                                         opened
                                     },
                                     viewModel = searchViewModel,

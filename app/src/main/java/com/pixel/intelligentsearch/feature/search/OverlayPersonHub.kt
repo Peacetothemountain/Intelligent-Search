@@ -18,10 +18,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -34,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -42,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.pixel.intelligentsearch.core.data.ContactItem
 import com.pixel.intelligentsearch.core.glance.IndexedNotification
 import com.pixel.intelligentsearch.core.search.CalendarSearchMatcher
@@ -93,25 +93,29 @@ internal fun rememberHoistedPersonHubs(
     val notifIndex = remember(context) { context.appEntryPoint.notificationIndex() }
     val corpusRevision by viewModel.personHubCorpusRevision.collectAsStateWithLifecycle()
 
-    // Filter out ongoing/progress/dismissed/hidden notifications BEFORE Compose collection so active
-    // download progress bars or chronometer ticks never trigger Contact-row recompositions.
+    // Filter out ongoing/progress/dismissed/hidden/non-communication notifications BEFORE Compose collection so
+    // download progress bars, chronometer ticks, or calendar reminders never trigger Contact-row recompositions.
     val eligibleNotifsFlow = remember(notifIndex, notificationAccessGranted, hiddenApps) {
         notifIndex.entries
             .map { entries ->
                 if (!notificationAccessGranted || entries.isEmpty()) emptyList()
-                else entries.filter { !it.isDismissed && !it.isOngoingOrProgress && it.packageName !in hiddenApps }
+                else entries.filter { PersonHubResolver.isEligibleNotification(it, hiddenApps) }
             }
             .distinctUntilChanged()
     }
     val eligibleNotifs by eligibleNotifsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
-    var nowBucket by remember {
-        mutableLongStateOf((System.currentTimeMillis() / PERSON_HUB_NOW_BUCKET_MS) * PERSON_HUB_NOW_BUCKET_MS)
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(PERSON_HUB_NOW_BUCKET_MS)
-            nowBucket = (System.currentTimeMillis() / PERSON_HUB_NOW_BUCKET_MS) * PERSON_HUB_NOW_BUCKET_MS
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val nowBucket by produceState(
+        initialValue = (System.currentTimeMillis() / PERSON_HUB_NOW_BUCKET_MS) * PERSON_HUB_NOW_BUCKET_MS,
+        lifecycle
+    ) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            value = (System.currentTimeMillis() / PERSON_HUB_NOW_BUCKET_MS) * PERSON_HUB_NOW_BUCKET_MS
+            while (true) {
+                delay(PERSON_HUB_NOW_BUCKET_MS)
+                value = (System.currentTimeMillis() / PERSON_HUB_NOW_BUCKET_MS) * PERSON_HUB_NOW_BUCKET_MS
+            }
         }
     }
 
@@ -151,7 +155,22 @@ internal fun PersonHubSection(
     val keyboardController = LocalSoftwareKeyboardController.current
     val locale = LocalConfiguration.current.locales[0]
     val is24 = remember(s.viewModel) { s.viewModel.is24HourClock() }
-    val nowBucket = (System.currentTimeMillis() / PERSON_HUB_NOW_BUCKET_MS) * PERSON_HUB_NOW_BUCKET_MS
+    val needsLiveClock = hub.nextEvent != null || hub.unreadNotifications.isNotEmpty()
+    val sectionLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val nowBucket by produceState(
+        initialValue = (System.currentTimeMillis() / PERSON_HUB_NOW_BUCKET_MS) * PERSON_HUB_NOW_BUCKET_MS,
+        needsLiveClock,
+        sectionLifecycle
+    ) {
+        if (!needsLiveClock) return@produceState
+        sectionLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            value = (System.currentTimeMillis() / PERSON_HUB_NOW_BUCKET_MS) * PERSON_HUB_NOW_BUCKET_MS
+            while (true) {
+                delay(PERSON_HUB_NOW_BUCKET_MS)
+                value = (System.currentTimeMillis() / PERSON_HUB_NOW_BUCKET_MS) * PERSON_HUB_NOW_BUCKET_MS
+            }
+        }
+    }
     val badge = remember(hub, nowBucket, is24, locale) { hub.liveBadge(nowBucket, is24, locale) }
     val allowExternalUrls = !NetworkPolicy.isTorEngine(s.settingsState.searchEngine)
     val contactKey = remember(hub.contact) { PersonHubResolver.contactKey(hub.contact) }
@@ -249,6 +268,7 @@ internal fun PersonHubSection(
                                 .heightIn(min = 32.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(scheme.primaryContainer)
+                                .clearAndSetSemantics {}
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -286,6 +306,7 @@ internal fun PersonHubSection(
                                 .heightIn(min = 32.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(scheme.primaryContainer)
+                                .clearAndSetSemantics {}
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -320,19 +341,21 @@ internal fun PersonHubSection(
             ) {
                 // 1. Live messages with inline Quick-Reply & triage
                 hub.unreadNotifications.forEachIndexed { idx, entry ->
-                    PersonHubNotificationItem(
-                        entry = entry,
-                        nowMs = nowBucket,
-                        replyTriggerTick = if (idx == 0) replyTriggerTick else 0,
-                        onReplyTriggerConsumed = if (idx == 0) ({ replyTriggerTick = 0 }) else ({}),
-                        onOpen = {
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
-                            onLaunched()
-                            openPendingOrApp(context, entry.contentIntent, entry.packageName)
-                        },
-                        onOpenedExternal = onLaunched
-                    )
+                    androidx.compose.runtime.key(entry.key) {
+                        PersonHubNotificationItem(
+                            entry = entry,
+                            nowMs = nowBucket,
+                            replyTriggerTick = if (idx == 0) replyTriggerTick else 0,
+                            onReplyTriggerConsumed = if (idx == 0) ({ replyTriggerTick = 0 }) else ({}),
+                            onOpen = {
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                                onLaunched()
+                                openPendingOrApp(context, entry.contentIntent, entry.packageName, userHandle = entry.userHandle)
+                            },
+                            onOpenedExternal = onLaunched
+                        )
+                    }
                 }
 
                 // 2. Next shared calendar event (UTC-safe all-day decoding matching liveBadge)
@@ -361,7 +384,7 @@ internal fun PersonHubSection(
                                 focusManager.clearFocus(force = true)
                                 keyboardController?.hide()
                                 onLaunched()
-                                launchSafeIntent(context, calendarEventIntent(event))
+                                launchSafeIntent(context, CalendarSearchMatcher.openEventIntent(event))
                             }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,

@@ -760,7 +760,7 @@ internal fun openNavTarget(context: Context, s: OverlayScope, target: NavTarget)
         }
         is NavTarget.Notification -> {
             s.ui.hasStartedTyping = false
-            openPendingOrApp(context, target.entry.contentIntent, target.entry.packageName)
+            openPendingOrApp(context, target.entry.contentIntent, target.entry.packageName, userHandle = target.entry.userHandle)
         }
         is NavTarget.Glance -> {
             s.ui.hasStartedTyping = false

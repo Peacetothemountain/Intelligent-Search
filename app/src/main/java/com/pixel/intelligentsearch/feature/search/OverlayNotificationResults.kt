@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -54,6 +55,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -70,7 +73,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
@@ -299,12 +301,18 @@ internal fun NotificationResultRow(
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
                     onOpened()
-                    openPendingOrApp(context, entry.contentIntent, entry.packageName)
+                    openPendingOrApp(context, entry.contentIntent, entry.packageName, userHandle = entry.userHandle)
                 }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            NotificationAppIcon(entry.packageName, iconPack, dimmed = entry.isDismissed)
+            NotificationAppIcon(
+                packageName = entry.packageName,
+                iconPack = iconPack,
+                dimmed = entry.isDismissed,
+                otherProfile = !entry.isPersonalProfile,
+                userHandle = entry.userHandle
+            )
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -434,6 +442,19 @@ internal fun NotificationInlineTriageRow(
         }
     }
 
+    val chipsScrollState = rememberScrollState()
+    val overlayLock = com.pixel.intelligentsearch.feature.search.today.LocalOverlayGestureLock.current
+    val chipsCoords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    DisposableEffect(overlayLock, chipsScrollState) {
+        if (overlayLock == null) return@DisposableEffect onDispose {}
+        val region = com.pixel.intelligentsearch.feature.search.today.OverlayGestureLock.HorizontalScrollRegion(
+            boundsInWindow = { chipsCoords[0]?.takeIf { it.isAttached }?.boundsInWindow() },
+            canScrollTowardHome = { chipsScrollState.canScrollForward }
+        )
+        overlayLock.registerHorizontalRegion(region)
+        onDispose { overlayLock.unregisterHorizontalRegion(region) }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -443,7 +464,8 @@ internal fun NotificationInlineTriageRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .onGloballyPositioned { chipsCoords[0] = it }
+                .horizontalScroll(chipsScrollState),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -492,6 +514,8 @@ internal fun NotificationInlineTriageRow(
                     onClick = {
                         when (NotificationTriage.runQuickAction(context, entry, action)) {
                             NotificationTriage.ActionResult.Executed -> {
+                                if (composing) closeComposerAndKeyboard()
+                                if (action.pendingIntent.isActivity) onOpenedExternal()
                                 feedback = TriageFeedback(
                                     if (action.kind == IndexedNotification.QuickActionKind.ARCHIVE) "Archived" else "Marked read",
                                     isError = false
@@ -514,7 +538,14 @@ internal fun NotificationInlineTriageRow(
                     contentDesc = "Dismiss notification from $targetName",
                     icon = Symbols.Filled.Close,
                     emphasized = false,
-                    onClick = { NotificationTriage.dismiss(entry) }
+                    onClick = {
+                        if (NotificationTriage.dismiss(entry)) {
+                            if (composing) closeComposerAndKeyboard()
+                        } else {
+                            feedback = TriageFeedback("Couldn't dismiss", isError = true)
+                            com.pixel.intelligentsearch.core.glance.NotificationAccess.start(context)
+                        }
+                    }
                 )
             }
         }
@@ -547,10 +578,22 @@ internal fun NotificationInlineTriageRow(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (reply.choices.isNotEmpty()) {
+                    val choicesScrollState = rememberScrollState()
+                    val choicesCoords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+                    DisposableEffect(overlayLock, choicesScrollState) {
+                        if (overlayLock == null) return@DisposableEffect onDispose {}
+                        val region = com.pixel.intelligentsearch.feature.search.today.OverlayGestureLock.HorizontalScrollRegion(
+                            boundsInWindow = { choicesCoords[0]?.takeIf { it.isAttached }?.boundsInWindow() },
+                            canScrollTowardHome = { choicesScrollState.canScrollForward }
+                        )
+                        overlayLock.registerHorizontalRegion(region)
+                        onDispose { overlayLock.unregisterHorizontalRegion(region) }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .onGloballyPositioned { choicesCoords[0] = it }
+                            .horizontalScroll(choicesScrollState),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -569,6 +612,7 @@ internal fun NotificationInlineTriageRow(
                                         .heightIn(min = 32.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(scheme.secondaryContainer)
+                                        .clearAndSetSemantics {}
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -694,6 +738,7 @@ private fun TriagePillChip(
                 .heightIn(min = 32.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(if (emphasized) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                .clearAndSetSemantics {}
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -730,7 +775,13 @@ internal fun notificationDetail(entry: IndexedNotification, now: Long): String {
 
 /** The app's themed icon in a 40 dp circle, as the quick apps show it; a bell until it has loaded. */
 @Composable
-private fun NotificationAppIcon(packageName: String, iconPack: String?, dimmed: Boolean = false) {
+private fun NotificationAppIcon(
+    packageName: String,
+    iconPack: String?,
+    dimmed: Boolean = false,
+    otherProfile: Boolean = false,
+    userHandle: android.os.UserHandle? = null
+) {
     Box(
         modifier = Modifier
             .size(40.dp)
@@ -738,7 +789,10 @@ private fun NotificationAppIcon(packageName: String, iconPack: String?, dimmed: 
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        AppIconImage(rememberAppIcon(packageName, iconPack), Modifier.size(40.dp)) {
+        AppIconImage(
+            rememberAppIcon(packageName, iconPack, otherProfile = otherProfile, userHandle = userHandle),
+            Modifier.size(40.dp)
+        ) {
             Icon(Symbols.Outlined.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

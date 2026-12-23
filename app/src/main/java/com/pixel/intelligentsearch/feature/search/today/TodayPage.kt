@@ -696,7 +696,25 @@ internal fun TodayPage(
         weather == null &&
         cache.failed
 
-    val notificationsState = rememberNotificationsState(sources, active, catchUpOn)
+    val notificationsOk = rememberNotificationAccessGranted()
+    val notificationsState = rememberNotificationsState(
+        sources,
+        active,
+        catchUpOn && (notificationsOk || !sources.requiresSystemNotificationGrant)
+    )
+    if (sources.requiresSystemNotificationGrant) {
+        val syncLifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(active, syncLifecycle, notificationsOk, hiddenApps) {
+            if (!active) return@LaunchedEffect
+            val app = context.applicationContext
+            val index = runCatching { app.appEntryPoint.notificationIndex() }.getOrNull() ?: return@LaunchedEffect
+            syncLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                withContext(Dispatchers.Default) {
+                    com.pixel.intelligentsearch.core.glance.NotificationAccess.syncIndex(app, index)
+                }
+            }
+        }
+    }
     val cardStore = remember(context) { cardLayoutStore(context.applicationContext) }
     val cardLayout by cardStore.layout.collectAsStateWithLifecycle()
     val cardsLoaded by cardStore.isLoaded.collectAsStateWithLifecycle()
@@ -797,7 +815,6 @@ internal fun TodayPage(
 
     val calendarOk = rememberCalendarAllowed()
     val calendarRequest = rememberCalendarRequest { upNextOn = true }
-    val notificationsOk = rememberNotificationAccessGranted()
     var notificationsFor by rememberSaveable { mutableStateOf<String?>(null) }
     val notificationsRequest = rememberNotificationAccessRequest { granted ->
         if (granted) {
@@ -2230,7 +2247,7 @@ private fun Modifier.cardTapAction(
                 timer = state.timer,
                 alarm = state.alarm,
                 upNext = state.upNext,
-                onCatchUp = { state.catchUp.firstOrNull()?.let { openPendingOrApp(context, it.contentIntent, it.packageName) } },
+                onCatchUp = { state.catchUp.firstOrNull()?.let { openPendingOrApp(context, it.contentIntent, it.packageName, userHandle = it.userHandle) } },
                 onSearch = onSearch
             )
         }

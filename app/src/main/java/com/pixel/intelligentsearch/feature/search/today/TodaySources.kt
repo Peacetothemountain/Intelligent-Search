@@ -78,6 +78,8 @@ interface TodaySources {
     fun screenTime(): ScreenTimeReport?
     /** Whether Usage Access is granted: a quick check, ahead of the slower [screenTime]. Blocking: off the main thread. */
     fun screenTimeAllowed(): Boolean = true
+    /** Whether live Notification Access must be verified before showing [notifications] (false for fake test sources). */
+    val requiresSystemNotificationGrant: Boolean get() = false
     /** What the notification index holds now; empty without notification access. */
     fun notifications(): Flow<List<IndexedNotification>>
     fun countdown(today: LocalDate): TodayCountdown?
@@ -187,6 +189,8 @@ private fun isBackFlashCamera(manager: CameraManager, cameraId: String): Boolean
 /** Today's sources on the phone. */
 class AndroidTodaySources(private val context: Context) : TodaySources {
     private val app = context.applicationContext
+
+    override val requiresSystemNotificationGrant: Boolean get() = true
 
     override suspend fun weather(): Pair<WeatherReport, WeatherReport?>? =
         runCatching { app.appEntryPoint.liveAnswerEngine().weatherHere() }.getOrNull()

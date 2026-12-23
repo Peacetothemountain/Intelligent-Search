@@ -906,7 +906,9 @@ class UnifiedSearchCoordinator @Inject constructor(
         var lastUsedMs = base.lastUsedTimestampMs
         val memoryEntry = selectionMemory.entry(item.shortcutKey, allowDiskRead = !nonBlocking)
 
-        val appUsageNow = (item.payload as? AppItem)?.let { appUsage[it.packageName] }
+        val appUsageNow = (item.payload as? AppItem)
+            ?.takeIf { it.profileType == com.pixel.intelligentsearch.core.data.ProfileType.PERSONAL && !it.isPrivateProfile }
+            ?.let { appUsage[it.packageName] }
         if (appUsageNow != null) {
             launchCount = appUsageNow.daysUsed
             lastUsedMs = maxOf(appUsageNow.lastUsedMs, memoryEntry?.lastMs ?: 0L)
@@ -1767,6 +1769,7 @@ class UnifiedSearchCoordinator @Inject constructor(
         includeApps: Boolean = true,
         includeContacts: Boolean = true,
         includeFiles: Boolean = true,
+        hiddenApps: Set<String> = emptySet(),
         normalizedQuery: String? = null,
         isActiveCheck: (() -> Boolean)? = null
     ): UnifiedSearchResults = withContext(Dispatchers.Default) {
@@ -1784,6 +1787,7 @@ class UnifiedSearchCoordinator @Inject constructor(
             includeApps = includeApps,
             includeContacts = includeContacts,
             includeFiles = includeFiles,
+            hiddenApps = hiddenApps,
             precomputedNormalized = normalizedQuery,
             isActiveCheck = activeCheck,
             cancellationCheck = { ensureActive() }
@@ -1856,6 +1860,7 @@ class UnifiedSearchCoordinator @Inject constructor(
         includeApps: Boolean = true,
         includeContacts: Boolean = true,
         includeFiles: Boolean = true,
+        hiddenApps: Set<String> = emptySet(),
         precomputedNormalized: String? = null,
         isActiveCheck: (() -> Boolean)? = null,
         cancellationCheck: (() -> Unit)? = null
@@ -2111,6 +2116,10 @@ class UnifiedSearchCoordinator @Inject constructor(
                 if (isActiveCheck != null && !isActiveCheck()) return UnifiedSearchResults(query = query)
             }
             if (isPrivateSpaceItemBlocked(item, isPrivateLocked)) continue
+            if (hiddenApps.isNotEmpty() && item.domain == SearchScoringEngine.EntityDomain.APPLICATION) {
+                val pkg = (item.payload as? AppItem)?.packageName
+                if (pkg != null && pkg in hiddenApps) continue
+            }
             val totalScore = scoreItemTotal(preparedQuery, item, shortcuts, now, learnedQuery)
             if (totalScore > 0f) {
                 rankedResults.add(ScoredCandidate(item, totalScore))

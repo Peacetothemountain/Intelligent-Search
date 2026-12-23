@@ -29,8 +29,9 @@ private val FILE_EXTENSIONS = setOf(
 /** Whether [text] should be offered as "Go to website": a scheme, or a real domain that isn't a file name. */
 private fun looksLikeWebAddress(text: String): Boolean {
     val trimmed = text.trim()
+    if (trimmed.any(Char::isWhitespace)) return false
     if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) return true
-    if (' ' in trimmed || !android.util.Patterns.WEB_URL.matcher(trimmed).matches()) return false
+    if (!android.util.Patterns.WEB_URL.matcher(trimmed).matches()) return false
     val host = trimmed.substringBefore('/').substringBefore('?').substringBefore(':')
     return '.' in host && host.substringAfterLast('.').lowercase(java.util.Locale.ROOT) !in FILE_EXTENSIONS
 }
@@ -296,6 +297,7 @@ class SearchViewModel @Inject constructor(
     private val aiAnswers: dagger.Lazy<com.pixel.intelligentsearch.core.ai.AiAnswers>,
     private val selectionMemory: dagger.Lazy<com.pixel.intelligentsearch.core.search.SelectionMemory>,
     private val fileContentIndex: dagger.Lazy<com.pixel.intelligentsearch.core.files.FileContentIndex>,
+    private val clipboardSuggestionCache: ClipboardSuggestionCache,
     @param:com.pixel.intelligentsearch.di.IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     @param:com.pixel.intelligentsearch.di.DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher
 ) : ViewModel() {
@@ -469,38 +471,15 @@ class SearchViewModel @Inject constructor(
 
     private val customPrefs get() = settingsManager.prefs
 
-    /** One clipboard suggestion paired with a stable key identifying the clip it came from. */
-    private data class ClipboardSuggestion(val action: DirectAction, val dismissKey: String)
-
-    /** In-memory snapshot of the last read non-sensitive clip so engine/web setting changes never re-read primaryClip. */
-    private data class CachedClipSnapshot(
-        val timestamp: Long,
-        val isImage: Boolean,
-        val imageKey: String = "",
-        val trimmedText: String = "",
-        val truncated: Boolean = false,
-        val remoteDevice: String? = null,
-        val flightConfidence: Float = 0f,
-        val addressConfidence: Float = 0f
-    )
-
-    private data class ClipboardCacheState(
-        val timestamp: Long = Long.MIN_VALUE,
-        val seq: Long = -1L,
-        val snapshot: CachedClipSnapshot? = null,
-        val engine: String? = null,
-        val customUrl: String? = null,
-        val webEnabled: Boolean? = null,
-        val suggestions: List<ClipboardSuggestion> = emptyList()
-    )
-
-    @Volatile private var initialClipboardSuggestions: List<ClipboardSuggestion> = emptyList()
-    @Volatile private var clipboardCache: ClipboardCacheState = ClipboardCacheState()
-    private val clipboardChangeSeq = java.util.concurrent.atomic.AtomicLong(0L)
-    private val clipboardMutex = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var initialClipboardSuggestions: List<ClipboardSuggestionCache.ClipboardSuggestion> = emptyList()
+    private var clipboardCache: ClipboardSuggestionCache.State
+        get() = clipboardSuggestionCache.state
+        set(value) { clipboardSuggestionCache.state = value }
+    private val clipboardChangeSeq get() = clipboardSuggestionCache.changeSeq
+    private val clipboardMutex get() = clipboardSuggestionCache.mutex
     @Volatile private var clipboardListenerRegistered: Boolean = false
     private val clipboardChangedListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
-        clipboardChangeSeq.incrementAndGet()
+        clipboardSuggestionCache.markChanged()
     }
 
     private fun setClipboardListenerEnabled(enabled: Boolean) {
@@ -1079,8 +1058,9 @@ class SearchViewModel @Inject constructor(
     }
 
     /** Key of the clipboard clip whose suggestion the user dismissed; cleared once the clipboard holds another clip. */
-    @Volatile
-    private var dismissedClipKey: String? = null
+    private var dismissedClipKey: String?
+        get() = clipboardSuggestionCache.dismissedClipKey
+        set(value) { clipboardSuggestionCache.dismissedClipKey = value }
 
     /** Marks [rawText] copied by the app itself as already dismissed so it never triggers a ping-pong re-suggestion. */
     fun suppressCopiedText(rawText: String) {
@@ -1099,8 +1079,7 @@ class SearchViewModel @Inject constructor(
             withContext(ioDispatcher) { readClipboardActions(settings) }
         } else {
             clipboardMutex.withLock {
-                clipboardCache = ClipboardCacheState()
-                clipboardChangeSeq.incrementAndGet()
+                clipboardSuggestionCache.clearAll()
             }
             emptyList()
         }
@@ -1127,14 +1106,14 @@ class SearchViewModel @Inject constructor(
         return "image_desc:${description.label}:$mime"
     }
 
-    private suspend fun readClipboardActions(settings: IntelligentSearchSettings): List<ClipboardSuggestion> =
+    private suspend fun readClipboardActions(settings: IntelligentSearchSettings): List<ClipboardSuggestionCache.ClipboardSuggestion> =
         clipboardMutex.withLock {
             val seqAtStart = clipboardChangeSeq.get()
             try {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                 val desc = clipboard?.primaryClipDescription
                 if (clipboard == null || desc == null || !clipboard.hasPrimaryClip()) {
-                    clipboardCache = ClipboardCacheState(
+                    clipboardCache = ClipboardSuggestionCache.State(
                         timestamp = Long.MIN_VALUE,
                         seq = seqAtStart,
                         engine = settings.searchEngine,
@@ -1152,7 +1131,7 @@ class SearchViewModel @Inject constructor(
                 // so expired cached clips clear promptly and zero paste toasts are ever triggered.
                 val isSensitive = ClipboardLens.isSensitive(desc)
                 if (isSensitive || com.pixel.intelligentsearch.core.search.ClipboardIntelligence.isExpired(clipTimestamp)) {
-                    clipboardCache = ClipboardCacheState(
+                    clipboardCache = ClipboardSuggestionCache.State(
                         timestamp = clipTimestamp,
                         seq = seqAtStart,
                         engine = engine,
@@ -1184,13 +1163,13 @@ class SearchViewModel @Inject constructor(
                     return@withLock emptyList()
                 }
                 if (ClipboardLens.isImage(desc)) {
-                    val snap = CachedClipSnapshot(
+                    val snap = ClipboardSuggestionCache.CachedClipSnapshot(
                         timestamp = clipTimestamp,
                         isImage = true,
                         imageKey = clipboardImageKey(desc)
                     )
                     val built = buildClipboardSuggestions(snap, desc, settings)
-                    clipboardCache = ClipboardCacheState(
+                    clipboardCache = ClipboardSuggestionCache.State(
                         timestamp = clipTimestamp,
                         seq = seqAtStart,
                         snapshot = snap,
@@ -1203,7 +1182,7 @@ class SearchViewModel @Inject constructor(
                 }
                 // Zero-toast guard: skip calling primaryClip entirely when the clip carries no readable text MIME type.
                 if (!com.pixel.intelligentsearch.core.search.ClipboardIntelligence.hasReadableTextMime(desc)) {
-                    clipboardCache = ClipboardCacheState(
+                    clipboardCache = ClipboardSuggestionCache.State(
                         timestamp = clipTimestamp,
                         seq = seqAtStart,
                         engine = engine,
@@ -1217,7 +1196,7 @@ class SearchViewModel @Inject constructor(
                 val clip: CharSequence = clipboard.primaryClip?.getItemAt(0)?.text ?: ""
                 val truncatedClip = truncateClipboardText(clip)
                 val snap = if (truncatedClip.trimmed.isNotEmpty()) {
-                    CachedClipSnapshot(
+                    ClipboardSuggestionCache.CachedClipSnapshot(
                         timestamp = clipTimestamp,
                         isImage = false,
                         trimmedText = truncatedClip.trimmed,
@@ -1232,7 +1211,7 @@ class SearchViewModel @Inject constructor(
                     )
                 } else null
                 val built = if (snap != null) buildClipboardSuggestions(snap, desc, settings) else emptyList()
-                clipboardCache = ClipboardCacheState(
+                clipboardCache = ClipboardSuggestionCache.State(
                     timestamp = clipTimestamp,
                     seq = seqAtStart,
                     snapshot = snap,
@@ -1249,11 +1228,11 @@ class SearchViewModel @Inject constructor(
         }
 
     private fun buildClipboardSuggestions(
-        snap: CachedClipSnapshot,
+        snap: ClipboardSuggestionCache.CachedClipSnapshot,
         desc: android.content.ClipDescription,
         settings: IntelligentSearchSettings
-    ): List<ClipboardSuggestion> {
-        val clipboardActions = mutableListOf<ClipboardSuggestion>()
+    ): List<ClipboardSuggestionCache.ClipboardSuggestion> {
+        val clipboardActions = mutableListOf<ClipboardSuggestionCache.ClipboardSuggestion>()
         val engine = settings.searchEngine
         val customUrl = settings.customSearchEngineUrl
         val webEnabled = settings.searchWeb
@@ -1264,7 +1243,7 @@ class SearchViewModel @Inject constructor(
             // selected or Web search is off so clipboard images never bypass network isolation.
             if (webEnabled && !isTor) {
                 ClipboardLens.suggestionFor(context, desc)?.let {
-                    clipboardActions.add(ClipboardSuggestion(it, snap.imageKey))
+                    clipboardActions.add(ClipboardSuggestionCache.ClipboardSuggestion(it, snap.imageKey))
                 }
             }
             return clipboardActions
@@ -1288,7 +1267,7 @@ class SearchViewModel @Inject constructor(
             is com.pixel.intelligentsearch.core.search.ClipboardIntelligence.SmartOffer.ColorPreview -> {
                 val colorSub = if (remoteDevice != null) "From $remoteDevice · ${smartOffer.detailSummary}" else smartOffer.detailSummary
                 clipboardActions.add(
-                    ClipboardSuggestion(
+                    ClipboardSuggestionCache.ClipboardSuggestion(
                         DirectAction(
                             title = smartOffer.primaryLabel,
                             subtitle = colorSub,
@@ -1305,7 +1284,7 @@ class SearchViewModel @Inject constructor(
             }
             is com.pixel.intelligentsearch.core.search.ClipboardIntelligence.SmartOffer.MathCopy -> {
                 clipboardActions.add(
-                    ClipboardSuggestion(
+                    ClipboardSuggestionCache.ClipboardSuggestion(
                         DirectAction(
                             title = "Copy = ${smartOffer.formattedResult}",
                             subtitle = subtitle,
@@ -1326,7 +1305,7 @@ class SearchViewModel @Inject constructor(
                     val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, smartOffer.trackingUrl, engine)
                     if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
                         clipboardActions.add(
-                            ClipboardSuggestion(
+                            ClipboardSuggestionCache.ClipboardSuggestion(
                                 DirectAction(
                                     title = "Track ${smartOffer.carrier} Package",
                                     subtitle = subtitle,
@@ -1345,7 +1324,7 @@ class SearchViewModel @Inject constructor(
                     val launch = webSearchLaunch(context, engine, customUrl, smartOffer.searchQuery)
                     if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
                         clipboardActions.add(
-                            ClipboardSuggestion(
+                            ClipboardSuggestionCache.ClipboardSuggestion(
                                 DirectAction(
                                     title = "Check Flight ${smartOffer.code}",
                                     subtitle = subtitle,
@@ -1368,7 +1347,7 @@ class SearchViewModel @Inject constructor(
                         android.net.Uri.parse("geo:0,0?q=${android.net.Uri.encode(smartOffer.address)}")
                     ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     clipboardActions.add(
-                        ClipboardSuggestion(
+                        ClipboardSuggestionCache.ClipboardSuggestion(
                             DirectAction(
                                 title = "Directions",
                                 subtitle = subtitle,
@@ -1391,18 +1370,23 @@ class SearchViewModel @Inject constructor(
                     // Same rules as a typed address: http(s) only, browsable apps only, Tor Browser under Tor.
                     val launch = com.pixel.intelligentsearch.core.security.SafeWebLaunch.forAddress(context, trimmed, engine)
                     if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
-                        clipboardActions.add(ClipboardSuggestion(DirectAction("Open Link", subtitle, "link", launch.intent), key))
+                        clipboardActions.add(ClipboardSuggestionCache.ClipboardSuggestion(DirectAction("Open Link", subtitle, "link", launch.intent), key))
                     }
                 }
-            } else if (android.util.Patterns.PHONE.matcher(trimmed).matches() && trimmed.count(Char::isDigit) in 7..15) {
-                clipboardActions.add(ClipboardSuggestion(DirectAction("Call Number", subtitle, "phone", ContactActions.callIntent(trimmed)), key))
+            } else if (android.util.Patterns.PHONE.matcher(trimmed).matches() &&
+                trimmed.count(Char::isDigit) in 7..15 &&
+                !com.pixel.intelligentsearch.core.search.ClipboardIntelligence.isDateOrVersion(trimmed) &&
+                " - " !in trimmed &&
+                !('.' in trimmed && '-' in trimmed)
+            ) {
+                clipboardActions.add(ClipboardSuggestionCache.ClipboardSuggestion(DirectAction("Call Number", subtitle, "phone", ContactActions.callIntent(trimmed)), key))
             } else if (webEnabled) {
                 // The chosen engine, as for a typed search: the system web search would hand the copied text
                 // to Google, and under Tor this opens Tor Browser or nothing.
                 val launch = webSearchLaunch(context, engine, customUrl, trimmed)
                 if (launch is com.pixel.intelligentsearch.core.security.SafeWebLaunch.Launch.Open) {
                     clipboardActions.add(
-                        ClipboardSuggestion(
+                        ClipboardSuggestionCache.ClipboardSuggestion(
                             DirectAction("Search Copied Text", subtitle, "search", launch.intent, webSearchQuery = trimmed),
                             key
                         )
@@ -1791,12 +1775,12 @@ class SearchViewModel @Inject constructor(
                     val shortcuts = resultShortcutStore.get().current
                     pages = androidSettingsSearch.get().search(words, emptyList()) { name ->
                         if (asksForAppInfo && settings.searchApps) {
-                            unifiedSearchCoordinator.get().searchApps(name, limit = 3).filter { it.packageName !in settings.hiddenApps }
+                            unifiedSearchCoordinator.get().searchApps(name, limit = 3) { it.packageName !in settings.hiddenApps }
                         } else emptyList()
                     }.sortedByDescending { shortcuts.isPinned(com.pixel.intelligentsearch.core.search.ResultKeys.setting(it)) }
                 }
             }
-            val learnedPick = if (words.isEmpty()) null else selectionMemory.get().topPick(words)
+            val learnedPick = if (words.isEmpty()) null else selectionMemory.get().topPick(words, excludePackages = settings.hiddenApps)
 
             currentCoroutineContext().ensureActive()
             var foundNothing = false
@@ -1874,10 +1858,11 @@ class SearchViewModel @Inject constructor(
                 includeApps = settings.searchApps,
                 includeContacts = settings.searchContacts,
                 includeFiles = settings.searchFiles && fileTypeQuery == null,
+                hiddenApps = settings.hiddenApps,
                 normalizedQuery = normalizedQuery,
                 isActiveCheck = { this@launch.isActive }
             )
-            val learnedPick = selectionMemory.get().topPick(newQuery)
+            val learnedPick = selectionMemory.get().topPick(newQuery, excludePackages = settings.hiddenApps)
 
             // 2. Direct Actions (parsedIntent + clipboard/quick templates)
             val directActions = mutableListOf<DirectAction>()
@@ -2045,7 +2030,7 @@ class SearchViewModel @Inject constructor(
                         } else if (name == normalizedQuery) {
                             resolvedApps.take(3)
                         } else {
-                            coordinator.searchApps(name, limit = 3).filter { it.packageName !in settings.hiddenApps }
+                            coordinator.searchApps(name, limit = 3) { it.packageName !in settings.hiddenApps }
                         }
                     }
                 ).let { pages ->
@@ -2821,6 +2806,9 @@ class SearchViewModel @Inject constructor(
         if (packageName in hidden) return
         settingsManager.set(SettingsManager.HIDDEN_APPS, hidden + packageName)
         nativeAppPredictionProvider.get().purgePackages(setOf(packageName))
+        viewModelScope.launch(ioDispatcher) {
+            selectionMemory.get().purgePackages(setOf(packageName))
+        }
         _uiState.update { state ->
             state.copy(
                 allApps = state.allApps.filterNot { it.packageName == packageName },

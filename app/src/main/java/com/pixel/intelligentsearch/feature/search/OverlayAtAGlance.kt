@@ -664,6 +664,11 @@ internal fun calendarEventIntent(event: CalendarEvent): Intent =
     if (event.eventId > 0L) {
         Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, event.eventId))
             .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.beginMillis)
+            .apply {
+                if (event.endMillis > event.beginMillis) {
+                    putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.endMillis)
+                }
+            }
     } else {
         val time = CalendarContract.CONTENT_URI.buildUpon().appendPath("time")
         ContentUris.appendId(time, event.beginMillis)

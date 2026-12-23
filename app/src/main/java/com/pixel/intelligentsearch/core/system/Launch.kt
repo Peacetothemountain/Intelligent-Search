@@ -131,7 +131,26 @@ private inline fun opening(context: Context, open: () -> Boolean): Boolean {
  * (Contacts beside Phone in one package), when it is one: any other activity name opens the package's main screen,
  * so a name from outside can't reach a screen the app keeps to itself.
  */
-fun launchApp(context: Context, packageName: String, activityName: String? = null): Boolean {
+fun launchApp(
+    context: Context,
+    packageName: String,
+    activityName: String? = null,
+    userHandle: android.os.UserHandle? = null
+): Boolean {
+    if (userHandle != null && userHandle != android.os.Process.myUserHandle()) {
+        return opening(context) {
+            runCatching {
+                val launcherApps = context.getSystemService(android.content.pm.LauncherApps::class.java) ?: return@runCatching false
+                val activities = launcherApps.getActivityList(packageName, userHandle)
+                val target = activityName?.takeIf { it.isNotEmpty() }
+                    ?.let { name -> activities.firstOrNull { it.componentName.className == name } }
+                    ?: activities.firstOrNull()
+                    ?: return@runCatching false
+                launcherApps.startMainActivity(target.componentName, userHandle, null, null)
+                true
+            }.getOrDefault(false)
+        }
+    }
     OutgoingLaunch.mark()
     val pm = context.packageManager
     val icon = activityName?.takeIf { it.isNotEmpty() }?.let { name ->
@@ -148,35 +167,45 @@ fun launchApp(context: Context, packageName: String, activityName: String? = nul
  * Sends another app's [intent] (a notification's tap action, a player's activity) from the search on screen. From
  * Android 14 the sender has to say it lets the intent open an activity; the search is in front, so it may.
  */
-fun sendPendingIntent(context: Context, intent: PendingIntent): Boolean = opening(context) {
-    try {
-        val options = when {
-            Build.VERSION.SDK_INT >= 36 -> ActivityOptions.makeBasic()
-                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE)
-                .toBundle()
-            // Android 14 and 15 have no narrower mode; Android 16 deprecated this one for the line above.
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> ActivityOptions.makeBasic()
-                .setPendingIntentBackgroundActivityStartMode(@Suppress("DEPRECATION") ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                .toBundle()
-            else -> null
+fun sendPendingIntent(context: Context, intent: PendingIntent, fillIn: Intent? = null): Boolean {
+    val invoke: () -> Boolean = {
+        try {
+            val options = when {
+                Build.VERSION.SDK_INT >= 36 -> ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE)
+                    .toBundle()
+                // Android 14 and 15 have no narrower mode; Android 16 deprecated this one for the line above.
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(@Suppress("DEPRECATION") ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    .toBundle()
+                else -> null
+            }
+            intent.send(context, 0, fillIn, null, null, null, options)
+            true
+        } catch (_: PendingIntent.CanceledException) {
+            false
+        } catch (_: RuntimeException) {
+            false
         }
-        intent.send(context, 0, null, null, null, null, options)
-        true
-    } catch (_: PendingIntent.CanceledException) {
-        false
-    } catch (_: RuntimeException) {
-        false
     }
+    // Only arm ComesBackContext / OutgoingLaunch when the PendingIntent actually launches an Activity.
+    return if (intent.isActivity || fillIn == null) opening(context, invoke) else invoke()
 }
 
 /**
  * What tapping a notification, a timer or a player does: its own [pending] action, else [fallback] (the clock's
- * timers, say), else [packageName]'s app. False when none of them opened.
+ * timers, say), else [packageName]'s app in [userHandle]'s profile. False when none of them opened.
  */
-fun openPendingOrApp(context: Context, pending: PendingIntent?, packageName: String, fallback: Intent? = null): Boolean =
+fun openPendingOrApp(
+    context: Context,
+    pending: PendingIntent?,
+    packageName: String,
+    fallback: Intent? = null,
+    userHandle: android.os.UserHandle? = null
+): Boolean =
     (pending != null && sendPendingIntent(context, pending)) ||
         (fallback != null && launchSafeIntent(context, fallback)) ||
-        launchApp(context, packageName)
+        launchApp(context, packageName, userHandle = userHandle)
 
 /**
  * Opens the first of [pages] (an Android settings page, then its more general fallbacks) that this phone has, else

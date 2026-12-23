@@ -44,6 +44,7 @@ interface AppEntryPoint {
     fun tactileSonicEngine(): TactileSonicEngine
     fun adpfThermalManager(): ADPFThermalManager
     fun nativeAppPredictionProvider(): com.pixel.intelligentsearch.core.system.NativeAppPredictionProvider
+    fun selectionMemory(): com.pixel.intelligentsearch.core.search.SelectionMemory
     fun compoundModeManager(): com.pixel.intelligentsearch.core.system.CompoundModeManager
     fun liveUpdateNotifier(): com.pixel.intelligentsearch.core.glance.LiveUpdateNotifier
     fun fileContentIndex(): com.pixel.intelligentsearch.core.files.FileContentIndex

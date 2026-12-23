@@ -387,7 +387,7 @@ internal class NotificationExtractor(
     private val isLockedPackage: (String) -> Boolean = { pkg -> isAppLocked(context, pkg) }
 ) {
 
-    private val labels = HashMap<String, String>()
+    private val labels = HashMap<Pair<android.os.UserHandle?, String>, String>()
 
     /** Apps that run timers and stopwatches: whatever opens timers, plus the clocks phones ship with. */
     private val clockPackages: Set<String> by lazy {
@@ -417,7 +417,7 @@ internal class NotificationExtractor(
         return extractChecked(
             key = sbn.key,
             packageName = sbn.packageName,
-            appLabel = label(sbn.packageName),
+            appLabel = label(sbn.packageName, user, isPersonal),
             postedAt = sbn.postTime,
             notification = notification,
             extras = extras,
@@ -429,11 +429,29 @@ internal class NotificationExtractor(
         )
     }
 
-    private fun label(packageName: String): String = labels.getOrPut(packageName) {
-        runCatching {
+    private fun label(packageName: String, user: android.os.UserHandle?, isPersonal: Boolean): String {
+        val cacheKey = (if (isPersonal) null else user) to packageName
+        labels[cacheKey]?.let { return it }
+        val resolved = runCatching {
             val pm = context.packageManager
-            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
-        }.getOrDefault(packageName)
+            if (!isPersonal && user != null) {
+                val launcherApps = context.getSystemService(android.content.pm.LauncherApps::class.java)
+                val appInfo = runCatching { launcherApps?.getApplicationInfo(packageName, 0, user) }.getOrNull()
+                if (appInfo != null) {
+                    pm.getApplicationLabel(appInfo).toString().takeIf { it.isNotBlank() }
+                } else {
+                    runCatching { launcherApps?.getActivityList(packageName, user)?.firstOrNull()?.label?.toString() }
+                        .getOrNull()?.takeIf { it.isNotBlank() }
+                }
+            } else {
+                pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString().takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+        if (resolved != null) {
+            labels[cacheKey] = resolved
+            return resolved
+        }
+        return packageName
     }
 
     companion object {

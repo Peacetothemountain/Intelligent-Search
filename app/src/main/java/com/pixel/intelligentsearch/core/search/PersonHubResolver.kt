@@ -80,10 +80,12 @@ data class PersonHub(
             val effBegin = CalendarSearchMatcher.effectiveBeginMillis(event, zone)
             val eventDate = Instant.ofEpochMilli(effBegin).atZone(zone)
             val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-            val dayLabel = when (eventDate.toLocalDate()) {
-                today -> "Today"
-                today.plusDays(1) -> "Tomorrow"
-                else -> eventDate.format(DateTimeFormatter.ofPattern("EEE", locale))
+            val localEventDate = eventDate.toLocalDate()
+            val dayLabel = when {
+                localEventDate == today -> "Today"
+                localEventDate == today.plusDays(1) -> "Tomorrow"
+                localEventDate.isBefore(today.plusDays(7)) -> eventDate.format(DateTimeFormatter.ofPattern("EEE", locale))
+                else -> eventDate.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale))
             }
             val timeLabel = if (event.allDay) {
                 dayLabel
@@ -113,6 +115,31 @@ object PersonHubResolver {
         "dr", "mr", "mrs", "ms", "miss", "prof", "rev", "jr", "sr", "ii", "iii", "iv"
     )
 
+    private val NON_PERSON_NOTIFICATION_CATEGORIES = setOf(
+        android.app.Notification.CATEGORY_EVENT,
+        android.app.Notification.CATEGORY_REMINDER,
+        android.app.Notification.CATEGORY_PROMO,
+        android.app.Notification.CATEGORY_RECOMMENDATION,
+        android.app.Notification.CATEGORY_ALARM,
+        android.app.Notification.CATEGORY_STOPWATCH,
+        android.app.Notification.CATEGORY_TRANSPORT,
+        android.app.Notification.CATEGORY_PROGRESS,
+        android.app.Notification.CATEGORY_SERVICE,
+        android.app.Notification.CATEGORY_STATUS,
+        android.app.Notification.CATEGORY_SYSTEM,
+        android.app.Notification.CATEGORY_NAVIGATION,
+        android.app.Notification.CATEGORY_LOCATION_SHARING,
+        android.app.Notification.CATEGORY_ERROR
+    )
+
+    /** Filters out dismissed, ongoing, chronometer, hidden-app, and non-communication alerts from Person Hub. */
+    fun isEligibleNotification(entry: IndexedNotification, hiddenApps: Set<String>): Boolean =
+        !entry.isDismissed &&
+            !entry.isOngoingOrProgress &&
+            entry.chronometer == null &&
+            entry.packageName !in hiddenApps &&
+            entry.category !in NON_PERSON_NOTIFICATION_CATEGORIES
+
     /** Stable map key for a [ContactItem] across contact rows, Best Match, and Detail Pane. */
     fun contactKey(contact: ContactItem): String =
         contact.lookupUri.ifBlank { "${contact.name}|${contact.phoneNumber}|${contact.email}" }
@@ -132,7 +159,7 @@ object PersonHubResolver {
     ): Map<String, PersonHub> {
         if (contacts.isEmpty()) return emptyMap()
         val eligibleNotifs = if (notifications.isEmpty()) emptyList() else {
-            notifications.filter { !it.isDismissed && !it.isOngoingOrProgress && it.packageName !in hiddenApps }
+            notifications.filter { isEligibleNotification(it, hiddenApps) }
                 .sortedByDescending { it.postedAt }
         }
         val zone = ZoneId.systemDefault()
@@ -174,7 +201,7 @@ object PersonHubResolver {
         nowMs: Long = System.currentTimeMillis()
     ): PersonHub {
         val eligibleNotifs = if (notifications.isEmpty()) emptyList() else {
-            notifications.filter { !it.isDismissed && !it.isOngoingOrProgress && it.packageName !in hiddenApps }
+            notifications.filter { isEligibleNotification(it, hiddenApps) }
                 .sortedByDescending { it.postedAt }
         }
         val zone = ZoneId.systemDefault()
@@ -208,9 +235,10 @@ object PersonHubResolver {
         val rawTokens = fullNorm.split(' ').filter { it.isNotEmpty() }
         val meaningfulRaw = rawTokens.filterNot { it in HONORIFICS_AND_SUFFIXES }
         val hasInitial = meaningfulRaw.any { it.length == 1 }
-        val nameTokens = meaningfulRaw.filter { it.length >= 2 }
-        // Require a real multi-word name without a stripped distinguishing initial (e.g. "Dr. A. Smith" -> ["smith"], not multi-word!).
-        val hasMultiTokenName = nameTokens.size >= 2 && !hasInitial
+        val nameTokens = meaningfulRaw.filter { it.length >= 2 }.distinct()
+        // Require >=2 distinct tokens ("Sarah O'Brien", "Sarah J. Connor" qualify; "Dr. A. Smith" and "Bob Bob" do not).
+        val hasMultiTokenName = nameTokens.size >= 2
+        val matchTokens = if (hasMultiTokenName && hasInitial) meaningfulRaw.distinct() else nameTokens
         val emailNorm = contact.email.trim().lowercase(Locale.ROOT)
         val phoneTails = buildPhoneTails(contact)
         // Only treat a single-token name as unique when the full contacts index is loaded AND no other contact
@@ -224,7 +252,7 @@ object PersonHubResolver {
         } else {
             val list = ArrayList<IndexedNotification>(MAX_NOTIFICATIONS)
             for (entry in eligibleNotifs) {
-                if (matchesNotification(entry, fullNorm, nameTokens, hasMultiTokenName, emailNorm, phoneTails, isSingleNameUnique)) {
+                if (matchesNotification(entry, fullNorm, matchTokens, hasMultiTokenName, emailNorm, phoneTails, isSingleNameUnique)) {
                     list.add(entry)
                     if (list.size >= MAX_NOTIFICATIONS) break
                 }
@@ -237,17 +265,17 @@ object PersonHubResolver {
             null
         } else {
             upcomingEvents.firstOrNull { event ->
-                matchesEvent(event, fullNorm, nameTokens, hasMultiTokenName, emailNorm, isSingleNameUnique, singleToken)
+                matchesEvent(event, fullNorm, matchTokens, hasMultiTokenName, emailNorm, isSingleNameUnique, singleToken)
             }
         }
         val meetingUrl = nextEvent?.meetingUrl?.takeIf { it.isNotBlank() }
 
-        // 3. Matching user-granted files (requires unambiguous multi-word name without stripped initials)
+        // 3. Matching user-granted files (requires unambiguous multi-word name)
         val matchedFiles = if (files.isEmpty() || !hasMultiTokenName) {
             emptyList()
         } else {
             files.asSequence()
-                .filter { file -> matchesFile(file, nameTokens) }
+                .filter { file -> matchesFile(file, matchTokens) }
                 .sortedByDescending { it.lastModifiedMs }
                 .take(MAX_FILES)
                 .toList()

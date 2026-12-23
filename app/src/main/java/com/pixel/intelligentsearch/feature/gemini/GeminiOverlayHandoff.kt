@@ -458,6 +458,28 @@ internal object GeminiOverlayHandoff {
             context = context,
             bypassCache = launchAssistOverride != null || launchAssistAvailableOverride != null
         )
-        return state.holdsAssistantRole || state.noAssistantChosen
+        if (state.holdsAssistantRole || state.noAssistantChosen) return true
+        if (state.activeAssistantPackage != null && state.activeAssistantPackage != GoogleApps.GOOGLE_APP) {
+            return true
+        }
+        if (state.activeVoiceInteractionPackage != null && state.activeVoiceInteractionPackage != GoogleApps.GOOGLE_APP) {
+            return true
+        }
+        if (!IS_ROBOLECTRIC) {
+            if (state.activeAssistantPackage != GoogleApps.GOOGLE_APP) return true
+            val googleEnabled = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.packageManager.getApplicationInfo(
+                        GoogleApps.GOOGLE_APP,
+                        PackageManager.ApplicationInfoFlags.of(0L)
+                    ).enabled
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getApplicationInfo(GoogleApps.GOOGLE_APP, 0).enabled
+                }
+            }.getOrDefault(false)
+            if (!googleEnabled) return true
+        }
+        return false
     }
 }

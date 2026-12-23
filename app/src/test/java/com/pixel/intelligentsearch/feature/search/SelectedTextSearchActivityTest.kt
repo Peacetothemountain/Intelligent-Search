@@ -160,7 +160,7 @@ class SelectedTextSearchActivityTest {
 
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(ComponentName(context, WidgetActivity::class.java), started.component)
-        assertEquals(setOf(SearchManager.QUERY), started.extras!!.keySet())
+        assertEquals(setOf(SearchManager.QUERY, WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD), started.extras!!.keySet())
         assertEquals("https://example.com call 555 0100", started.getStringExtra(SearchManager.QUERY))
         assertNull(started.action)
         assertNull(started.data)

@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.core.system
 
 import android.app.SearchManager
 import android.app.role.RoleManager
+import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
@@ -22,7 +23,9 @@ internal object SystemAssistantBridge {
 
     internal data class AssistantRoleState(
         val holdsAssistantRole: Boolean,
-        val noAssistantChosen: Boolean
+        val noAssistantChosen: Boolean,
+        val activeAssistantPackage: String? = null,
+        val activeVoiceInteractionPackage: String? = null
     )
 
     private class CachedState(
@@ -74,8 +77,15 @@ internal object SystemAssistantBridge {
             }
         }
         val holds = holdsAssistantRole(context)
-        val none = !holds && noAssistantChosen(context)
-        val state = AssistantRoleState(holdsAssistantRole = holds, noAssistantChosen = none)
+        val rawAssistant = readSecureSetting(context, "assistant")
+        val rawVoiceInteraction = readSecureSetting(context, "voice_interaction_service")
+        val none = !holds && isAssistantUnset(rawAssistant)
+        val state = AssistantRoleState(
+            holdsAssistantRole = holds,
+            noAssistantChosen = none,
+            activeAssistantPackage = parsePackage(rawAssistant),
+            activeVoiceInteractionPackage = parsePackage(rawVoiceInteraction)
+        )
         if (useCache && generation.get() == gen) {
             cachedState = CachedState(WeakReference(appCtx), gen, state, now)
         }
@@ -89,9 +99,18 @@ internal object SystemAssistantBridge {
 
     /**
      * Whether the phone has no assistant (Settings -> Default apps -> Digital assistant app: None),
-     * recorded by Android as an empty "assistant" setting.
+     * recorded by Android as an empty (or null on real devices when unset/disabled) "assistant" setting.
      */
-    fun noAssistantChosen(context: Context): Boolean = runCatching {
-        Settings.Secure.getString(context.contentResolver, "assistant") == ""
-    }.getOrDefault(false)
+    fun noAssistantChosen(context: Context): Boolean =
+        isAssistantUnset(readSecureSetting(context, "assistant"))
+
+    private fun isAssistantUnset(rawAssistant: String?): Boolean =
+        if (isRobolectricTest) rawAssistant == "" else rawAssistant.isNullOrBlank()
+
+    private fun readSecureSetting(context: Context, key: String): String? = runCatching {
+        Settings.Secure.getString(context.contentResolver, key)
+    }.getOrNull()
+
+    private fun parsePackage(flattened: String?): String? =
+        flattened?.takeIf { it.isNotBlank() }?.let { ComponentName.unflattenFromString(it)?.packageName }
 }

@@ -61,6 +61,7 @@ open class IntelligentVoiceInteractionSession(context: Context) : VoiceInteracti
             putExtra(Intent.EXTRA_TEXT, "")
             putExtra("voice_source", "assistant_overlay")
             putExtra(EXTRA_START_VOICE, startVoice)
+            putExtra(WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD, true)
         }
         try {
             // The assistant's own launch call: allowed from the assistant gesture without a background-start exemption.

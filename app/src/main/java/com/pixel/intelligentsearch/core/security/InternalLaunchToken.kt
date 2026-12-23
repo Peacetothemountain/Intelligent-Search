@@ -14,5 +14,7 @@ object InternalLaunchToken {
 
     fun stamp(intent: Intent): Intent = intent.putExtra(EXTRA, token)
 
-    fun isInternal(intent: Intent?): Boolean = intent?.getStringExtra(EXTRA) == token
+    fun isInternal(intent: Intent?): Boolean = runCatching {
+        intent?.getStringExtra(EXTRA) == token
+    }.getOrDefault(false)
 }

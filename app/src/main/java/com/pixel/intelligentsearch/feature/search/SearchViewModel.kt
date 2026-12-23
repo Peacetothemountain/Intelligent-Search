@@ -321,6 +321,7 @@ class SearchViewModel @Inject constructor(
      */
     val voiceRequests: StateFlow<Int> = _voiceRequests.asStateFlow()
     private var voiceRequestPending = false
+    val hasPendingVoiceRequest: Boolean get() = voiceRequestPending
     fun requestVoice() {
         voiceRequestPending = true
         _voiceRequests.value++
@@ -736,6 +737,20 @@ class SearchViewModel @Inject constructor(
                     val wantsFiles = state.scoped == null || state.scoped.scope == com.pixel.intelligentsearch.core.search.SearchScope.FILES
                     if (state.query.isNotBlank() && settingsState.value.searchFiles && wantsFiles) {
                         executeLocalSearch(state.query)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            var previousAppsRev: Long? = null
+            corpus.appsRevision.collect { rev ->
+                val prev = previousAppsRev
+                previousAppsRev = rev
+                if (prev != null && rev > prev) {
+                    loadInitialData()
+                    val activeQuery = _uiState.value.query
+                    if (activeQuery.isNotBlank()) {
+                        executeLocalSearch(activeQuery)
                     }
                 }
             }
@@ -2110,14 +2125,14 @@ class SearchViewModel @Inject constructor(
             } else if (unifiedResults.phoneAnswer != null) {
                 // "storage", "my ip": what the phone itself says.
                 unifiedResults.phoneAnswer.let { InstantAnswer(it.title, it.subtitle, it.kind.iconType, it.copyable) }
-            } else if (question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Weather) {
+            } else if (settings.searchWeb && question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Weather) {
                 // The tap-through stands until (or unless) a live forecast replaces it: Web Suggestions off, Tor, offline.
                 val title = question.place?.let { "Weather in ${it.toDisplayPlaceName()}" } ?: "Weather"
                 val subtitle = if (question.day == com.pixel.intelligentsearch.core.answers.ForecastDay.TOMORROW) {
                     "Tap for tomorrow's forecast"
                 } else "Tap for the current forecast"
                 InstantAnswer(title, subtitle, "weather")
-            } else if (question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Define && question.explicit) {
+            } else if (settings.searchWeb && question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Define && question.explicit) {
                 val providerName = when (engine) { "DuckDuckGo" -> "DuckDuckGo"; "Bing" -> "Bing"; else -> "Dictionary" }
                 InstantAnswer(question.word.replaceFirstChar { it.uppercase() }, "$providerName • Tap for full definition", "dictionary")
             } else if (looksLikeWebAddress(q)) {

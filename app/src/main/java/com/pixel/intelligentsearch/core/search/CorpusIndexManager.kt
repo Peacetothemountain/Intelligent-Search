@@ -172,6 +172,10 @@ class CorpusIndexManager @Inject constructor(
     private var cachedFileUris: Set<String> = emptySet()
     @Volatile
     private var contentIndexJob: Job? = null
+    private val _appsRevision = MutableStateFlow(0L)
+    /** Monotonic revision incremented whenever indexed apps change (e.g. Private Space unlock or package change). */
+    val appsRevision: StateFlow<Long> = _appsRevision.asStateFlow()
+
     private val _contactsRevision = MutableStateFlow(0L)
     /** Monotonic revision incremented whenever [contactsSnapshot] changes. */
     val contactsRevision: StateFlow<Long> = _contactsRevision.asStateFlow()
@@ -431,6 +435,7 @@ class CorpusIndexManager @Inject constructor(
                 if (forceRefresh || apps !== indexedApps) {
                     searchCoordinator.get().bulkIndexApps(apps)
                     indexedApps = apps
+                    _appsRevision.value++
                     updatedAppsForShortcuts = apps
                 }
             } catch (e: CancellationException) {

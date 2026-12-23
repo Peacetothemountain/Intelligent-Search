@@ -302,7 +302,8 @@ fun SearchOverlayScreen(
                     keyboardController = keyboardController,
                     viewModel = viewModel,
                     ui = ui,
-                    session = session
+                    session = session,
+                    voice = voice
                 )
                 // Tap on the empty background closes the overlay. A plain gesture rather than clickable(): clickable
                 // made the whole overlay one merged accessibility node (TalkBack read it as a single button, and the
@@ -526,7 +527,8 @@ private fun rememberOverlayActions(
                     // The keyboard slides away as the app grows over the overlay.
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
-                    sensoryEngine.appLaunch(view)
+                    // Touch tiles/rows already fired their bouncyClickable/expressiveRowClickable haptic.
+                    if (!from.byTouch) sensoryEngine.appLaunch(view)
                     if (opening == null) start(launch)
                 }
             }
@@ -568,6 +570,7 @@ private fun rememberOverlayActions(
     }
 
     val launchWebSearch: (String) -> Unit = launchWebSearch@{ searchQuery ->
+        if (!settingsState.searchWeb) return@launchWebSearch
         ui.hasStartedTyping = false
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
@@ -657,13 +660,13 @@ private fun rememberOverlayActions(
             highlighted = null,
             phrasingAction = results.enterAction?.takeIf { it.intent != null },
             // A bang is an explicit request for that site: it must not be taken over by an app match or Quick Launch
-            // ("!g maps" would otherwise open Maps).
-            isBang = submittedQuery.isNotEmpty() && viewModel.resolveBangIntent(submittedQuery) != null,
+            // ("!g maps" would otherwise open Maps). Gated on searchWeb so Web off stays 100% on-device.
+            isBang = settingsState.searchWeb && submittedQuery.isNotEmpty() && viewModel.resolveBangIntent(submittedQuery) != null,
             scoped = results.scoped != null
         )
         when (outcome) {
             EnterOutcome.SearchWeb -> {
-                launchWebSearch(submittedQuery)
+                if (settingsState.searchWeb) launchWebSearch(submittedQuery)
                 return@submit
             }
             // "15 min", "7:30am", "set a timer for 10 minutes", "remind me to call mom tomorrow at 5pm": the top action,
@@ -683,7 +686,7 @@ private fun rememberOverlayActions(
         // "#1 song") is searched on the web as it stands; with only the marker typed, Enter does nothing.
         val scopedTarget = if (outcome == EnterOutcome.OpenScopedResult) {
             OverlayEnterKey.scopedTarget(results, bestMatch) ?: run {
-                if (!results.scoped?.rest.isNullOrEmpty()) launchWebSearch(submittedQuery)
+                if (settingsState.searchWeb && !results.scoped?.rest.isNullOrEmpty()) launchWebSearch(submittedQuery)
                 return@submit
             }
         } else null
@@ -732,7 +735,8 @@ private fun rememberOverlayActions(
                     settingsState.appQuickLaunch && apps.isNotEmpty() -> apps.first().let { app ->
                         performAppLaunch(app, LaunchSource.keyboard(LaunchIconKeys.app(app)))
                     }
-                    else -> launchWebSearch(submittedQuery)
+                    settingsState.searchWeb -> launchWebSearch(submittedQuery)
+                    else -> Unit
                 }
             }
         }
@@ -922,6 +926,8 @@ private fun SearchOverlayLifecycleEffects(
         if (ui.todayOpen) {
             ui.todayClosesAtOnce = true
             ui.todayOpen = false
+            val calcActive = viewModel.calculatorKeyboard.value && settingsState.searchCalculator
+            ui.isKeyboardDismissedByUser = !keyboardUpOnOpen(prefs) || voice.active || viewModel.hasPendingVoiceRequest || calcActive
         }
         ui.quickLookFile = null
     }
@@ -974,10 +980,11 @@ private fun SearchOverlayLifecycleEffects(
     }
     // The keyboard never rises over the listening bar, Quick Look sheet, or in-app calculator keypad, and never steals focus from an active inline reply composer.
     // Intentionally omit ui.inlineComposerActive from keys so closing an inline reply never bounces the search keyboard back open.
-    LaunchedEffect(windowInfo.isWindowFocused, session.isOpening, session.showTutorial, isKeyboardDisabled, ui.isKeyboardDismissedByUser, voice.active, calculatorKeyboard, ui.quickLookFile) {
-        if (voice.active || calculatorKeyboard || ui.quickLookFile != null) {
+    LaunchedEffect(windowInfo.isWindowFocused, session.isOpening, session.showTutorial, isKeyboardDisabled, ui.isKeyboardDismissedByUser, voice.active, calculatorKeyboard, settingsState.searchCalculator, ui.quickLookFile) {
+        val calcActive = calculatorKeyboard && settingsState.searchCalculator
+        if (voice.active || viewModel.hasPendingVoiceRequest || calcActive || ui.quickLookFile != null) {
             keyboardController?.hide()
-        } else if (windowInfo.isWindowFocused && session.isOpening && !isKeyboardDisabled && !session.showTutorial && !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !viewModel.calculatorKeyboard.value) {
+        } else if (windowInfo.isWindowFocused && session.isOpening && !isKeyboardDisabled && !session.showTutorial && !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !(viewModel.calculatorKeyboard.value && settingsState.searchCalculator)) {
             try {
                 session.focusRequester.requestFocus()
             } catch (_: Exception) {}
@@ -995,10 +1002,11 @@ private fun SearchOverlayLifecycleEffects(
                 // cleared once search is left for good), and the engine's name stays under it as while typing.
                 ui.hasStartedTyping = viewModel.uiState.value.query.isNotEmpty()
                 ui.enterTakenFor = null
-                // Resuming into a voice request (the assistant gesture) keeps the keyboard down, and so does Show
-                // Keyboard When Search Opens being off (the field may still hold focus from before: it lets go), and
-                // so does coming back to the Discover Overlay, which the keyboard would cover.
-                val keyboardStaysDown = !keyboardUpOnOpen(prefs) || ui.todayOpen
+                // Resuming into a voice request (the assistant gesture) or calculator keypad keeps the keyboard down,
+                // and so does Show Keyboard When Search Opens being off or coming back to the Discover Overlay.
+                val voiceStarting = voice.active || viewModel.hasPendingVoiceRequest
+                val calcActive = viewModel.calculatorKeyboard.value && settingsState.searchCalculator
+                val keyboardStaysDown = !keyboardUpOnOpen(prefs) || ui.todayOpen || voiceStarting || calcActive
                 if (!voice.active) ui.isKeyboardDismissedByUser = keyboardStaysDown
                 if (keyboardStaysDown) {
                     focusManager.clearFocus(force = true)
@@ -1035,9 +1043,9 @@ private fun SearchOverlayLifecycleEffects(
                     if (session.hasEntered) session.overlayProgressAnim.snapTo(1f)
                 }
 
-                if (session.showTutorial || ui.quickLookFile != null) {
+                if (session.showTutorial || ui.quickLookFile != null || voiceStarting || calcActive) {
                     keyboardController?.hide()
-                } else if (!isKeyboardDisabled && !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive && !viewModel.calculatorKeyboard.value) {
+                } else if (!isKeyboardDisabled && !ui.isKeyboardDismissedByUser && !ui.inlineComposerActive) {
                     try {
                         session.focusRequester.requestFocus()
                     } catch (_: Exception) {}
@@ -1074,11 +1082,10 @@ private fun SearchOverlayLifecycleEffects(
                 )
             } else {
                 if (voice.active) voice.stop()
+                session.spokenQuery = null
                 keyboardController?.hide()
                 ui.hasStartedTyping = false
                 sensoryEngine.hapticEngine.performPredictiveBackHaptic(view)
-                viewModel.onQueryChanged("")
-                ui.textFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
                 val exitGen = session.backExit.generation.incrementAndGet()
                 committed = true
                 session.exitingByBack = true
@@ -1093,6 +1100,8 @@ private fun SearchOverlayLifecycleEffects(
                         fadeJob.cancel()
                     }
                     if (session.backExit.generation.get() == exitGen) {
+                        viewModel.onQueryChanged("")
+                        ui.textFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
                         finishWithoutTransition(context.findActivity())
                     }
                 }
@@ -1719,7 +1728,6 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
         visible = ui.showHistoryClearedSnackbar,
         bottomSearch = settingsState.bottomSearch,
         onUndo = {
-            sensoryEngine.click(view)
             viewModel.undoClearSearchHistory()
             ui.showHistoryClearedSnackbar = false
         },
@@ -1772,7 +1780,8 @@ private fun Modifier.overlayDismissDrag(
     keyboardController: SoftwareKeyboardController?,
     viewModel: SearchViewModel,
     ui: OverlayUiState,
-    session: OverlaySessionState
+    session: OverlaySessionState,
+    voice: OverlayVoice
 ): Modifier = pointerInput(density) {
     val act = context.findActivity()
     // Single conflated channel avoids allocating a new coroutine + Job on every 120-240 Hz touch move.
@@ -1874,6 +1883,10 @@ private fun Modifier.overlayDismissDrag(
                             val target = if (opens) 1f else 0f
                             snapRunner?.cancel()
                             snapRunner = null
+                            if (!opens) {
+                                if (voice.active) voice.stop()
+                                session.spokenQuery = null
+                            }
                             // A pull that closes is felt like a tap or Back that closes.
                             if (!opens && session.transitionState.targetState) sensoryEngine.overlayDismiss(view)
                             session.overlayProgressAnim.animateTo(

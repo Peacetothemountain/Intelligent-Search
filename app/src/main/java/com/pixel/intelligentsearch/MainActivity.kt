@@ -126,7 +126,8 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
      */
     private fun waitForUnlockIfLocked() {
         val keyguard = getSystemService(android.app.KeyguardManager::class.java) ?: return
-        val fromAssistant = intent?.getStringExtra("voice_source") == "assistant_overlay"
+        val fromAssistant = !isExportedEntry &&
+            runCatching { intent?.getStringExtra("voice_source") == "assistant_overlay" }.getOrDefault(false)
         if (!keyguard.isKeyguardLocked) {
             awaitingUnlock = false
             if (pendingVoiceAfterUnlock && !isFinishing && !isDestroyed) {
@@ -539,6 +540,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
 
     override fun onResume() {
         super.onResume()
+        if (pendingDiscoverWidgetId == 0) {
+            awayGrantingAccess = false
+        }
         settingsRevisionAtResume = settingsRevision()
         // Back from App info, say: a permission allowed there is no longer declined.
         if (isRobolectricTest) {
@@ -600,7 +604,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         searchViewModel.openFresh()
         val queryExtra = readSanitizedQueryExtra(intent)
         val confirmedInternalQuery = com.pixel.intelligentsearch.core.security.InternalLaunchToken.isInternal(intent) &&
-            intent.getBooleanExtra(EXTRA_CONFIRMED_QUERY, false)
+            runCatching { intent.getBooleanExtra(EXTRA_CONFIRMED_QUERY, false) }.getOrDefault(false)
         clearConsumedQuery()
         if (queryExtra.isNotEmpty()) {
             if (confirmedInternalQuery) {
@@ -623,7 +627,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
      * through the private WidgetActivity: SearchActivity is exported, so there the extra is ignored.
      */
     private fun applyCalculatorRequest(intent: Intent?) {
+        val calculatorEnabled = SettingsManager.storedPrefs(this)[SettingsManager.SEARCH_CALCULATOR]
         val asked = !isExportedEntry &&
+            calculatorEnabled &&
             hasBooleanOrStringTrueExtra(intent, com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR)
         searchViewModel.setCalculatorKeyboard(asked)
         if (asked) {
@@ -822,7 +828,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             val launchIntent = intent
             val queryExtra = readSanitizedQueryExtra(launchIntent)
             val confirmedInternalQuery = com.pixel.intelligentsearch.core.security.InternalLaunchToken.isInternal(launchIntent) &&
-                launchIntent?.getBooleanExtra(EXTRA_CONFIRMED_QUERY, false) == true
+                runCatching { launchIntent?.getBooleanExtra(EXTRA_CONFIRMED_QUERY, false) == true }.getOrDefault(false)
             clearConsumedQuery()
             // Only a fresh open: a restored activity still carries its launch query, which was already used and cleared.
             // Any app can hand one in, so it is searched on the phone only until the user confirms it (seedQuery),
@@ -837,7 +843,7 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             // Only a fresh open starts voice: a recreated activity (rotation) still carries the extra but must not restart it.
             if (savedInstanceState == null) requestVoiceIfAsked(launchIntent)
             // Skip creating SearchViewModel eagerly before setContent when no calculator shortcut extra is present (default is false).
-            if (savedInstanceState == null && hasBooleanOrStringTrueExtra(launchIntent, com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR)) {
+            if (savedInstanceState == null && !isExportedEntry && hasBooleanOrStringTrueExtra(launchIntent, com.pixel.intelligentsearch.feature.widget.EXTRA_CALCULATOR)) {
                 applyCalculatorRequest(launchIntent)
             }
             if (savedInstanceState != null) {
@@ -847,7 +853,9 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                     if (restoredConfirmed) searchViewModel.onQueryChanged(restoredQuery)
                     else searchViewModel.seedQuery(restoredQuery)
                 }
-                if (savedInstanceState.getBoolean(STATE_CALCULATOR_KEYBOARD, false)) {
+                if (savedInstanceState.getBoolean(STATE_CALCULATOR_KEYBOARD, false) &&
+                    SettingsManager.storedPrefs(this)[SettingsManager.SEARCH_CALCULATOR]
+                ) {
                     if (!searchViewModel.calculatorKeyboard.value) searchViewModel.setCalculatorKeyboard(true)
                     applySoftInputMode(keyboardVisible = false)
                 }
@@ -1279,7 +1287,17 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         val words = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         val heard = words?.takeIf { result.resultCode == RESULT_OK && it.isNotEmpty() }?.take(512)
         if (!searchOverlayEnabled()) {
-            if (heard == null || !forwardSearch(heard)) closeWithoutAnimation()
+            val webSearchEnabled = SettingsManager.storedPrefs(this)[SettingsManager.SEARCH_WEB]
+            if (!webSearchEnabled) {
+                if (heard != null && !startInDiscover) {
+                    keptOpenForLocalQuery = true
+                    searchViewModel.onQueryChanged(heard)
+                } else {
+                    closeWithoutAnimation()
+                }
+            } else if (heard == null || !forwardSearch(heard)) {
+                closeWithoutAnimation()
+            }
         } else if (!startInDiscover && heard != null) {
             searchViewModel.onQueryChanged(heard)
         }
@@ -1544,33 +1562,47 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
      */
     private fun consumeDiscoverPendingAction(intent: Intent?) {
         if (!startInDiscover || intent == null) return
-        val action = intent.getStringExtra(
-            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_ACTION
-        ) ?: return
+        val action = runCatching {
+            intent.getStringExtra(
+                com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_ACTION
+            )
+        }.onFailure { clearDiscoverPendingActionExtras() }.getOrNull() ?: return
         if (!com.pixel.intelligentsearch.core.security.InternalLaunchToken.isInternal(intent)) {
             clearDiscoverPendingActionExtras()
             return
         }
-        val perms = intent.getStringArrayExtra(
-            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_PERMISSIONS
-        )
-        val widgetId = intent.getIntExtra(
-            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_ID,
-            0
-        )
-        val providerStr = intent.getStringExtra(
-            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_PROVIDER
-        )
-        val configureStr = intent.getStringExtra(
-            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_CONFIGURE
-        )
-        val replaceCardId = intent.getStringExtra(
-            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_REPLACE_CARD_ID
-        )?.takeIf { it.isNotBlank() }
-        val forceConfigure = intent.getBooleanExtra(
-            com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_FORCE_CONFIGURE,
-            false
-        )
+        val perms = runCatching {
+            intent.getStringArrayExtra(
+                com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_PERMISSIONS
+            )
+        }.getOrNull()
+        val widgetId = runCatching {
+            intent.getIntExtra(
+                com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_ID,
+                0
+            )
+        }.getOrDefault(0)
+        val providerStr = runCatching {
+            intent.getStringExtra(
+                com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_PROVIDER
+            )
+        }.getOrNull()
+        val configureStr = runCatching {
+            intent.getStringExtra(
+                com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_WIDGET_CONFIGURE
+            )
+        }.getOrNull()
+        val replaceCardId = runCatching {
+            intent.getStringExtra(
+                com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_REPLACE_CARD_ID
+            )
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        val forceConfigure = runCatching {
+            intent.getBooleanExtra(
+                com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.EXTRA_PENDING_FORCE_CONFIGURE,
+                false
+            )
+        }.getOrDefault(false)
         clearDiscoverPendingActionExtras()
         when (action) {
             com.pixel.intelligentsearch.feature.search.today.DiscoverOverlayService.ACTION_PENDING_PERMISSION -> {
@@ -1663,11 +1695,21 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         }
     }
 
-    private fun clearDiscoverPendingActionExtras() {
+    private fun stripExtrasSafely(keys: List<String>) {
         val current = intent ?: return
-        if (DISCOVER_PENDING_ACTION_EXTRAS.none { current.hasExtra(it) }) return
-        setIntent(Intent(current).apply { DISCOVER_PENDING_ACTION_EXTRAS.forEach { removeExtra(it) } })
+        runCatching {
+            if (keys.none { current.hasExtra(it) }) return
+            setIntent(Intent(current).apply { keys.forEach { removeExtra(it) } })
+        }.onFailure {
+            // Foreign/corrupted Parcelable extras on exported entry points: drop extras cleanly without crashing.
+            setIntent(Intent(current.action, current.data).apply {
+                component = current.component
+                flags = current.flags
+            })
+        }
     }
+
+    private fun clearDiscoverPendingActionExtras() = stripExtrasSafely(DISCOVER_PENDING_ACTION_EXTRAS)
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -1710,21 +1752,13 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
      * overlay off in Settings and coming back would hand the old query, such as selected text, to a web search on
      * resume, searching it without the user asking.
      */
-    private fun clearConsumedQuery() {
-        val current = intent ?: return
-        if (QUERY_EXTRAS.none { current.hasExtra(it) }) return
-        setIntent(Intent(current).apply { QUERY_EXTRAS.forEach { removeExtra(it) } })
-    }
+    private fun clearConsumedQuery() = stripExtrasSafely(QUERY_EXTRAS)
 
     /**
      * Drops one-shot launch action extras after handling them so a later [reopenFresh] (triggered when the overlay
      * closes out of sight while a fresh search returns to its task) does not replay voice or calculator mode.
      */
-    private fun clearConsumedOneShotExtras() {
-        val current = intent ?: return
-        if (ONE_SHOT_EXTRAS.none { current.hasExtra(it) }) return
-        setIntent(Intent(current).apply { ONE_SHOT_EXTRAS.forEach { removeExtra(it) } })
-    }
+    private fun clearConsumedOneShotExtras() = stripExtrasSafely(ONE_SHOT_EXTRAS)
 
     companion object {
         /** Marks a query handed off internally from DiscoverActivity so online suggestions run immediately. */
@@ -1736,8 +1770,10 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
          */
         internal fun hasBooleanOrStringTrueExtra(intent: Intent?, key: String): Boolean {
             if (intent == null) return false
-            return intent.getBooleanExtra(key, false) ||
-                "true".equals(intent.getStringExtra(key), ignoreCase = true)
+            return runCatching {
+                intent.getBooleanExtra(key, false) ||
+                    "true".equals(intent.getStringExtra(key), ignoreCase = true)
+            }.getOrDefault(false)
         }
 
         /**

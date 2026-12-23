@@ -176,6 +176,7 @@ class SelectedTextSearchActivity : Activity() {
         fun overlayIntent(context: Context, query: String): Intent =
             Intent(context, WidgetActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                putExtra(WidgetActivity.EXTRA_DISABLE_WALLPAPER_HOLD, true)
                 if (query.isNotBlank()) putExtra(SearchManager.QUERY, query)
             }
 

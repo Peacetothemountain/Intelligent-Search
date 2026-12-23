@@ -446,6 +446,7 @@ class IntelligentRecognitionService : RecognitionService() {
         } catch (e: Exception) {
             invalidateOtherRecognitionServiceCache()
             Log.w(TAG, "Could not retry with recognition service $other", e)
+            if (activeCallback === listener) activeCallback = null
             destroyDelegate()
             false
         }

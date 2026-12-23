@@ -175,13 +175,20 @@ class VoiceNebulaActivity : ComponentActivity() {
     private var bandHigh: Float = 0f
     internal var heard by mutableStateOf("")
     private var phase by mutableStateOf(Phase.AwaitingPermission)
+    private var awaitingPermissionPrompt: Boolean = false
     private var barTop by mutableIntStateOf(-1)
+    private var barBottom by mutableIntStateOf(-1)
     private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
     private var torActiveCached: Boolean = false
     private var retriedWithoutFeed: Boolean = false
     private var listenGeneration: Int = 0
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        awaitingPermissionPrompt = false
         if (granted) {
+            if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                finishQuietly()
+                return@registerForActivityResult
+            }
             phase = Phase.Listening
             listen()
         } else if (torActiveCached) {
@@ -192,8 +199,13 @@ class VoiceNebulaActivity : ComponentActivity() {
         }
     }
 
-    private fun readTorActive(): Boolean =
-        NetworkPolicy.torSelected(SettingsManager.storedPrefs(this))
+    private fun requestMicPermissionOrFinish() {
+        awaitingPermissionPrompt = true
+        runCatching { askMic.launch(Manifest.permission.RECORD_AUDIO) }.onFailure {
+            awaitingPermissionPrompt = false
+            if (torActiveCached) finishQuietly() else openFallbackVoice()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -203,7 +215,10 @@ class VoiceNebulaActivity : ComponentActivity() {
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         barTop = intent.sourceBounds?.top ?: -1
-        themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
+        barBottom = intent.sourceBounds?.bottom ?: -1
+        val prefs = SettingsManager.storedPrefs(this)
+        themeMode = ThemeMode.resolve(prefs)
+        torActiveCached = NetworkPolicy.torSelected(prefs)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when (phase) {
@@ -219,52 +234,60 @@ class VoiceNebulaActivity : ComponentActivity() {
                 Listening(isDarkTheme = isDarkTheme)
             }
         }
-        lifecycleScope.launch {
-            val tor = withContext(Dispatchers.IO) { readTorActive() }
-            torActiveCached = tor
-            if (isFinishing || isDestroyed) return@launch
-            if (tor) {
-                if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this@VoiceNebulaActivity)) {
-                    android.widget.Toast.makeText(
-                        applicationContext,
-                        "Voice search needs on-device speech while Tor is your search engine.",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                    finishQuietly()
-                    return@launch
-                }
-            } else if (!SpeechRecognizer.isRecognitionAvailable(this@VoiceNebulaActivity) &&
-                com.pixel.intelligentsearch.feature.voice.otherRecognitionService(this@VoiceNebulaActivity) == null
-            ) {
-                openFallbackVoice()
-                return@launch
+        if (isFinishing || isDestroyed) return
+        val tor = torActiveCached
+        if (tor) {
+            if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                android.widget.Toast.makeText(
+                    applicationContext,
+                    "Voice search needs on-device speech while Tor is your search engine.",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                finishQuietly()
+                return
             }
-            val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            phase = if (hasMic) Phase.Listening else Phase.AwaitingPermission
-            if (hasMic) listen() else askMic.launch(Manifest.permission.RECORD_AUDIO)
+        } else if (!SpeechRecognizer.isRecognitionAvailable(this) &&
+            com.pixel.intelligentsearch.feature.voice.otherRecognitionService(this) == null
+        ) {
+            openFallbackVoice()
+            return
         }
+        val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        phase = if (hasMic) Phase.Listening else Phase.AwaitingPermission
+        if (hasMic) listen() else requestMicPermissionOrFinish()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         barTop = intent.sourceBounds?.top ?: -1
-        themeMode = ThemeMode.resolve(SettingsManager.storedPrefs(this))
-        if (phase == Phase.Closing &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        ) {
+        barBottom = intent.sourceBounds?.bottom ?: -1
+        val prefs = SettingsManager.storedPrefs(this)
+        themeMode = ThemeMode.resolve(prefs)
+        torActiveCached = NetworkPolicy.torSelected(prefs)
+        val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (phase == Phase.Closing && hasMic) {
             main.removeCallbacksAndMessages(null)
             heard = ""
             phase = Phase.Listening
             listen()
+        } else if (phase == Phase.AwaitingPermission && !awaitingPermissionPrompt) {
+            if (hasMic) {
+                main.removeCallbacksAndMessages(null)
+                heard = ""
+                phase = Phase.Listening
+                listen()
+            } else {
+                requestMicPermissionOrFinish()
+            }
         }
     }
 
     override fun onStop() {
         super.onStop()
         // Leaving (Home, a call) ends it: nothing keeps listening out of sight.
-        // Stay alive while awaiting the first-time RECORD_AUDIO permission dialog.
-        if (!isChangingConfigurations && phase != Phase.AwaitingPermission) {
+        // Stay alive only while the system RECORD_AUDIO permission dialog is actively showing.
+        if (!isChangingConfigurations && !awaitingPermissionPrompt) {
             stopListening()
             main.removeCallbacksAndMessages(null)
             finishQuietly()
@@ -641,12 +664,21 @@ class VoiceNebulaActivity : ComponentActivity() {
             val statusBarTopPx = WindowInsets.statusBars.getTop(density)
             // The tap's top edge is the bar's; without it, where a home screen's bottom search bar sits.
             val top = if (barTop > 0) barTop.toFloat() else heightPx - with(density) { DEFAULT_BAR_FROM_BOTTOM.toPx() }
-            val centerY = top - with(density) { ABOVE_BAR.toPx() }
+            val aboveBarPx = with(density) { ABOVE_BAR.toPx() }
             val nebulaPx = with(density) { NEBULA.toPx() }
             val settleDropPx = with(density) { SETTLE_DROP.toPx() }
             val pillGapPx = with(density) { TRANSCRIPT_PILL_GAP.toPx() }
             val minPillTopPx = statusBarTopPx + with(density) { TRANSCRIPT_PILL_TOP_MARGIN.toPx() }
             val bottomMarginPx = with(density) { 24.dp.toPx() }
+            val defaultBarHeightPx = with(density) { 56.dp.toPx() }
+            val aboveCenterY = top - aboveBarPx
+            val centerY = if (aboveCenterY - nebulaPx * 0.5f < statusBarTopPx) {
+                val barBottomPx = if (barBottom > top) barBottom.toFloat() else top + defaultBarHeightPx
+                val maxCenterY = (heightPx - bottomMarginPx - nebulaPx * 0.5f).coerceAtLeast(statusBarTopPx + nebulaPx * 0.5f)
+                (barBottomPx + aboveBarPx).coerceAtMost(maxCenterY)
+            } else {
+                aboveCenterY
+            }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -770,7 +802,12 @@ class VoiceNebulaActivity : ComponentActivity() {
                         val placeable = measurable.measure(constraints)
                         val desiredTop = centerY - nebulaPx * 0.56f - pillGapPx - placeable.height
                         val maxTop = (heightPx - placeable.height - bottomMarginPx).coerceAtLeast(minPillTopPx)
-                        val topPx = desiredTop.coerceIn(minPillTopPx, maxTop).roundToInt()
+                        val positionedTop = if (desiredTop < minPillTopPx) {
+                            centerY + nebulaPx * 0.56f + pillGapPx
+                        } else {
+                            desiredTop
+                        }
+                        val topPx = positionedTop.coerceIn(minPillTopPx, maxTop).roundToInt()
                         layout(placeable.width, placeable.height) {
                             placeable.placeRelative(0, topPx)
                         }

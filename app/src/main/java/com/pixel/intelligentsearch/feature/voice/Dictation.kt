@@ -190,11 +190,13 @@ class Dictation(private val context: Context) {
     @android.annotation.SuppressLint("MissingPermission") // start() checked the microphone.
     private fun startMicFeed(): MicFeed? {
         if (!useFedAudio) return null
-        val feedGen = generation
-        return MicFeed.start(
+        var started: MicFeed? = null
+        started = MicFeed.start(
             main = main,
             onSignalLost = {
-                if (feedGen == generation && useFedAudio && (phase.value == Phase.Starting || phase.value == Phase.Listening)) {
+                if (started != null && feed === started && useFedAudio &&
+                    (phase.value == Phase.Starting || phase.value == Phase.Listening)
+                ) {
                     retryWithoutFedAudio()
                 }
             },
@@ -207,9 +209,11 @@ class Dictation(private val context: Context) {
             },
             onLevel = { amplitude.floatValue = computeAmplitudeStep(amplitude.floatValue, normalizeRmsDb(it)) }
         )
+        return started
     }
 
     private fun retryWithoutFedAudio() {
+        if (!useFedAudio) return
         Log.i(TAG, "MicFeed signal lost or rejected; retrying with direct recognizer microphone")
         useFedAudio = false
         if (pending.isNotBlank()) {
@@ -227,7 +231,6 @@ class Dictation(private val context: Context) {
     private fun listen(keepFeed: Boolean = false) {
         release(keepFeed = keepFeed)
         live = false
-        useFedAudio = true
         resetSpeechGateState()
         // Guard early onRmsChanged bursts that some recognizers emit before onReadyForSpeech.
         rmsWarmupUntilMs = SystemClock.uptimeMillis() + 150L

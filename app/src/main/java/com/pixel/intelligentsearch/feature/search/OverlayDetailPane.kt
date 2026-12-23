@@ -737,8 +737,13 @@ private fun DetailActions(content: @Composable () -> Unit) {
 @Composable
 private fun DetailAction(label: String, icon: ImageVector, emphasized: Boolean = false, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val view = androidx.compose.ui.platform.LocalView.current
+    val sensoryEngine = com.pixel.intelligentsearch.core.haptics.rememberTactileSonicEngine()
     AssistChip(
-        onClick = onClick,
+        onClick = {
+            sensoryEngine.click(view)
+            onClick()
+        },
         label = { Text(label, fontWeight = FontWeight.Medium, modifier = Modifier.padding(vertical = 6.dp)) },
         leadingIcon = { Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
         shape = ExpressiveCornerTokens.ShapeLarge,

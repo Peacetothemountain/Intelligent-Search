@@ -597,7 +597,10 @@ internal fun runDirectAction(context: Context, viewModel: SearchViewModel, actio
         return
     }
     when (action.iconType) {
-        "private_space" -> context.findActivity()?.let { viewModel.unlockPrivateSpace(it) }
+        "private_space" -> context.findActivity()?.let { act ->
+            (act as? com.pixel.intelligentsearch.core.system.WaitsForPermissionGrant)?.waitWhileGranting(true)
+            viewModel.unlockPrivateSpace(act)
+        }
         ClipboardLens.ICON_TYPE -> ClipboardLens.searchClipboardImage(context)
         else -> {
             val opened = openDirectAction(context, action)

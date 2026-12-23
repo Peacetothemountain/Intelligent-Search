@@ -323,6 +323,9 @@ private fun ResultRows(s: OverlayScope) {
                 if (key == null) return@collectLatest
                 val rows = s.navRows
                 val stop = rows.flatten().firstOrNull { it.key == key } ?: return@collectLatest
+                if (s.isListDetail && (stop.listKey == ResultListKeys.GLANCE || stop.listKey == ResultListKeys.PINNED)) {
+                    return@collectLatest
+                }
                 val order = rows.map { it.first().listKey }
                 searchResultsListState.scrollIntoView(stop.listKey, isTowardEnd(searchResultsListState, order, stop.listKey), animationsOnState.value)
             }
@@ -646,7 +649,6 @@ private fun ResultRows(s: OverlayScope) {
                                 .clip(RoundedCornerShape(16.dp))
                                 .bouncyClickable(shape = RoundedCornerShape(16.dp)) {
                                     if (ClickDebouncer.canClick(key = clearAllDebounceKey)) {
-                                        sensoryEngine.deleteThud(view)
                                         s.ui.takeRowAway { viewModel.clearSearchHistory() }
                                         showHistoryClearedSnackbar = true
                                     }
@@ -1555,20 +1557,28 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                     }
                 )
             } else {
+                val clickAction: (() -> Unit)? = when {
+                    instantAnswer.iconType == "time" -> {
+                        {
+                            s.ui.hasStartedTyping = false
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            launchSafeIntent(context, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
+                        }
+                    }
+                    s.settingsState.searchWeb -> {
+                        {
+                            s.ui.hasStartedTyping = false
+                            s.launchWebSearch(s.resultsUiState.query)
+                        }
+                    }
+                    else -> null
+                }
                 TimeWeatherOneBox(
                     title = instantAnswer.title,
                     subtitle = instantAnswer.subtitle,
                     iconType = instantAnswer.iconType,
-                    onClick = {
-                        s.ui.hasStartedTyping = false
-                        if (instantAnswer.iconType == "time") {
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
-                            launchSafeIntent(context, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
-                        } else {
-                            s.launchWebSearch(s.resultsUiState.query)
-                        }
-                    }
+                    onClick = clickAction
                 )
             }
         }
@@ -1608,7 +1618,7 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                 title = instantAnswer.title,
                 subtitle = instantAnswer.subtitle,
                 iconType = "info",
-                onClick = { s.launchWebSearch(s.resultsUiState.query) }
+                onClick = if (s.settingsState.searchWeb) { { s.launchWebSearch(s.resultsUiState.query) } } else null
             )
         }
     }

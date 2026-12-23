@@ -266,8 +266,14 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
         val hideTrailingMic = narrowBar && barSlice.hasQuery
         val sensoryEngine = rememberTactileSonicEngine()
         val view = LocalView.current
-        LaunchedEffect(calculatorKeyboard) {
-            if (calculatorKeyboard) {
+        val activeCalculatorKeyboard = calculatorKeyboard && settingsState.searchCalculator
+        LaunchedEffect(settingsState.searchCalculator, calculatorKeyboard) {
+            if (!settingsState.searchCalculator && calculatorKeyboard) {
+                viewModel.setCalculatorKeyboard(false)
+            }
+        }
+        LaunchedEffect(activeCalculatorKeyboard) {
+            if (activeCalculatorKeyboard) {
                 isKeyboardDismissedByUser = true
                 focusManager.clearFocus(force = true)
                 keyboardController?.hide()
@@ -275,7 +281,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
         }
         val toggleCalculatorMode: () -> Unit = {
             sensoryEngine.tick(view)
-            val next = !calculatorKeyboard
+            val next = !activeCalculatorKeyboard && settingsState.searchCalculator
             viewModel.setCalculatorKeyboard(next)
             if (next) {
                 isKeyboardDismissedByUser = true
@@ -471,10 +477,11 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         try { focusRequester.requestFocus() } catch (_: Exception) {}
                     }
                 }
+                val calculatorEnabledState = rememberUpdatedState(settingsState.searchCalculator)
                 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
                 val calculatorInputInterceptor = remember(viewModel) {
                     PlatformTextInputInterceptor { request, nextHandler ->
-                        if (viewModel.calculatorKeyboard.value) {
+                        if (viewModel.calculatorKeyboard.value && calculatorEnabledState.value) {
                             kotlinx.coroutines.awaitCancellation()
                         } else {
                             nextHandler.startInputMethod(request)
@@ -494,7 +501,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         // up (unless the in-app calculator keypad is active); from then on it may come back on its own.
                         .onFocusChanged {
                             fieldFocus.focused = it.isFocused
-                            if (it.isFocused && !voice.active && !calculatorKeyboard) isKeyboardDismissedByUser = false
+                            if (it.isFocused && !voice.active && !activeCalculatorKeyboard) isKeyboardDismissedByUser = false
                         }
                         // A physical keyboard's arrows, Tab, Enter and Escape move through the results first.
                         .onPreviewKeyEvent { s.onResultsKey(it, context, rtl, usedKeyPresses) },
@@ -522,7 +529,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                                 // Where the bar's buttons leave the field little room (412 dp phones with Discover on), it
                                 // steps down to fit whole, and only past the smallest size ends with an ellipsis.
                                 Text(
-                                    if (voice.active) "Listening…" else if (calculatorKeyboard) "Calculate…" else "Search…",
+                                    if (voice.active) "Listening…" else if (activeCalculatorKeyboard) "Calculate…" else "Search…",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 20.sp,
                                     fontFamily = GoogleSansFlex,
@@ -607,7 +614,7 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                         )
                     }
                 }
-            } else if (calculatorKeyboard) {
+            } else if (activeCalculatorKeyboard) {
                 Box(
                     modifier = Modifier
                         .height(48.dp)
@@ -690,27 +697,23 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
         }
 
         val insertCalcToken: (String) -> Unit = { token ->
-            sensoryEngine.tick(view)
             val updated = applyCalculatorToken(s.ui.textFieldValue, token)
             textFieldValue = updated
             hasStartedTyping = updated.text.isNotEmpty()
             viewModel.onQueryChanged(updated.text)
         }
         val pressCalcBackspace: () -> Unit = {
-            sensoryEngine.tick(view)
             val updated = applyCalculatorBackspace(s.ui.textFieldValue)
             textFieldValue = updated
             hasStartedTyping = updated.text.isNotEmpty()
             viewModel.onQueryChanged(updated.text)
         }
         val pressCalcClear: () -> Unit = {
-            sensoryEngine.tick(view)
             textFieldValue = TextFieldValue("")
             hasStartedTyping = false
             viewModel.onQueryChanged("")
         }
         val pressCalcEquals: () -> Unit = {
-            sensoryEngine.click(view)
             val result = s.uiState.mathResult
             if (result != null) {
                 viewModel.commitMathResult()
@@ -721,14 +724,17 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
             }
         }
 
-        val showCalculatorTools = !voice.active && settingsState.searchCalculator && calculatorKeyboard
+        val showCalculatorTools = !voice.active && activeCalculatorKeyboard
         LazyAnimatedVisibility(
             visible = showCalculatorTools,
             enter = fadeIn(ExpressiveMotionTokens.morphSpring()) + expandVertically(ExpressiveMotionTokens.morphSpring()),
             exit = fadeOut(ExpressiveMotionTokens.morphSpring()) + shrinkVertically(ExpressiveMotionTokens.morphSpring())
         ) {
             MathOperatorAccessoryRow(
-                onInsertToken = insertCalcToken
+                onInsertToken = { token ->
+                    sensoryEngine.tick(view)
+                    insertCalcToken(token)
+                }
             )
         }
 

@@ -9,6 +9,7 @@ import com.pixel.intelligentsearch.core.data.HistoryEntity
 import com.pixel.intelligentsearch.core.data.HistoryDao
 import com.pixel.intelligentsearch.di.appEntryPoint
 import android.content.Context
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -1344,7 +1345,7 @@ class SearchViewModel @Inject constructor(
                 if (!isTor) {
                     val geoIntent = android.content.Intent(
                         android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse("geo:0,0?q=${android.net.Uri.encode(smartOffer.address)}")
+                        "geo:0,0?q=${android.net.Uri.encode(smartOffer.address)}".toUri()
                     ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     clipboardActions.add(
                         ClipboardSuggestionCache.ClipboardSuggestion(
@@ -2935,8 +2936,15 @@ class SearchViewModel @Inject constructor(
         nativeAppPredictionProvider.get().notifyAppLaunch(packageName)
     }
 
-    fun unlockPrivateSpace(activity: android.app.Activity) {
-        privateSpaceManager.get().requestUnlockPrivateSpace(activity)
+    fun unlockPrivateSpace(activity: android.app.Activity): com.pixel.intelligentsearch.core.profile.MultiProfileManager.ProfileUnlockOutcome {
+        val outcome = privateSpaceManager.get().requestUnlockPrivateSpace(activity)
+        if (outcome == com.pixel.intelligentsearch.core.profile.MultiProfileManager.ProfileUnlockOutcome.UNLOCKED) {
+            viewModelScope.launch(ioDispatcher) {
+                multiProfileManager.get().refreshProfiles()
+                corpusIndexManager.get().reindexApps()
+            }
+        }
+        return outcome
     }
 
     override fun onCleared() {

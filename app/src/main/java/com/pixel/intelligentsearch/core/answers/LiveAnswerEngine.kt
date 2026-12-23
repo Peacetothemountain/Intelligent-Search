@@ -257,6 +257,9 @@ class LiveAnswerEngine internal constructor(
                 ?.let { (latitude, longitude) -> GeoPlace(YOUR_LOCATION, null, null, latitude, longitude) }
                 ?.also { onDisk = false }
             ?: return@withContext null
+        // Re-check policy and clear generation after location.quick() suspends so switching to Tor or
+        // turning Web/Suggestions off mid-fix never sends device coordinates to Open-Meteo.
+        if (!NetworkPolicy.webAnswersAllowed(activePrefs()) || clearGeneration.get() != generation) return@withContext null
         val forecast = (if (onDisk) weather.cachedForecast(place.latitude, place.longitude, unit) else weather.peekForecast(place.latitude, place.longitude, unit))
             ?: weather.fetchForecast(place.latitude, place.longitude, unit, onDisk) { canPersistSince(generation) }
             ?: return@withContext null
@@ -361,7 +364,32 @@ class LiveAnswerEngine internal constructor(
         const val YOUR_LOCATION = "Your Location"
         private const val ENGLISH = "en"
 
+        private val diskPurgeExecutor: Executor = Dispatchers.IO.asExecutor()
+
         private fun cacheDir(context: Context, name: String) = File(File(context.cacheDir, "answers"), name)
+
+        /** Deletes every persisted answer cache file directly on disk (safe even before [LiveAnswerEngine] is constructed). */
+        internal fun purgeDiskCaches(context: Context) {
+            val root = File(context.applicationContext.cacheDir, "answers")
+            val dirs = root.listFiles() ?: return
+            for (dir in dirs) {
+                if (dir.isDirectory) {
+                    dir.listFiles()?.forEach { runCatching { it.delete() } }
+                } else {
+                    runCatching { dir.delete() }
+                }
+            }
+        }
+
+        /** Off-main wrapper around [purgeDiskCaches] for Main-thread preference observers. */
+        internal fun purgeDiskCachesAsync(context: Context) {
+            val appCtx = context.applicationContext
+            if (com.pixel.intelligentsearch.core.util.isRobolectricTest) {
+                purgeDiskCaches(appCtx)
+            } else {
+                runCatching { diskPurgeExecutor.execute { purgeDiskCaches(appCtx) } }
+            }
+        }
     }
 }
 

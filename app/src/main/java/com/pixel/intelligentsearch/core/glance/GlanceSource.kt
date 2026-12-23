@@ -153,18 +153,26 @@ class AndroidGlanceSource(
         val artworks = ArtworkCache()
         return MediaSessionAccess.pickedSnapshot(
             MediaSessionAccess.sessionSnapshots(context)
-                .map { found -> found.filterNot { it.controller.packageName in hiddenApps } }
+                .map { found ->
+                    found.filterNot {
+                        val pkg = runCatching { it.controller.packageName }.getOrNull()
+                        pkg != null && pkg in hiddenApps
+                    }
+                }
         )
             .map { picked -> picked?.let { glanceMedia(it, artworks) } }
             .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
     }
 
-    private fun appLabelOf(packageName: String): String = appLabels.getOrPut(packageName) {
-        runCatching {
+    private fun appLabelOf(packageName: String): String {
+        appLabels[packageName]?.let { return it }
+        val label = runCatching {
             val pm = context.packageManager
             pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
         }.getOrDefault("")
+        if (label.isNotEmpty()) appLabels[packageName] = label
+        return label
     }
 
     private fun glanceMedia(snapshot: MediaSessionAccess.SessionSnapshot, artworks: ArtworkCache): GlanceMedia? {

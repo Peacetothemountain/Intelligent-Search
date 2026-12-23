@@ -6,8 +6,11 @@ import com.pixel.intelligentsearch.core.data.widget.WidgetProfiles
 import com.pixel.intelligentsearch.core.util.storageContext
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.edit
+import com.pixel.intelligentsearch.core.answers.LiveAnswerEngine
 import com.pixel.intelligentsearch.core.data.settings.BooleanSetting
 import com.pixel.intelligentsearch.core.data.settings.IntSetting
 import com.pixel.intelligentsearch.core.data.settings.SettingKey
@@ -15,9 +18,12 @@ import com.pixel.intelligentsearch.core.data.settings.StringSetSetting
 import com.pixel.intelligentsearch.core.data.settings.StringSetting
 import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.data.settings.put
+import com.pixel.intelligentsearch.core.security.NetworkPolicy
 import com.pixel.intelligentsearch.core.theme.ThemeMode
+import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -523,6 +529,14 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         }
         single?.invoke(sp)
         snapshot?.forEach { it(sp) }
+        // Even if LiveAnswerEngine hasn't been lazily instantiated in this process yet, toggling Web or
+        // Web Suggestions off must purge any cached answer files from cacheDir/answers right away.
+        val affectsWebAnswers = key == null ||
+            key in SEARCH_WEB.allNames ||
+            key in SEARCH_WEB_SUGGESTIONS.allNames
+        if (affectsWebAnswers && !NetworkPolicy.webAnswersKept(sp)) {
+            LiveAnswerEngine.purgeDiskCachesAsync(context)
+        }
     }
 
     /**
@@ -681,14 +695,71 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
         private val target: SharedPreferences,
         private val isMirrored: (String) -> Boolean,
         private val copyAll: (SharedPreferences, SharedPreferences) -> Unit,
-        private val copyOne: (SharedPreferences, SharedPreferences, String) -> Unit
+        private val copyBatch: (SharedPreferences, SharedPreferences, Set<String>) -> Unit
     ) : SharedPreferences.OnSharedPreferenceChangeListener {
+        private val lock = Any()
+        private val pendingKeys = LinkedHashSet<String>()
+        private var pendingAll = false
+        private var flushScheduled = false
+        private val mainHandler by lazy(LazyThreadSafetyMode.NONE) { Handler(Looper.getMainLooper()) }
+        private val mirrorExecutor = Dispatchers.IO.asExecutor()
+
         override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
             val sp = sharedPreferences ?: source
-            if (key == null) {
-                copyAll(sp, target)
-            } else if (isMirrored(key)) {
-                copyOne(sp, target, key)
+            if (isRobolectricTest) {
+                if (key == null) {
+                    copyAll(sp, target)
+                } else if (isMirrored(key)) {
+                    copyBatch(sp, target, setOf(key))
+                }
+                return
+            }
+            val shouldSchedule: Boolean
+            synchronized(lock) {
+                if (key == null) {
+                    pendingAll = true
+                    pendingKeys.clear()
+                } else if (!pendingAll && isMirrored(key)) {
+                    pendingKeys.add(key)
+                } else {
+                    return
+                }
+                shouldSchedule = !flushScheduled
+                if (shouldSchedule) flushScheduled = true
+            }
+            if (shouldSchedule) {
+                // SharedPreferencesImpl notifies every key of one edit{} batch within a single main-looper turn;
+                // posting once collapses 26-60 key callbacks into a single off-main batch mirror write.
+                val dispatchFlush = Runnable {
+                    mirrorExecutor.execute { flush(sp) }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    mainHandler.post(dispatchFlush)
+                } else {
+                    dispatchFlush.run()
+                }
+            }
+        }
+
+        private fun flush(sp: SharedPreferences) {
+            while (true) {
+                val doAll: Boolean
+                val keys: Set<String>
+                synchronized(lock) {
+                    if (!pendingAll && pendingKeys.isEmpty()) {
+                        flushScheduled = false
+                        return
+                    }
+                    doAll = pendingAll
+                    keys = if (doAll) emptySet() else LinkedHashSet(pendingKeys)
+                    pendingAll = false
+                    pendingKeys.clear()
+                }
+                if (doAll) {
+                    copyAll(sp, target)
+                } else if (keys.isNotEmpty()) {
+                    copyBatch(sp, target, keys)
+                }
             }
         }
     }
@@ -713,15 +784,14 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
                 target = deviceProtectedPrefs,
                 isMirrored = ::isMirroredForWidgets,
                 copyAll = ::copyAllMirrored,
-                copyOne = ::copyEntry
+                copyBatch = ::copyEntries
             )
-            // Full copy once per storage version so cold starts skip parsing and diffing the entire DE XML;
-            // subsequent writes are mirrored incrementally by the listener below.
-            if (deviceProtectedPrefs.getInt(MIRRORED_STORAGE_VERSION_KEY, 0) < CURRENT_STORAGE_VERSION) {
-                copyAllMirrored(credentialPrefs, deviceProtectedPrefs)
-            }
+            // Register first, then diff-sync once so any mirrored key edited before deferred warmup
+            // attaches (e.g. within 350ms of launch or via AppWidget configure) is never left stale in DE.
+            // copyAllMirrored skips writing entirely when DE already matches CE.
             credentialPrefs.registerOnSharedPreferenceChangeListener(mirror)
             directBootMirror = mirror
+            copyAllMirrored(credentialPrefs, deviceProtectedPrefs)
         }
     }
 
@@ -755,22 +825,26 @@ class SettingsManager @Inject constructor(@param:ApplicationContext private val 
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun copyEntry(from: SharedPreferences, to: SharedPreferences, name: String) {
+    private fun copyEntries(from: SharedPreferences, to: SharedPreferences, names: Set<String>) {
+        var allSnapshot: Map<String, *>? = null
         to.edit {
-            if (!from.contains(name)) {
-                remove(name)
-                return@edit
-            }
-            val typedKey = declaredKeysByName[name]
-            if (typedKey != null) {
-                val value = typedKey.readRaw(from, name)
-                if (value != null) {
-                    (typedKey as SettingKey<Any>).writeRaw(this, value)
-                } else {
+            for (name in names) {
+                if (!from.contains(name)) {
                     remove(name)
+                    continue
                 }
-            } else {
-                putEntry(this, name, from.all[name])
+                val typedKey = declaredKeysByName[name]
+                if (typedKey != null) {
+                    val value = typedKey.readRaw(from, name)
+                    if (value != null) {
+                        (typedKey as SettingKey<Any>).writeRaw(this, value)
+                    } else {
+                        remove(name)
+                    }
+                } else {
+                    val map = allSnapshot ?: from.all.also { allSnapshot = it }
+                    putEntry(this, name, map[name])
+                }
             }
         }
     }

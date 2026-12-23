@@ -119,7 +119,7 @@ internal fun OverlayCompoundModeCard(
         notifOk = ok
         if (ok) {
             modeManager.updateOptions(request.kind) { it.copy(showLiveUpdate = true) }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        } else {
             val activity = context.findActivity()
             if (activity != null && declinedForGood(activity, Manifest.permission.POST_NOTIFICATIONS, notifRationaleBefore)) {
                 openSettingsPageToGrant(context, modeManager.notificationSettingsIntent())

@@ -88,6 +88,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.pixel.intelligentsearch.feature.search.today.cards.shape.CardType
 import com.pixel.intelligentsearch.core.answers.TemperatureUnit
 import com.pixel.intelligentsearch.core.answers.WeatherCodes
 import com.pixel.intelligentsearch.core.answers.WeatherHour
@@ -944,8 +945,8 @@ internal fun WeatherDialCard(
     report: WeatherReport,
     editing: Boolean,
     onOpenWeather: () -> Unit,
-    onEditDiscover: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onEditDiscover: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -1280,8 +1281,8 @@ internal fun WeatherDialShapedContent(
     outlineShape: Shape,
     editing: Boolean,
     onOpenWeather: () -> Unit,
-    onEditDiscover: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onEditDiscover: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -1409,13 +1410,14 @@ private fun WeatherDialCanvas(
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
     val containerSize = LocalWindowInfo.current.containerSize
     val overlayLock = LocalOverlayGestureLock.current
 
     var onScreen by remember { mutableStateOf(false) }
-    val renderer = remember { WeatherDialRenderer() }
+    val renderer = remember(context) { WeatherDialRenderer(CardType.typeface(context)) }
     val frameTick = remember { mutableIntStateOf(0) }
     val latestTimeline by rememberUpdatedState(timeline)
     val latestDetent by rememberUpdatedState(onDetent)
@@ -1658,7 +1660,7 @@ private fun WeatherDialCanvas(
  * Caches pre-baked seamless outer-shoulder glass (`shBitmap`), snow bokeh sprites, quantized cumulus sprite,
  * thermal `SweepGradient`, and lens vignette (`rimDepth`) strictly per `(size, palette, timeline)` change.
  */
-private class WeatherDialRenderer {
+private class WeatherDialRenderer(baseTypeface: Typeface) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -1666,11 +1668,13 @@ private class WeatherDialRenderer {
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = baseTypeface
+        fontVariationSettings = "'wght' 500, 'wdth' 100, 'slnt' 0, 'GRAD' 0, 'ROND' 0"
     }
     private val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = baseTypeface
+        fontVariationSettings = "'wght' 400, 'wdth' 100, 'slnt' 0, 'GRAD' 0, 'ROND' 0"
         fontFeatureSettings = "tnum"
     }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)

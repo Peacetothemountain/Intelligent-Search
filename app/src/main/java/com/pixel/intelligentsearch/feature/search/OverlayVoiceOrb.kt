@@ -7,6 +7,7 @@ import android.graphics.Path as AndroidPath
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import androidx.core.graphics.withSave
+import androidx.core.graphics.withScale
 import androidx.core.graphics.withTranslation
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -974,10 +975,9 @@ private class OverlayVoiceOrbRenderer {
         val scrimVis = 1f - smoothStepF(0.46f, 0.90f, collapseP)
         if (scrimVis > 0.01f && width > 0f && height > 0f) {
             scrimPaint.alpha = (scrimVis * 255f).toInt().coerceIn(0, 255)
-            val saveCount = canvas.save()
-            canvas.scale(width, height)
-            canvas.drawRect(0f, 0f, 1f, 1f, scrimPaint)
-            canvas.restoreToCount(saveCount)
+            canvas.withScale(width, height) {
+                canvas.drawRect(0f, 0f, 1f, 1f, scrimPaint)
+            }
         }
         if (collapseP >= 0.995f) return
 

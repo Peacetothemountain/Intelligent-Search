@@ -17,7 +17,8 @@ object WebSearchProvider {
     private data class FlightKey(
         val engine: String,
         val normalizedQuery: String,
-        val customUrl: String
+        val customUrl: String,
+        val localeTag: String
     )
 
     private val suggestionCache = LruCache<String, List<WebSuggestion>>(128)
@@ -34,19 +35,29 @@ object WebSearchProvider {
     @androidx.annotation.VisibleForTesting
     internal var openForTests: ((URL) -> HttpURLConnection?)? = null
 
-    /** Drops every cached suggestion, so a test starts from an empty cache. */
-    @androidx.annotation.VisibleForTesting
-    internal fun clearCacheForTests() {
+    /** Drops every cached suggestion and cancels shared in-flight requests (e.g. on locale change). */
+    fun clearCache() {
         suggestionCache.evictAll()
         inFlight.clear()
     }
+
+    /** Drops every cached suggestion, so a test starts from an empty cache. */
+    @androidx.annotation.VisibleForTesting
+    internal fun clearCacheForTests() {
+        clearCache()
+    }
+
+    private fun localeTag(): String = Locale.getDefault().toLanguageTag().ifBlank { "en" }
+
+    private fun cacheKey(engine: String, normalized: String, localeTag: String = localeTag()): String =
+        "$localeTag:$engine:$normalized"
 
     private fun suggestsFor(engine: String) = com.pixel.intelligentsearch.core.security.NetworkPolicy.engineSuggests(engine)
 
     fun getCachedSuggestions(query: String, engine: String = "Google"): List<WebSuggestion>? {
         val trimmed = query.trim().lowercase(Locale.ROOT)
         if (trimmed.isBlank() || !suggestsFor(engine)) return null
-        return suggestionCache.get("$engine:$trimmed")
+        return suggestionCache.get(cacheKey(engine, trimmed))
     }
 
     /**
@@ -80,7 +91,8 @@ object WebSearchProvider {
         if (trimmed.isBlank()) return emptyList()
         if (!suggestsFor(engine)) return emptyList()
 
-        val cacheKey = "$engine:${trimmed.lowercase(Locale.ROOT)}"
+        val tag = localeTag()
+        val cacheKey = cacheKey(engine, trimmed.lowercase(Locale.ROOT), tag)
         suggestionCache.get(cacheKey)?.let { return it }
 
         val encodedQuery = URLEncoder.encode(trimmed, "UTF-8")
@@ -112,8 +124,9 @@ object WebSearchProvider {
         val trimmed = query.trim()
         if (trimmed.isBlank() || !suggestsFor(engine)) return emptyList()
         val normalized = trimmed.lowercase(Locale.ROOT)
-        suggestionCache.get("$engine:$normalized")?.let { return it }
-        val key = FlightKey(engine = engine, normalizedQuery = normalized, customUrl = customUrl)
+        val tag = localeTag()
+        suggestionCache.get(cacheKey(engine, normalized, tag))?.let { return it }
+        val key = FlightKey(engine = engine, normalizedQuery = normalized, customUrl = customUrl, localeTag = tag)
         // A blocking socket read ignores thread interrupts, so cancelling the last waiting caller closes the
         // connection immediately ([withHttpsCall]) while concurrent callers for the same query share one socket.
         return inFlight.run(key) {

@@ -44,7 +44,11 @@ fun WebSearchScreen(
     val density = LocalDensity.current
     val imeInsets = WindowInsets.ime
     val blurOn = rememberProgressiveBlurOn()
-    var searchWeb by rememberSetting(SettingsManager.SEARCH_WEB)
+    var searchWeb by rememberSetting(SettingsManager.SEARCH_WEB) {
+        scope.launch(Dispatchers.IO) {
+            context.appEntryPoint.currencyRateRepository().syncSchedule()
+        }
+    }
     Scaffold(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets.systemBars.union(imeInsets),

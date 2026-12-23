@@ -108,7 +108,8 @@ class CalculatorMemory internal constructor(private val storeProvider: () -> Sha
         private const val KEY = "earlier"
         private const val LINE = "\n"
         private const val FIELD = "\t"
-        private val PLAIN_NUMBER = Regex("-?(?:\\d+(?:[.,]\\d*)?|[.,]\\d+)")
+        private const val MAX_PLAIN_LENGTH = 32
+        private val PLAIN_NUMBER = Regex("-?(?:\\d+(?:[.,]\\d*)?|[.,]\\d+)(?:[eE][+-]?\\d+)?")
         private val DOT_GROUPED_NUMBER = Regex("(?<![\\d.,])[1-9]\\d{0,2}(?:\\.\\d{3})+(?![\\d.])")
         private val COMMA_GROUPED_NUMBER = Regex("(?<![\\d.,])[1-9]\\d{0,2}(?:,\\d{3})+(?![\\d,])")
         private val UNFINISHED = Regex("[-+*/x\u00d7\u00f7^(\\s]+$")
@@ -139,8 +140,8 @@ class CalculatorMemory internal constructor(private val storeProvider: () -> Sha
             return normalized.toDoubleOrNull()
         }
         private val ANS = Regex("(?<![\\p{L}\\p{N}_.])ans(?![\\p{L}\\p{N}_])", RegexOption.IGNORE_CASE)
-        // A number at the end, with its decimal point or grouping, whichever the phone writes: "1,5" is one number.
-        private val TRAILING_NUMBER = Regex("(?:\\d+(?:[.,]\\d*)*|[.,]\\d+)$")
+        // A number at the end, with its decimal point, grouping, or optional scientific exponent: "1,5" or "1E+260".
+        private val TRAILING_NUMBER = Regex("(?:\\d+(?:[.,]\\d*)*|[.,]\\d+)(?:[eE][+-]?\\d+)?$")
 
         /**
          * [text] with [number] recalled into it, as a calculator's memory recall does: a number [text] ends with is
@@ -156,8 +157,11 @@ class CalculatorMemory internal constructor(private val storeProvider: () -> Sha
 
         private fun decimalComma(): Boolean = DecimalFormatSymbols.getInstance().decimalSeparator == ','
 
-        internal fun plain(value: Double): String =
-            if (value == Math.rint(value) && Math.abs(value) < 1e15) value.toLong().toString()
-            else BigDecimal.valueOf(value).toPlainString()
+        internal fun plain(value: Double): String {
+            if (value == Math.rint(value) && Math.abs(value) < 1e15) return value.toLong().toString()
+            val bd = BigDecimal.valueOf(value)
+            val expanded = bd.toPlainString()
+            return if (expanded.length <= MAX_PLAIN_LENGTH) expanded else bd.stripTrailingZeros().toString()
+        }
     }
 }

@@ -388,11 +388,21 @@ class MultiProfileManager @Inject constructor(
         val previousByUser = _profilesState.value.associateBy { it.userHandle }
         for (user in profiles) {
             val type = resolveProfileType(user, currentUser, previousByUser[user]?.profileType) ?: continue
+            val isSecondary = type == ProfileType.PRIVATE || type == ProfileType.WORK
             val isQuiet = try {
                 um.isQuietModeEnabled(user)
             } catch (_: Exception) {
                 // Fail closed for Private Space (and any secondary profile) so errors never expose locked apps.
                 type == ProfileType.PRIVATE || previousByUser[user]?.isLocked == true
+            }
+            val isUnlocked = if (isSecondary) {
+                try {
+                    um.isUserUnlocked(user)
+                } catch (_: Exception) {
+                    type != ProfileType.PRIVATE && previousByUser[user]?.isLocked != true
+                }
+            } else {
+                true
             }
             val label = resolveProfileLabel(user, type)
 
@@ -401,7 +411,7 @@ class MultiProfileManager @Inject constructor(
                     userHandle = user,
                     profileType = type,
                     label = label,
-                    isLocked = isQuiet && (type == ProfileType.PRIVATE || type == ProfileType.WORK),
+                    isLocked = isSecondary && (isQuiet || !isUnlocked),
                     isQuietMode = isQuiet
                 )
             )
@@ -720,11 +730,15 @@ class MultiProfileManager @Inject constructor(
         return null
     }
 
-    private fun isProfileLockedLive(desc: ProfileDescriptor): Boolean = try {
-        userManager?.isQuietModeEnabled(desc.userHandle)
-            ?: (desc.profileType == ProfileType.PRIVATE || desc.isLocked)
-    } catch (_: Exception) {
-        if (desc.profileType == ProfileType.PRIVATE) true else desc.isLocked
+    private fun isProfileLockedLive(desc: ProfileDescriptor): Boolean {
+        val isSecondary = desc.profileType == ProfileType.PRIVATE || desc.profileType == ProfileType.WORK
+        if (!isSecondary) return false
+        val um = userManager ?: return desc.profileType == ProfileType.PRIVATE || desc.isLocked
+        return try {
+            um.isQuietModeEnabled(desc.userHandle) || !um.isUserUnlocked(desc.userHandle)
+        } catch (_: Exception) {
+            if (desc.profileType == ProfileType.PRIVATE) true else desc.isLocked
+        }
     }
 
     /**
@@ -745,10 +759,21 @@ class MultiProfileManager @Inject constructor(
         return locked
     }
 
-    fun requestUnlockProfile(userHandle: UserHandle) {
-        val um = userManager ?: return
+    enum class ProfileUnlockOutcome { PROMPTED, UNLOCKED, UNAVAILABLE }
+
+    /**
+     * Attempts to unlock [userHandle]. Returns [ProfileUnlockOutcome.PROMPTED] only when an OS credential
+     * prompt or profile launch UI was actually started (so the caller should wait for the user to return),
+     * [ProfileUnlockOutcome.UNLOCKED] when quiet mode turned off immediately without UI, or
+     * [ProfileUnlockOutcome.UNAVAILABLE] when no unlock UI could be launched.
+     */
+    fun requestUnlockProfile(userHandle: UserHandle): ProfileUnlockOutcome {
+        val um = userManager ?: return ProfileUnlockOutcome.UNAVAILABLE
         try {
-            um.requestQuietModeEnabled(false, userHandle)
+            // AOSP UserManager.requestQuietModeEnabled(false, user): returns false when a credential
+            // confirmation UI was launched, true when quiet mode was turned off immediately without UI.
+            val disabledImmediately = um.requestQuietModeEnabled(false, userHandle)
+            return if (disabledImmediately) ProfileUnlockOutcome.UNLOCKED else ProfileUnlockOutcome.PROMPTED
         } catch (e: Exception) {
             Log.e(TAG, "Failed to request quiet mode disabled", e)
             // Fallback: Launch a component from that profile to prompt system keyguard/biometric gate
@@ -758,9 +783,11 @@ class MultiProfileManager @Inject constructor(
                     val activities = apps.getActivityList(null, userHandle)
                     if (!activities.isNullOrEmpty()) {
                         apps.startMainActivity(activities.first().componentName, userHandle, null, null)
+                        return ProfileUnlockOutcome.PROMPTED
                     }
                 }
             } catch (_: Exception) {}
+            return ProfileUnlockOutcome.UNAVAILABLE
         }
     }
 

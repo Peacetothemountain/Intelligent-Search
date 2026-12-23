@@ -9,6 +9,7 @@ import android.os.UserManager
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.core.database.sqlite.transaction
 import androidx.core.net.toUri
 import com.pixel.intelligentsearch.core.data.FileItem
 import com.pixel.intelligentsearch.core.data.SettingsManager
@@ -450,8 +451,7 @@ class FileContentIndex @Inject constructor(
         pages: List<ExtractedPage>,
         indexedAtMs: Long
     ) {
-        db.beginTransactionNonExclusive()
-        try {
+        db.transaction(exclusive = false) {
             db.delete(TABLE_FTS, "uri = ?", arrayOf(file.uri))
             val meta = ContentValues(8).apply {
                 put("uri", file.uri)
@@ -472,9 +472,6 @@ class FileContentIndex @Inject constructor(
                 }
                 db.insert(TABLE_FTS, null, chunk)
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
     }
 

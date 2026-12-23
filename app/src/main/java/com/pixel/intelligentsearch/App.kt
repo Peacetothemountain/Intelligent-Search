@@ -296,9 +296,7 @@ class App : Application() {
             if (includeWidgetBitmaps) {
                 com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.clear()
                 com.pixel.intelligentsearch.core.ui.clearFestiveShaderPools()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    com.pixel.intelligentsearch.feature.search.today.VoiceNebulaShaders.clearIfInitialized()
-                }
+                com.pixel.intelligentsearch.feature.search.today.VoiceNebulaShaders.clearIfInitialized()
             } else {
                 com.pixel.intelligentsearch.feature.gemini.GeminiShaderCache.trimIdle()
             }
@@ -511,6 +509,7 @@ class App : Application() {
         if (newConfig.locales != appListLocales) {
             appListLocales = newConfig.locales
             SystemDataProvider.invalidateAppsCache()
+            com.pixel.intelligentsearch.core.data.WebSearchProvider.clearCache()
             // Typed searches match the search index's copy of the labels, so it reads the apps again too.
             if (isMainProcess) appEntryPoint.corpusIndexManager().let { if (it.isAppsReady.value) it.reindexApps() }
         }
@@ -782,6 +781,16 @@ class App : Application() {
                 val settings = settingsManager.get()
                 settings.migrateToSingleStore()
                 settings.startDirectBootMirror()
+                // Keep currency rate JobScheduler & in-flight ECB fetches synced whenever any network-policy key changes.
+                val syncCurrencyPolicy: (android.content.SharedPreferences) -> Unit = {
+                    appScope.get().launch(kotlinx.coroutines.Dispatchers.IO) {
+                        currencyRates.get().syncSchedule()
+                    }
+                }
+                settings.registerKeyListener(SettingsManager.SEARCH_WEB, syncCurrencyPolicy)
+                settings.registerKeyListener(SettingsManager.SEARCH_CALCULATOR, syncCurrencyPolicy)
+                settings.registerKeyListener(SettingsManager.LIVE_CURRENCY_RATES, syncCurrencyPolicy)
+                settings.registerKeyListener(SettingsManager.SEARCH_ENGINE, syncCurrencyPolicy)
                 // Warm calculator memory XML into ContextImpl's SharedPreferences cache off-main without building Hilt graph.
                 runCatching { getSharedPreferences(com.pixel.intelligentsearch.core.search.CalculatorMemory.FILE, MODE_PRIVATE) }
                 if (settings.prefs[SettingsManager.AI_ANSWERS_ENABLED]) {

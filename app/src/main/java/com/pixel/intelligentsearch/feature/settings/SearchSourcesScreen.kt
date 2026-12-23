@@ -51,8 +51,13 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    val scope = androidx.compose.runtime.rememberCoroutineScope()
+                    val syncCurrencyRates: () -> Unit = {
+                        val rates = context.appEntryPoint.currencyRateRepository()
+                        scope.launch(kotlinx.coroutines.Dispatchers.IO) { rates.syncSchedule() }
+                    }
                     var searchApps by rememberSetting(SettingsManager.SEARCH_APPS)
-                    var searchWeb by rememberSetting(SettingsManager.SEARCH_WEB)
+                    var searchWeb by rememberSetting(SettingsManager.SEARCH_WEB, onChanged = syncCurrencyRates)
                     var searchContacts by rememberSetting(SettingsManager.SEARCH_CONTACTS)
                     var searchFiles by rememberSetting(SettingsManager.SEARCH_FILES)
 
@@ -80,13 +85,8 @@ fun SearchSourcesScreen(onNavigate: (Route) -> Unit, onBack: () -> Unit) {
                         if (granted) viewModel?.reindexContacts()
                     }
 
-                    // Either switch can stop or allow the daily rates download; bring it in line at once, off the
-                    // main thread (it checks the saved rates and talks to JobScheduler) so the switch never waits.
-                    val scope = androidx.compose.runtime.rememberCoroutineScope()
-                    val syncCurrencyRates: () -> Unit = {
-                        val rates = context.appEntryPoint.currencyRateRepository()
-                        scope.launch(kotlinx.coroutines.Dispatchers.IO) { rates.syncSchedule() }
-                    }
+                    // Any of Web, Calculator, or Live Currency Rates can stop or allow the daily rates download;
+                    // bring it in line at once off the main thread so the switch never waits.
                     var searchCalc by rememberSetting(SettingsManager.SEARCH_CALCULATOR, onChanged = syncCurrencyRates)
 
                     SegmentedSettingsCard {

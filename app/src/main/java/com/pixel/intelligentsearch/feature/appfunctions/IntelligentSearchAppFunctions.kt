@@ -19,6 +19,8 @@ import androidx.appfunctions.AppFunctionServiceEntryPoint
 import com.pixel.intelligentsearch.App
 import com.pixel.intelligentsearch.core.data.AppItem
 import com.pixel.intelligentsearch.core.data.FileItem
+import com.pixel.intelligentsearch.core.data.FileTypeQuery
+import com.pixel.intelligentsearch.core.data.FileTypes
 import com.pixel.intelligentsearch.core.data.IntelligentSearchSettings
 import com.pixel.intelligentsearch.core.data.ProfileType
 import com.pixel.intelligentsearch.core.data.SystemDataProvider
@@ -235,12 +237,17 @@ abstract class IntelligentSearchAppFunctions : AppFunctionService() {
                 if (!coordinator.hasIndexedFiles()) {
                     null
                 } else {
-                    val files = coordinator.searchResultsOnly(
-                        rawQuery = needle,
-                        includeApps = false,
-                        includeContacts = false,
-                        includeFiles = true
-                    ).files
+                    val typeQuery = FileTypeQuery.parse(needle)
+                    val files = if (typeQuery != null) {
+                        coordinator.searchFilesOfType(typeQuery.rest, typeQuery.group, limit = safeLimit)
+                    } else {
+                        coordinator.searchResultsOnly(
+                            rawQuery = needle,
+                            includeApps = false,
+                            includeContacts = false,
+                            includeFiles = true
+                        ).files
+                    }
                     files.asSequence()
                         .distinctBy { it.uri.ifBlank { "${it.path}:${it.name}" } }
                         .take(safeLimit)
@@ -558,12 +565,19 @@ internal suspend fun fileSearchResults(
     if (!searchFiles || !shareFilesWithAssistants) return emptyList()
     val needle = query.trim().take(128)
     if (needle.isEmpty()) return emptyList()
-    val foldedNeedle = QueryNormalizer.normalize(needle)
+    val typeQuery = FileTypeQuery.parse(needle)
+    val effectiveNeedle = typeQuery?.rest ?: needle
+    val foldedNeedle = QueryNormalizer.normalize(effectiveNeedle)
     val safeLimit = limit.coerceIn(1, 20)
     val ranked = ArrayList<Pair<Int, FileItem>>()
     for (file in allFiles()) {
+        if (typeQuery != null && FileTypes.groupOf(file) != typeQuery.group) continue
+        if (typeQuery != null && effectiveNeedle.isEmpty()) {
+            ranked.add(1 to file)
+            continue
+        }
         val folderName = extractFileFolderName(file)
-        val tier = fileMatchTier(file, needle, foldedNeedle, folderName)
+        val tier = fileMatchTier(file, effectiveNeedle, foldedNeedle, folderName)
         if (tier > 0) ranked.add(tier to file)
     }
     ranked.sortWith(
@@ -594,6 +608,15 @@ private fun fileMatchTier(file: FileItem, rawNeedle: String, foldedNeedle: Strin
     val foldedFolder = QueryNormalizer.normalize(folderName)
     if (foldedNeedle.isNotEmpty() && foldedFolder.contains(foldedNeedle)) return 1
     if (file.mimeType.contains(rawNeedle, ignoreCase = true)) return 1
+    if (foldedNeedle.contains(' ')) {
+        val tokens = foldedNeedle.split(' ').filter { it.isNotEmpty() }
+        if (tokens.size > 1 && tokens.all { token ->
+                foldedName.contains(token) || foldedFolder.contains(token) || file.mimeType.contains(token, ignoreCase = true)
+            }
+        ) {
+            return 1
+        }
+    }
     return 0
 }
 

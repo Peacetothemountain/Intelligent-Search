@@ -533,7 +533,11 @@ object MathematicalExpressionEngine {
                 // 0^4294967296 wrapped round to 0^0, which is 1.
                 val exponent = factor().toBigIntegerExact().intValueExact()
                 val wholeDigits = x.precision().toLong() - x.scale().toLong()
-                if (exponent !in 0..MAX_EXACT_DIGITS || (wholeDigits - 1L) * exponent > MAX_EXACT_DIGITS) {
+                val resultScale = x.scale().toLong() * exponent
+                if (exponent !in 0..MAX_EXACT_DIGITS ||
+                    (wholeDigits - 1L) * exponent > MAX_EXACT_DIGITS ||
+                    resultScale !in -MAX_EXACT_DIGITS.toLong()..MAX_EXACT_DIGITS.toLong()
+                ) {
                     throw IllegalArgumentException("Not exact")
                 }
                 x = capped(x.pow(exponent))

@@ -69,6 +69,7 @@ import com.pixel.intelligentsearch.core.system.openSettingsPageToGrant
 import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.util.findActivity
 import com.pixel.intelligentsearch.di.appEntryPoint
+import com.pixel.intelligentsearch.feature.search.today.cards.shape.CardType
 import com.pixel.intelligentsearch.feature.settings.bouncyClickable
 import com.pixel.intelligentsearch.feature.settings.declinedForGood
 import kotlinx.coroutines.channels.Channel
@@ -141,19 +142,30 @@ private class FocusDialController(initialMinutes: Float = 25f) {
     }
 }
 
-private class FocusDialCanvasRenderer {
+private class FocusDialCanvasRenderer(baseTypeface: Typeface) {
     private val bezelCache = MaterialDialBezelCache()
     private val ovalRect = RectF()
-    private val tfBold = Typeface.create("sans-serif-medium", Typeface.BOLD)
-    private val tfMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private val tfRegular = Typeface.create("sans-serif", Typeface.NORMAL)
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val boldTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = baseTypeface
+        fontVariationSettings = "'wght' 700, 'wdth' 100, 'slnt' 0, 'GRAD' 0, 'ROND' 0"
+    }
+    private val mediumTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = baseTypeface
+        fontVariationSettings = "'wght' 500, 'wdth' 100, 'slnt' 0, 'GRAD' 0, 'ROND' 0"
+    }
+    private val regularTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = baseTypeface
+        fontVariationSettings = "'wght' 400, 'wdth' 100, 'slnt' 0, 'GRAD' 0, 'ROND' 0"
+    }
     private var cachedHaloCx = Float.NaN
     private var cachedHaloCy = Float.NaN
     private var cachedHaloRadius = 0f
@@ -223,15 +235,14 @@ private class FocusDialCanvasRenderer {
 
         // Static anchor numerals at 15, 25, 45, 60 (zero per-frame allocations)
         if (!compact) {
-            textPaint.typeface = tfMedium
-            textPaint.textSize = domeR * 0.068f
-            textPaint.color = palette.inkSub.withAlphaFloat(0.85f)
+            mediumTextPaint.textSize = domeR * 0.068f
+            mediumTextPaint.color = palette.inkSub.withAlphaFloat(0.85f)
             val lr = trackR - domeR * 0.145f
-            val yOff = textPaint.textSize * 0.35f
+            val yOff = mediumTextPaint.textSize * 0.35f
             for (i in ANCHOR_MINUTES.indices) {
                 val frac = (ANCHOR_MINUTES[i] - FOCUS_MIN_MINUTES) / FOCUS_SPAN_MINUTES
                 val a = dialFractionToAngleRad(frac)
-                canvas.drawText(ANCHOR_LABELS[i], dialPointX(cx, lr, a), dialPointY(cy, lr, a) + yOff, textPaint)
+                canvas.drawText(ANCHOR_LABELS[i], dialPointX(cx, lr, a), dialPointY(cy, lr, a) + yOff, mediumTextPaint)
             }
         }
 
@@ -258,16 +269,15 @@ private class FocusDialCanvasRenderer {
         canvas.drawCircle(tx, ty, thumbR * 0.42f, fillPaint)
 
         // Center dome typography
-        textPaint.typeface = tfBold
-        textPaint.textSize = domeR * (if (compact) 0.11f else 0.088f)
-        textPaint.color = palette.primary
+        boldTextPaint.textSize = domeR * (if (compact) 0.11f else 0.088f)
+        boldTextPaint.color = palette.primary
         val topLabel = when (session?.kind) {
             CompoundModeKind.FOCUS -> "FOCUS"
             CompoundModeKind.BEDTIME -> "BEDTIME"
             CompoundModeKind.COMMUTE -> "COMMUTE"
             null -> "FOCUS"
         }
-        canvas.drawText(topLabel, cx, cy - domeR * 0.28f, textPaint)
+        canvas.drawText(topLabel, cx, cy - domeR * 0.28f, boldTextPaint)
 
         val mainText = if (session != null) {
             val totalSec = (remainingMs / 1000L).toInt().coerceAtLeast(0)
@@ -284,20 +294,18 @@ private class FocusDialCanvasRenderer {
             }
             cachedMinsText
         }
-        textPaint.typeface = tfMedium
-        textPaint.textSize = domeR * (if (compact) 0.30f else if (session != null) 0.28f else 0.36f)
-        textPaint.color = palette.inkMain
-        canvas.drawText(mainText, cx, cy + domeR * 0.08f, textPaint)
+        mediumTextPaint.textSize = domeR * (if (compact) 0.30f else if (session != null) 0.28f else 0.36f)
+        mediumTextPaint.color = palette.inkMain
+        canvas.drawText(mainText, cx, cy + domeR * 0.08f, mediumTextPaint)
 
         if (!compact) {
-            textPaint.typeface = tfRegular
-            textPaint.textSize = domeR * 0.086f
-            textPaint.color = palette.inkSub
+            regularTextPaint.textSize = domeR * 0.086f
+            regularTextPaint.color = palette.inkSub
             canvas.drawText(
                 if (session != null) "Tap dome to end & restore" else "minutes · tap dome to start",
                 cx,
                 cy + domeR * 0.30f,
-                textPaint
+                regularTextPaint
             )
         }
     }
@@ -332,7 +340,7 @@ internal fun FocusDialCard(
     var notifOk by remember(modeManager) { mutableStateOf(modeManager.canPostLiveUpdates()) }
 
     val controller = remember { FocusDialController(25f) }
-    val renderer = remember { FocusDialCanvasRenderer() }
+    val renderer = remember(context) { FocusDialCanvasRenderer(CardType.typeface(context)) }
     val frameTick = remember { mutableIntStateOf(0) }
     val nowMsState = remember { mutableLongStateOf(System.currentTimeMillis()) }
     var activeMinutesLeft by remember { mutableIntStateOf(1) }
@@ -364,7 +372,7 @@ internal fun FocusDialCard(
         notifOk = ok
         if (ok) {
             modeManager.updateOptions(CompoundModeKind.FOCUS) { it.copy(showLiveUpdate = true) }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        } else {
             val activity = context.findActivity()
             if (activity != null && declinedForGood(activity, Manifest.permission.POST_NOTIFICATIONS, notifRationaleBefore)) {
                 openSettingsPageToGrant(context, modeManager.notificationSettingsIntent())
@@ -691,7 +699,7 @@ internal fun FocusDialShapedContent(
     val modeManager = remember(context) { context.appEntryPoint.compoundModeManager() }
     val activeSession by modeManager.activeSession.collectAsStateWithLifecycle()
     val controller = remember { FocusDialController(25f) }
-    val renderer = remember { FocusDialCanvasRenderer() }
+    val renderer = remember(context) { FocusDialCanvasRenderer(CardType.typeface(context)) }
     val frameTick = remember { mutableIntStateOf(0) }
     val nowMsState = remember { mutableLongStateOf(System.currentTimeMillis()) }
     var activeMinutesLeft by remember { mutableIntStateOf(1) }

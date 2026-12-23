@@ -2,6 +2,7 @@ package com.pixel.intelligentsearch.core.data
 
 import com.pixel.intelligentsearch.core.util.storageContext
 import com.pixel.intelligentsearch.core.data.settings.get
+import android.app.KeyguardManager
 import android.app.SearchManager
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -15,6 +16,7 @@ import android.os.CancellationSignal
 import android.os.Process
 import android.provider.BaseColumns
 import android.util.Log
+import androidx.core.os.UserManagerCompat
 import com.pixel.intelligentsearch.core.search.MathematicalExpressionEngine
 import com.pixel.intelligentsearch.core.search.UnifiedSearchCoordinator
 import com.pixel.intelligentsearch.di.appEntryPoint
@@ -80,15 +82,21 @@ class GlobalSearchProvider : ContentProvider() {
 
         if (cancellationSignal?.isCanceled == true) return cursor
 
+        val rawCtx = context ?: return cursor
+        // Never leak personal apps, contacts, or cached web suggestions while the device is locked or in Direct Boot.
+        if (!UserManagerCompat.isUserUnlocked(rawCtx)) return cursor
+        val keyguard = rawCtx.getSystemService(KeyguardManager::class.java)
+        if (keyguard?.isKeyguardLocked == true) return cursor
+
         val selectionArgs = queryArgs?.getStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)
         val rawQuery = extractQueryTerm(uri, selectionArgs)
         val queryTerm = rawQuery.replace("\u0000", "").trim().take(128)
         if (queryTerm.isBlank()) return cursor
 
-        val safeCtx = context?.storageContext()
+        val safeCtx = rawCtx.storageContext()
         val entryPoint = try {
-            val appCtx = safeCtx?.applicationContext ?: safeCtx
-            appCtx?.appEntryPoint
+            val appCtx = safeCtx.applicationContext ?: safeCtx
+            appCtx.appEntryPoint
         } catch (e: Exception) {
             Log.w(TAG, "GlobalSearchProvider entry point unavailable: ${e.message}")
             null
@@ -96,7 +104,7 @@ class GlobalSearchProvider : ContentProvider() {
         val coordinator = entryPoint?.unifiedSearchCoordinator()
         val corpusIndexManager = entryPoint?.corpusIndexManager()
         val multiProfileManager = entryPoint?.multiProfileManager()
-        val prefs = safeCtx?.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = safeCtx.getSharedPreferences(SettingsManager.PREFS_NAME, Context.MODE_PRIVATE)
         // The overlay's Search Sources switches apply here too.
         val appsOn = prefs?.get(SettingsManager.SEARCH_APPS) ?: true
         val contactsOn = prefs?.get(SettingsManager.SEARCH_CONTACTS) ?: false
@@ -128,7 +136,7 @@ class GlobalSearchProvider : ContentProvider() {
             else -> "Google"
         }
 
-        val iconUri = "android.resource://${safeCtx?.packageName}$ICON_DRAWABLE_SUFFIX"
+        val iconUri = "android.resource://${safeCtx.packageName}$ICON_DRAWABLE_SUFFIX"
         val searchSubtitle = "$providerName Search"
 
         fun buildWebSearchUrl(q: String): String {

@@ -598,8 +598,19 @@ internal fun runDirectAction(context: Context, viewModel: SearchViewModel, actio
     }
     when (action.iconType) {
         "private_space" -> context.findActivity()?.let { act ->
-            (act as? com.pixel.intelligentsearch.core.system.WaitsForPermissionGrant)?.waitWhileGranting(true)
-            viewModel.unlockPrivateSpace(act)
+            val waiting = act as? com.pixel.intelligentsearch.core.system.WaitsForPermissionGrant
+            waiting?.waitWhileGranting(true)
+            val outcome = viewModel.unlockPrivateSpace(act)
+            if (outcome != com.pixel.intelligentsearch.core.profile.MultiProfileManager.ProfileUnlockOutcome.PROMPTED) {
+                waiting?.waitWhileGranting(false)
+                if (outcome == com.pixel.intelligentsearch.core.profile.MultiProfileManager.ProfileUnlockOutcome.UNAVAILABLE) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Unlock Private Space from your app drawer",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }
         ClipboardLens.ICON_TYPE -> ClipboardLens.searchClipboardImage(context)
         else -> {

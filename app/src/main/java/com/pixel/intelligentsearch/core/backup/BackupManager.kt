@@ -1247,6 +1247,9 @@ class BackupManager @Inject constructor(
         // setting (Tor) can mean the daily rates download must stop. Applied now the settings are in, so a failure
         // restoring the history below can't leave it out of step.
         currencyRates.syncSchedule()
+        if (!com.pixel.intelligentsearch.core.security.NetworkPolicy.webAnswersKept(settingsManager.prefs)) {
+            com.pixel.intelligentsearch.core.answers.LiveAnswerEngine.purgeDiskCaches(context)
+        }
 
         // Discover's page and quick controls, when the file has them.
         restoredCount += runCatching { discover.restore(payload.discoverJson) }.getOrElse {

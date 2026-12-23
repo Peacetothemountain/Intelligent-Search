@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,6 +69,7 @@ import com.pixel.intelligentsearch.core.ui.symbols.Symbols
 import com.pixel.intelligentsearch.core.util.findActivity
 import com.pixel.intelligentsearch.di.appEntryPoint
 import com.pixel.intelligentsearch.feature.search.calendarEventIntent
+import com.pixel.intelligentsearch.feature.search.today.cards.shape.CardType
 import com.pixel.intelligentsearch.feature.settings.declinedForGood
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -300,19 +300,23 @@ private class DayArcController(initialHour: Float) {
     }
 }
 
-private class DayArcCanvasRenderer {
+private class DayArcCanvasRenderer(baseTypeface: Typeface) {
     private val bezelCache = MaterialDialBezelCache()
     private val ovalRect = RectF()
-    private val tfBold = Typeface.create("sans-serif-medium", Typeface.BOLD)
-    private val tfMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val boldTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = tfMedium
+        typeface = baseTypeface
+        fontVariationSettings = "'wght' 700, 'wdth' 100, 'slnt' 0, 'GRAD' 0, 'ROND' 0"
+    }
+    private val mediumTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = baseTypeface
+        fontVariationSettings = "'wght' 500, 'wdth' 100, 'slnt' 0, 'GRAD' 0, 'ROND' 0"
     }
 
     // Zero-GC frame caches for 120Hz bezel scrub & spring frames
@@ -436,23 +440,20 @@ private class DayArcCanvasRenderer {
             cachedTimeText = formatMinuteLabel(totalMin, is24Hour)
         }
 
-        textPaint.typeface = tfBold
-        textPaint.textSize = domeR * (if (compact) 0.115f else 0.095f)
-        textPaint.color = if (isNow) palette.nowGreen else palette.primary
-        canvas.drawText(if (isNow) "NOW" else "DAY ARC", cx, cy - domeR * 0.28f, textPaint)
+        boldTextPaint.textSize = domeR * (if (compact) 0.115f else 0.095f)
+        boldTextPaint.color = if (isNow) palette.nowGreen else palette.primary
+        canvas.drawText(if (isNow) "NOW" else "DAY ARC", cx, cy - domeR * 0.28f, boldTextPaint)
 
-        textPaint.typeface = tfMedium
-        textPaint.textSize = domeR * (if (compact) 0.23f else 0.21f)
-        textPaint.color = palette.inkMain
-        canvas.drawText(cachedTimeText, cx, cy + domeR * 0.02f, textPaint)
+        mediumTextPaint.textSize = domeR * (if (compact) 0.23f else 0.21f)
+        mediumTextPaint.color = palette.inkMain
+        canvas.drawText(cachedTimeText, cx, cy + domeR * 0.02f, mediumTextPaint)
 
         if (!compact) {
             val encoded = resolveDayArcBlockEncoded(snapshot, controller.displayHour)
             val headlineSize = domeR * 0.092f
             val maxHeadlineW = domeR * 1.18f
-            textPaint.typeface = tfMedium
-            textPaint.textSize = headlineSize
-            textPaint.color = palette.inkSub
+            mediumTextPaint.textSize = headlineSize
+            mediumTextPaint.color = palette.inkSub
             if (cachedHeadlineSnap !== snapshot ||
                 cachedHeadlineEncoded != encoded ||
                 abs(cachedHeadlineWidthPx - maxHeadlineW) > 1f ||
@@ -468,17 +469,17 @@ private class DayArcCanvasRenderer {
                 } else {
                     if (snapshot.blocks.isEmpty()) "Clear Day" else "Open Window"
                 }
-                cachedHeadline = fitEllipsis(rawHeadline, textPaint, maxHeadlineW)
+                cachedHeadline = fitEllipsis(rawHeadline, mediumTextPaint, maxHeadlineW)
             }
-            canvas.drawText(cachedHeadline, cx, cy + domeR * 0.24f, textPaint)
+            canvas.drawText(cachedHeadline, cx, cy + domeR * 0.24f, mediumTextPaint)
 
             // Bottom open-gap anchor labels tucked safely inside the gap clear of arc endpoints and thumb
-            textPaint.textSize = domeR * 0.068f
-            textPaint.color = palette.inkSub.withAlphaFloat(0.85f)
+            mediumTextPaint.textSize = domeR * 0.068f
+            mediumTextPaint.color = palette.inkSub.withAlphaFloat(0.85f)
             val startLbl = if (is24Hour) "00" else "12a"
             val endLbl = if (is24Hour) "24" else "12a+"
-            canvas.drawText(startLbl, cx - domeR * 0.24f, cy + domeR * 0.76f, textPaint)
-            canvas.drawText(endLbl, cx + domeR * 0.24f, cy + domeR * 0.76f, textPaint)
+            canvas.drawText(startLbl, cx - domeR * 0.24f, cy + domeR * 0.76f, mediumTextPaint)
+            canvas.drawText(endLbl, cx + domeR * 0.24f, cy + domeR * 0.76f, mediumTextPaint)
         }
     }
 
@@ -516,7 +517,7 @@ internal fun DayArcDialCard(
         buildDayArcSnapshot(events, weather, sunsetMs, nowMs)
     }
     val controller = remember { DayArcController(snapshot.nowHour) }
-    val renderer = remember { DayArcCanvasRenderer() }
+    val renderer = remember(context) { DayArcCanvasRenderer(CardType.typeface(context)) }
     val frameTick = remember { mutableIntStateOf(0) }
     var onScreen by remember { mutableStateOf(false) }
     var pinnedNotice by remember { mutableStateOf<Pair<Pair<Long, Long>, String>?>(null) }
@@ -549,7 +550,7 @@ internal fun DayArcDialCard(
         val notifier = context.appEntryPoint.liveUpdateNotifier()
         if (granted || notifier.canPostNotifications()) {
             if (pending != null) postLeaveByNow(pending.first, pending.second)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        } else {
             val activity = context.findActivity()
             if (activity != null && declinedForGood(activity, Manifest.permission.POST_NOTIFICATIONS, notifRationaleBefore)) {
                 openSettingsPageToGrant(
@@ -836,18 +837,10 @@ internal fun DayArcDialCard(
                     ) {
                         val notifier = context.appEntryPoint.liveUpdateNotifier()
                         if (!notifier.canPostNotifications()) {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                pendingTrackEvent = ev to effBegin
-                                notifRationaleBefore = context.findActivity()
-                                    ?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
-                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                openSettingsPageToGrant(
-                                    context,
-                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                )
-                            }
+                            pendingTrackEvent = ev to effBegin
+                            notifRationaleBefore = context.findActivity()
+                                ?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
+                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
                             postLeaveByNow(ev, effBegin)
                         }
@@ -899,7 +892,7 @@ internal fun DayArcDialShapedContent(
         buildDayArcSnapshot(events, weather, sunsetMs, nowMs)
     }
     val controller = remember { DayArcController(snapshot.nowHour) }
-    val renderer = remember { DayArcCanvasRenderer() }
+    val renderer = remember(context) { DayArcCanvasRenderer(CardType.typeface(context)) }
     val frameTick = remember { mutableIntStateOf(0) }
     var onScreen by remember { mutableStateOf(false) }
 

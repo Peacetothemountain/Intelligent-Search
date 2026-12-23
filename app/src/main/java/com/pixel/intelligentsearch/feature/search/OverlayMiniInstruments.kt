@@ -543,8 +543,8 @@ private fun dayPeriodNote(hour: Float): String = when {
 internal fun TipSplitInstrumentCard(
     data: SearchMiniInstrument.TipSplit,
     onFeedIntoCalculator: (String) -> Unit,
-    onCopiedText: (String) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCopiedText: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -814,8 +814,8 @@ private fun formatFeedNumber(value: Double, maxDecimals: Int = 4): String {
 internal fun CurrencyStepperCard(
     data: CurrencyInstrumentData,
     onFeedIntoCalculator: (String) -> Unit,
-    onCopiedText: (String) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCopiedText: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -962,8 +962,8 @@ private fun formatCurrencyAmount(value: Double, code: String): String {
 @Composable
 internal fun ColorStudioCard(
     data: SearchMiniInstrument.ColorStudio,
-    onCopiedText: (String) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCopiedText: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -1059,9 +1059,8 @@ internal fun ColorStudioCard(
             Column(modifier = Modifier.widthIn(min = 132.dp)) {
                 Text(
                     text = hexStr,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
                     color = heroInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

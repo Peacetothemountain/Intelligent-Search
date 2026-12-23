@@ -275,6 +275,14 @@ class CurrencyRateRepository internal constructor(
             }
             if (NetworkPolicy.torSelected(currentPrefs)) return@run RefreshResult.SKIPPED_TOR
             val body = http.fetch(ECB_DAILY_URL, EcbRatesParser.MAX_BYTES) ?: return@run RefreshResult.FAILED
+            val afterFetchPrefs = settingsManager.prefs
+            if (!afterFetchPrefs[SettingsManager.SEARCH_WEB] ||
+                !afterFetchPrefs[SettingsManager.SEARCH_CALCULATOR] ||
+                !afterFetchPrefs[SettingsManager.LIVE_CURRENCY_RATES]
+            ) {
+                return@run RefreshResult.SKIPPED_OFF
+            }
+            if (NetworkPolicy.torSelected(afterFetchPrefs)) return@run RefreshResult.SKIPPED_TOR
             val today = LocalDate.now(clock)
             val fetched = EcbRatesParser.parse(body, today) ?: return@run RefreshResult.FAILED
             val saved = loadInternal().date

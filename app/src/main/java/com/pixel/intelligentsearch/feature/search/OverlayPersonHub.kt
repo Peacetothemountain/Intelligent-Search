@@ -144,8 +144,8 @@ internal fun rememberHoistedPersonHubs(
 internal fun PersonHubSection(
     hub: PersonHub,
     s: OverlayScope,
-    defaultExpanded: Boolean = false,
     modifier: Modifier = Modifier,
+    defaultExpanded: Boolean = false,
     onLaunched: () -> Unit = {}
 ) {
     if (!hub.hasSignals) return

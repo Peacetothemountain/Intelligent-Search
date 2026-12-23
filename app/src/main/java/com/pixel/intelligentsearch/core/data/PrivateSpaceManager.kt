@@ -11,10 +11,10 @@ class PrivateSpaceManager @Inject constructor(
     private val multiProfileManager: MultiProfileManager
 ) {
 
-    fun requestUnlockPrivateSpace(activity: Activity) {
+    /** Attempts to unlock Private Space and reports whether a system prompt was shown. */
+    fun requestUnlockPrivateSpace(activity: Activity): MultiProfileManager.ProfileUnlockOutcome {
         val privateProfile = multiProfileManager.profilesState.value.firstOrNull { it.profileType == ProfileType.PRIVATE }
-        if (privateProfile != null) {
-            multiProfileManager.requestUnlockProfile(privateProfile.userHandle)
-        }
+            ?: return MultiProfileManager.ProfileUnlockOutcome.UNAVAILABLE
+        return multiProfileManager.requestUnlockProfile(privateProfile.userHandle)
     }
 }

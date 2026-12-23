@@ -187,7 +187,7 @@ class LiveUpdateNotifier @Inject constructor(
             if (staticShortChipText != null) {
                 builder.setShortCriticalText(staticShortChipText.take(7))
             }
-            if (canPostPromotedLiveUpdates()) {
+            if (Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1 && canPostPromotedLiveUpdates()) {
                 builder.setRequestPromotedOngoing(true)
             }
         } else {

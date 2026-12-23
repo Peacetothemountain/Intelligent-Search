@@ -70,8 +70,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,7 +80,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -445,9 +445,11 @@ private class PdfSessionHolder(
 private fun PdfQuickLookBody(file: FileItem) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val config = LocalConfiguration.current
-    val maxStageHeight = remember(config.screenHeightDp) {
-        (config.screenHeightDp * 0.44f).coerceIn(190f, 400f).dp
+    val density = LocalDensity.current
+    val windowSize = LocalWindowInfo.current.containerSize
+    val windowHeightDp = with(density) { windowSize.height.toDp().value }.let { if (it > 0f) it else 800f }
+    val maxStageHeight = remember(windowHeightDp) {
+        (windowHeightDp * 0.44f).coerceIn(190f, 400f).dp
     }
 
     var session by remember(file.uri) { mutableStateOf<PdfSessionHolder?>(null) }
@@ -501,10 +503,10 @@ private fun PdfQuickLookBody(file: FileItem) {
         onDispose { session?.closeAsync() }
     }
 
-    LaunchedEffect(session, pageIndex) {
+    LaunchedEffect(session, pageIndex, windowSize.width) {
         val holder = session ?: return@LaunchedEffect
         pageFailed = false
-        val targetW = context.resources.displayMetrics.widthPixels.coerceIn(540, 1280)
+        val targetW = (if (windowSize.width > 0) windowSize.width else 1080).coerceIn(540, 1280)
         val rendered = withContext(Dispatchers.IO) { holder.renderPage(pageIndex, targetW) }
         if (rendered == null) {
             pageBitmap = null
@@ -643,9 +645,10 @@ private fun PdfQuickLookBody(file: FileItem) {
 private fun ImageQuickLookBody(file: FileItem) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val config = LocalConfiguration.current
-    val maxStageHeight = remember(config.screenHeightDp) {
-        (config.screenHeightDp * 0.46f).coerceIn(190f, 400f).dp
+    val density = LocalDensity.current
+    val windowHeightDp = with(density) { LocalWindowInfo.current.containerSize.height.toDp().value }.let { if (it > 0f) it else 800f }
+    val maxStageHeight = remember(windowHeightDp) {
+        (windowHeightDp * 0.46f).coerceIn(190f, 400f).dp
     }
 
     var bitmap by remember(file.uri) { mutableStateOf<Bitmap?>(null) }
@@ -744,9 +747,10 @@ private fun TextQuickLookBody(
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val config = LocalConfiguration.current
-    val maxStageHeight = remember(config.screenHeightDp) {
-        (config.screenHeightDp * 0.42f).coerceIn(160f, 340f).dp
+    val density = LocalDensity.current
+    val windowHeightDp = with(density) { LocalWindowInfo.current.containerSize.height.toDp().value }.let { if (it > 0f) it else 800f }
+    val maxStageHeight = remember(windowHeightDp) {
+        (windowHeightDp * 0.42f).coerceIn(160f, 340f).dp
     }
 
     var text by remember(file.uri) { mutableStateOf<String?>(null) }
@@ -813,7 +817,6 @@ private fun TextQuickLookBody(
                             Text(
                                 text = blocks[idx],
                                 style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
                                     lineHeight = 19.sp
                                 ),
                                 color = scheme.onSurface,
@@ -1132,8 +1135,7 @@ private fun AudioQuickLookBody(file: FileItem) {
                     }
                     Text(
                         text = "${formatAudioMs(positionMs)} / ${formatAudioMs(durationMs)}",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                         color = scheme.onSurfaceVariant
                     )
                 }

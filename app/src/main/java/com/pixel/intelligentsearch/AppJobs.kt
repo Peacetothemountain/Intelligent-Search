@@ -129,8 +129,9 @@ class AppJobService : JobService() {
                 throw e
             } catch (e: Throwable) {
                 Log.e(AppJobs.TAG, "${job.name} failed", e)
+            } finally {
+                if (running.remove(params.jobId, coroutineContext[Job])) jobFinished(params, false)
             }
-            if (running.remove(params.jobId, coroutineContext[Job])) jobFinished(params, false)
         }
         running.put(params.jobId, work)?.cancel()
         work.start()
@@ -143,6 +144,8 @@ class AppJobService : JobService() {
     }
 
     override fun onDestroy() {
+        // Clear active map before cancelling scope so cancelled jobs don't invoke jobFinished() on a destroyed service.
+        running.clear()
         scope.cancel()
         super.onDestroy()
     }

@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -475,13 +477,16 @@ private fun SearchBarPalette(
 
             // 6. Hex Color Pill Bar (pill bar under custom color pallet sliders in the same container)
             val customColorHex = formatRgbHex(computedCustomColorInt)
+            val hexContext = LocalContext.current
+            val hexView = LocalView.current
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                    .bouncyClickable(shape = RoundedCornerShape(24.dp), role = Role.Button) {
+                    .clickable(role = Role.Button) {
+                        PixelHapticEngine.playButtonTap(hexContext, hexView)
                         tempHexInput = customColorHex
                         showHexInput = true
                     }
@@ -1006,13 +1011,16 @@ private fun CustomIconColorsCard(
             Spacer(modifier = Modifier.height(SLIDER_ROW_GAP))
 
             val activeHex = remember(activeColor) { formatRgbHex(activeColor) }
+            val customHexContext = LocalContext.current
+            val customHexView = LocalView.current
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                    .bouncyClickable(shape = RoundedCornerShape(24.dp), role = Role.Button) {
+                    .clickable(role = Role.Button) {
+                        PixelHapticEngine.playButtonTap(customHexContext, customHexView)
                         tempCustomHexInput = activeHex
                         showCustomHexDialog = true
                     }

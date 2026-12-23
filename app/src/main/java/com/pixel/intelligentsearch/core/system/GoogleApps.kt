@@ -3,6 +3,7 @@ package com.pixel.intelligentsearch.core.system
 import com.pixel.intelligentsearch.core.util.isRobolectricTest
 import android.content.Context
 import android.content.Intent
+import androidx.core.net.toUri
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 
 /**
@@ -25,6 +26,8 @@ object GoogleApps {
 
     /** The Google app's Lens entry, for a Lens without the standalone app. */
     const val LENS_DEEPLINK_ACTIVITY = "com.google.android.apps.search.lens.deeplink.LensDeeplink"
+    /** Deep-link URI required by the Google app's Lens gateway (`GoogleAppGatewayActivity`) to open Lens. */
+    const val LENS_DEEPLINK_URI = "googleapp://lens?lens_data=KAw"
     /** The Google app's "Search image with Lens" share target. */
     const val LENS_SHARE_ACTIVITY = "com.google.android.apps.search.lens.LensShareEntryPointActivity"
     /** The Google app's weather page. */
@@ -60,9 +63,26 @@ object GoogleApps {
         val pm = context.packageManager
         val app = runCatching { pm.getLaunchIntentForPackage(LENS_APP) }.getOrNull()
             ?.takeIf { pm.resolveActivityCompat(it) != null }
-        val resolved = (app ?: Intent().setClassName(GOOGLE_APP, LENS_DEEPLINK_ACTIVITY)
-            .takeIf { runCatching { pm.resolveActivityCompat(it) }.getOrNull() != null })
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val googleAppLens = if (app != null) {
+            null
+        } else {
+            val deepLink = Intent(Intent.ACTION_VIEW, LENS_DEEPLINK_URI.toUri()).setPackage(GOOGLE_APP)
+            runCatching { pm.resolveActivityCompat(deepLink) }.getOrNull()
+                ?.activityInfo
+                ?.takeIf { isRobolectricTest || it.exported }
+                ?.let { Intent(deepLink).setClassName(it.packageName, it.name) }
+                ?: run {
+                    val probe = Intent().setClassName(GOOGLE_APP, LENS_DEEPLINK_ACTIVITY)
+                    val info = runCatching { pm.resolveActivityCompat(probe) }.getOrNull()?.activityInfo
+                    if (info != null && (isRobolectricTest || info.exported)) {
+                        Intent(Intent.ACTION_VIEW, LENS_DEEPLINK_URI.toUri())
+                            .setClassName(GOOGLE_APP, LENS_DEEPLINK_ACTIVITY)
+                    } else {
+                        null
+                    }
+                }
+        }
+        val resolved = (app ?: googleAppLens)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (useCache && cacheGeneration == gen) {
             cachedLens = CachedIntent(gen, resolved)
         }

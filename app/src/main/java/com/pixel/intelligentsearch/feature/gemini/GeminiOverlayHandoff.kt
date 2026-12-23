@@ -34,7 +34,6 @@ internal object GeminiOverlayHandoff {
     private const val GOOGLE_DRIVE_PACKAGE = "com.google.android.apps.docs"
     private const val GOOGLE_MAPS_PACKAGE = "com.google.android.apps.maps"
     private const val GEMINI_ENTRY_ACTIVITY = "com.google.android.apps.bard.shellapp.BardEntryPointActivity"
-    private const val GOOGLE_LENS_URI = "googleapp://lens"
     private const val GEMINI_WEB_URL = "https://gemini.google.com/app"
     private const val LAUNCH_INTENT_CACHE_TTL_MS = 15_000L
     private val IS_ROBOLECTRIC: Boolean = isRobolectricTest
@@ -227,7 +226,7 @@ internal object GeminiOverlayHandoff {
             GoogleApps.lensIntent(context)?.let { intent ->
                 if (launchSafeIntent(context, intent)) return true
             }
-            val lensDeepLink = Intent(Intent.ACTION_VIEW, GOOGLE_LENS_URI.toUri())
+            val lensDeepLink = Intent(Intent.ACTION_VIEW, GoogleApps.LENS_DEEPLINK_URI.toUri())
                 .setPackage(GoogleApps.GOOGLE_APP)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (resolvesExternalExported(context, lensDeepLink) && launchSafeIntent(context, lensDeepLink)) return true

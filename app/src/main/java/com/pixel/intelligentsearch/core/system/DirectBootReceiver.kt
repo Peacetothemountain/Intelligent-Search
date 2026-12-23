@@ -32,18 +32,18 @@ class DirectBootReceiver : BroadcastReceiver() {
         SystemDataProvider.invalidateAppsCache()
         // goAsync keeps the low-priority boot-time process alive until mode reconciliation and widget redraw finish.
         val pending = goAsync()
-        if (CompoundModeManager.hasPersistedSnapshot(context)) {
-            val graph = runCatching { context.applicationContext.appEntryPoint }.getOrNull()
-            if (graph != null) {
-                graph.applicationScope().launch(Dispatchers.IO) {
-                    try {
+        val graph = runCatching { context.applicationContext.appEntryPoint }.getOrNull()
+        if (graph != null) {
+            graph.applicationScope().launch(Dispatchers.IO) {
+                try {
+                    if (CompoundModeManager.hasPersistedSnapshot(context)) {
                         graph.compoundModeManager().hydrateAndReconcileBlocking()
-                    } finally {
-                        widgetUpdater.updateAll(pending)
                     }
+                } finally {
+                    widgetUpdater.updateAll(pending)
                 }
-                return
             }
+            return
         }
         widgetUpdater.updateAll(pending)
     }

@@ -87,6 +87,10 @@ class LiveUpdateNotifier @Inject constructor(
             .setChronometerCountDown(true)
             .addAction(Notification.Action.Builder(null, "+5 min", extendPending).build())
             .addAction(Notification.Action.Builder(null, "End & Restore", endPending).build())
+        if (useChronometer) {
+            // Auto-expire shortly past endsAtMs so Doze/App Freezer deferral never leaves a negative countdown pill.
+            builder.setTimeoutAfter((endsAtMs - nowMs).coerceAtLeast(1_000L) + 15_000L)
+        }
         if (openIntent != null) builder.setContentIntent(openIntent)
 
         // Omit setShortCriticalText when chronometer is active so Android 16-18 SystemUI renders
@@ -268,9 +272,9 @@ class LiveUpdateActionReceiver : BroadcastReceiver() {
         graph.applicationScope().launch(Dispatchers.IO) {
             try {
                 when (action) {
-                    LiveUpdateNotifier.ACTION_EXTEND_MODE -> graph.compoundModeManager().extendActiveModeBlocking(5)
-                    LiveUpdateNotifier.ACTION_END_MODE -> graph.compoundModeManager().endActiveModeBlocking(completed = false)
-                    LiveUpdateNotifier.ACTION_EXPIRE_MODE -> graph.compoundModeManager().onExpiryAlarmFiredBlocking()
+                    LiveUpdateNotifier.ACTION_EXTEND_MODE,
+                    LiveUpdateNotifier.ACTION_END_MODE,
+                    LiveUpdateNotifier.ACTION_EXPIRE_MODE -> graph.compoundModeManager().handleLiveUpdateAction(action)
                     LiveUpdateNotifier.ACTION_DISMISS_LEAVE_BY -> graph.liveUpdateNotifier().cancelLeaveBy()
                 }
             } finally {

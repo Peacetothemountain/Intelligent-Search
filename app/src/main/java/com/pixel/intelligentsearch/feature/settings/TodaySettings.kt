@@ -37,11 +37,12 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
             var upNext by rememberSetting(SettingsManager.TODAY_UP_NEXT)
             val calendarAllowed = rememberCalendarAllowed()
             val kinds = remember { setOf(CardKind.UP_NEXT, CardKind.REST_OF_DAY) }
+            val hasAlternateOnPage = layout.cards.any { it.kind == CardKind.DAY_ARC_DIAL }
             val calendarRequest = rememberCalendarRequest {
                 upNext = true
-                store.unhideKinds(kinds)
+                if (!hasAlternateOnPage) store.unhideKinds(kinds)
             }
-            val visibleInLayout = kinds.any { it !in layout.hidden }
+            val visibleInLayout = kinds.any { it !in layout.hidden } || hasAlternateOnPage
             SettingsRowToggle(
                 title = "Up Next and Rest of Your Day",
                 subtitle = "Your Next Event, Directions to It and What Follows. Uses Calendar Access.",
@@ -52,7 +53,7 @@ internal fun SettingsSegmentScope.todaySettingsSegments(button: Boolean) {
                         !on -> upNext = false
                         calendarAllowed -> {
                             upNext = true
-                            store.unhideKinds(kinds)
+                            if (!hasAlternateOnPage) store.unhideKinds(kinds)
                         }
                         else -> calendarRequest.request()
                     }

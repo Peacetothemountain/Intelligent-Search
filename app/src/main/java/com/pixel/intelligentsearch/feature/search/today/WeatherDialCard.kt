@@ -72,8 +72,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -1197,20 +1199,33 @@ internal fun WeatherDialCard(
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             anchors.forEachIndexed { idx, (anchorHour, label) ->
-                val selected = !atNow && activeHour == anchorHour
+                val isSelected = !atNow && activeHour == anchorHour
                 val showNowPip = atNow && idx == nowAnchorIndex
+                val spokenAnchor = when {
+                    is24 -> when (anchorHour) {
+                        24 -> "24:00 next day"
+                        else -> String.format(java.util.Locale.US, "%02d:00", anchorHour)
+                    }
+                    else -> when (anchorHour) {
+                        0 -> "12 AM"
+                        6 -> "6 AM"
+                        12 -> "12 PM"
+                        18 -> "6 PM"
+                        else -> "12 AM next day"
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 34.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) scheme.primaryContainer else Color.Transparent)
+                        .background(if (isSelected) scheme.primaryContainer else Color.Transparent)
                         .then(
                             if (!editing) {
                                 Modifier.bouncyClickable(
                                     shape = RoundedCornerShape(12.dp),
                                     role = Role.Button,
-                                    onClickLabel = "Jump to $label",
+                                    onClickLabel = "Jump to $spokenAnchor",
                                     onClick = {
                                         // bouncyClickable already provides tactile click haptic (avoid double buzz).
                                         controller.springTo(
@@ -1224,6 +1239,10 @@ internal fun WeatherDialCard(
                                 )
                             } else Modifier
                         )
+                        .semantics {
+                            contentDescription = spokenAnchor
+                            selected = isSelected
+                        }
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
@@ -1240,9 +1259,10 @@ internal fun WeatherDialCard(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected || showNowPip) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                        maxLines = 1
+                        fontWeight = if (isSelected || showNowPip) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.clearAndSetSemantics {}
                     )
                 }
             }
@@ -1486,13 +1506,15 @@ private fun WeatherDialCanvas(
                 var claimedTurn = false
                 var exceededSlop = false
                 var cancelled = false
+                var releaseChange: androidx.compose.ui.input.pointer.PointerInputChange? = null
 
                 try {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change == null || !change.pressed) {
-                            cancelled = change == null
+                            cancelled = change == null || change.isConsumed || down.isConsumed
+                            releaseChange = change
                             break
                         }
                         if (change.isConsumed && !claimedTurn) {
@@ -1561,6 +1583,7 @@ private fun WeatherDialCanvas(
                         controller.endDrag(cancelled = cancelled, nowMs = SystemClock.uptimeMillis(), staticMode = staticMode, timeline = latestTimeline)
                         frameTick.intValue++
                     } else if (!exceededSlop && !cancelled) {
+                        releaseChange?.consume()
                         // Clean tap on dial: spring back to Now when scrubbed, or open Weather when already at Now.
                         if (!controller.readoutAtNow) {
                             controller.springTo(controller.nowHour, toNow = true, explicitAnchor = false, staticMode = staticMode, timeline = latestTimeline)
@@ -1803,7 +1826,11 @@ private class WeatherDialRenderer {
                 floatArrayOf(0f, 0.52f, 1f),
                 Shader.TileMode.CLAMP
             )
-            shBitmap = buildShoulderGlassSprite((faceR * 2f).roundToInt().coerceIn(48, 512), palette.isDark)
+        }
+
+        if (palChanged || shBitmap == null) {
+            // Fixed 512px shoulder-glass sprite scaled via FILTER_BITMAP_FLAG: zero reallocs during Edit Mode resize.
+            shBitmap = buildShoulderGlassSprite(512, palette.isDark)
         }
 
         if (geomChanged || palChanged || tempChanged) {

@@ -283,6 +283,47 @@ class CompoundModeManager @Inject constructor(
         _lastRecap.value = null
     }
 
+    /**
+     * Reconciles active session expiry and refreshes the Live Update pill / timer loop after CPU sleep or Doze.
+     * Non-blocking: executes on the serialized IO actor so UI resumption never stalls the main thread.
+     */
+    fun reconcileNow() {
+        appScope.launch(ioActor) {
+            reconcileNowBlocking()
+        }
+    }
+
+    /** Executes a Live Update broadcast action on the serialized [ioActor] to eliminate timer-loop races. */
+    internal suspend fun handleLiveUpdateAction(action: String) = kotlinx.coroutines.withContext(ioActor) {
+        when (action) {
+            LiveUpdateNotifier.ACTION_EXTEND_MODE -> extendActiveModeBlocking(5)
+            LiveUpdateNotifier.ACTION_END_MODE -> endActiveModeBlocking(completed = false)
+            LiveUpdateNotifier.ACTION_EXPIRE_MODE -> onExpiryAlarmFiredBlocking()
+        }
+    }
+
+    private fun reconcileNowBlocking() {
+        val expiredThresholdMs: Long? = synchronized(lock) {
+            ensureHydratedLocked()
+            val snap = currentSnapshot ?: return@synchronized null
+            val nowMs = System.currentTimeMillis()
+            if (snap.endsAtMs <= nowMs) {
+                nowMs
+            } else {
+                publishSessionStateLocked(snap)
+                scheduleExpiryAlarm(snap.endsAtMs)
+                startTimerLoopLocked()
+                if (snap.options.showLiveUpdate) {
+                    publishLiveUpdate(snap, nowMs)
+                }
+                null
+            }
+        }
+        if (expiredThresholdMs != null) {
+            endActiveModeBlocking(completed = true, emitRecap = true, onlyIfEndsAtAtMostMs = expiredThresholdMs)
+        }
+    }
+
     /** Ensures any persisted session is loaded and reconciled (used by App warmup & DirectBootReceiver). */
     internal fun hydrateAndReconcileBlocking() {
         val expiredThresholdMs: Long? = synchronized(lock) {
@@ -363,7 +404,11 @@ class CompoundModeManager @Inject constructor(
         // 1. Persist pre-mode baseline snapshot synchronously with commit=true BEFORE changing hardware
         //    so even an abrupt kill mid-apply never loses the user's original settings.
         val wantsDnd = options.enableDnd && !priorDndOn && hasDndAccess()
-        val wantsDim = options.dimScreen && canAdjustBrightness()
+        val targetBrightnessLevel = if (kind == CompoundModeKind.BEDTIME) 28 else 56
+        // Never brighten an already-dim manual display (e.g. reading in bed below targetBrightnessLevel).
+        val alreadyDimmerManual = priorBrightnessMode == Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL &&
+            priorBrightness in 0 until targetBrightnessLevel
+        val wantsDim = options.dimScreen && canAdjustBrightness() && !alreadyDimmerManual
         val targetMediaVol = if (options.adjustMediaVolume && audio != null && priorMediaVol >= 0) {
             when (kind) {
                 CompoundModeKind.BEDTIME -> (maxMediaVol * 0.12f).roundToInt().coerceAtMost(priorMediaVol)
@@ -396,35 +441,52 @@ class CompoundModeManager @Inject constructor(
             wantsDnd -> {
                 if (prev?.changedDnd == true) true else DoNotDisturb.switch(context, true) == null
             }
-            prev?.changedDnd == true && !priorDndOn && hasDndAccess() -> {
-                DoNotDisturb.switch(context, false)
-                false
+            prev?.changedDnd == true -> {
+                val restored = !priorDndOn && hasDndAccess() && DoNotDisturb.switch(context, false) == null
+                !restored
             }
             else -> false
         }
 
         val appliedDim = when {
             wantsDim -> runCatching {
-                val targetLevel = if (kind == CompoundModeKind.BEDTIME) 28 else 56
                 val mOk = Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
-                val bOk = Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, targetLevel)
-                mOk && bOk
+                if (!mOk) {
+                    false
+                } else {
+                    val bOk = runCatching {
+                        Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, targetBrightnessLevel)
+                    }.getOrDefault(false)
+                    if (!bOk) {
+                        if (priorBrightnessMode >= 0) {
+                            runCatching {
+                                Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, priorBrightnessMode)
+                            }
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                }
             }.getOrDefault(false)
-            prev?.changedBrightness == true && canAdjustBrightness() -> {
-                restoreBrightnessInternal(priorBrightnessMode, priorBrightness)
-                false
+            prev?.changedBrightness == true -> {
+                val restored = canAdjustBrightness() && restoreBrightnessInternal(priorBrightnessMode, priorBrightness)
+                !restored
             }
             else -> false
         }
 
         val appliedMedia = when {
-            targetMediaVol != null && targetMediaVol != priorMediaVol && audio != null -> runCatching {
+            wantsMedia && audio != null -> runCatching {
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, targetMediaVol, 0)
                 true
             }.getOrDefault(false)
-            prev?.changedMediaVolume == true && priorMediaVol >= 0 && audio != null -> {
-                runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, priorMediaVol, 0) }
-                false
+            prev?.changedMediaVolume == true -> {
+                val restored = priorMediaVol >= 0 && audio != null && runCatching {
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, priorMediaVol, 0)
+                    true
+                }.getOrDefault(false)
+                !restored
             }
             else -> false
         }
@@ -480,7 +542,16 @@ class CompoundModeManager @Inject constructor(
     ): ModeRecap? {
         val snap = synchronized(lock) {
             ensureHydratedLocked()
-            val prev = currentSnapshot ?: return null
+            val prev = currentSnapshot
+            if (prev == null) {
+                if (onlyIfEndsAtAtMostMs == null) {
+                    timerJob?.cancel()
+                    timerJob = null
+                    cancelExpiryAlarm()
+                    liveUpdateNotifier.cancelModeSession()
+                }
+                return null
+            }
             if (onlyIfEndsAtAtMostMs != null && prev.endsAtMs > onlyIfEndsAtAtMostMs) {
                 return null
             }
@@ -500,8 +571,8 @@ class CompoundModeManager @Inject constructor(
             }
             if (prev.changedMediaVolume && prev.priorMediaVolume >= 0) {
                 val audio = context.getSystemService(AudioManager::class.java)
-                val restored = runCatching {
-                    audio?.setStreamVolume(AudioManager.STREAM_MUSIC, prev.priorMediaVolume, 0)
+                val restored = audio != null && runCatching {
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, prev.priorMediaVolume, 0)
                     true
                 }.getOrDefault(false)
                 if (restored) restoredParts += "media volume"
@@ -590,6 +661,8 @@ class CompoundModeManager @Inject constructor(
         val snap = decodeSnapshot(raw)
         if (snap == null) {
             clearPersistedSnapshotCommit()
+            cancelExpiryAlarm()
+            liveUpdateNotifier.cancelModeSession()
             return
         }
         currentSnapshot = snap
@@ -615,17 +688,27 @@ class CompoundModeManager @Inject constructor(
         timerJob?.cancel()
         timerJob = appScope.launch(ioActor) {
             while (isActive) {
-                val snap = synchronized(lock) { currentSnapshot } ?: break
-                val now = System.currentTimeMillis()
-                val remaining = snap.endsAtMs - now
-                if (remaining <= 0L) {
-                    endActiveModeBlocking(completed = true, emitRecap = true, onlyIfEndsAtAtMostMs = now)
-                    break
+                val nextDelayMs: Long? = synchronized(lock) {
+                    val snap = currentSnapshot ?: return@synchronized null
+                    val now = System.currentTimeMillis()
+                    val remaining = snap.endsAtMs - now
+                    if (remaining <= 0L) {
+                        0L
+                    } else {
+                        if (snap.options.showLiveUpdate) {
+                            publishLiveUpdate(snap, now)
+                        }
+                        minOf(remaining, LIVE_UPDATE_TICK_MS)
+                    }
                 }
-                if (snap.options.showLiveUpdate) {
-                    publishLiveUpdate(snap, now)
+                when (nextDelayMs) {
+                    null -> break
+                    0L -> {
+                        endActiveModeBlocking(completed = true, emitRecap = true, onlyIfEndsAtAtMostMs = System.currentTimeMillis())
+                        break
+                    }
+                    else -> delay(nextDelayMs)
                 }
-                delay(minOf(remaining, LIVE_UPDATE_TICK_MS))
             }
         }
     }

@@ -94,6 +94,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.traversalIndex
@@ -238,6 +239,7 @@ internal class TodayWeatherCache {
     var report by mutableStateOf<Pair<WeatherReport, WeatherReport?>?>(null)
     var failed by mutableStateOf(false)
     var loadedAt: Long = 0L
+    var loadedDate: LocalDate? = null
     var homePlace: String? = null
     var loadedUnit: TemperatureUnit? = null
 }
@@ -669,12 +671,14 @@ internal fun TodayPage(
             return@LaunchedEffect
         }
         val nowMs = System.currentTimeMillis()
-        if (cache.report == null || cache.failed || nowMs - cache.loadedAt > REFRESH_MS) {
+        val todayDate = LocalDate.now()
+        if (cache.report == null || cache.failed || nowMs - cache.loadedAt > REFRESH_MS || cache.loadedDate != todayDate) {
             val fetched = sources.weather()
             if (fetched != null) {
                 cache.homePlace = homePlace
                 cache.loadedUnit = preferredUnit
                 cache.loadedAt = System.currentTimeMillis()
+                cache.loadedDate = LocalDate.now()
                 cache.report = fetched
                 cache.failed = false
             } else if (cache.report == null) {
@@ -990,7 +994,10 @@ internal fun TodayPage(
                     if (ids.isNotEmpty()) widgets.refresh(ids)
                 }
                 if (currentActive && currentWeatherOn && currentWeatherBlock == null && currentPreloadedWeather == null) {
-                    val stale = cache.report == null || cache.failed || System.currentTimeMillis() - cache.loadedAt > REFRESH_MS
+                    val stale = cache.report == null ||
+                        cache.failed ||
+                        System.currentTimeMillis() - cache.loadedAt > REFRESH_MS ||
+                        cache.loadedDate != LocalDate.now()
                     if (stale) {
                         weatherRefreshToken++
                     }
@@ -1796,6 +1803,7 @@ private fun TodayCardSlot(
                     onRetryWeather = onRetryWeather,
                     onAskLocation = onAskLocation,
                     editing = editState.editing || covered,
+                    covered = covered,
                     onEditDiscover = { editState.enter(spec.id) }
                 )
             }
@@ -2132,6 +2140,7 @@ private fun NaturalCardBody(
     onRetryWeather: () -> Unit,
     onAskLocation: () -> Unit,
     editing: Boolean = false,
+    covered: Boolean = false,
     onEditDiscover: (() -> Unit)? = null
 ) {
     val kind = spec.kind
@@ -2183,7 +2192,7 @@ private fun NaturalCardBody(
             onEditDiscover = onEditDiscover
         )
         CardKind.TILES -> TimerAlarmTiles(state.timer, state.alarm?.let { GlanceItem.Alarm(it) }, state.delivery, state.readNow)
-        CardKind.NOW_PLAYING -> state.media?.let { NowPlaying(it, isPaused = !state.active) }
+        CardKind.NOW_PLAYING -> state.media?.let { NowPlaying(it, isPaused = !state.active || covered) }
         CardKind.CATCH_UP -> LiveCatchUpCard(state.catchUp, state.readNow)
         CardKind.CONTROLS -> QuickControls(state.sources.controls, active = state.active)
         CardKind.PHONE -> PhoneToday(
@@ -2418,7 +2427,6 @@ private fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, bi
     val animate by rememberAnimationsEnabled()
     val themeMode = LocalThemeMode.current
     val confetti = LocalConfetti.current
-    val view = LocalView.current
     val topHeaderPad = when {
         themeMode.isFullChristmas -> 32.dp
         themeMode.isFestive -> 26.dp
@@ -2475,7 +2483,7 @@ private fun Greeting(now: () -> Long, weather: WeatherReport?, sunset: Long?, bi
                             text = countdownLabel,
                             detail = null,
                             onClick = {
-                                PixelHapticEngine.playButtonTap(context, view)
+                                // TodayChip already uses bouncyClickable (single haptic click).
                                 if (countdownCenter != Offset.Unspecified) confetti.burst(countdownCenter)
                             }
                         )
@@ -2597,7 +2605,7 @@ private fun DiscoverDayModesBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 for (mode in DiscoverDayMode.entries) {
-                    val selected = state.activeMode == mode
+                    val isSelected = state.activeMode == mode
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -2608,7 +2616,7 @@ private fun DiscoverDayModesBar(
                             ) { onSelectMode(mode) }
                             .semantics {
                                 contentDescription = "${mode.label} layout"
-                                stateDescription = if (selected) "Selected" else "Not selected"
+                                selected = isSelected
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -2617,17 +2625,18 @@ private fun DiscoverDayModesBar(
                                 .fillMaxWidth()
                                 .heightIn(min = 34.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                                .background(if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
                                 .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = mode.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clearAndSetSemantics {}
                             )
                         }
                     }

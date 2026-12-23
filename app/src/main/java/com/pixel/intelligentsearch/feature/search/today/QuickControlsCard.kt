@@ -91,6 +91,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
@@ -701,6 +702,11 @@ internal fun QuickControls(controls: TodayControls, active: Boolean = true) {
                                     bounceState = currentBounce,
                                     previousBounce = prevBounce,
                                     nextBounce = nextBounce,
+                                    onLongClickLabel = if (control == QuickControl.FLASHLIGHT && flashMaxLevel > 1) {
+                                        "Adjust brightness"
+                                    } else {
+                                        "Open settings"
+                                    },
                                     onLongClick = { longPress(control) },
                                     onClick = { tap(control) }
                                 )
@@ -736,9 +742,18 @@ private fun FlashlightBrightnessSheet(
     var level by remember(maxLevel) {
         mutableFloatStateOf(((maxLevel + 1) / 2).coerceIn(1, maxLevel).toFloat())
     }
-    LaunchedEffect(maxLevel, isOn) {
-        if (isOn) {
-            level = withContext(Dispatchers.IO) { controls.flashlightLevel().coerceIn(1, maxLevel).toFloat() }
+    var userAdjusted by remember(maxLevel) { mutableStateOf(false) }
+    val sliderSteps = (maxLevel - 2).coerceAtLeast(0)
+    val sliderState = remember(sliderSteps, maxLevel) {
+        SliderState(level, sliderSteps, 1f..maxLevel.toFloat())
+    }
+    LaunchedEffect(maxLevel) {
+        if (isOn && !userAdjusted) {
+            val hw = withContext(Dispatchers.IO) { controls.flashlightLevel().coerceIn(1, maxLevel).toFloat() }
+            if (!userAdjusted) {
+                level = hw
+                sliderState.value = hw
+            }
         }
     }
     com.pixel.intelligentsearch.core.ui.AdaptiveModalBottomSheet(
@@ -766,21 +781,24 @@ private fun FlashlightBrightnessSheet(
                 color = scheme.onSurfaceVariant
             )
             Spacer(Modifier.height(14.dp))
-            val sliderSteps = (maxLevel - 2).coerceAtLeast(0)
-            val sliderState = remember(sliderSteps, maxLevel) {
-                SliderState(level, sliderSteps, 1f..maxLevel.toFloat())
-            }
-            sliderState.value = level
             Slider(
                 state = sliderState,
                 onValueChange = { next ->
+                    userAdjusted = true
                     val stepped = next.roundToInt().coerceIn(1, maxLevel)
-                    if (stepped.toFloat() != level) {
-                        level = stepped.toFloat()
+                    val steppedFloat = stepped.toFloat()
+                    sliderState.value = steppedFloat
+                    if (steppedFloat != level) {
+                        level = steppedFloat
                         controls.setFlashlightLevel(stepped)
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = "Flashlight brightness"
+                        stateDescription = "Level ${level.roundToInt()} of $maxLevel"
+                    }
             )
             Spacer(Modifier.height(12.dp))
             Row(

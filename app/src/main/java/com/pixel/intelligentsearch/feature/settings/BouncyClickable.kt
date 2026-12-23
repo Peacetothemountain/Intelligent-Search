@@ -71,6 +71,7 @@ fun Modifier.bouncyClickable(
     role: Role = Role.Button,
     onLongClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
+    onLongClickLabel: String? = null,
     onClick: () -> Unit
 ): Modifier {
     val resolvedShape = shape as? Shape
@@ -85,6 +86,7 @@ fun Modifier.bouncyClickable(
                 interactionSource = interactionSource,
                 role = role,
                 onClickLabel = onClickLabel,
+                onLongClickLabel = onLongClickLabel,
                 onLongClick = onLongClick,
                 onClick = onClick,
                 debounceMs = 120L,
@@ -111,6 +113,7 @@ fun Modifier.expressiveRowClickable(
             interactionSource = null,
             role = Role.Button,
             onClickLabel = null,
+            onLongClickLabel = null,
             onLongClick = onLongClick,
             onClick = onClick,
             debounceMs = 180L,
@@ -123,6 +126,7 @@ private data class BouncyClickableElement(
     val interactionSource: MutableInteractionSource?,
     val role: Role,
     val onClickLabel: String?,
+    val onLongClickLabel: String?,
     val onLongClick: (() -> Unit)?,
     val onClick: () -> Unit,
     val debounceMs: Long,
@@ -133,6 +137,7 @@ private data class BouncyClickableElement(
         externalInteractionSource = interactionSource,
         role = role,
         onClickLabel = onClickLabel,
+        onLongClickLabel = onLongClickLabel,
         onLongClick = onLongClick,
         onClick = onClick,
         debounceMs = debounceMs,
@@ -145,6 +150,7 @@ private data class BouncyClickableElement(
             interactionSource = interactionSource,
             role = role,
             onClickLabel = onClickLabel,
+            onLongClickLabel = onLongClickLabel,
             onLongClick = onLongClick,
             onClick = onClick,
             debounceMs = debounceMs,
@@ -157,6 +163,7 @@ private data class BouncyClickableElement(
         properties["shape"] = shape
         properties["role"] = role
         properties["onClickLabel"] = onClickLabel
+        properties["onLongClickLabel"] = onLongClickLabel
         properties["debounceMs"] = debounceMs
     }
 }
@@ -166,6 +173,7 @@ private class BouncyClickableNode(
     private var externalInteractionSource: MutableInteractionSource?,
     private var role: Role,
     private var onClickLabel: String?,
+    private var onLongClickLabel: String?,
     private var onLongClick: (() -> Unit)?,
     private var onClick: () -> Unit,
     private var debounceMs: Long,
@@ -198,6 +206,7 @@ private class BouncyClickableNode(
             indication = indication,
             role = role,
             onClickLabel = onClickLabel,
+            onLongClickLabel = onLongClickLabel,
             onLongClick = if (onLongClick != null) longClickAction else null,
             onClick = clickAction
         ).create()
@@ -213,6 +222,7 @@ private class BouncyClickableNode(
         interactionSource: MutableInteractionSource?,
         role: Role,
         onClickLabel: String?,
+        onLongClickLabel: String?,
         onLongClick: (() -> Unit)?,
         onClick: () -> Unit,
         debounceMs: Long,
@@ -224,12 +234,14 @@ private class BouncyClickableNode(
             this.externalInteractionSource !== interactionSource ||
                 this.role != role ||
                 this.onClickLabel != onClickLabel ||
+                this.onLongClickLabel != onLongClickLabel ||
                 prevHasLongClick != (onLongClick != null) ||
                 this.indication != indication
 
         this.externalInteractionSource = interactionSource
         this.role = role
         this.onClickLabel = onClickLabel
+        this.onLongClickLabel = onLongClickLabel
         this.onLongClick = onLongClick
         this.onClick = onClick
         this.debounceMs = debounceMs
@@ -251,6 +263,7 @@ private class BouncyClickableNode(
                 indication = indication,
                 role = role,
                 onClickLabel = onClickLabel,
+                onLongClickLabel = onLongClickLabel,
                 onLongClick = if (onLongClick != null) longClickAction else null,
                 onClick = clickAction
             ).update(clickableNode)
@@ -304,6 +317,7 @@ private fun buildCombinedClickableElement(
     indication: IndicationNodeFactory?,
     role: Role,
     onClickLabel: String?,
+    onLongClickLabel: String?,
     onLongClick: (() -> Unit)?,
     onClick: () -> Unit
 ): ModifierNodeElement<Modifier.Node> {
@@ -314,6 +328,7 @@ private fun buildCombinedClickableElement(
             enabled = true,
             onClickLabel = onClickLabel,
             role = role,
+            onLongClickLabel = onLongClickLabel,
             onLongClick = onLongClick,
             // longClickAction plays the long press's one haptic.
             hapticFeedbackEnabled = false,
@@ -324,6 +339,7 @@ private fun buildCombinedClickableElement(
             enabled = true,
             onClickLabel = onClickLabel,
             role = role,
+            onLongClickLabel = onLongClickLabel,
             onLongClick = onLongClick,
             // longClickAction plays the long press's one haptic.
             hapticFeedbackEnabled = false,

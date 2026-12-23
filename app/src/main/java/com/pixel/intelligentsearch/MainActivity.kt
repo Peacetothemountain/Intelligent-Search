@@ -1398,10 +1398,14 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         widgetId in com.pixel.intelligentsearch.feature.search.today.cards.grid.cardLayoutStore(applicationContext)
             .allReferencedWidgetIds()
 
+    private var pendingDiscoverPermissionRationale: Map<String, Boolean> = emptyMap()
+
     private val discoverPermissionLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         awayGrantingAccess = false
+        val rationaleBefore = pendingDiscoverPermissionRationale
+        pendingDiscoverPermissionRationale = emptyMap()
         if (results[android.Manifest.permission.READ_CALENDAR] == true) {
             settingsManager.set(SettingsManager.TODAY_UP_NEXT, true)
         }
@@ -1412,6 +1416,25 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                 .updateOptions(com.pixel.intelligentsearch.core.system.CompoundModeKind.FOCUS) {
                     it.copy(showLiveUpdate = true)
                 }
+        }
+        val permanentlyDenied = results.entries.firstOrNull { (perm, granted) ->
+            !granted && com.pixel.intelligentsearch.feature.settings.declinedForGood(
+                this,
+                perm,
+                rationaleBefore[perm] == true
+            )
+        }?.key
+        if (permanentlyDenied != null) {
+            val settingsIntent = if (permanentlyDenied == android.Manifest.permission.POST_NOTIFICATIONS) {
+                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+            } else {
+                Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", packageName, null)
+                )
+            }
+            com.pixel.intelligentsearch.core.system.openSettingsPageToGrant(this, settingsIntent)
         }
     }
 
@@ -1612,9 +1635,13 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                     .distinct()
                     .toTypedArray()
                 if (allowedPerms.isNotEmpty()) {
+                    pendingDiscoverPermissionRationale = allowedPerms.associateWith {
+                        shouldShowRequestPermissionRationale(it)
+                    }
                     awayGrantingAccess = true
                     if (runCatching { discoverPermissionLauncher.launch(allowedPerms) }.isFailure) {
                         awayGrantingAccess = false
+                        pendingDiscoverPermissionRationale = emptyMap()
                     }
                 }
             }

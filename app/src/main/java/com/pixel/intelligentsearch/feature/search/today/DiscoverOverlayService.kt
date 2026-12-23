@@ -694,8 +694,8 @@ class DiscoverOverlayService : Service() {
                     if (handedWidgetId != 0) {
                         androidWidgetCards(service).holdForAdd(handedWidgetId)
                     }
-                    closeOverlay(animated = false)
                     runCatching { service.startActivity(handoff) }
+                        .onSuccess { closeOverlay(animated = false) }
                         .onFailure {
                             Log.w(TAG, "Failed to hand off overlay action to DiscoverActivity", it)
                             if (handedWidgetId != 0) {
@@ -729,6 +729,11 @@ class DiscoverOverlayService : Service() {
         private var mounted by mutableStateOf(false)
         private var interactive = false
         private var motionPacingHandle: WindowFramePacing.PacingHandle? = null
+        private val scrollPacingReleaseRunnable = Runnable {
+            if (!scrolling && animator == null) {
+                setMotionPacing(false)
+            }
+        }
         private var idleUnmountScheduled = false
         private val idleUnmountRunnable = Runnable {
             idleUnmountScheduled = false
@@ -852,7 +857,6 @@ class DiscoverOverlayService : Service() {
                                                     recentSearches = recentSearches,
                                                     onBack = { closeOverlay(animated = true) },
                                                     onSearch = { query ->
-                                                        closeOverlay(animated = false)
                                                         val searchIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
                                                             Intent(service, SearchActivity::class.java).apply {
                                                                 action = Intent.ACTION_SEARCH
@@ -864,9 +868,9 @@ class DiscoverOverlayService : Service() {
                                                             }
                                                         )
                                                         runCatching { service.startActivity(searchIntent) }
+                                                            .onSuccess { closeOverlay(animated = false) }
                                                     },
                                                     onOpenSettings = {
-                                                        closeOverlay(animated = false)
                                                         val settingsIntent = com.pixel.intelligentsearch.core.security.InternalLaunchToken.stamp(
                                                             Intent(service, SettingsActivity::class.java).apply {
                                                                 putExtra("extra_screen", "search_behavior")
@@ -874,6 +878,7 @@ class DiscoverOverlayService : Service() {
                                                             }
                                                         )
                                                         runCatching { service.startActivity(settingsIntent) }
+                                                            .onSuccess { closeOverlay(animated = false) }
                                                     },
                                                     weatherCache = weatherCache,
                                                     immediateEntrance = true,
@@ -1013,6 +1018,7 @@ class DiscoverOverlayService : Service() {
         fun startScroll() {
             scrollLocked = isDeviceLocked()
             if (scrollLocked) return
+            mainHandler.removeCallbacks(scrollPacingReleaseRunnable)
             cancelAnimator()
             scrolling = true
             lastScrollProgress = progress
@@ -1028,6 +1034,7 @@ class DiscoverOverlayService : Service() {
         fun onScroll(rawProgress: Float) {
             if (!rawProgress.isFinite()) return
             if (if (scrolling) scrollLocked else isDeviceLocked()) return
+            if (!scrolling && animator != null) cancelAnimator()
             val clamped = rawProgress.coerceIn(0f, 1f)
             val now = System.nanoTime()
             if (lastScrollTimeNanos == 0L) {
@@ -1051,8 +1058,17 @@ class DiscoverOverlayService : Service() {
                     }
                 }
             }
-            setMotionPacing(true)
-            applyProgress(clamped, notifyLauncher = false)
+            mainHandler.removeCallbacks(scrollPacingReleaseRunnable)
+            if (!scrolling && (clamped <= 0.001f || clamped >= OPEN_THRESHOLD)) {
+                applyProgress(clamped, notifyLauncher = false)
+                setMotionPacing(false)
+            } else {
+                setMotionPacing(true)
+                applyProgress(clamped, notifyLauncher = false)
+                if (!scrolling) {
+                    mainHandler.postDelayed(scrollPacingReleaseRunnable, 200L)
+                }
+            }
         }
 
         fun endScroll() {
@@ -1144,6 +1160,7 @@ class DiscoverOverlayService : Service() {
                 val container = root ?: return
                 motionPacingHandle = WindowFramePacing.acquireDynamicLtpoPacing(container)
             } else {
+                mainHandler.removeCallbacks(scrollPacingReleaseRunnable)
                 motionPacingHandle?.release()
                 motionPacingHandle = null
             }

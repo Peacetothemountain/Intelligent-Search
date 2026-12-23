@@ -225,7 +225,7 @@ private class FocusDialCanvasRenderer {
         if (!compact) {
             textPaint.typeface = tfMedium
             textPaint.textSize = domeR * 0.068f
-            textPaint.color = palette.inkSub.withAlphaFloat(0.54f)
+            textPaint.color = palette.inkSub.withAlphaFloat(0.85f)
             val lr = trackR - domeR * 0.145f
             val yOff = textPaint.textSize * 0.35f
             for (i in ANCHOR_MINUTES.indices) {
@@ -331,12 +331,25 @@ internal fun FocusDialCard(
     var dimOk by remember(modeManager) { mutableStateOf(modeManager.canAdjustBrightness()) }
     var notifOk by remember(modeManager) { mutableStateOf(modeManager.canPostLiveUpdates()) }
 
+    val controller = remember { FocusDialController(25f) }
+    val renderer = remember { FocusDialCanvasRenderer() }
+    val frameTick = remember { mutableIntStateOf(0) }
+    val nowMsState = remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var activeMinutesLeft by remember { mutableIntStateOf(1) }
+    var onScreen by remember { mutableStateOf(false) }
+
     DisposableEffect(lifecycleOwner, modeManager) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 dndOk = modeManager.hasDndAccess()
                 dimOk = modeManager.canAdjustBrightness()
                 notifOk = modeManager.canPostLiveUpdates()
+                modeManager.reconcileNow()
+                val now = System.currentTimeMillis()
+                nowMsState.longValue = now
+                activeSession?.let { s ->
+                    activeMinutesLeft = ceil((s.endsAtMs - now).coerceAtLeast(0L) / 60_000.0).toInt().coerceAtLeast(1)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -350,7 +363,7 @@ internal fun FocusDialCard(
         val ok = granted || modeManager.canPostLiveUpdates()
         notifOk = ok
         if (ok) {
-            modeManager.saveOptions(CompoundModeKind.FOCUS, options.copy(showLiveUpdate = true))
+            modeManager.updateOptions(CompoundModeKind.FOCUS) { it.copy(showLiveUpdate = true) }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val activity = context.findActivity()
             if (activity != null && declinedForGood(activity, Manifest.permission.POST_NOTIFICATIONS, notifRationaleBefore)) {
@@ -359,19 +372,20 @@ internal fun FocusDialCard(
         }
     }
 
-    val controller = remember { FocusDialController(25f) }
-    val renderer = remember { FocusDialCanvasRenderer() }
-    val frameTick = remember { mutableIntStateOf(0) }
-    val nowMsState = remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var activeMinutesLeft by remember { mutableIntStateOf(1) }
-    var onScreen by remember { mutableStateOf(false) }
-
-    val animateBreath = activeSession != null && !power.staticMode && !power.lowPower
-
-    // Keep live countdown clock accurate ONLY while on-screen and active (zero wakeups when idle or off-screen!)
-    LaunchedEffect(lifecycleOwner, activeSession, onScreen) {
+    LaunchedEffect(activeSession?.startedAtMs, activeSession?.endsAtMs) {
         val session = activeSession ?: return@LaunchedEffect
-        if (!onScreen) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        nowMsState.longValue = now
+        activeMinutesLeft = ceil((session.endsAtMs - now).coerceAtLeast(0L) / 60_000.0).toInt().coerceAtLeast(1)
+        frameTick.intValue++
+    }
+
+    val animateBreath = activeSession != null && !editing && !power.staticMode && !power.lowPower
+
+    // Keep live countdown clock accurate ONLY while on-screen, not editing/covered, and active (zero idle wakeups!)
+    LaunchedEffect(lifecycleOwner, activeSession, onScreen, editing) {
+        val session = activeSession ?: return@LaunchedEffect
+        if (!onScreen || editing) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
                 val now = System.currentTimeMillis()
@@ -379,6 +393,10 @@ internal fun FocusDialCard(
                 val mins = ceil((session.endsAtMs - now).coerceAtLeast(0L) / 60_000.0).toInt().coerceAtLeast(1)
                 if (activeMinutesLeft != mins) activeMinutesLeft = mins
                 frameTick.intValue++
+                if (now >= session.endsAtMs) {
+                    modeManager.reconcileNow()
+                    break
+                }
                 delay(1000L)
             }
         }
@@ -432,7 +450,7 @@ internal fun FocusDialCard(
             modeManager.startMode(
                 kind = CompoundModeKind.FOCUS,
                 durationMinutes = mins,
-                options = options,
+                options = null,
                 accentArgb = scheme.primary.toArgb()
             )
             nowMsState.longValue = System.currentTimeMillis()
@@ -563,7 +581,7 @@ internal fun FocusDialCard(
                     if (!dndOk) {
                         openSettingsPageToGrant(context, modeManager.dndAccessIntent())
                     } else {
-                        modeManager.saveOptions(CompoundModeKind.FOCUS, options.copy(enableDnd = !options.enableDnd))
+                        modeManager.updateOptions(CompoundModeKind.FOCUS) { it.copy(enableDnd = !it.enableDnd) }
                     }
                 }
                 DialPillButton(
@@ -574,7 +592,7 @@ internal fun FocusDialCard(
                     if (!dimOk) {
                         openSettingsPageToGrant(context, modeManager.writeSettingsIntent())
                     } else {
-                        modeManager.saveOptions(CompoundModeKind.FOCUS, options.copy(dimScreen = !options.dimScreen))
+                        modeManager.updateOptions(CompoundModeKind.FOCUS) { it.copy(dimScreen = !it.dimScreen) }
                     }
                 }
                 DialPillButton(
@@ -591,7 +609,7 @@ internal fun FocusDialCard(
                             openSettingsPageToGrant(context, modeManager.notificationSettingsIntent())
                         }
                     } else {
-                        modeManager.saveOptions(CompoundModeKind.FOCUS, options.copy(showLiveUpdate = !options.showLiveUpdate))
+                        modeManager.updateOptions(CompoundModeKind.FOCUS) { it.copy(showLiveUpdate = !it.showLiveUpdate) }
                     }
                 }
             }
@@ -679,11 +697,34 @@ internal fun FocusDialShapedContent(
     var activeMinutesLeft by remember { mutableIntStateOf(1) }
     var onScreen by remember { mutableStateOf(false) }
 
-    val animateBreath = activeSession != null && !power.staticMode && !power.lowPower
+    DisposableEffect(lifecycleOwner, modeManager) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                modeManager.reconcileNow()
+                val now = System.currentTimeMillis()
+                nowMsState.longValue = now
+                activeSession?.let { s ->
+                    activeMinutesLeft = ceil((s.endsAtMs - now).coerceAtLeast(0L) / 60_000.0).toInt().coerceAtLeast(1)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
-    LaunchedEffect(lifecycleOwner, activeSession, onScreen) {
+    LaunchedEffect(activeSession?.startedAtMs, activeSession?.endsAtMs) {
         val session = activeSession ?: return@LaunchedEffect
-        if (!onScreen) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        nowMsState.longValue = now
+        activeMinutesLeft = ceil((session.endsAtMs - now).coerceAtLeast(0L) / 60_000.0).toInt().coerceAtLeast(1)
+        frameTick.intValue++
+    }
+
+    val animateBreath = activeSession != null && !editing && !power.staticMode && !power.lowPower
+
+    LaunchedEffect(lifecycleOwner, activeSession, onScreen, editing) {
+        val session = activeSession ?: return@LaunchedEffect
+        if (!onScreen || editing) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
                 val now = System.currentTimeMillis()
@@ -691,6 +732,10 @@ internal fun FocusDialShapedContent(
                 val mins = ceil((session.endsAtMs - now).coerceAtLeast(0L) / 60_000.0).toInt().coerceAtLeast(1)
                 if (activeMinutesLeft != mins) activeMinutesLeft = mins
                 frameTick.intValue++
+                if (now >= session.endsAtMs) {
+                    modeManager.reconcileNow()
+                    break
+                }
                 delay(1000L)
             }
         }

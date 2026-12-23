@@ -103,6 +103,8 @@ internal fun OverlayCompoundModeCard(
                 dndOk = modeManager.hasDndAccess()
                 dimOk = modeManager.canAdjustBrightness()
                 notifOk = modeManager.canPostLiveUpdates()
+                modeManager.reconcileNow()
+                nowMs = System.currentTimeMillis()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -116,7 +118,7 @@ internal fun OverlayCompoundModeCard(
         val ok = granted || modeManager.canPostLiveUpdates()
         notifOk = ok
         if (ok) {
-            modeManager.saveOptions(request.kind, options.copy(showLiveUpdate = true))
+            modeManager.updateOptions(request.kind) { it.copy(showLiveUpdate = true) }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val activity = context.findActivity()
             if (activity != null && declinedForGood(activity, Manifest.permission.POST_NOTIFICATIONS, notifRationaleBefore)) {
@@ -125,11 +127,17 @@ internal fun OverlayCompoundModeCard(
         }
     }
 
-    LaunchedEffect(lifecycleOwner, activeSession != null) {
-        if (activeSession == null) return@LaunchedEffect
+    LaunchedEffect(lifecycleOwner, activeSession?.startedAtMs, activeSession?.endsAtMs) {
+        val session = activeSession ?: return@LaunchedEffect
+        nowMs = System.currentTimeMillis()
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
-                nowMs = System.currentTimeMillis()
+                val cur = System.currentTimeMillis()
+                nowMs = cur
+                if (cur >= session.endsAtMs) {
+                    modeManager.reconcileNow()
+                    break
+                }
                 delay(1000L)
             }
         }
@@ -225,7 +233,7 @@ internal fun OverlayCompoundModeCard(
                     if (!dndOk) {
                         openSettingsPageToGrant(context, modeManager.dndAccessIntent())
                     } else {
-                        modeManager.saveOptions(request.kind, options.copy(enableDnd = !options.enableDnd))
+                        modeManager.updateOptions(request.kind) { it.copy(enableDnd = !it.enableDnd) }
                     }
                 }
                 DialPillButton(
@@ -236,7 +244,7 @@ internal fun OverlayCompoundModeCard(
                     if (!dimOk) {
                         openSettingsPageToGrant(context, modeManager.writeSettingsIntent())
                     } else {
-                        modeManager.saveOptions(request.kind, options.copy(dimScreen = !options.dimScreen))
+                        modeManager.updateOptions(request.kind) { it.copy(dimScreen = !it.dimScreen) }
                     }
                 }
                 val mediaLabel = when (request.kind) {
@@ -248,7 +256,7 @@ internal fun OverlayCompoundModeCard(
                     icon = Symbols.Outlined.MusicNote,
                     toggledOn = options.adjustMediaVolume
                 ) {
-                    modeManager.saveOptions(request.kind, options.copy(adjustMediaVolume = !options.adjustMediaVolume))
+                    modeManager.updateOptions(request.kind) { it.copy(adjustMediaVolume = !it.adjustMediaVolume) }
                 }
                 DialPillButton(
                     label = if (notifOk) "Live Pill" else "Allow Pill",
@@ -264,7 +272,7 @@ internal fun OverlayCompoundModeCard(
                             openSettingsPageToGrant(context, modeManager.notificationSettingsIntent())
                         }
                     } else {
-                        modeManager.saveOptions(request.kind, options.copy(showLiveUpdate = !options.showLiveUpdate))
+                        modeManager.updateOptions(request.kind) { it.copy(showLiveUpdate = !it.showLiveUpdate) }
                     }
                 }
             }
@@ -304,7 +312,7 @@ internal fun OverlayCompoundModeCard(
                         modeManager.startMode(
                             kind = request.kind,
                             durationMinutes = selectedMinutes,
-                            options = options,
+                            options = null,
                             accentArgb = scheme.primary.toArgb()
                         )
                         nowMs = System.currentTimeMillis()

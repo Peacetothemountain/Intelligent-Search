@@ -155,15 +155,46 @@ internal class CardLayoutStore(context: Context) {
         out
     }
 
+    /**
+     * When Day Modes is disabled, propagate explicit deletions of custom App widget or Website cards
+     * into retained [modeLayouts] so `AppWidgetHost` IDs and Website caches are never leaked forever.
+     */
+    private fun pruneDeletedCustomCardsLocked(prev: DiscoverLayout, next: DiscoverLayout) {
+        if (dayModesFlow.value.enabled || modeLayouts.isEmpty()) return
+        val prevWidgets = prev.cards.mapNotNullTo(HashSet()) { if (it.kind == CardKind.APP && it.widgetId != 0) it.widgetId else null }
+        val nextWidgets = next.cards.mapNotNullTo(HashSet()) { if (it.kind == CardKind.APP && it.widgetId != 0) it.widgetId else null }
+        val removedWidgets = prevWidgets - nextWidgets
+
+        fun siteKey(raw: String): String = (normalizeSiteAddress(raw) as? SiteAddressResult.Ok)?.address?.url ?: raw
+        val prevSites = prev.cards.mapNotNullTo(HashSet()) { if (it.kind == CardKind.SITE && !it.url.isNullOrBlank()) siteKey(it.url) else null }
+        val nextSites = next.cards.mapNotNullTo(HashSet()) { if (it.kind == CardKind.SITE && !it.url.isNullOrBlank()) siteKey(it.url) else null }
+        val removedSites = prevSites - nextSites
+
+        if (removedWidgets.isEmpty() && removedSites.isEmpty()) return
+        for (mode in modeLayouts.keys.toList()) {
+            val saved = modeLayouts[mode] ?: continue
+            val filtered = saved.cards.filterNot { card ->
+                (card.kind == CardKind.APP && card.widgetId in removedWidgets) ||
+                    (card.kind == CardKind.SITE && !card.url.isNullOrBlank() && siteKey(card.url) in removedSites)
+            }
+            if (filtered.size != saved.cards.size) {
+                modeLayouts[mode] = normalizedLayout(saved.copy(cards = filtered))
+            }
+        }
+    }
+
     /** Makes [layout] Discover's layout, tidied ([normalizedLayout]) and saved; ignored until the saved one is read. */
     fun update(layout: DiscoverLayout) {
         synchronized(lock) {
             if (!loaded) return
             hasPersisted = true
+            val prev = state.value
             val next = normalizedLayout(layout)
             state.value = next
             if (dayModesFlow.value.enabled) {
                 modeLayouts[dayModesFlow.value.activeMode] = next
+            } else {
+                pruneDeletedCustomCardsLocked(prev, next)
             }
         }
         save()
@@ -177,10 +208,13 @@ internal class CardLayoutStore(context: Context) {
                 return
             }
             hasPersisted = true
-            val next = normalizedLayout(change(state.value))
+            val prev = state.value
+            val next = normalizedLayout(change(prev))
             state.value = next
             if (dayModesFlow.value.enabled) {
                 modeLayouts[dayModesFlow.value.activeMode] = next
+            } else {
+                pruneDeletedCustomCardsLocked(prev, next)
             }
         }
         save()

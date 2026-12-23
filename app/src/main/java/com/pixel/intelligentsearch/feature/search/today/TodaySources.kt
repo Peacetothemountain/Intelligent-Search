@@ -276,6 +276,8 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
         nextCountdown(today, ZoneId.systemDefault(), Locale.getDefault().country.uppercase(Locale.ROOT)) { app.getString(it.title) }
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Serialized single-lane dispatcher so rapid flashlight slider scrubs never race out-of-order CameraManager IPCs.
+    private val torchDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     override val controls: TodayControls by lazy {
         object : TodayControls {
@@ -368,7 +370,7 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
                 if (isRobolectricTest) {
                     toggle()
                 } else {
-                    ioScope.launch { toggle() }
+                    ioScope.launch(torchDispatcher) { toggle() }
                 }
             }
 
@@ -416,7 +418,7 @@ class AndroidTodaySources(private val context: Context) : TodaySources {
                 if (isRobolectricTest) {
                     apply()
                 } else {
-                    ioScope.launch { apply() }
+                    ioScope.launch(torchDispatcher) { apply() }
                 }
             }
 

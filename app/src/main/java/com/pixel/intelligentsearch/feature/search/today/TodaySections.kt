@@ -883,6 +883,7 @@ internal fun ControlTile(
     bounceState: QuickControlBounceState? = null,
     previousBounce: QuickControlBounceState? = null,
     nextBounce: QuickControlBounceState? = null,
+    onLongClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
@@ -966,6 +967,7 @@ internal fun ControlTile(
                     interactionSource = interactionSource,
                     role = if (state != null && !opens) Role.Switch else Role.Button,
                     onClickLabel = if (opens) "Open $label" else null,
+                    onLongClickLabel = onLongClickLabel,
                     onLongClick = onLongClick,
                     onClick = {
                         if (animate) {

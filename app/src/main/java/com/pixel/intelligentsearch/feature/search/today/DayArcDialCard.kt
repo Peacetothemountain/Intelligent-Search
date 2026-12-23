@@ -80,7 +80,6 @@ import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /*
@@ -240,11 +239,6 @@ private fun formatHourLabel(hourFloat: Float, is24Hour: Boolean): String {
     return formatMinuteLabel(totalMin, is24Hour)
 }
 
-private fun circularHourDiff(a: Float, b: Float): Float {
-    val d = abs(a - b)
-    return min(d, 24f - d)
-}
-
 private class DayArcController(initialHour: Float) {
     var targetHour = initialHour.coerceIn(0f, 24f)
     var displayHour = targetHour
@@ -252,6 +246,7 @@ private class DayArcController(initialHour: Float) {
     var bezelAngle = 0f
     var turnEnergy = 0f
     var dragging = false
+    var trackingNow = true
     var lastDetentHalfHour = (targetHour * 2f).roundToInt()
     private var lastReadoutKey = Int.MIN_VALUE
     val readoutVersion = mutableIntStateOf(0)
@@ -479,7 +474,7 @@ private class DayArcCanvasRenderer {
 
             // Bottom open-gap anchor labels tucked safely inside the gap clear of arc endpoints and thumb
             textPaint.textSize = domeR * 0.068f
-            textPaint.color = palette.inkSub.withAlphaFloat(0.68f)
+            textPaint.color = palette.inkSub.withAlphaFloat(0.85f)
             val startLbl = if (is24Hour) "00" else "12a"
             val endLbl = if (is24Hour) "24" else "12a+"
             canvas.drawText(startLbl, cx - domeR * 0.24f, cy + domeR * 0.76f, textPaint)
@@ -533,10 +528,12 @@ internal fun DayArcDialCard(
         val now = System.currentTimeMillis()
         val minsLeft = ceil((effBegin - now) / 60_000.0).toInt().coerceAtLeast(1)
         val shortTxt = if (minsLeft >= 60) "${minsLeft / 60}h ${minsLeft % 60}m" else "${minsLeft}m"
+        val startZoned = Instant.ofEpochMilli(effBegin).atZone(ZoneId.systemDefault())
+        val startTimeLabel = formatMinuteLabel(startZoned.hour * 60 + startZoned.minute, is24Hour)
         val progress = ((1f - (minsLeft / 120f).coerceIn(0f, 1f)) * 1000f).roundToInt()
         val posted = notifier.postLeaveBy(
             eventTitle = ev.title,
-            detail = "Starts in $shortTxt${ev.location.takeIf { it.isNotBlank() }?.let { " · ${it.trim()}" }.orEmpty()}",
+            detail = "Starts at $startTimeLabel${ev.location.takeIf { it.isNotBlank() }?.let { " · ${it.trim()}" }.orEmpty()}",
             progressPermille = progress,
             eventStartMs = effBegin,
             accentArgb = scheme.primary.toArgb()
@@ -572,13 +569,12 @@ internal fun DayArcDialCard(
     }
 
     LaunchedEffect(snapshot.nowHour) {
-        if (!controller.dragging && abs(controller.displayHour - controller.targetHour) < 0.05f) {
-            if (circularHourDiff(controller.targetHour, snapshot.nowHour) < 0.25f) {
-                controller.targetHour = snapshot.nowHour
-                controller.displayHour = snapshot.nowHour
-                controller.readoutVersion.intValue++
-                frameTick.intValue++
-            }
+        if (controller.trackingNow && !controller.dragging) {
+            controller.targetHour = snapshot.nowHour
+            controller.displayHour = snapshot.nowHour
+            controller.velHour = 0f
+            controller.readoutVersion.intValue++
+            frameTick.intValue++
         }
     }
 
@@ -647,18 +643,21 @@ internal fun DayArcDialCard(
                 stateDescription = spokenState
                 customActions = buildList {
                     add(CustomAccessibilityAction("Earlier 30 minutes") {
+                        controller.trackingNow = false
                         controller.targetHour = (controller.targetHour - 0.5f).coerceIn(0f, 24f)
                         controller.readoutVersion.intValue++
                         controller.wake()
                         true
                     })
                     add(CustomAccessibilityAction("Later 30 minutes") {
+                        controller.trackingNow = false
                         controller.targetHour = (controller.targetHour + 0.5f).coerceIn(0f, 24f)
                         controller.readoutVersion.intValue++
                         controller.wake()
                         true
                     })
                     add(CustomAccessibilityAction("Reset to now") {
+                        controller.trackingNow = true
                         controller.targetHour = snapshot.nowHour
                         controller.readoutVersion.intValue++
                         controller.wake()
@@ -682,6 +681,7 @@ internal fun DayArcDialCard(
                     overlayLock = overlayLock,
                     onTurnStart = {
                         controller.dragging = true
+                        controller.trackingNow = false
                         controller.wake()
                     },
                     onTurnDelta = { deltaRad ->
@@ -702,6 +702,7 @@ internal fun DayArcDialCard(
                         controller.wake()
                     },
                     onCenterTap = {
+                        controller.trackingNow = true
                         controller.targetHour = snapshot.nowHour
                         PixelHapticEngine.get(context).performFanLand(view)
                         controller.readoutVersion.intValue++
@@ -855,6 +856,7 @@ internal fun DayArcDialCard(
             }
             if (!isNow) {
                 DialPillButton(label = "Now", icon = Symbols.Outlined.Schedule) {
+                    controller.trackingNow = true
                     controller.targetHour = snapshot.nowHour
                     controller.readoutVersion.intValue++
                     controller.wake()
@@ -862,6 +864,7 @@ internal fun DayArcDialCard(
             }
             snapshot.blocks.firstOrNull { it.startHour > controller.displayHour + 0.08f }?.let { next ->
                 DialPillButton(label = "Next Event") {
+                    controller.trackingNow = false
                     controller.targetHour = next.startHour
                     controller.readoutVersion.intValue++
                     controller.wake()
@@ -901,13 +904,12 @@ internal fun DayArcDialShapedContent(
     var onScreen by remember { mutableStateOf(false) }
 
     LaunchedEffect(snapshot.nowHour) {
-        if (!controller.dragging && abs(controller.displayHour - controller.targetHour) < 0.05f) {
-            if (circularHourDiff(controller.targetHour, snapshot.nowHour) < 0.25f) {
-                controller.targetHour = snapshot.nowHour
-                controller.displayHour = snapshot.nowHour
-                controller.readoutVersion.intValue++
-                frameTick.intValue++
-            }
+        if (controller.trackingNow && !controller.dragging) {
+            controller.targetHour = snapshot.nowHour
+            controller.displayHour = snapshot.nowHour
+            controller.velHour = 0f
+            controller.readoutVersion.intValue++
+            frameTick.intValue++
         }
     }
 
@@ -960,7 +962,11 @@ internal fun DayArcDialShapedContent(
             .materialDialRotaryGesture(
                 enabled = !editing,
                 overlayLock = overlayLock,
-                onTurnStart = { controller.dragging = true; controller.wake() },
+                onTurnStart = {
+                    controller.dragging = true
+                    controller.trackingNow = false
+                    controller.wake()
+                },
                 onTurnDelta = { deltaRad ->
                     controller.bezelAngle += deltaRad
                     controller.targetHour = (controller.targetHour + (deltaRad / DIAL_ARC_SPAN_RAD) * 24f * 1.45f).coerceIn(0f, 24f)
@@ -979,6 +985,7 @@ internal fun DayArcDialShapedContent(
                     controller.wake()
                 },
                 onCenterTap = {
+                    controller.trackingNow = true
                     controller.targetHour = snapshot.nowHour
                     PixelHapticEngine.get(context).performFanLand(view)
                     controller.readoutVersion.intValue++
@@ -990,18 +997,21 @@ internal fun DayArcDialShapedContent(
                 stateDescription = spokenState
                 customActions = listOf(
                     CustomAccessibilityAction("Earlier 30 minutes") {
+                        controller.trackingNow = false
                         controller.targetHour = (controller.targetHour - 0.5f).coerceIn(0f, 24f)
                         controller.readoutVersion.intValue++
                         controller.wake()
                         true
                     },
                     CustomAccessibilityAction("Later 30 minutes") {
+                        controller.trackingNow = false
                         controller.targetHour = (controller.targetHour + 0.5f).coerceIn(0f, 24f)
                         controller.readoutVersion.intValue++
                         controller.wake()
                         true
                     },
                     CustomAccessibilityAction("Reset to now") {
+                        controller.trackingNow = true
                         controller.targetHour = snapshot.nowHour
                         controller.readoutVersion.intValue++
                         controller.wake()

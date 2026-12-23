@@ -419,10 +419,12 @@ private fun ResultRows(s: OverlayScope) {
                             viewModel.onQueryChanged(expr)
                             viewModel.setCalculatorKeyboard(true)
                         },
+                        onCopiedText = viewModel::suppressCopiedText,
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
                     is com.pixel.intelligentsearch.core.search.SearchMiniInstrument.ColorStudio -> ColorStudioCard(
                         data = miniInstrument,
+                        onCopiedText = viewModel::suppressCopiedText,
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
                 }
@@ -1507,7 +1509,8 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                         )
                         s.viewModel.onQueryChanged(expr)
                         s.viewModel.setCalculatorKeyboard(true)
-                    }
+                    },
+                    onCopiedText = s.viewModel::suppressCopiedText
                 )
             } else {
                 ConversionOneBox(
@@ -1541,7 +1544,7 @@ internal fun OverlayInstantAnswer(s: OverlayScope, instantAnswer: InstantAnswer)
                 title = instantAnswer.title,
                 subtitle = instantAnswer.subtitle,
                 iconType = instantAnswer.iconType,
-                onClick = { s.launchWebSearch(s.resultsUiState.query) }
+                onClick = if (s.settingsState.searchWeb) { { s.launchWebSearch(s.resultsUiState.query) } } else null
             )
         }
         "weather", "time" -> {

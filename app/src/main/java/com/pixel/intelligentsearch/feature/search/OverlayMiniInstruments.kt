@@ -452,7 +452,7 @@ private fun ClockReadoutTile(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -478,7 +478,13 @@ private fun ClockReadoutTile(
             fontFamily = GoogleSansFlex,
             color = scheme.onSurface,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+                minFontSize = 10.sp,
+                maxFontSize = 22.sp,
+                stepSize = 0.5.sp
+            )
         )
         Text(
             text = note,
@@ -537,6 +543,7 @@ private fun dayPeriodNote(hour: Float): String = when {
 internal fun TipSplitInstrumentCard(
     data: SearchMiniInstrument.TipSplit,
     onFeedIntoCalculator: (String) -> Unit,
+    onCopiedText: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -638,6 +645,7 @@ internal fun TipSplitInstrumentCard(
             ) {
                 val value = String.format(Locale.US, "%.2f", if (splitWays > 1) perPerson else totalAmount)
                 if (copyAnswerText(context, value, if (splitWays > 1) "Per Person Total" else "Bill Total")) {
+                    onCopiedText(value)
                     copiedFeedback = true
                 }
             }
@@ -763,7 +771,13 @@ private fun MiniStatTile(label: String, value: String, modifier: Modifier = Modi
             fontFamily = GoogleSansFlex,
             color = scheme.onSurface,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+                minFontSize = 9.sp,
+                maxFontSize = 14.sp,
+                stepSize = 0.5.sp
+            )
         )
     }
 }
@@ -800,6 +814,7 @@ private fun formatFeedNumber(value: Double, maxDecimals: Int = 4): String {
 internal fun CurrencyStepperCard(
     data: CurrencyInstrumentData,
     onFeedIntoCalculator: (String) -> Unit,
+    onCopiedText: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -912,7 +927,10 @@ internal fun CurrencyStepperCard(
                 label = if (copiedFeedback) "Copied" else "Copy",
                 icon = if (copiedFeedback) Symbols.Filled.Check else Symbols.Filled.ContentCopy
             ) {
-                if (copyAnswerText(context, resultText, "Currency Conversion")) copiedFeedback = true
+                if (copyAnswerText(context, resultText, "Currency Conversion")) {
+                    onCopiedText(resultText)
+                    copiedFeedback = true
+                }
             }
             DialPillButton(
                 label = "Feed into =",
@@ -944,6 +962,7 @@ private fun formatCurrencyAmount(value: Double, code: String): String {
 @Composable
 internal fun ColorStudioCard(
     data: SearchMiniInstrument.ColorStudio,
+    onCopiedText: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1152,19 +1171,28 @@ internal fun ColorStudioCard(
                 icon = if (copiedTag == "HEX") Symbols.Filled.Check else Symbols.Filled.ContentCopy,
                 emphasized = true
             ) {
-                if (copyAnswerText(context, hexStr, "Hex Color")) copiedTag = "HEX"
+                if (copyAnswerText(context, hexStr, "Hex Color")) {
+                    onCopiedText(hexStr)
+                    copiedTag = "HEX"
+                }
             }
             DialPillButton(
                 label = if (copiedTag == "RGB") "Copied RGB" else "Copy RGB",
                 icon = if (copiedTag == "RGB") Symbols.Filled.Check else Symbols.Filled.ContentCopy
             ) {
-                if (copyAnswerText(context, rgbStr, "RGB Color")) copiedTag = "RGB"
+                if (copyAnswerText(context, rgbStr, "RGB Color")) {
+                    onCopiedText(rgbStr)
+                    copiedTag = "RGB"
+                }
             }
             DialPillButton(
                 label = if (copiedTag == "HSL") "Copied HSL" else "Copy HSL",
                 icon = if (copiedTag == "HSL") Symbols.Filled.Check else Symbols.Filled.ContentCopy
             ) {
-                if (copyAnswerText(context, hslStr, "HSL Color")) copiedTag = "HSL"
+                if (copyAnswerText(context, hslStr, "HSL Color")) {
+                    onCopiedText(hslStr)
+                    copiedTag = "HSL"
+                }
             }
             if (abs(tone - initialTone) >= 1f) {
                 DialPillButton(label = "Reset") {

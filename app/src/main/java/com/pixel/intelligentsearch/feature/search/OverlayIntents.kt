@@ -79,11 +79,14 @@ internal fun openFileIntent(
 }
 
 /** Opens a file result (see [openFileIntent]); if that can't start, offers the "Open with" sheet instead. */
-internal fun openFileResult(context: Context, prefs: android.content.SharedPreferences, file: FileItem) {
+internal fun openFileResult(context: Context, prefs: android.content.SharedPreferences, file: FileItem): Boolean {
     val intent = openFileIntent(context.packageManager, prefs, file, ownPackage = context.packageName)
-    if (!launchSafeIntent(context, intent) && intent.action != Intent.ACTION_CHOOSER) {
-        launchSafeIntent(context, openWithChooser(intent))
+    val opened = launchSafeIntent(context, intent) ||
+        (intent.action != Intent.ACTION_CHOOSER && launchSafeIntent(context, openWithChooser(intent)))
+    if (!opened) {
+        android.widget.Toast.makeText(context, "Couldn't open ${file.name}.", android.widget.Toast.LENGTH_SHORT).show()
     }
+    return opened
 }
 
 /** Where a file result lives, e.g. "Documents/Taxes", or the picker label for chosen photos. */

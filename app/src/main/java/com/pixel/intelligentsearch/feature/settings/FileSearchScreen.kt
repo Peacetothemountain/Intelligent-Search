@@ -376,7 +376,19 @@ fun FileSearchScreen(prefs: SharedPreferences, onBack: () -> Unit) {
                         subtitle = "Include Files Whose Names Start with a Dot.",
                         icon = Symbols.Outlined.Visibility,
                         isChecked = hiddenFiles,
-                        onCheckedChange = { hiddenFiles = it },
+                        onCheckedChange = { enabled ->
+                            hiddenFiles = enabled
+                            if (!enabled) {
+                                runCatching {
+                                    val app = context.applicationContext
+                                    val ep = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                                        app,
+                                        com.pixel.intelligentsearch.di.AppEntryPoint::class.java
+                                    )
+                                    ep.applicationScope().launch { ep.fileContentIndex().syncWithSettings(app, pruneRevoked = true) }
+                                }
+                            }
+                        },
                         showDivider = false
                     )
                 }

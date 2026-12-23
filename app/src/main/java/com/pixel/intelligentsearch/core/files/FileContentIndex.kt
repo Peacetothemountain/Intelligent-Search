@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.UserManager
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.net.toUri
@@ -18,11 +19,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -63,6 +66,8 @@ class FileContentIndex @Inject constructor(
     private val indexMutex = Mutex()
     /** Coordinates concurrent read queries against destructive close+delete in [clearAll]. */
     private val dbLock = ReentrantReadWriteLock()
+    /** Monotonic counter bumped on opt-out/revocation so stale background snapshots never re-insert pruned plaintext. */
+    private val mutationGeneration = AtomicLong(0L)
     @Volatile
     private var helper: FtsDbHelper? = null
 
@@ -88,10 +93,16 @@ class FileContentIndex @Inject constructor(
     suspend fun indexFilesIncremental(
         files: List<FileItem>,
         maxFilesToExtract: Int = 80,
-        timeBudgetMs: Long = 15_000L
+        timeBudgetMs: Long = 15_000L,
+        expectedGeneration: Long = mutationGeneration.get()
     ): Int = withContext(Dispatchers.IO) {
         if (!isUserUnlocked()) return@withContext 0
         indexMutex.withLock {
+            if (mutationGeneration.get() != expectedGeneration) return@withLock 0
+            if (!UserGrantedFiles.isFileSearchEnabled(SettingsManager.storedPrefs(context))) {
+                deleteDatabaseLocked()
+                return@withLock 0
+            }
             if (files.isEmpty()) {
                 deleteDatabaseLocked()
                 return@withLock 0
@@ -115,25 +126,47 @@ class FileContentIndex @Inject constructor(
 
             for (file in candidates) {
                 currentCoroutineContext().ensureActive()
+                if (mutationGeneration.get() != expectedGeneration) break
+                if (!UserGrantedFiles.isFileSearchEnabled(SettingsManager.storedPrefs(context))) {
+                    deleteDatabaseLocked()
+                    break
+                }
                 if (extractedCount >= maxFilesToExtract) break
                 if (android.os.SystemClock.elapsedRealtime() - startedAt > timeBudgetMs) break
 
-                val sizeBytes = queryFileSize(file.uri)
-                if (sizeBytes <= 0L || sizeBytes > FileTextExtractor.MAX_INDEXABLE_BYTES) continue
-
-                val prev = existingMeta[file.uri]
-                if (prev != null && prev.first == file.lastModifiedMs && prev.second == sizeBytes) {
+                val (sizeBytes, liveModifiedMs) = queryFileMetadata(file.uri)
+                if (sizeBytes < 0L) continue
+                if (sizeBytes == 0L || sizeBytes > FileTextExtractor.MAX_INDEXABLE_BYTES) {
+                    if (file.uri in existingMeta) {
+                        dbLock.read {
+                            val h = getOrCreateHelperLocked() ?: return@read
+                            val db = runCatching { h.writableDatabase }.getOrNull() ?: return@read
+                            deleteDocument(db, file.uri)
+                        }
+                    }
                     continue
                 }
 
-                // Perform file extraction outside dbLock so search() or clearAll() never stalls on slow I/O.
-                val doc = FileTextExtractor.extract(context, file)
+                val effectiveModifiedMs = if (liveModifiedMs > 0L) liveModifiedMs else file.lastModifiedMs
+                val prev = existingMeta[file.uri]
+                if (prev != null && prev.first == effectiveModifiedMs && prev.second == sizeBytes) {
+                    continue
+                }
+
+                // Perform interruptible file extraction outside dbLock so cancellation stops promptly and search/clearAll never stall.
+                val doc = runInterruptible(Dispatchers.IO) { FileTextExtractor.extract(context, file) }
                 currentCoroutineContext().ensureActive()
+                if (mutationGeneration.get() != expectedGeneration) break
+                if (!UserGrantedFiles.isFileSearchEnabled(SettingsManager.storedPrefs(context))) {
+                    deleteDatabaseLocked()
+                    break
+                }
                 val nowMs = System.currentTimeMillis()
                 val persisted = dbLock.read {
                     val h = getOrCreateHelperLocked() ?: return@read false
                     val db = runCatching { h.writableDatabase }.getOrNull() ?: return@read false
-                    runCatching { upsertDocument(db, file, sizeBytes, doc?.pages.orEmpty(), nowMs) }.isSuccess
+                    val updatedFile = if (effectiveModifiedMs != file.lastModifiedMs) file.copy(lastModifiedMs = effectiveModifiedMs) else file
+                    runCatching { upsertDocument(db, updatedFile, sizeBytes, doc?.pages.orEmpty(), nowMs) }.isSuccess
                 }
                 if (persisted) extractedCount++
             }
@@ -149,9 +182,10 @@ class FileContentIndex @Inject constructor(
             clearAll()
             return
         }
+        val gen = mutationGeneration.get()
         val includeHidden = UserGrantedFiles.includeHiddenFiles(prefs)
         val files = try {
-            val granted = UserGrantedFiles.loadAll(appContext, prefs)
+            val granted = UserGrantedFiles.loadAll(appContext, prefs, bypassDirectoryCache = true)
             val ownMedia = SystemDataProvider.getAllRecentFiles(appContext, limit = 300, includeHidden = includeHidden)
                 .filter(UserGrantedFiles::keepsOwnMedia)
             (granted + ownMedia).distinctBy { it.uri }
@@ -162,12 +196,13 @@ class FileContentIndex @Inject constructor(
             Log.w(TAG, "Scheduled file load failed; keeping existing index: ${e.javaClass.simpleName}")
             return
         }
+        if (mutationGeneration.get() != gen) return
         if (files.isEmpty()) {
             clearAll()
             return
         }
         try {
-            indexFilesIncremental(files, maxFilesToExtract = 120, timeBudgetMs = 30_000L)
+            indexFilesIncremental(files, maxFilesToExtract = 120, timeBudgetMs = 30_000L, expectedGeneration = gen)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -186,15 +221,20 @@ class FileContentIndex @Inject constructor(
         val app = appContext.applicationContext
         val prefs = SettingsManager.storedPrefs(app)
         if (!UserGrantedFiles.isFileSearchEnabled(prefs)) {
+            mutationGeneration.incrementAndGet()
             com.pixel.intelligentsearch.AppJob.FILE_CONTENT_INDEX.cancel(app)
             clearAll()
             return@withContext
+        }
+        if (pruneRevoked) {
+            mutationGeneration.incrementAndGet()
+            com.pixel.intelligentsearch.AppJob.FILE_CONTENT_INDEX.cancel(app)
         }
         val dbExists = helper != null || app.getDatabasePath(DB_NAME).exists()
         if (pruneRevoked && dbExists) {
             val includeHidden = UserGrantedFiles.includeHiddenFiles(prefs)
             val activeFiles = try {
-                val granted = UserGrantedFiles.loadAll(app, prefs)
+                val granted = UserGrantedFiles.loadAll(app, prefs, bypassDirectoryCache = true)
                 val ownMedia = SystemDataProvider.getAllRecentFiles(app, limit = 300, includeHidden = includeHidden)
                     .filter(UserGrantedFiles::keepsOwnMedia)
                 (granted + ownMedia).distinctBy { it.uri }
@@ -249,6 +289,7 @@ class FileContentIndex @Inject constructor(
      * this process. Guarantees zero lingering plaintext after opt-out or folder revocation.
      */
     suspend fun clearAll() = withContext(Dispatchers.IO) {
+        mutationGeneration.incrementAndGet()
         if (!isUserUnlocked()) return@withContext
         indexMutex.withLock {
             deleteDatabaseLocked()
@@ -375,15 +416,30 @@ class FileContentIndex @Inject constructor(
             }
         }
         if (existing.isEmpty()) return
-        db.beginTransactionNonExclusive()
-        try {
-            for (u in existing) {
-                db.delete(TABLE_META, "uri = ?", arrayOf(u))
-                db.delete(TABLE_FTS, "uri = ?", arrayOf(u))
+        runCatching {
+            db.beginTransactionNonExclusive()
+            try {
+                for (u in existing) {
+                    db.delete(TABLE_META, "uri = ?", arrayOf(u))
+                    db.delete(TABLE_FTS, "uri = ?", arrayOf(u))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
+        }
+    }
+
+    private fun deleteDocument(db: SQLiteDatabase, uri: String) {
+        runCatching {
+            db.beginTransactionNonExclusive()
+            try {
+                db.delete(TABLE_META, "uri = ?", arrayOf(uri))
+                db.delete(TABLE_FTS, "uri = ?", arrayOf(uri))
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
         }
     }
 
@@ -422,12 +478,30 @@ class FileContentIndex @Inject constructor(
         }
     }
 
-    private fun queryFileSize(uriString: String): Long = runCatching {
-        val uri = uriString.toUri()
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
-        } ?: -1L
-    }.getOrDefault(-1L)
+    private fun queryFileMetadata(uriString: String): Pair<Long, Long> {
+        val uri = runCatching { uriString.toUri() }.getOrNull() ?: return -1L to 0L
+        val combined = runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (!c.moveToFirst()) return@use null
+                val size = if (!c.isNull(0)) c.getLong(0) else -1L
+                val mod = if (c.columnCount > 1 && !c.isNull(1)) c.getLong(1) else 0L
+                size to mod
+            }
+        }.getOrNull()
+        if (combined != null) return combined
+        val sizeOnly = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+            } ?: -1L
+        }.getOrDefault(-1L)
+        return sizeOnly to 0L
+    }
 
     private class FtsDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
         @Volatile

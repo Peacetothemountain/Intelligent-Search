@@ -587,8 +587,8 @@ internal fun runDirectAction(context: Context, viewModel: SearchViewModel, actio
         val clipLabel = if (action.iconType == "color") "Color" else "Result"
         val copied = com.pixel.intelligentsearch.core.ui.copyAnswerText(context, copyValue, clipLabel)
         if (copied) {
-            val copiedKey = "text:${copyValue.trim()}"
-            if (action.autoDismissOnClick) {
+            val copiedKey = clipboardTextDismissKey(copyValue)
+            if (action.autoDismissOnClick && copiedKey != null) {
                 viewModel.dismissDirectAction(action, dismissKeyOverride = copiedKey)
             } else {
                 viewModel.suppressCopiedText(copyValue)

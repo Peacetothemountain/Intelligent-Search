@@ -250,6 +250,22 @@ private const val SIMULATED_LATENCY_MS = 2_000L
 /** The longest clipboard text read for its suggestion, as for every other way text reaches the search. */
 internal const val MAX_CLIP_CHARS = 512
 
+internal data class TruncatedClipText(val trimmed: String, val truncated: Boolean)
+
+internal fun truncateClipboardText(clip: CharSequence): TruncatedClipText {
+    var end = minOf(clip.length, MAX_CLIP_CHARS)
+    if (end > 0 && end < clip.length && Character.isHighSurrogate(clip[end - 1])) end--
+    return TruncatedClipText(
+        trimmed = clip.subSequence(0, end).toString().trim(),
+        truncated = end < clip.length
+    )
+}
+
+internal fun clipboardTextDismissKey(rawText: CharSequence): String? {
+    val trimmed = truncateClipboardText(rawText).trimmed
+    return if (trimmed.isNotEmpty()) "text:$trimmed" else null
+}
+
 /** Whether answering [question] asks a server (definitions, forecasts, Wikipedia summaries); the rest are worked out on the phone. */
 private fun asksServer(question: com.pixel.intelligentsearch.core.answers.LiveAnswerQuery): Boolean =
     question is com.pixel.intelligentsearch.core.answers.LiveAnswerQuery.Define ||
@@ -1068,10 +1084,7 @@ class SearchViewModel @Inject constructor(
 
     /** Marks [rawText] copied by the app itself as already dismissed so it never triggers a ping-pong re-suggestion. */
     fun suppressCopiedText(rawText: String) {
-        val trimmed = rawText.trim()
-        if (trimmed.isNotEmpty()) {
-            dismissedClipKey = "text:$trimmed"
-        }
+        clipboardTextDismissKey(rawText)?.let { dismissedClipKey = it }
     }
 
     /**
@@ -1202,15 +1215,13 @@ class SearchViewModel @Inject constructor(
                 // Only the text the clip itself carries. Another app's content: URI would be read with this app's
                 // permissions (a contact's card) or could stream without end; a long clip is cut like any query.
                 val clip: CharSequence = clipboard.primaryClip?.getItemAt(0)?.text ?: ""
-                var end = minOf(clip.length, MAX_CLIP_CHARS)
-                if (end < clip.length && Character.isHighSurrogate(clip[end - 1])) end--
-                val text = clip.subSequence(0, end).toString()
-                val snap = if (text.isNotBlank()) {
+                val truncatedClip = truncateClipboardText(clip)
+                val snap = if (truncatedClip.trimmed.isNotEmpty()) {
                     CachedClipSnapshot(
                         timestamp = clipTimestamp,
                         isImage = false,
-                        trimmedText = text.trim(),
-                        truncated = end < clip.length,
+                        trimmedText = truncatedClip.trimmed,
+                        truncated = truncatedClip.truncated,
                         remoteDevice = ClipboardLens.remoteDeviceName(desc),
                         flightConfidence = com.pixel.intelligentsearch.core.search.ClipboardIntelligence.entityConfidence(
                             desc, android.view.textclassifier.TextClassifier.TYPE_FLIGHT_NUMBER

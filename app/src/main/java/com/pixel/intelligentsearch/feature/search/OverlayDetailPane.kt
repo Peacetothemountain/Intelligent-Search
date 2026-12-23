@@ -760,7 +760,7 @@ private fun DetailAction(label: String, icon: ImageVector, emphasized: Boolean =
 internal fun shareFileIntent(file: FileItem): Intent {
     val uri = file.uri.toUri()
     val send = Intent(Intent.ACTION_SEND).apply {
-        type = file.mimeType.ifBlank { "*/*" }
+        type = com.pixel.intelligentsearch.core.data.FileTypes.mimeForOpening(file.name, file.mimeType)
         putExtra(Intent.EXTRA_STREAM, uri)
         clipData = android.content.ClipData.newRawUri(file.name, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

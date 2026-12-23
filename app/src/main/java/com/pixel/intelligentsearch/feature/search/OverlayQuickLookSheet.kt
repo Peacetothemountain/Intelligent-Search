@@ -149,7 +149,10 @@ internal fun OverlayQuickLookSheet(
     file: FileItem,
     highlightQuery: String,
     prefs: SharedPreferences,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onCopiedText: (String) -> Unit = {},
+    onRecordOpened: () -> Unit = {},
+    onOpenInApp: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -239,7 +242,11 @@ internal fun OverlayQuickLookSheet(
             when (mode) {
                 QuickLookMode.PDF -> PdfQuickLookBody(file = file)
                 QuickLookMode.IMAGE -> ImageQuickLookBody(file = file)
-                QuickLookMode.TEXT -> TextQuickLookBody(file = file, highlightQuery = highlightQuery)
+                QuickLookMode.TEXT -> TextQuickLookBody(
+                    file = file,
+                    highlightQuery = highlightQuery,
+                    onCopiedText = onCopiedText
+                )
                 QuickLookMode.AUDIO -> AudioQuickLookBody(file = file)
                 QuickLookMode.UNSUPPORTED -> {
                     Box(
@@ -270,13 +277,19 @@ internal fun OverlayQuickLookSheet(
                     icon = Symbols.AutoMirrored.Outlined.OpenInNew,
                     emphasized = true
                 ) {
-                    onDismiss()
-                    openFileResult(context, prefs, file)
+                    if (onOpenInApp != null) {
+                        onOpenInApp()
+                    } else {
+                        onRecordOpened()
+                        onDismiss()
+                        openFileResult(context, prefs, file)
+                    }
                 }
                 DialPillButton(
                     label = "Share",
                     icon = Symbols.Outlined.Share
                 ) {
+                    onRecordOpened()
                     shareGrantedFile(context, file)
                 }
                 val snippet = file.contentSnippet
@@ -288,7 +301,10 @@ internal fun OverlayQuickLookSheet(
                         val plain = snippet
                             .replace(FileContentIndex.SNIPPET_MARK_START.toString(), "")
                             .replace(FileContentIndex.SNIPPET_MARK_END.toString(), "")
-                        if (copyAnswerText(context, plain, "Matched Passage")) copiedSnippet = true
+                        if (copyAnswerText(context, plain, "Matched Passage")) {
+                            onCopiedText(plain)
+                            copiedSnippet = true
+                        }
                     }
                 }
             }
@@ -369,7 +385,7 @@ private fun Modifier.sheetFriendlyPinchZoom(
 // PDF Renderer Body (Mutex-serialized PdfRenderer + safe NonCancellable IO close + 3-page LRU cache)
 // -------------------------------------------------------------------------------------------------
 
-private val pdfCloseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private val quickLookCloseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 private class PdfSessionHolder(
     private val pfd: ParcelFileDescriptor,
@@ -389,9 +405,13 @@ private class PdfSessionHolder(
         cache.get(index)?.let { return@withLock it }
         runCatching {
             renderer.openPage(index).use { page ->
-                val safeW = targetWidthPx.coerceIn(320, 1440)
-                val aspect = if (page.width > 0) page.height.toFloat() / page.width.toFloat() else 1.414f
-                val safeH = (safeW * aspect).roundToInt().coerceIn(200, 1920)
+                val maxW = targetWidthPx.coerceIn(320, 1440).toFloat()
+                val maxH = 1920f
+                val pageW = page.width.takeIf { it > 0 }?.toFloat() ?: 612f
+                val pageH = page.height.takeIf { it > 0 }?.toFloat() ?: 792f
+                val scale = minOf(maxW / pageW, maxH / pageH)
+                val safeW = (pageW * scale).roundToInt().coerceAtLeast(1)
+                val safeH = (pageH * scale).roundToInt().coerceAtLeast(1)
                 val bmp = createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
                 bmp.eraseColor(AndroidColor.WHITE)
                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -408,7 +428,7 @@ private class PdfSessionHolder(
      */
     fun closeAsync() {
         closing = true
-        pdfCloseScope.launch(NonCancellable) {
+        quickLookCloseScope.launch(NonCancellable) {
             mutex.withLock {
                 if (closed) return@withLock
                 closed = true
@@ -717,7 +737,11 @@ private fun decodeExifAwareBitmap(context: Context, uriString: String, maxEdgePx
 // -------------------------------------------------------------------------------------------------
 
 @Composable
-private fun TextQuickLookBody(file: FileItem, highlightQuery: String) {
+private fun TextQuickLookBody(
+    file: FileItem,
+    highlightQuery: String,
+    onCopiedText: (String) -> Unit
+) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val config = LocalConfiguration.current
@@ -726,7 +750,7 @@ private fun TextQuickLookBody(file: FileItem, highlightQuery: String) {
     }
 
     var text by remember(file.uri) { mutableStateOf<String?>(null) }
-    var annotated by remember(file.uri) { mutableStateOf<AnnotatedString?>(null) }
+    var blocks by remember(file.uri) { mutableStateOf<List<AnnotatedString>>(emptyList()) }
     var loading by remember(file.uri) { mutableStateOf(true) }
     var copiedAll by remember(file.uri) { mutableStateOf(false) }
 
@@ -747,13 +771,17 @@ private fun TextQuickLookBody(file: FileItem, highlightQuery: String) {
 
     LaunchedEffect(file.uri, terms, highlightBg, highlightFg) {
         loading = true
-        val extracted = text ?: withContext(Dispatchers.IO) { FileTextExtractor.extractPreviewText(context, file) }
+        val extracted = text ?: kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            FileTextExtractor.extractPreviewText(context, file)
+        }
         text = extracted
-        annotated = if (extracted == null) {
-            null
+        blocks = if (extracted == null) {
+            emptyList()
         } else {
             withContext(Dispatchers.Default) {
-                buildHighlightedText(extracted, terms, highlightBg, highlightFg)
+                splitPreviewBlocks(extracted).map { chunk ->
+                    buildHighlightedText(chunk, terms, highlightBg, highlightFg)
+                }
             }
         }
         loading = false
@@ -769,25 +797,30 @@ private fun TextQuickLookBody(file: FileItem, highlightQuery: String) {
                 .border(1.dp, scheme.outlineVariant.copy(alpha = 0.20f), RoundedCornerShape(20.dp))
                 .padding(14.dp)
         ) {
-            val shown = annotated
             when {
                 loading -> CircularProgressIndicator(modifier = Modifier.size(26.dp).align(Alignment.Center), strokeWidth = 3.dp)
-                shown == null -> Text(
+                blocks.isEmpty() -> Text(
                     "Couldn't extract readable text from this file.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.Center)
                 )
                 else -> SelectionContainer {
-                    Text(
-                        text = shown,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            lineHeight = 19.sp
-                        ),
-                        color = scheme.onSurface,
-                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                    )
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(count = blocks.size, key = { it }) { idx ->
+                            Text(
+                                text = blocks[idx],
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 19.sp
+                                ),
+                                color = scheme.onSurface,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -797,10 +830,28 @@ private fun TextQuickLookBody(file: FileItem, highlightQuery: String) {
                 label = if (copiedAll) "Copied Text" else "Copy Text",
                 icon = if (copiedAll) Symbols.Filled.Check else Symbols.Filled.ContentCopy
             ) {
-                if (copyAnswerText(context, raw.take(32_000), file.name)) copiedAll = true
+                val payload = raw.take(32_000)
+                if (copyAnswerText(context, payload, file.name)) {
+                    onCopiedText(payload)
+                    copiedAll = true
+                }
             }
         }
     }
+}
+
+/** Splits [body] along newline boundaries into ~28-line blocks so Compose lays out only visible preview lines. */
+private fun splitPreviewBlocks(body: String, linesPerBlock: Int = 28): List<String> {
+    val lines = body.split('\n')
+    if (lines.size <= linesPerBlock) return listOf(body)
+    val out = ArrayList<String>((lines.size + linesPerBlock - 1) / linesPerBlock)
+    var i = 0
+    while (i < lines.size) {
+        val end = minOf(i + linesPerBlock, lines.size)
+        out.add(lines.subList(i, end).joinToString("\n"))
+        i = end
+    }
+    return out
 }
 
 /**
@@ -966,19 +1017,28 @@ private fun AudioQuickLookBody(file: FileItem) {
             player = null
             playing = false
             abandonFocus()
-            releasePlayer(toRelease)
+            if (toRelease != null) {
+                runCatching {
+                    toRelease.setOnPreparedListener(null)
+                    toRelease.setOnCompletionListener(null)
+                    toRelease.setOnErrorListener(null)
+                }
+                quickLookCloseScope.launch(NonCancellable) { releasePlayer(toRelease) }
+            }
         }
     }
 
     DisposableEffect(lifecycleOwner, player) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                runCatching {
-                    if (player?.isPlaying == true) {
-                        player?.pause()
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                if (playing) {
+                    runCatching {
+                        if (player?.isPlaying == true) {
+                            player?.pause()
+                        }
                     }
+                    playing = false
                 }
-                playing = false
                 abandonFocus()
             }
         }

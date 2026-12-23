@@ -1758,11 +1758,25 @@ private fun BoxScope.SearchOverlayAuxiliaryLayers(
 
     val quickLookFile = ui.quickLookFile
     if (quickLookFile != null) {
+        val qlContext = LocalContext.current
+        val qlFocusManager = LocalFocusManager.current
+        val qlKeyboardController = LocalSoftwareKeyboardController.current
         OverlayQuickLookSheet(
             file = quickLookFile,
             highlightQuery = ui.fieldText,
             prefs = prefs,
-            onDismiss = { ui.quickLookFile = null }
+            onDismiss = { ui.quickLookFile = null },
+            onCopiedText = viewModel::suppressCopiedText,
+            onRecordOpened = { viewModel.recordOpened(quickLookFile) },
+            onOpenInApp = {
+                ui.hasStartedTyping = false
+                ui.isKeyboardDismissedByUser = true
+                qlFocusManager.clearFocus(force = true)
+                qlKeyboardController?.hide()
+                viewModel.recordOpened(quickLookFile)
+                ui.quickLookFile = null
+                openFileResult(qlContext, prefs, quickLookFile)
+            }
         )
     }
 }

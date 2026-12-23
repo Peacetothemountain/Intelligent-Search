@@ -73,6 +73,8 @@ object UserGrantedFiles {
     private const val MAX_CONCURRENT_MEDIA_QUERIES = 4
     private const val MAX_CONCURRENT_FOLDER_WALKS = 4
     private const val MAX_CACHED_DIRECTORIES = 2000
+    /** Bound SAF directory cache entries so in-place file edits (which leave parent dir mtime unchanged) are picked up. */
+    private const val SAF_DIR_CACHE_TTL_MS = 5 * 60 * 1000L
     private const val SECONDS_TIMESTAMP_CEILING = 10_000_000_000L
 
     private data class CachedChildFile(
@@ -90,6 +92,7 @@ object UserGrantedFiles {
     private data class CachedDirectory(
         val treeUri: String,
         val lastModifiedMs: Long,
+        val cachedAtMs: Long,
         val files: List<CachedChildFile>,
         val subdirs: List<CachedChildDir>
     )
@@ -125,6 +128,17 @@ object UserGrantedFiles {
         safDirectoryCache.clear()
         lastCachedExcludedFolders = emptySet()
     }
+
+    /** Evicts cross-profile (e.g. Work / secondary user `10@...`) cached SAF/media entries on profile lock/unlock. */
+    internal fun evictCrossProfileCaches() {
+        pickedMediaCache.keys.removeIf { isCrossProfileUri(it) }
+        safDirectoryCache.entries.removeIf { (key, entry) ->
+            isCrossProfileUri(key) || isCrossProfileUri(entry.treeUri)
+        }
+    }
+
+    internal fun isCrossProfileUri(uriString: String): Boolean =
+        runCatching { uriString.toUri().authority?.contains('@') == true }.getOrDefault(false)
 
     private val PICKED_DOC_PROJECTION = arrayOf(
         OpenableColumns.DISPLAY_NAME,
@@ -316,7 +330,11 @@ object UserGrantedFiles {
      * then the newest of the folders' files by last change, up to [MAX_FOLDER_FILES] in all, so today's screenshot in
      * a big folder is kept over old ones rather than whichever the folder happens to list first.
      */
-    suspend fun loadAll(context: Context, prefs: SharedPreferences): List<FileItem> = withContext(Dispatchers.IO) {
+    suspend fun loadAll(
+        context: Context,
+        prefs: SharedPreferences,
+        bypassDirectoryCache: Boolean = false
+    ): List<FileItem> = withContext(Dispatchers.IO) {
         val granted = grantedUris(context)
         val excludedUris = excludedFolderUris(prefs)
         if (excludedUris != lastCachedExcludedFolders) {
@@ -333,14 +351,14 @@ object UserGrantedFiles {
         val activeTrees = grantedFolders.toHashSet()
         safDirectoryCache.entries.removeIf { it.value.treeUri !in activeTrees }
         if (grantedFolders.size <= 1) {
-            grantedFolders.firstOrNull()?.let { loadFolder(context, it, rules, newest) }
+            grantedFolders.firstOrNull()?.let { loadFolder(context, it, rules, newest, bypassDirectoryCache) }
         } else {
             val semaphore = Semaphore(MAX_CONCURRENT_FOLDER_WALKS)
             coroutineScope {
                 grantedFolders.map { tree ->
                     async(Dispatchers.IO) {
                         semaphore.withPermit {
-                            loadFolder(context, tree, rules, newest)
+                            loadFolder(context, tree, rules, newest, bypassDirectoryCache)
                         }
                     }
                 }.awaitAll()
@@ -494,11 +512,13 @@ object UserGrantedFiles {
         context: Context,
         treeUriString: String,
         rules: FolderRules,
-        newest: NewestFiles
+        newest: NewestFiles,
+        bypassDirectoryCache: Boolean = false
     ) {
         var looked = 0
         var hitScanCap = false
         val visitedDirs = HashSet<String>()
+        val nowMs = android.os.SystemClock.elapsedRealtime()
         try {
             val treeUri = treeUriString.toUri()
             val authority = treeUri.authority.orEmpty()
@@ -513,9 +533,11 @@ object UserGrantedFiles {
                 val cacheKey = dirDocUri.toString()
                 visitedDirs.add(cacheKey)
 
-                val cached = safDirectoryCache[cacheKey]
+                val cached = if (bypassDirectoryCache) null else safDirectoryCache[cacheKey]
                 val currentModifiedMs = knownLastModifiedMs ?: queryDirLastModified(context, dirDocUri)
-                if (cached != null && currentModifiedMs > 0L && currentModifiedMs == cached.lastModifiedMs) {
+                if (cached != null && nowMs >= cached.cachedAtMs && (nowMs - cached.cachedAtMs) < SAF_DIR_CACHE_TTL_MS &&
+                    currentModifiedMs > 0L && currentModifiedMs == cached.lastModifiedMs
+                ) {
                     for (sub in cached.subdirs) {
                         if (looked >= MAX_FOLDER_SCAN) {
                             hitScanCap = true
@@ -587,6 +609,7 @@ object UserGrantedFiles {
                         safDirectoryCache[cacheKey] = CachedDirectory(
                             treeUri = treeUriString,
                             lastModifiedMs = currentModifiedMs,
+                            cachedAtMs = android.os.SystemClock.elapsedRealtime(),
                             files = childFiles,
                             subdirs = childDirs
                         )

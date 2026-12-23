@@ -828,6 +828,14 @@ class CorpusIndexManager @Inject constructor(
                                 }
                             }
                         }
+                        val prefs = context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
+                        val hasCrossProfileFiles = cachedFiles.any { com.pixel.intelligentsearch.core.data.UserGrantedFiles.isCrossProfileUri(it.uri) } ||
+                            com.pixel.intelligentsearch.core.data.UserGrantedFiles.folderUris(prefs).any(com.pixel.intelligentsearch.core.data.UserGrantedFiles::isCrossProfileUri) ||
+                            com.pixel.intelligentsearch.core.data.UserGrantedFiles.mediaUris(prefs).any(com.pixel.intelligentsearch.core.data.UserGrantedFiles::isCrossProfileUri)
+                        if (hasCrossProfileFiles) {
+                            com.pixel.intelligentsearch.core.data.UserGrantedFiles.evictCrossProfileCaches()
+                            scope.launch(ioDispatcher) { reindexFilesInternal(onlyIfOlderThanMs = null) }
+                        }
                         allAppsChanged()
                     }
                 }

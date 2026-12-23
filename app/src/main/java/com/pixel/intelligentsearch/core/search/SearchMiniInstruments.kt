@@ -54,22 +54,24 @@ data class WorldClockInstrumentData(
 
 object SearchMiniInstrumentParser {
 
+    private const val AMOUNT_PATTERN = "(?:\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)"
+
     // Tip / Split-Bill patterns: require explicit cues and mandatory separators between bill & split ways
     // so queries like "split 128", "bill 2026", or "tip50" can never mis-split single numbers.
     private val TIP_WITH_PCT_REGEX = Regex(
-        "^(?:(\\d{1,2})\\s*%\\s+tip(?:\\s+(?:on|for|of))?|tip\\s+(\\d{1,2})\\s*%(?:\\s+(?:on|for|of))?)\\s+([\$€£¥₹]?)\\s*(\\d+(?:\\.\\d{1,2})?)(?:(?:\\s+(?:split|by|for)\\s+|\\s*/\\s*)(\\d{1,2})(?:\\s*(?:ways?|people|persons?))?)?$"
+        "^(?:(\\d{1,3})\\s*%\\s+tip(?:\\s+(?:on|for|of))?|tip\\s+(\\d{1,3})\\s*%(?:\\s+(?:on|for|of))?)\\s+([\$€£¥₹]?)\\s*($AMOUNT_PATTERN)(?:(?:\\s+(?:split|by|for)\\s+|\\s*/\\s*)(\\d{1,3})(?:\\s*(?:ways?|people|persons?))?)?$"
     )
     private val TIP_PLAIN_REGEX = Regex(
-        "^tip(?:\\s+(?:on|for|of))?(?:\\s+|(?<=tip)\\s*([\$€£¥₹]))([\$€£¥₹]?)\\s*(\\d+(?:\\.\\d{1,2})?)(?:\\s+(?:at\\s+)?(\\d{1,2})\\s*%)?(?:(?:\\s+(?:split|by|for)\\s+|\\s*/\\s*)(\\d{1,2})(?:\\s*(?:ways?|people|persons?))?)?$"
+        "^tip(?:\\s+(?:on|for|of))?(?:\\s+|(?<=tip)\\s*([\$€£¥₹]))([\$€£¥₹]?)\\s*($AMOUNT_PATTERN)(?:\\s+(?:at\\s+)?(\\d{1,3})\\s*%)?(?:(?:\\s+(?:split|by|for)\\s+|\\s*/\\s*)(\\d{1,3})(?:\\s*(?:ways?|people|persons?))?)?$"
     )
     private val SPLIT_BILL_REGEX = Regex(
-        "^split(?:\\s+(?:bill|check|tab))?\\s+([\$€£¥₹]?)\\s*(\\d+(?:\\.\\d{1,2})?)(?:\\s+(?:(?:by|between|among|for)\\s+)?|\\s*/\\s*)(\\d{1,2})(?:\\s*(?:ways?|people|persons?))?(?:\\s*(?:with|\\+)\\s*(\\d{1,2})\\s*%\\s*(?:tip)?)?$"
+        "^split(?:\\s+(?:bill|check|tab))?\\s+([\$€£¥₹]?)\\s*($AMOUNT_PATTERN)(?:\\s+(?:(?:by|between|among|for)\\s+)?|\\s*/\\s*)(\\d{1,3})(?:\\s*(?:ways?|people|persons?))?(?:\\s*(?:with|\\+)\\s*(\\d{1,3})\\s*%\\s*(?:tip)?)?$"
     )
     private val BILL_SPLIT_EXPLICIT_REGEX = Regex(
-        "^bill\\s+([\$€£¥₹]?)\\s*(\\d+(?:\\.\\d{1,2})?)(?:\\s+(?:(?:split\\s+)?(?:by|between|among|for)\\s+|split\\s+)|\\s*/\\s*)(\\d{1,2})(?:\\s*(?:ways?|people|persons?))?(?:\\s*(?:with|\\+)\\s*(\\d{1,2})\\s*%\\s*(?:tip)?)?$"
+        "^bill\\s+([\$€£¥₹]?)\\s*($AMOUNT_PATTERN)(?:\\s+(?:(?:split\\s+)?(?:by|between|among|for)\\s+|split\\s+)|\\s*/\\s*)(\\d{1,3})(?:\\s*(?:ways?|people|persons?))?(?:\\s*(?:with|\\+)\\s*(\\d{1,3})\\s*%\\s*(?:tip)?)?$"
     )
     private val BILL_WAYS_EXPLICIT_REGEX = Regex(
-        "^bill\\s+([\$€£¥₹]?)\\s*(\\d+(?:\\.\\d{1,2})?)\\s+(\\d{1,2})\\s+(?:ways?|people|persons?)(?:\\s*(?:with|\\+)\\s*(\\d{1,2})\\s*%\\s*(?:tip)?)?$"
+        "^bill\\s+([\$€£¥₹]?)\\s*($AMOUNT_PATTERN)\\s+(\\d{1,3})\\s+(?:ways?|people|persons?)(?:\\s*(?:with|\\+)\\s*(\\d{1,3})\\s*%\\s*(?:tip)?)?$"
     )
 
     // Color Studio patterns
@@ -129,26 +131,34 @@ object SearchMiniInstrumentParser {
         return null
     }
 
+    private fun parseBillAmount(raw: String): Double? {
+        val normalized = when {
+            ',' in raw && '.' in raw -> raw.replace(",", "")
+            ',' in raw -> {
+                val afterLastComma = raw.substringAfterLast(',')
+                if (afterLastComma.length == 3) raw.replace(",", "") else raw.replace(',', '.')
+            }
+            else -> raw
+        }
+        return normalized.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 && it <= 1_000_000.0 }
+    }
+
     fun parseTipSplit(rawQuery: String): SearchMiniInstrument.TipSplit? {
         val q = rawQuery.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
         if ("tip" !in q && "split" !in q && !q.startsWith("bill ")) return null
 
         TIP_WITH_PCT_REGEX.matchEntire(q)?.let { m ->
-            val pct = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull()?.coerceIn(0, 50) ?: 20
+            val pct = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull()?.takeIf { it in 0..100 } ?: return null
             val sym = m.groupValues[3].ifEmpty { "$" }
-            val bill = m.groupValues[4].toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 && it <= 1_000_000.0 } ?: return null
-            val waysRaw = m.groupValues[5].toIntOrNull()
-            if (waysRaw != null && waysRaw < 1) return null
-            val ways = (waysRaw ?: 1).coerceIn(1, 20)
+            val bill = parseBillAmount(m.groupValues[4]) ?: return null
+            val ways = if (m.groupValues[5].isEmpty()) 1 else (m.groupValues[5].toIntOrNull()?.takeIf { it in 1..20 } ?: return null)
             return SearchMiniInstrument.TipSplit(bill, pct, ways, sym)
         }
         TIP_PLAIN_REGEX.matchEntire(q)?.let { m ->
             val sym = m.groupValues[1].ifEmpty { m.groupValues[2] }.ifEmpty { "$" }
-            val bill = m.groupValues[3].toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 && it <= 1_000_000.0 } ?: return null
-            val pct = m.groupValues[4].toIntOrNull()?.coerceIn(0, 50) ?: 20
-            val waysRaw = m.groupValues[5].toIntOrNull()
-            if (waysRaw != null && waysRaw < 1) return null
-            val ways = (waysRaw ?: 1).coerceIn(1, 20)
+            val bill = parseBillAmount(m.groupValues[3]) ?: return null
+            val pct = if (m.groupValues[4].isEmpty()) 20 else (m.groupValues[4].toIntOrNull()?.takeIf { it in 0..100 } ?: return null)
+            val ways = if (m.groupValues[5].isEmpty()) 1 else (m.groupValues[5].toIntOrNull()?.takeIf { it in 1..20 } ?: return null)
             return SearchMiniInstrument.TipSplit(bill, pct, ways, sym)
         }
         val splitMatch = SPLIT_BILL_REGEX.matchEntire(q)
@@ -156,9 +166,9 @@ object SearchMiniInstrumentParser {
             ?: BILL_WAYS_EXPLICIT_REGEX.matchEntire(q)
         splitMatch?.let { m ->
             val sym = m.groupValues[1].ifEmpty { "$" }
-            val bill = m.groupValues[2].toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 && it <= 1_000_000.0 } ?: return null
+            val bill = parseBillAmount(m.groupValues[2]) ?: return null
             val ways = m.groupValues[3].toIntOrNull()?.takeIf { it in 1..20 } ?: return null
-            val pct = m.groupValues[4].toIntOrNull()?.coerceIn(0, 50) ?: 0
+            val pct = if (m.groupValues[4].isEmpty()) 0 else (m.groupValues[4].toIntOrNull()?.takeIf { it in 0..100 } ?: return null)
             return SearchMiniInstrument.TipSplit(bill, pct, ways, sym)
         }
         return null

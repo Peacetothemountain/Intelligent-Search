@@ -50,7 +50,7 @@ object FileTextExtractor {
     private const val MAX_STREAM_INFLATE_BYTES = 512 * 1024
     private const val MAX_TOTAL_PDF_INFLATED_BYTES = 4 * 1024 * 1024
     private const val MAX_EXTRACTED_CHARS = 120_000
-    private const val MAX_PREVIEW_CHARS = 64_000
+    private const val MAX_PREVIEW_CHARS = 32_000
     private const val MAX_PAGES = 64
     private const val PLAIN_CHUNK_CHARS = 3_600
 
@@ -167,30 +167,48 @@ object FileTextExtractor {
 
     /** Extracts a readable text preview (up to [MAX_PREVIEW_CHARS]) for Quick Look text/DOCX sheets. */
     fun extractPreviewText(context: Context, file: FileItem): String? {
-        val doc = extract(context, file) ?: return null
-        if (doc.pages.isEmpty()) return null
-        val sb = StringBuilder()
-        for (p in doc.pages) {
-            if (sb.isNotEmpty()) sb.append("\n\n")
-            val remaining = MAX_PREVIEW_CHARS - sb.length
-            if (remaining <= 0) break
-            if (p.text.length <= remaining) sb.append(p.text) else sb.append(p.text, 0, remaining)
-        }
-        return sb.toString().trim().takeIf { it.isNotEmpty() }
+        val ext = file.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val mime = file.mimeType.lowercase(Locale.ROOT)
+        val uri = runCatching { file.uri.toUri() }.getOrNull() ?: return null
+        return runCatching {
+            when {
+                isPlainText(mime, ext) -> extractPlainTextRaw(context, uri, MAX_PREVIEW_CHARS)?.first
+                isDocx(mime, ext) -> extractDocxRaw(context, uri, MAX_PREVIEW_CHARS)?.first
+                isPdf(mime, ext) -> {
+                    val doc = extractPdf(context, uri) ?: return@runCatching null
+                    if (doc.pages.isEmpty()) return@runCatching null
+                    val sb = StringBuilder()
+                    for (p in doc.pages) {
+                        if (sb.isNotEmpty()) sb.append("\n\n")
+                        val remaining = MAX_PREVIEW_CHARS - sb.length
+                        if (remaining <= 0) break
+                        if (p.text.length <= remaining) sb.append(p.text) else sb.append(p.text, 0, remaining)
+                    }
+                    sb.toString().trim().takeIf { it.isNotEmpty() }
+                }
+                else -> null
+            }
+        }.getOrNull()
     }
 
     // -------------------------------------------------------------------------
     // Plain text / Markdown / JSON / CSV / Code
     // -------------------------------------------------------------------------
 
-    private fun extractPlainText(context: Context, uri: Uri): ExtractedDocument? {
+    private fun extractPlainTextRaw(context: Context, uri: Uri, maxChars: Int): Pair<String, Boolean>? {
         val bytes = readCapped(context, uri, MAX_PLAIN_READ_BYTES) ?: return null
         if (bytes.isEmpty() || looksBinary(bytes)) return null
         val text = String(bytes, StandardCharsets.UTF_8).replace("\r\n", "\n").replace('\r', '\n').trim()
         if (text.isEmpty()) return null
-        val clipped = if (text.length > MAX_EXTRACTED_CHARS) text.substring(0, MAX_EXTRACTED_CHARS) else text
+        val clipped = if (text.length > maxChars) text.substring(0, maxChars) else text
+        val truncated = bytes.size >= MAX_PLAIN_READ_BYTES || text.length > maxChars
+        return clipped to truncated
+    }
+
+    private fun extractPlainText(context: Context, uri: Uri): ExtractedDocument? {
+        val (clipped, truncated) = extractPlainTextRaw(context, uri, MAX_EXTRACTED_CHARS) ?: return null
         val pages = chunkBySize(clipped, PLAIN_CHUNK_CHARS)
-        return ExtractedDocument(pages = pages, truncated = bytes.size >= MAX_PLAIN_READ_BYTES || text.length > MAX_EXTRACTED_CHARS)
+        return ExtractedDocument(pages = pages, truncated = truncated)
     }
 
     private fun looksBinary(bytes: ByteArray): Boolean {
@@ -208,7 +226,7 @@ object FileTextExtractor {
     // DOCX (Bounded ZIP word/document.xml via Android XmlPullParser)
     // -------------------------------------------------------------------------
 
-    private fun extractDocx(context: Context, uri: Uri): ExtractedDocument? {
+    private fun extractDocxRaw(context: Context, uri: Uri, maxChars: Int): Pair<String, Boolean>? {
         var xmlTruncated = false
         val xmlBytes = try {
             context.contentResolver.openInputStream(uri)?.use { raw ->
@@ -217,7 +235,7 @@ object FileTextExtractor {
                     var entriesScanned = 0
                     var found: ByteArray? = null
                     while (entriesScanned < 128) {
-                        if (Thread.currentThread().isInterrupted) break
+                        if (Thread.currentThread().isInterrupted) return null
                         val entry = zis.nextEntry ?: break
                         entriesScanned++
                         if (entry.name.equals("word/document.xml", ignoreCase = true)) {
@@ -238,15 +256,18 @@ object FileTextExtractor {
             return null
         } ?: return null
 
-        val sb = StringBuilder(minOf(xmlBytes.size / 2, MAX_EXTRACTED_CHARS))
+        val sb = StringBuilder(minOf(xmlBytes.size / 2, maxChars))
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        // Disable DTD/DOCDECL processing so crafted <!ENTITY> chains ("Billion Laughs") cannot OOM KXmlParser.
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
         parser.setInput(xmlBytes.inputStream(), "UTF-8")
         // Truncating large word/document.xml at 1 MB naturally ends mid-element; catch XmlPullParserException
         // cleanly so all paragraphs collected before the byte ceiling are preserved.
         try {
             var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT && sb.length < MAX_EXTRACTED_CHARS) {
+            while (event != XmlPullParser.END_DOCUMENT && sb.length < maxChars) {
+                if (Thread.currentThread().isInterrupted) return null
                 when (event) {
                     XmlPullParser.START_TAG -> {
                         val tag = parser.name.substringAfter(':')
@@ -254,7 +275,7 @@ object FileTextExtractor {
                             "t" -> {
                                 val txt = parser.nextText()
                                 if (txt.isNotEmpty()) {
-                                    val room = MAX_EXTRACTED_CHARS - sb.length
+                                    val room = maxChars - sb.length
                                     if (txt.length <= room) sb.append(txt) else sb.append(txt, 0, room)
                                 }
                             }
@@ -278,9 +299,14 @@ object FileTextExtractor {
         }
         val cleaned = sb.toString().trim()
         if (cleaned.isEmpty()) return null
+        return cleaned to (xmlTruncated || sb.length >= maxChars)
+    }
+
+    private fun extractDocx(context: Context, uri: Uri): ExtractedDocument? {
+        val (cleaned, truncated) = extractDocxRaw(context, uri, MAX_EXTRACTED_CHARS) ?: return null
         return ExtractedDocument(
             pages = chunkBySize(cleaned, PLAIN_CHUNK_CHARS),
-            truncated = xmlTruncated || sb.length >= MAX_EXTRACTED_CHARS
+            truncated = truncated
         )
     }
 
@@ -296,6 +322,8 @@ object FileTextExtractor {
     private val REF_REGEX = Regex("(\\d{1,7})\\s+\\d{1,4}\\s+R")
     private val TO_UNICODE_REF_REGEX = Regex("/ToUnicode\\s+(\\d{1,7})\\s+\\d{1,4}\\s+R")
     private val FONT_DICT_REF_REGEX = Regex("/([A-Za-z0-9_+.-]{1,24})\\s+(\\d{1,7})\\s+\\d{1,4}\\s+R")
+    private val OBJSTM_N_REGEX = Regex("/N\\s+(\\d{1,4})\\b")
+    private val OBJSTM_FIRST_REGEX = Regex("/First\\s+(\\d{1,7})\\b")
 
     private fun extractPdf(context: Context, uri: Uri): ExtractedDocument? {
         val raw = readCapped(context, uri, MAX_PDF_READ_BYTES) ?: return null
@@ -306,18 +334,20 @@ object FileTextExtractor {
         // Never extract or index encrypted / password-protected PDFs (their streams and /Info strings are ciphertext).
         if (PDF_ENCRYPT_REGEX.containsMatchIn(latin)) return null
 
-        // 1. Collect stream payloads & ToUnicode CMaps keyed by their PDF object number,
+        // 1. Collect stream payloads, compressed /Type /ObjStm dictionaries & ToUnicode CMaps keyed by PDF object number,
         //    with a strict cumulative inflated-byte ceiling so multi-stream PDFs can never OOM.
         val objStreams = LinkedHashMap<Int, ByteArray>()
         val orderedStreams = ArrayList<Pair<Int, ByteArray>>()
         val cmapByObj = HashMap<Int, Map<Int, String>>()
+        val objStmReconstructed = StringBuilder()
+        val maxObjStmChars = MAX_TOTAL_PDF_INFLATED_BYTES / 2
 
         var pos = 0
         var streamCount = 0
         var totalInflatedBytes = 0
         var inflatedLimitReached = false
         while (pos < latin.length && streamCount < 512 && totalInflatedBytes < MAX_TOTAL_PDF_INFLATED_BYTES) {
-            if (Thread.currentThread().isInterrupted) break
+            if (Thread.currentThread().isInterrupted) return null
             val streamIdx = latin.indexOf("stream", pos)
             if (streamIdx < 0) break
             val prevOk = streamIdx == 0 || latin[streamIdx - 1].isWhitespace() || latin[streamIdx - 1] == '>'
@@ -347,6 +377,7 @@ object FileTextExtractor {
             if (!isImageOrFont) {
                 val objNum = parseObjectNumber(header)
                 val isFlate = "/FlateDecode" in header || "/Fl " in header || "/Fl/" in header || "/Fl]" in header
+                val isObjStm = "/Type /ObjStm" in header || "/Type/ObjStm" in header
                 var dataEnd = endStreamIdx
                 while (dataEnd > dataStart && (raw[dataEnd - 1] == '\n'.code.toByte() || raw[dataEnd - 1] == '\r'.code.toByte())) {
                     dataEnd--
@@ -367,7 +398,9 @@ object FileTextExtractor {
                         totalInflatedBytes += decoded.size
                         if (totalInflatedBytes >= MAX_TOTAL_PDF_INFLATED_BYTES) inflatedLimitReached = true
                         val decodedStr = String(decoded, StandardCharsets.ISO_8859_1)
-                        if ("begincmap" in decodedStr || "beginbfchar" in decodedStr || "beginbfrange" in decodedStr) {
+                        if (isObjStm && objStmReconstructed.length < maxObjStmChars) {
+                            appendObjStmObjects(header, decodedStr, objStmReconstructed, maxObjStmChars)
+                        } else if ("begincmap" in decodedStr || "beginbfchar" in decodedStr || "beginbfrange" in decodedStr) {
                             parseToUnicodeCMap(decodedStr)?.let { map ->
                                 if (objNum > 0) cmapByObj[objNum] = map
                                 else cmapByObj[-cmapByObj.size - 1] = map
@@ -382,14 +415,17 @@ object FileTextExtractor {
             pos = endStreamIdx + 9
         }
 
+        // Combine top-level objects with reconstructed PDF 1.5+ /ObjStm dictionaries for font/page resolution.
+        val structureText = if (objStmReconstructed.isEmpty()) latin else "$latin\n$objStmReconstructed"
+
         // 2. Resolve per-font resource name -> ToUnicode CMap (/F1 -> fontObj -> /ToUnicode obj) so
         //    multi-font PDFs never clobber glyph IDs across subsetted fonts and standard WinAnsi fonts stay untouched.
-        val fontNameToCMap = buildFontResourceCMaps(latin, cmapByObj)
+        val fontNameToCMap = buildFontResourceCMaps(structureText, cmapByObj)
         val singleCMapFallback: Map<Int, String>? = if (cmapByObj.size == 1) cmapByObj.values.first() else null
 
         // 3. Map /Type /Page objects -> /Contents object refs preserving real 1-based page indices
         //    (including blank or scanned cover pages so matchedPage matches PdfRenderer 1:1).
-        val pageStreamOrder = extractPageContentOrder(latin, objStreams)
+        val pageStreamOrder = extractPageContentOrder(structureText, objStreams)
         val pages = ArrayList<ExtractedPage>()
         var totalChars = 0
 
@@ -500,11 +536,19 @@ object FileTextExtractor {
                 }
             }
         }
-        // Resolve any indirect `/Font N 0 R` resource dictionaries (LibreOffice, LaTeX, iText, Acrobat exports)
+        // Resolve any indirect `/Font N 0 R` resource dictionaries in a single O(N) pass over OBJ_HEADER_REGEX.
         if (indirectFontDictObjs.isNotEmpty()) {
-            for (dictObjNum in indirectFontDictObjs) {
-                val objPattern = Regex("(?<!\\d)$dictObjNum\\s+\\d{1,4}\\s+obj\\b")
-                val objMatch = objPattern.find(latin) ?: continue
+            val remaining = HashSet<Int>(minOf(indirectFontDictObjs.size, 256))
+            for (id in indirectFontDictObjs) {
+                if (remaining.size >= 256) break
+                remaining.add(id)
+            }
+            for (objMatch in OBJ_HEADER_REGEX.findAll(latin)) {
+                if (remaining.isEmpty() || Thread.currentThread().isInterrupted) break
+                val startIdx = objMatch.range.first
+                if (startIdx > 0 && latin[startIdx - 1].isDigit()) continue
+                val objNum = objMatch.groupValues[1].toIntOrNull() ?: continue
+                if (!remaining.remove(objNum)) continue
                 val searchEnd = (objMatch.range.last + 2048).coerceAtMost(latin.length)
                 val objEnd = latin.indexOf("endobj", objMatch.range.last).let {
                     if (it in objMatch.range.last..searchEnd) it else searchEnd
@@ -519,6 +563,42 @@ object FileTextExtractor {
             }
         }
         return nameToCMap
+    }
+
+    /**
+     * Unpacks ISO 32000-1 §7.5.7 compressed `/Type /ObjStm` objects into synthetic `N 0 obj ... endobj`
+     * blocks so PDF 1.5+ `/Font` and `/Type /Page` dictionaries resolve cleanly.
+     */
+    private fun appendObjStmObjects(
+        header: String,
+        decodedStr: String,
+        out: StringBuilder,
+        maxChars: Int
+    ) {
+        val count = OBJSTM_N_REGEX.find(header)?.groupValues?.get(1)?.toIntOrNull() ?: return
+        val first = OBJSTM_FIRST_REGEX.find(header)?.groupValues?.get(1)?.toIntOrNull() ?: return
+        if (count !in 1..1024 || first !in 1..decodedStr.length) return
+        val indexTokens = decodedStr.substring(0, first).trim().split(Regex("\\s+"))
+        if (indexTokens.size < count * 2) return
+        val entries = ArrayList<Pair<Int, Int>>(count)
+        for (i in 0 until count) {
+            val objNum = indexTokens[i * 2].toIntOrNull() ?: return
+            val relOffset = indexTokens[i * 2 + 1].toIntOrNull() ?: return
+            if (objNum <= 0 || relOffset < 0 || first + relOffset > decodedStr.length) return
+            entries.add(objNum to (first + relOffset))
+        }
+        for (i in entries.indices) {
+            if (out.length >= maxChars) break
+            val (objNum, start) = entries[i]
+            val end = if (i + 1 < entries.size) entries[i + 1].second else decodedStr.length
+            if (end <= start || end > decodedStr.length) continue
+            val body = decodedStr.substring(start, end)
+            // Keep only objects relevant to font/page/ToUnicode structure to stay compact and fast.
+            if ("/Font" !in body && "/ToUnicode" !in body && "/Page" !in body && "/Contents" !in body) continue
+            val needed = body.length + 24
+            if (out.length + needed > maxChars) break
+            out.append(objNum).append(" 0 obj\n").append(body).append("\nendobj\n")
+        }
     }
 
     private fun parseFontDictBindings(
@@ -784,7 +864,11 @@ object FileTextExtractor {
                         val name = lastFontName
                         activeFontCMap = if (name != null) fontCMaps[name].orEmpty() else emptyMap()
                         i += 2
-                    } else if (i + 1 < n && (content[i + 1] == 'd' || content[i + 1] == 'D' || content[i + 1] == '*')) {
+                    } else if (i + 1 < n &&
+                        (content[i + 1] == 'd' || content[i + 1] == 'D' || content[i + 1] == '*' || content[i + 1] == 'm') &&
+                        (i == 0 || isPdfDelimiterOrWs(content[i - 1])) &&
+                        (i + 2 >= n || isPdfDelimiterOrWs(content[i + 2]))
+                    ) {
                         if (out.isNotEmpty() && !out[out.length - 1].isWhitespace()) out.append(' ')
                         i += 2
                     } else {

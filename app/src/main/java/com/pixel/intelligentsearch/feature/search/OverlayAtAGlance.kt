@@ -309,7 +309,7 @@ internal fun GlanceCard(
         Column(
             modifier = cardWidthModifier
                 .clip(GlanceCardShape)
-                .materialYouGeminiPlate(cornerRadius = GLANCE_CARD_RADIUS, alpha = plateAlpha)
+                .materialYouGeminiPlate(cornerRadius = GLANCE_CARD_RADIUS, alpha = plateAlpha, isPaused = isPaused)
                 .geminiPlateIdleFlow(idle = !isPaused, alpha = plateAlpha)
                 .then(if (animate) Modifier.animateContentSize(ExpressiveMotionTokens.Spatial.ExpressiveDefault()) else Modifier)
                 .padding(6.dp),

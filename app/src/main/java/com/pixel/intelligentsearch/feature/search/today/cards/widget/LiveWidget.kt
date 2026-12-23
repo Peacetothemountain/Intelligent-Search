@@ -168,6 +168,7 @@ internal fun LiveWidget(
     revealed: Boolean = false,
     active: Boolean = true,
     editTitle: String? = null,
+    hiddenApps: Set<String> = emptySet(),
     onGone: @Composable (Modifier) -> Unit
 ) {
     val context = LocalContext.current
@@ -185,6 +186,9 @@ internal fun LiveWidget(
     }
     if (provider == null) {
         onGone(modifier)
+        return
+    }
+    if (provider.provider.packageName in hiddenApps) {
         return
     }
     val lifecycleOwner = LocalLifecycleOwner.current

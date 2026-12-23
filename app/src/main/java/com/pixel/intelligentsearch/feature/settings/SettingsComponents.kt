@@ -557,7 +557,8 @@ fun SettingsRowToggle(
                     checked = isChecked,
                     onCheckedChange = { next -> applyToggle(next) },
                     label = title,
-                    enabled = enabled
+                    enabled = enabled,
+                    playHaptic = false
                 )
             }
         }

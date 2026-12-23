@@ -310,7 +310,8 @@ internal fun OverlaySearchBar(s: OverlayScope, isPaused: Boolean = LocalOverlayP
                 // interior, light tone pooling along the bottom edge, ambient rim glow, bottom bevel
                 .materialYouGeminiPlate(
                     cornerRadius = { searchBarCornerRadiusState.value },
-                    alpha = pillAlpha(settingsState.pillOpacity)
+                    alpha = pillAlpha(settingsState.pillOpacity),
+                    isPaused = isPaused
                 )
                 // While the bar sits idle, that bottom light flows gently once the opening spring has settled.
                 .geminiPlateIdleFlow(

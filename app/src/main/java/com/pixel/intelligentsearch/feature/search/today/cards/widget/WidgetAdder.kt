@@ -48,8 +48,34 @@ private const val BIND_REFUSED = "To add this card, tap Create when Android asks
 private const val SETUP_CANCELED = "To add this card, finish setting up the widget."
 private const val CANT_ADD = "This widget can't be added right now."
 
-/** The request code for a setup page Android opens for the host; its answer isn't read (see [startForHost]). */
-private const val REQUEST_HOST_SETUP = 0x15D1
+/** Request codes for host-started widget configuration pages bridged via [HostWidgetConfigureBridge]. */
+internal const val REQUEST_HOST_ADD_SETUP = 0x15D1
+internal const val REQUEST_HOST_RECONFIG_SETUP = 0x15D3
+
+/**
+ * Activity bridge delivering [Activity.onActivityResult] outcomes for host-started non-exported widget
+ * configure pages ([AppWidgetHost.startAppWidgetConfigureActivityForResult]), buffering results across
+ * Activity recreation until Compose re-attaches.
+ */
+internal interface HostWidgetConfigureBridge {
+    fun registerHostWidgetConfigureCallback(requestCode: Int, callback: (Boolean) -> Unit): () -> Unit
+}
+
+/** Explicit Android 14-17 BAL opt-in options for host-started widget configure activities. */
+internal fun hostConfigureOptions(): android.os.Bundle? =
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        val mode = if (android.os.Build.VERSION.SDK_INT >= 36) {
+            android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+        } else {
+            @Suppress("DEPRECATION")
+            android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+        }
+        android.app.ActivityOptions.makeBasic()
+            .setPendingIntentBackgroundActivityStartMode(mode)
+            .toBundle()
+    } else {
+        null
+    }
 
 /**
  * Adds an app card from a [WidgetChoice]: binds a new widget to Discover's host, asking Android's "allow to create
@@ -82,6 +108,13 @@ internal fun rememberWidgetAdder(
     flow.configureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         flow.onConfigured(it.resultCode == Activity.RESULT_OK)
     }
+    DisposableEffect(context, flow) {
+        val bridge = context.findActivity() as? HostWidgetConfigureBridge
+        val unregister = bridge?.registerHostWidgetConfigureCallback(REQUEST_HOST_ADD_SETUP) { ok ->
+            flow.onConfigured(ok)
+        }
+        onDispose { unregister?.invoke() }
+    }
     DisposableEffect(flow) {
         onDispose {
             // Keep pendingId across config-change and background Activity recreations while Android's bind/configure
@@ -113,6 +146,18 @@ internal fun rememberWidgetSetup(onLaunched: () -> Unit = {}): (widgetId: Int) -
         val cards = androidWidgetCards(context)
         if (result.resultCode == Activity.RESULT_OK) cards.setupDone(id) else cards.refresh(listOf(id))
     }
+    DisposableEffect(context, pending) {
+        val bridge = context.findActivity() as? HostWidgetConfigureBridge
+        val unregister = bridge?.registerHostWidgetConfigureCallback(REQUEST_HOST_RECONFIG_SETUP) { ok ->
+            val id = pending.intValue
+            pending.intValue = 0
+            if (id != 0) {
+                val cards = androidWidgetCards(context)
+                if (ok) cards.setupDone(id) else cards.refresh(listOf(id))
+            }
+        }
+        onDispose { unregister?.invoke() }
+    }
     return remember(context, launcher) {
         { widgetId: Int ->
             scope.launch {
@@ -129,8 +174,15 @@ internal fun rememberWidgetSetup(onLaunched: () -> Unit = {}): (widgetId: Int) -
                     else -> {
                         pending.intValue = widgetId
                         if (!launchWaiting(context, launcher, configureIntent(widgetId, configure))) {
-                            pending.intValue = 0
-                            if (startForHost(context, cards.host, widgetId)) launched.value()
+                            val hasBridge = context.findActivity() is HostWidgetConfigureBridge
+                            if (startForHost(context, cards.host, widgetId, REQUEST_HOST_RECONFIG_SETUP)) {
+                                if (!hasBridge) {
+                                    pending.intValue = 0
+                                    launched.value()
+                                }
+                            } else {
+                                pending.intValue = 0
+                            }
                         }
                     }
                 }
@@ -290,11 +342,14 @@ private class AdderFlow(
             if (context.findActivity() == null) clear()
             return
         }
-        // The setup page isn't open to other apps: Android opens it for the host instead but doesn't say how it ended,
-        // so the card waits for setup until the widget shows real values.
-        if (startForHost(context, cards.host, id)) {
-            setupLaunched.value()
-            finish(id, needsSetup = true)
+        // The setup page isn't exported to other apps: ask Android to open it for the host and await the
+        // bridged onActivityResult callback so Cancel releases the widget id and preserves any replaced card.
+        val hasBridge = context.findActivity() is HostWidgetConfigureBridge
+        if (startForHost(context, cards.host, id, REQUEST_HOST_ADD_SETUP)) {
+            if (!hasBridge) {
+                setupLaunched.value()
+                finish(id, needsSetup = true)
+            }
         } else {
             fail(id, CANT_ADD)
         }
@@ -342,15 +397,15 @@ private fun launchWaiting(context: Context, launcher: ActivityResultLauncher<Int
 }
 
 /**
- * Has Android open widget [widgetId]'s setup page for [host], for a page not open to other apps. Its answer goes to
- * the activity, which can't hand it on, so the caller can't tell how it ended.
+ * Has Android open widget [widgetId]'s non-exported setup page for [host]. Result is delivered back via
+ * [HostWidgetConfigureBridge] when hosted by MainActivity/DiscoverActivity.
  */
-private fun startForHost(context: Context, host: AppWidgetHost, widgetId: Int): Boolean {
+private fun startForHost(context: Context, host: AppWidgetHost, widgetId: Int, requestCode: Int): Boolean {
     val activity = context.findActivity() ?: return false
     val screen = context.waitingScreen()
     screen?.waitWhileGranting(true)
     return try {
-        host.startAppWidgetConfigureActivityForResult(activity, widgetId, 0, REQUEST_HOST_SETUP, null)
+        host.startAppWidgetConfigureActivityForResult(activity, widgetId, 0, requestCode, hostConfigureOptions())
         true
     } catch (_: Exception) {
         screen?.waitWhileGranting(false)

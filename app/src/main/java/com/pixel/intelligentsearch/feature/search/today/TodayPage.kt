@@ -531,6 +531,16 @@ private class TodayPageState(
     val hasCountdown: Boolean by derivedStateOf { countdown != null }
     val hasTomorrow: Boolean by derivedStateOf { alarmTomorrow != null || tomorrowWeather != null || tomorrowEvent != null }
 
+    fun isHiddenAppCard(spec: CardSpec): Boolean {
+        if (spec.kind != CardKind.APP) return false
+        val hidden = hiddenApps
+        if (hidden.isEmpty()) return false
+        val providerPkg = spec.provider?.let { android.content.ComponentName.unflattenFromString(it)?.packageName }
+        if (providerPkg != null && providerPkg in hidden) return true
+        val dataPkg = appsState.value[spec.widgetId]?.packageName
+        return !dataPkg.isNullOrEmpty() && dataPkg in hidden
+    }
+
     fun baseShown(spec: CardSpec): Boolean = when (spec.kind) {
         CardKind.UP_NEXT, CardKind.REST_OF_DAY, CardKind.DAY_ARC_DIAL -> upNextOn
         CardKind.WEATHER, CardKind.WEATHER_DIAL -> weatherOn
@@ -540,7 +550,7 @@ private class TodayPageState(
         CardKind.PHONE -> phoneOn
         CardKind.LEFT_OFF -> leftOffOn
         CardKind.WORD, CardKind.YEAR -> extrasOn
-        CardKind.APP -> spec.form == CardForm.CARD || spec.widgetId in appsState.value
+        CardKind.APP -> !isHiddenAppCard(spec) && (spec.form == CardForm.CARD || spec.widgetId in appsState.value)
         CardKind.SITE -> spec.url in sitesState.value
     }
 
@@ -781,8 +791,11 @@ internal fun TodayPage(
     pageState.refreshToken = refreshToken
 
     val widgetIds = remember(cardLayout.cards) { cardLayout.cards.filter { it.kind == CardKind.APP }.map { it.widgetId }.toSet() }
-    val shapedWidgetIds = remember(cardLayout.cards) {
-        cardLayout.cards.filter { it.kind == CardKind.APP && it.form == CardForm.SHAPE }.map { it.widgetId }.toSet()
+    val shapedWidgetIds = remember(cardLayout.cards, hiddenApps) {
+        cardLayout.cards
+            .filter { it.kind == CardKind.APP && it.form == CardForm.SHAPE && !pageState.isHiddenAppCard(it) }
+            .map { it.widgetId }
+            .toSet()
     }
     val siteUrls = remember(cardLayout.cards) { cardLayout.cards.mapNotNull { it.url }.toSet() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1139,7 +1152,7 @@ internal fun TodayPage(
             LocalTodayNow provides pageState.readNow
         ) {
             ConfettiHost {
-                ProvideAmbientBudget {
+                ProvideAmbientBudget(active = !editState.editing) {
                     val pullToRefreshState = rememberPullToRefreshState()
                     PullToRefreshBox(
                         isRefreshing = refreshing,
@@ -1399,7 +1412,7 @@ internal fun TodayPage(
             state = editState,
             layout = cardLayout,
             onLayoutChange = cardStore::update,
-            widgetChoices = { widgets.choices() },
+            widgetChoices = { widgets.choices().filterNot { it.packageName in hiddenApps } },
             onAddWidget = addWidget,
             onAddSite = { input, form, shape, replaceCardId ->
                 addNormalizedSiteCard(
@@ -1466,7 +1479,10 @@ internal fun TodayPage(
 @Composable
 private fun AppIconsObserver(state: TodayPageState, context: Context) {
     val packages by remember(state) {
-        derivedStateOf { state.appsState.value.values.map { it.packageName }.toSet() }
+        derivedStateOf {
+            val hidden = state.hiddenApps
+            state.appsState.value.values.map { it.packageName }.filterNot { it in hidden }.toSet()
+        }
     }
     LaunchedEffect(packages, context) {
         state.appIcons = if (packages.isEmpty()) {
@@ -1832,6 +1848,7 @@ private fun TodayCardSlot(
                 revealed = isRevealed,
                 active = state.active,
                 editTitle = editTitle,
+                hiddenApps = state.hiddenApps,
                 onGone = { _ ->
                     val gone = state.appsState.value[spec.widgetId]?.copy(state = AppCardState.REMOVED)
                         ?: AppCardData(spec.widgetId, "", "App", "", 0xFF8A8A8A.toInt(), AppCardState.REMOVED, null, 0L)
@@ -1839,7 +1856,7 @@ private fun TodayCardSlot(
                     AppCardBox(
                         gone,
                         null,
-                        modifier = modifier.cardTapAction(spec, content, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget, name = spec.private),
+                        modifier = modifier.cardTapAction(spec, content, state, editState, covered, onSearch, onReveal, onRemove, onSetupWidget, name = true),
                         private = spec.private,
                         revealed = isRevealed,
                         editTitle = editTitle
@@ -2215,10 +2232,14 @@ private fun Modifier.namedCard(
     state: TodayPageState,
     editState: DiscoverEditState,
     covered: Boolean,
-    content: ShapedContent? = null
+    content: ShapedContent? = null,
+    is24Hour: Boolean = false
 ): Modifier = semantics {
     val name = cardLabel(if (covered) spec else spec.copy(private = false), state.appsState.value, state.sitesState.value)
-    contentDescription = if (covered || content == null) name else listOfNotNull(name, shapedSpoken(content)).joinToString(", ")
+    contentDescription = if (covered || content == null) name else listOfNotNull(
+        name,
+        shapedSpoken(content, nowMs = state.readNow(), is24Hour = is24Hour)
+    ).joinToString(", ")
     customActions = listOf(
         CustomAccessibilityAction("Edit Discover") {
             editState.enter(spec.id)
@@ -2241,10 +2262,12 @@ private fun Modifier.cardTapAction(
     name: Boolean = true
 ): Modifier {
     val context = LocalContext.current
-    val said = if (name) namedCard(spec, state, editState, covered, content) else this
+    val is24Hour = rememberIs24HourFormat()
+    val said = if (name) namedCard(spec, state, editState, covered, content, is24Hour) else this
     val appState = (content as? ShapedContent.App)?.data?.state
     if (!covered && !opensSomething(content) && appState != AppCardState.REMOVED && appState != AppCardState.SETUP) return said
-    return said.bouncyClickable {
+    val tapLabel = if (!covered && appState == AppCardState.REMOVED) "Remove card" else null
+    return said.bouncyClickable(onClickLabel = tapLabel) {
         when {
             covered -> onReveal(spec)
             content is ShapedContent.App && content.data.state == AppCardState.REMOVED -> onRemove(spec)

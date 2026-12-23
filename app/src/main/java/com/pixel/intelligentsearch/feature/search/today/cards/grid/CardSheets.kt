@@ -298,8 +298,8 @@ private fun OrganizeSheet(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    // Partition strictly by state.shown(spec) so Settings-off cards never appear as reorderable ghost rows.
-    val visibleCards = remember(layout.cards, state.partStatuses) {
+    // Partition strictly by state.shown(spec) so Settings-off or hidden-app cards never appear as reorderable ghost rows.
+    val visibleCards = remember(layout.cards, state.partStatuses, state.shown) {
         layout.cards.filter { state.shown(it) }
     }
     val offBuiltInKinds = remember(layout.cards, layout.hidden, state.partStatuses) {

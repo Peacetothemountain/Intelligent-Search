@@ -50,12 +50,16 @@ internal fun iconBitmap(context: Context, packageName: String, dp: Int = ICON_DP
     return draw(drawable, px)
 }
 
-private fun draw(drawable: Drawable, px: Int): Bitmap {
+private fun draw(drawable: Drawable, px: Int): Bitmap? {
     val bitmap = createBitmap(px, px)
-    val canvas = Canvas(bitmap)
-    drawable.mutate().setBounds(0, 0, px, px)
-    drawable.draw(canvas)
-    return bitmap
+    return runCatching {
+        val canvas = Canvas(bitmap)
+        drawable.mutate().setBounds(0, 0, px, px)
+        drawable.draw(canvas)
+        bitmap
+    }.onFailure {
+        bitmap.recycle()
+    }.getOrNull()
 }
 
 /**

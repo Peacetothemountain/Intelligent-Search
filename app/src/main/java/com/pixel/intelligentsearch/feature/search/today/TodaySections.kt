@@ -978,6 +978,7 @@ internal fun ControlTile(
                     }
                 )
                 .semantics {
+                    contentDescription = label
                     if (state != null) {
                         if (opens) stateDescription = if (on) "On" else "Off" else toggleableState = ToggleableState(on)
                     }
@@ -992,13 +993,12 @@ internal fun ControlTile(
                     tint = animatedInk,
                     animate = animate,
                     replayTick = replayTick,
-                    scale = { bounceState?.iconScale ?: 1f },
-                    modifier = Modifier.semantics { contentDescription = label }
+                    scale = { bounceState?.iconScale ?: 1f }
                 )
             } else {
                 Icon(
                     icon,
-                    contentDescription = label,
+                    contentDescription = null,
                     tint = animatedInk,
                     modifier = Modifier
                         .size(24.dp)

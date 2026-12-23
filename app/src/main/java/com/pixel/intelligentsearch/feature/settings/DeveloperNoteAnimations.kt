@@ -904,7 +904,7 @@ private fun LoopBar(time: () -> Float, animateIdleFlow: Boolean, modifier: Modif
                     shape = barShape
                     clip = true
                 }
-                .materialYouGeminiPlate(cornerRadius = corner)
+                .materialYouGeminiPlate(cornerRadius = corner, isPaused = !animateIdleFlow)
                 .geminiPlateIdleFlow(idle = typedCount == 0 && animateIdleFlow, motion = IdleFlowMotion.SearchBar)
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically

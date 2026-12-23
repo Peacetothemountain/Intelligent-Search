@@ -231,7 +231,7 @@ private fun MiniSearchBar(modifier: Modifier = Modifier, content: @Composable Ro
             .fillMaxWidth()
             .height(BAR_HEIGHT)
             .clip(CircleShape)
-            .materialYouGeminiPlate(cornerRadius = BAR_HEIGHT / 2)
+            .materialYouGeminiPlate(cornerRadius = BAR_HEIGHT / 2, isPaused = true)
             .padding(horizontal = BAR_INSET),
         verticalAlignment = Alignment.CenterVertically,
         content = content

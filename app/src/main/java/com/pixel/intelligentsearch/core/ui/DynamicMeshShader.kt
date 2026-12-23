@@ -368,8 +368,9 @@ private fun androidx.compose.ui.graphics.MeshGradientScope.configureUnderLitMesh
 @Composable
 fun Modifier.materialYouGeminiPlate(
     cornerRadius: androidx.compose.ui.unit.Dp,
-    alpha: Float = 1f
-): Modifier = materialYouGeminiPlate(cornerRadius = { cornerRadius }, alpha = alpha)
+    alpha: Float = 1f,
+    isPaused: Boolean = false
+): Modifier = materialYouGeminiPlate(cornerRadius = { cornerRadius }, alpha = alpha, isPaused = isPaused)
 
 /**
  * Small checkout/return pool for compiled AGSL [RuntimeShader]s paired with their [ShaderBrush], so distinct mounted
@@ -460,10 +461,11 @@ private data class GeminiPlateColors(
 @Composable
 fun Modifier.materialYouGeminiPlate(
     cornerRadius: () -> androidx.compose.ui.unit.Dp,
-    alpha: Float = 1f
+    alpha: Float = 1f,
+    isPaused: Boolean = false
 ): Modifier {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-        return this.materialYouEdgeGlowMesh(alpha = alpha)
+        return this.materialYouEdgeGlowMesh(alpha = alpha, isPaused = isPaused)
     }
     val scheme = MaterialTheme.colorScheme
     val plateColors = remember(scheme) {
@@ -514,7 +516,7 @@ fun Modifier.materialYouGeminiPlate(
     }
 
     val pooled = rememberPooledRuntimeShader(GeminiPlateShaders.pool)
-        ?: return this.materialYouEdgeGlowMesh(alpha = alpha)
+        ?: return this.materialYouEdgeGlowMesh(alpha = alpha, isPaused = isPaused)
     val shader = pooled.shader
     val brush = pooled.brush
     val density = androidx.compose.ui.platform.LocalDensity.current

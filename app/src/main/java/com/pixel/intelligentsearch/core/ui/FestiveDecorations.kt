@@ -2,8 +2,7 @@ package com.pixel.intelligentsearch.core.ui
 
 import android.os.Build
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -330,19 +331,21 @@ fun FestiveChristmasTree(
     var sparkleStartPhase by remember { mutableFloatStateOf(-10f) }
     var windowCenter by remember { mutableStateOf(Offset.Unspecified) }
 
+    val currentOnTap by rememberUpdatedState(onTap)
     val visibilityMod = Modifier.onGloballyPositioned { coords ->
         val bounds = coords.boundsInWindow()
         onScreen = bounds.width > 0f && bounds.height > 0f
-        if (onTap != null) windowCenter = bounds.center
+        if (currentOnTap != null) windowCenter = bounds.center
     }
+    // Decorative tap-to-sparkle uses raw pointerInput rather than clickable so clearAndSetSemantics keeps the
+    // tree hidden from TalkBack and avoids adding an unmarked keyboard Tab stop on festive headers.
     val interactionMod = if (onTap != null) {
-        visibilityMod.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null
-        ) {
-            sparkleStartPhase = phase.floatValue
-            PixelHapticEngine.playButtonTap(context, view)
-            if (windowCenter != Offset.Unspecified) onTap(windowCenter)
+        visibilityMod.pointerInput(Unit) {
+            detectTapGestures {
+                sparkleStartPhase = phase.floatValue
+                PixelHapticEngine.playButtonTap(context, view)
+                if (windowCenter != Offset.Unspecified) currentOnTap?.invoke(windowCenter)
+            }
         }
     } else {
         visibilityMod

@@ -81,12 +81,15 @@ fun GoogleMessagesSwitch(
     modifier: Modifier = Modifier,
     /** What the switch turns on and off, for TalkBack ("Contacts, on, switch"). */
     label: String? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    /** Set false when an enclosing toggle row owns debouncing and toggle haptics. */
+    playHaptic: Boolean = true
 ) {
     val effectiveInteractionSource = remember { MutableInteractionSource() }
     val isPressed by effectiveInteractionSource.collectIsPressedAsState()
     val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
     val currentChecked by rememberUpdatedState(checked)
+    val currentPlayHaptic by rememberUpdatedState(playHaptic)
     val context = LocalContext.current
     val view = LocalView.current
     val sensoryEngine = remember(context) { runCatching { TactileSonicEngine.get(context) }.getOrNull() }
@@ -194,7 +197,7 @@ fun GoogleMessagesSwitch(
                 indication = null,
                 enabled = true,
                 onClick = {
-                    sensoryEngine?.toggle(view)
+                    if (currentPlayHaptic) sensoryEngine?.toggle(view)
                     currentOnCheckedChange?.invoke(!currentChecked)
                 }
             )
@@ -203,10 +206,10 @@ fun GoogleMessagesSwitch(
                     onDragStart = { dragAccumulator = 0f },
                     onDragEnd = {
                         if (dragAccumulator > dragThresholdPx && !currentChecked) {
-                            sensoryEngine?.toggle(view)
+                            if (currentPlayHaptic) sensoryEngine?.toggle(view)
                             currentOnCheckedChange?.invoke(true)
                         } else if (dragAccumulator < -dragThresholdPx && currentChecked) {
-                            sensoryEngine?.toggle(view)
+                            if (currentPlayHaptic) sensoryEngine?.toggle(view)
                             currentOnCheckedChange?.invoke(false)
                         }
                         dragAccumulator = 0f

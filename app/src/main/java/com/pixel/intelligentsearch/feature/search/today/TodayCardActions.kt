@@ -197,7 +197,11 @@ internal fun opensSomething(content: ShapedContent): Boolean =
  * What a card in a shape shows, in words: TalkBack can't see the drawing, so the card says its values after its name.
  * Null when it shows nothing its name doesn't say.
  */
-internal fun shapedSpoken(content: ShapedContent): String? {
+internal fun shapedSpoken(
+    content: ShapedContent,
+    nowMs: Long = System.currentTimeMillis(),
+    is24Hour: Boolean = false
+): String? {
     fun said(vararg parts: String?): String? = parts.filterNot { it.isNullOrBlank() }.joinToString(", ").takeIf { it.isNotEmpty() }
     return when (content) {
         is ShapedContent.Weather -> said(content.temperature, content.headline)
@@ -213,12 +217,25 @@ internal fun shapedSpoken(content: ShapedContent): String? {
         is ShapedContent.CatchUp -> said(if (content.count == 1) "1 new" else "${content.count} new", content.who)
         is ShapedContent.Search -> said(content.query)
         is ShapedContent.Tomorrow -> said(content.day, content.spokenTemperatures, content.detail)
-        is ShapedContent.App -> content.data.model?.let { model ->
-            when (model.layout) {
-                SnapLayout.HERO -> said(model.hero, model.labels.firstOrNull())
-                SnapLayout.LIST -> said(model.title, *model.rows.take(3).map { said(it.name, it.value, it.change) }.toTypedArray())
-                SnapLayout.MONTH -> said(model.title, model.day.takeIf { it > 0 }?.toString())
-                SnapLayout.CLOCK -> said(model.labels.firstOrNull())
+        is ShapedContent.App -> when (content.data.state) {
+            AppCardState.REMOVED -> "app removed"
+            else -> content.data.model?.let { model ->
+                when (model.layout) {
+                    SnapLayout.HERO -> said(model.hero, model.labels.firstOrNull())
+                    SnapLayout.LIST -> if (model.rows.isEmpty()) {
+                        said(model.title, "All done")
+                    } else {
+                        said(model.title, *model.rows.take(3).map { said(it.name, it.value, it.change) }.toTypedArray())
+                    }
+                    SnapLayout.MONTH -> said(model.title, model.day.takeIf { it > 0 }?.toString())
+                    SnapLayout.CLOCK -> {
+                        val zt = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.systemDefault())
+                        said(
+                            com.pixel.intelligentsearch.core.util.Durations.timeOfDay(zt.hour, zt.minute, is24Hour),
+                            model.labels.firstOrNull()
+                        )
+                    }
+                }
             }
         }
         is ShapedContent.Site -> if (content.data.failed) "not updated" else null

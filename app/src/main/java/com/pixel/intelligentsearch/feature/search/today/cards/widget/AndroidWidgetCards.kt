@@ -22,10 +22,13 @@ import android.os.Message
 import android.os.Messenger
 import android.os.Process
 import android.os.RemoteException
+import android.os.SystemClock
 import android.os.TransactionTooLargeException
 import android.util.SizeF
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.asImageBitmap
+import com.pixel.intelligentsearch.core.data.SettingsManager
+import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardData
 import com.pixel.intelligentsearch.feature.search.today.cards.AppCardState
 import com.pixel.intelligentsearch.feature.search.today.cards.WidgetCards
@@ -201,10 +204,13 @@ internal class AndroidWidgetCards(
     private var readerDeathRetries = 0
     private var deferredRetryScheduled = false
     private var viewsRebindScheduled = false
+    private var readerWasConnected = false
+    private var lastConnectedUnbindElapsedMs = 0L
+    private var pendingBindMode: ReaderMode = ReaderMode.NONE
 
     private val retryDeferred = Runnable {
         deferredRetryScheduled = false
-        if (liveOn || deferred.isEmpty()) return@Runnable
+        if ((liveOn && !hostListening) || deferred.isEmpty()) return@Runnable
         val ids = deferred.toList()
         deferred.clear()
         refreshNow(ids)
@@ -212,13 +218,18 @@ internal class AndroidWidgetCards(
 
     private val delayedViewsBind = Runnable {
         viewsRebindScheduled = false
-        if (liveOn && readerMode == ReaderMode.NONE && pendingRemoteViews.isNotEmpty()) {
-            bind(ReaderMode.VIEWS)
+        val targetMode = pendingBindMode
+        pendingBindMode = ReaderMode.NONE
+        if (readerMode != ReaderMode.NONE) return@Runnable
+        when (targetMode) {
+            ReaderMode.VIEWS -> if (liveOn && pendingRemoteViews.isNotEmpty()) bindNow(ReaderMode.VIEWS)
+            ReaderMode.HOST -> if (!liveOn && awaiting.isNotEmpty()) bindNow(ReaderMode.HOST)
+            ReaderMode.NONE -> if (liveOn && pendingRemoteViews.isNotEmpty()) bindNow(ReaderMode.VIEWS)
         }
     }
 
     private fun scheduleDeferredRetry() {
-        if (liveOn || deferred.isEmpty() || deferredRetryScheduled) return
+        if ((liveOn && !hostListening) || deferred.isEmpty() || deferredRetryScheduled) return
         if (readerDeathRetries >= 2) return
         readerDeathRetries++
         deferredRetryScheduled = true
@@ -369,11 +380,12 @@ internal class AndroidWidgetCards(
     override suspend fun choices(): List<WidgetChoice> {
         ensurePackageWatcherRegistered()
         val excluded = snapshotVerdicts()
+        val hiddenApps = SettingsManager.storedPrefs(app)[SettingsManager.HIDDEN_APPS]
         val epoch = packageEpoch.get()
         synchronized(choicesCacheLock) {
             val existing = cachedChoices
             if (existing != null && cachedChoicesEpoch == epoch && cachedChoicesVerdicts == excluded) {
-                return existing
+                return if (hiddenApps.isEmpty()) existing else existing.filterNot { it.packageName in hiddenApps }
             }
         }
         val computed = withContext(Dispatchers.IO) {
@@ -418,7 +430,7 @@ internal class AndroidWidgetCards(
                 cachedChoicesVerdicts = excluded
             }
         }
-        return computed
+        return if (hiddenApps.isEmpty()) computed else computed.filterNot { it.packageName in hiddenApps }
     }
 
     /** Widget ids allocated for an add that hasn't finished: [keepOnly] leaves them be. */
@@ -550,9 +562,14 @@ internal class AndroidWidgetCards(
 
     private fun refreshNow(ids: List<Int>) {
         val pm = app.packageManager
+        val hiddenApps = SettingsManager.storedPrefs(app)[SettingsManager.HIDDEN_APPS]
         val toRead = ArrayList<Pair<Int, AppWidgetProviderInfo>>()
         for (id in ids) {
             val info = runCatching { manager.getAppWidgetInfo(id) }.getOrNull()
+            if (info != null && info.provider.packageName in hiddenApps) {
+                // Keep hidden apps' persisted widget records untouched without refreshing or marking removed.
+                continue
+            }
             val installed = info != null && runCatching { pm.getApplicationInfo(info.provider.packageName, 0) }.isSuccess
             val record = records[id]
             if (info == null || !installed) {
@@ -637,6 +654,7 @@ internal class AndroidWidgetCards(
                     // Wait past WidgetReaderService.onDestroy()'s Process.killProcess so the fresh bind isn't torn down.
                     if (!viewsRebindScheduled) {
                         viewsRebindScheduled = true
+                        pendingBindMode = ReaderMode.VIEWS
                         worker.postDelayed(delayedViewsBind, 450L)
                     }
                 } else if (!viewsRebindScheduled) {
@@ -721,17 +739,36 @@ internal class AndroidWidgetCards(
         } catch (_: TransactionTooLargeException) {
             // Drop an oversized single RemoteViews payload without disrupting other cards' reads.
         } catch (_: RemoteException) {
-            unbind(deferAwaiting = !liveOn)
-            if (!liveOn) scheduleDeferredRetry()
+            val canRetryNow = !(liveOn && !hostListening)
+            unbind(deferAwaiting = true)
+            if (canRetryNow) scheduleDeferredRetry()
         }
     }
 
     private fun bind(mode: ReaderMode) {
         if (connection != null) return
+        val lastKill = lastConnectedUnbindElapsedMs
+        if (lastKill > 0L) {
+            val elapsed = SystemClock.elapsedRealtime() - lastKill
+            if (elapsed in 0L until 450L) {
+                pendingBindMode = mode
+                if (!viewsRebindScheduled) {
+                    viewsRebindScheduled = true
+                    worker.postDelayed(delayedViewsBind, 450L - elapsed)
+                }
+                return
+            }
+        }
+        bindNow(mode)
+    }
+
+    private fun bindNow(mode: ReaderMode) {
+        if (connection != null) return
         readerMode = mode
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                 if (connection !== this || service == null) return
+                readerWasConnected = true
                 readerDeathRetries = 0
                 val r = Messenger(service)
                 reader = r
@@ -752,17 +789,19 @@ internal class AndroidWidgetCards(
             override fun onServiceDisconnected(name: ComponentName?) {
                 if (connection === this) {
                     reader = null
-                    if (!liveOn && awaiting.isNotEmpty()) {
+                    if (awaiting.isNotEmpty()) {
+                        val canRetryNow = !(liveOn && !hostListening)
                         unbind(deferAwaiting = true)
-                        scheduleDeferredRetry()
+                        if (canRetryNow) scheduleDeferredRetry()
                     }
                 }
             }
 
             override fun onBindingDied(name: ComponentName?) {
                 if (connection === this) {
+                    val canRetryNow = !(liveOn && !hostListening)
                     unbind(deferAwaiting = true)
-                    if (!liveOn) scheduleDeferredRetry()
+                    if (canRetryNow) scheduleDeferredRetry()
                 }
             }
 
@@ -799,7 +838,10 @@ internal class AndroidWidgetCards(
         worker.removeCallbacks(grace)
         worker.removeCallbacks(delayedViewsBind)
         viewsRebindScheduled = false
+        pendingBindMode = ReaderMode.NONE
         val wasHostMode = connection != null && readerMode == ReaderMode.HOST
+        val wasConnected = readerWasConnected
+        readerWasConnected = false
         val conn = connection
         connection = null
         reader = null
@@ -811,7 +853,10 @@ internal class AndroidWidgetCards(
         }
         if (deferAwaiting && awaiting.isNotEmpty()) deferred.addAll(awaiting)
         awaiting.clear()
-        if (conn != null) runCatching { app.unbindService(conn) }
+        if (conn != null) {
+            if (wasConnected) lastConnectedUnbindElapsedMs = SystemClock.elapsedRealtime()
+            runCatching { app.unbindService(conn) }
+        }
         return wasHostMode
     }
 

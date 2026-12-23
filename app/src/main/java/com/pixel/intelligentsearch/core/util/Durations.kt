@@ -135,11 +135,25 @@ object Durations {
     private fun formatter(is24Hour: Boolean, locale: Locale): DateTimeFormatter =
         timeFormatters.getOrPut(locale to is24Hour) {
             val localized = DateTimeFormatterBuilder.getLocalizedDateTimePattern(null, FormatStyle.SHORT, IsoChronology.INSTANCE, locale)
-            val usesTwelveHours = localized.contains('h') || localized.contains('K')
+            val usesTwelveHours = hasUnquoted12HourSymbol(localized)
             if (is24Hour != usesTwelveHours) DateTimeFormatter.ofPattern(localized.replace('\u202F', ' '), locale)
             else otherClockFormatter(is24Hour, locale)
                 ?: DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a", locale)
         }
+
+    /** True if [pattern] contains an unquoted 12-hour symbol (`h` or `K`), ignoring quoted literals like French `'h'`. */
+    private fun hasUnquoted12HourSymbol(pattern: String): Boolean {
+        var inQuote = false
+        for (i in 0 until pattern.length) {
+            val ch = pattern[i]
+            if (ch == '\'') {
+                inQuote = !inQuote
+            } else if (!inQuote && (ch == 'h' || ch == 'K')) {
+                return true
+            }
+        }
+        return false
+    }
 
     /**
      * The time on the clock [locale] doesn't use by default, as its region writes it: Japanese 12-hour time puts the

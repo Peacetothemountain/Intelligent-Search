@@ -51,7 +51,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -135,12 +135,18 @@ internal fun <T : Any> PreviewSheet(
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(start = 24.dp, end = 24.dp, top = 0.dp, bottom = 20.dp)
             ) {
-                // The handle: drags the sheet down, and closes it for TalkBack (48 dp minimum interactive target).
+                // The handle: drags the sheet down, and closes it on tap or TalkBack activation (48 dp target).
                 Box(
                     Modifier
                         .align(Alignment.CenterHorizontally)
                         .size(48.dp)
-                        .semantics { contentDescription = "Close sheet"; onClick("Close") { onDismiss(); true } },
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Button,
+                            onClickLabel = "Close"
+                        ) { onDismiss() }
+                        .semantics { contentDescription = "Close sheet" },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(Modifier.size(32.dp, 4.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(2.dp)))

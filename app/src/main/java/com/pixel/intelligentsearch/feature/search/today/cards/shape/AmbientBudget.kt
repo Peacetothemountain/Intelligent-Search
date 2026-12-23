@@ -8,7 +8,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.pixel.intelligentsearch.core.ui.rememberAnimationsEnabled
 import com.pixel.intelligentsearch.feature.search.today.LoopReader
@@ -33,6 +35,7 @@ private const val AMBIENT_FRAME_MS = 1000f / 60f
 @Stable
 internal class AmbientBudget(val slots: Int = MAX_AMBIENT) {
     private val asking = mutableStateListOf<Any>()
+    var active by mutableStateOf(true)
 
     /** Puts [owner] in line for a slot (once). */
     fun request(owner: Any) {
@@ -56,8 +59,9 @@ internal val LocalAmbientBudget = staticCompositionLocalOf<AmbientBudget?> { nul
 
 /** Gives [content] one [AmbientBudget] for all of its cards. Discover's page wraps its grid in this. */
 @Composable
-internal fun ProvideAmbientBudget(content: @Composable () -> Unit) {
+internal fun ProvideAmbientBudget(active: Boolean = true, content: @Composable () -> Unit) {
     val budget = remember { AmbientBudget() }
+    budget.active = active
     CompositionLocalProvider(LocalAmbientBudget provides budget, content = content)
 }
 
@@ -72,7 +76,7 @@ internal fun rememberAmbientTime(wants: Boolean, onScreen: Boolean): LoopReader?
     val animate by rememberAnimationsEnabled()
     val powerSave by rememberPowerSaveMode()
     val owner = remember { Any() }
-    val asking = budget != null && wants && onScreen && animate && !powerSave
+    val asking = budget != null && budget.active && wants && onScreen && animate && !powerSave
     DisposableEffect(budget, asking) {
         if (asking) budget.request(owner)
         onDispose { budget?.release(owner) }

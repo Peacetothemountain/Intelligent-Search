@@ -367,7 +367,7 @@ private fun PostureRadar(
             .clip(RoundedCornerShape(RADAR_PLATE_RADIUS))
             // The overlay search bar's own plate: deep Material You interior, light pooling along the bottom edge,
             // a soft rim glow, and that bottom light gently flowing.
-            .materialYouGeminiPlate(cornerRadius = RADAR_PLATE_RADIUS)
+            .materialYouGeminiPlate(cornerRadius = RADAR_PLATE_RADIUS, isPaused = !radarAnimated)
             .geminiPlateIdleFlow(idle = radarAnimated)
             .testTag(POSTURE_RADAR_TAG)
             .clearAndSetSemantics { contentDescription = description }

@@ -502,7 +502,7 @@ fun VolumeSliderCard(
                     modifier = Modifier.clearAndSetSemantics {}
                 )
                 val sliderSteps = (safeMax - 1).coerceAtLeast(0)
-                val sliderState = remember(sliderSteps, safeMax) { SliderState(level, sliderSteps, 0f..safeMax.toFloat()) }
+                val sliderState = remember(streamType, sliderSteps, safeMax) { SliderState(level, sliderSteps, 0f..safeMax.toFloat()) }
                 LaunchedEffect(level) {
                     if (sliderState.value != level) sliderState.value = level
                 }
@@ -510,11 +510,13 @@ fun VolumeSliderCard(
                     state = sliderState,
                     onValueChange = { newValue ->
                         val stepped = newValue.roundToInt().coerceIn(0, safeMax)
+                        val steppedFloat = stepped.toFloat()
+                        sliderState.value = steppedFloat
                         if (stepped != level.toInt()) {
                             sensoryEngine?.tick(view)
                             onVolumeChange(stepped)
                         }
-                        level = stepped.toFloat()
+                        level = steppedFloat
                     },
                     modifier = Modifier.semantics {
                         contentDescription = title

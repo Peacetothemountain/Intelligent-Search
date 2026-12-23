@@ -33,7 +33,10 @@ import dagger.hilt.android.AndroidEntryPoint
 import androidx.core.graphics.drawable.toDrawable
 
 @AndroidEntryPoint
-open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.system.WaitsForPermissionGrant {
+open class MainActivity :
+    ComponentActivity(),
+    com.pixel.intelligentsearch.core.system.WaitsForPermissionGrant,
+    com.pixel.intelligentsearch.feature.search.today.cards.widget.HostWidgetConfigureBridge {
 
     @javax.inject.Inject
     lateinit var multiProfileManager: dagger.Lazy<com.pixel.intelligentsearch.core.profile.MultiProfileManager>
@@ -1464,11 +1467,33 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
         handleDiscoverWidgetConfigureResult(result.resultCode)
     }
 
+    private val hostWidgetConfigureCallbacks = mutableMapOf<Int, (Boolean) -> Unit>()
+    private val bufferedHostWidgetConfigureResults = mutableMapOf<Int, Boolean>()
+
+    override fun registerHostWidgetConfigureCallback(requestCode: Int, callback: (Boolean) -> Unit): () -> Unit {
+        hostWidgetConfigureCallbacks[requestCode] = callback
+        bufferedHostWidgetConfigureResults.remove(requestCode)?.let { ok ->
+            callback(ok)
+        }
+        return {
+            if (hostWidgetConfigureCallbacks[requestCode] === callback) {
+                hostWidgetConfigureCallbacks.remove(requestCode)
+            }
+        }
+    }
+
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_DISCOVER_HOST_WIDGET_SETUP) {
-            handleDiscoverWidgetConfigureResult(resultCode)
+        when (requestCode) {
+            REQUEST_DISCOVER_HOST_WIDGET_SETUP -> handleDiscoverWidgetConfigureResult(resultCode)
+            com.pixel.intelligentsearch.feature.search.today.cards.widget.REQUEST_HOST_ADD_SETUP,
+            com.pixel.intelligentsearch.feature.search.today.cards.widget.REQUEST_HOST_RECONFIG_SETUP -> {
+                awayGrantingAccess = false
+                val ok = resultCode == RESULT_OK
+                val cb = hostWidgetConfigureCallbacks[requestCode]
+                if (cb != null) cb(ok) else bufferedHostWidgetConfigureResults[requestCode] = ok
+            }
         }
     }
 
@@ -1554,7 +1579,13 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
             awayGrantingAccess = true
             if (runCatching { discoverWidgetConfigureLauncher.launch(configIntent) }.isSuccess) return
             val hostStarted = runCatching {
-                cards.host.startAppWidgetConfigureActivityForResult(this, widgetId, 0, REQUEST_DISCOVER_HOST_WIDGET_SETUP, null)
+                cards.host.startAppWidgetConfigureActivityForResult(
+                    this,
+                    widgetId,
+                    0,
+                    REQUEST_DISCOVER_HOST_WIDGET_SETUP,
+                    com.pixel.intelligentsearch.feature.search.today.cards.widget.hostConfigureOptions()
+                )
             }.isSuccess
             if (hostStarted) {
                 pendingDiscoverWidgetId = widgetId
@@ -1698,7 +1729,13 @@ open class MainActivity : ComponentActivity(), com.pixel.intelligentsearch.core.
                         awayGrantingAccess = true
                         if (runCatching { discoverWidgetConfigureLauncher.launch(configIntent) }.isFailure) {
                             val hostStarted = runCatching {
-                                cards.host.startAppWidgetConfigureActivityForResult(this, widgetId, 0, REQUEST_DISCOVER_HOST_WIDGET_SETUP, null)
+                                cards.host.startAppWidgetConfigureActivityForResult(
+                                    this,
+                                    widgetId,
+                                    0,
+                                    REQUEST_DISCOVER_HOST_WIDGET_SETUP,
+                                    com.pixel.intelligentsearch.feature.search.today.cards.widget.hostConfigureOptions()
+                                )
                             }.isSuccess
                             if (!hostStarted) {
                                 awayGrantingAccess = false

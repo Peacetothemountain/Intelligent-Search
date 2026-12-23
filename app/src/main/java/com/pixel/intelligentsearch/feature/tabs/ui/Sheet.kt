@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -128,7 +130,7 @@ internal fun <T : Any> PreviewSheet(
                     )
                     .graphicsLayer { translationY = slide.value * size.height + drag }
                     .matteCard(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), container = MaterialTheme.colorScheme.surfaceContainerHigh, lit = false, border = false)
-                    .clickable(remember { MutableInteractionSource() }, indication = null) { }
+                    .pointerInput(Unit) { detectTapGestures { } }
                     .semantics { this.paneTitle = paneTitle(s) }
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(start = 24.dp, end = 24.dp, top = 0.dp, bottom = 20.dp)
@@ -294,7 +296,7 @@ internal fun DialogSurface(paneTitle: String, modifier: Modifier = Modifier, con
             .widthIn(max = 560.dp)
             .fillMaxWidth()
             .matteCard(RoundedCornerShape(28.dp), container = MaterialTheme.colorScheme.surfaceContainerHigh, lit = false, border = false)
-            .clickable(remember { MutableInteractionSource() }, indication = null) { }
+            .pointerInput(Unit) { detectTapGestures { } }
             .semantics { this.paneTitle = paneTitle }
             .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp),
         content = content

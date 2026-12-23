@@ -810,6 +810,19 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                     .onSizeChanged { topRowH = it.height.toFloat() },
                 onClose = ::close, onSearch = ::setSearch, onShare = { host.share(look) }, onSave = { host.save(look) }
             )
+            if (pv.comparing) {
+                Box(
+                    Modifier
+                        .hiddenWhileBare(pv)
+                        .fillMaxWidth()
+                        .offset { IntOffset(0, (topEnd + 8.dp.toPx()).roundToInt()) }
+                        .graphicsLayer { translationY = -hide() * (topRowTop + topRowH + 40.dp.toPx()) }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Chip(Symbols.Visibility, "Comparing with your current look", chromeScheme.primaryContainer, chromeScheme.onPrimaryContainer)
+                }
+            }
             // Labels and interactive preview controls above the toolbar, each on its own opaque container.
             Column(
                 Modifier
@@ -822,9 +835,6 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (pv.comparing) {
-                    Chip(Symbols.Visibility, "Comparing with your current look", chromeScheme.primaryContainer, chromeScheme.onPrimaryContainer)
-                }
                 if (look.switchesTheme(host.phoneDark)) {
                     Chip(if (searchDark) Symbols.DarkMode else Symbols.LightMode, "Switches to ${if (searchDark) "dark" else "light"} theme", chromeScheme.primaryContainer, chromeScheme.onPrimaryContainer)
                 }
@@ -849,7 +859,7 @@ internal fun GalleryPreview(pv: PreviewController, host: PreviewHost, blurAvaila
                     isDark = effectiveDark,
                     themePeekActive = pv.peekDark != null,
                     onToggleThemePeek = { pv.peekDark = !effectiveDark },
-                    showWallpaper = wallpaper != null && !pv.search && !pv.comparing,
+                    showWallpaper = wallpaper != null && !pv.search,
                     onSetWallpaper = { host.setWallpaper(look) }
                 )
             }
@@ -1156,20 +1166,21 @@ private fun PreviewControlsStrip(
             }
         }
         if (showWallpaper) {
-            SetWallpaperButton(onSetWallpaper)
+            SetWallpaperButton(enabled = !comparing, onClick = onSetWallpaper)
         }
     }
 }
 
 /** The one control here that changes the phone itself. It only opens the sheet that asks where, and says what happens. */
 @Composable
-private fun SetWallpaperButton(onClick: () -> Unit) {
+private fun SetWallpaperButton(enabled: Boolean = true, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
+            .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
             .shadow(8.dp, RoundedCornerShape(24.dp))
             .heightIn(min = 48.dp)
-            .bouncyClickable(RoundedCornerShape(24.dp), onClick = onClick)
+            .bouncyClickable(RoundedCornerShape(24.dp), enabled = enabled, onClick = onClick)
             .background(scheme.secondaryContainer)
             .padding(horizontal = 18.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

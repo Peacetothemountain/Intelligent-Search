@@ -782,7 +782,9 @@ internal class FloatingQuickActionMenuView(
                 isFocusable = false
                 isClickable = false
             }
-            val button = FrameLayout(context).apply {
+            val button = object : FrameLayout(context) {
+                override fun getAccessibilityClassName(): CharSequence = android.widget.Button::class.java.name
+            }.apply {
                 background = circle
                 contentDescription = action.label
                 isClickable = true

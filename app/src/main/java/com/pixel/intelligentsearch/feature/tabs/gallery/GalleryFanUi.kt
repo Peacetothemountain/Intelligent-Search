@@ -319,33 +319,41 @@ internal fun SwatchFan(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val d = density.density
+                    var lastUptime = down.uptimeMillis
+                    var ended = false
                     engine.down(down.position.x / d, down.position.y / d, down.uptimeMillis)
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) {
-                            // The release speed comes from the touch input itself (the engine keeps its last tenth of a
-                            // second of travel around the rivet).
-                            val wasDrag = engine.dragging
-                            if (wasDrag) ch.consume()
-                            val tap = engine.up(ch.uptimeMillis)
-                            if (tap && !ch.isConsumed) {
-                                val i = engine.stripAt(ch.position.x / unit, ch.position.y / unit)
-                                if (i >= 0) {
-                                    tick()
-                                    engine.tap(i) { opener[0]?.invoke(it) }
-                                } else if (captionBox[0]?.contains(ch.position) == true) {
-                                    // The look's name beside the fan opens it too.
-                                    tick()
-                                    engine.tap(engine.top) { opener[0]?.invoke(it) }
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            lastUptime = ch.uptimeMillis
+                            if (!ch.pressed) {
+                                // The release speed comes from the touch input itself (the engine keeps its last tenth of a
+                                // second of travel around the rivet).
+                                val wasDrag = engine.dragging
+                                if (wasDrag) ch.consume()
+                                ended = true
+                                val tap = engine.up(ch.uptimeMillis)
+                                if (tap && !ch.isConsumed) {
+                                    val i = engine.stripAt(ch.position.x / unit, ch.position.y / unit)
+                                    if (i >= 0) {
+                                        tick()
+                                        engine.tap(i) { opener[0]?.invoke(it) }
+                                    } else if (captionBox[0]?.contains(ch.position) == true) {
+                                        // The look's name beside the fan opens it too.
+                                        tick()
+                                        engine.tap(engine.top) { opener[0]?.invoke(it) }
+                                    }
                                 }
+                                break
                             }
-                            break
+                            if (ch.positionChange() != Offset.Zero) {
+                                ch.historical.forEach { h -> engine.move(h.position.x / d, h.position.y / d, h.uptimeMillis) }
+                                if (engine.move(ch.position.x / d, ch.position.y / d, ch.uptimeMillis)) ch.consume()
+                            } else if (engine.dragging) ch.consume()
                         }
-                        if (ch.positionChange() != Offset.Zero) {
-                            ch.historical.forEach { h -> engine.move(h.position.x / d, h.position.y / d, h.uptimeMillis) }
-                            if (engine.move(ch.position.x / d, ch.position.y / d, ch.uptimeMillis)) ch.consume()
-                        } else if (engine.dragging) ch.consume()
+                    } finally {
+                        if (!ended) engine.up(lastUptime)
                     }
                 }
             }

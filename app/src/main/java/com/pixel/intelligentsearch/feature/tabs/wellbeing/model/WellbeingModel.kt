@@ -43,7 +43,9 @@ class History(
     /** Time zone for calendar-day and wall-clock DST calculations. */
     val zone: ZoneId = ZoneId.systemDefault(),
     /** Optional on-device daily screen time goal in minutes, or null when unset. */
-    val dailyGoalMin: Int? = null
+    val dailyGoalMin: Int? = null,
+    /** Packages hidden behind Manage Hidden Apps; omitted from per-app lists, readouts, and recaps. */
+    val hiddenApps: Set<String> = emptySet()
 ) {
     val first: LocalDate = days.keys.minOrNull() ?: today
     fun has(d: LocalDate) = !d.isAfter(today) && days.containsKey(d)
@@ -168,25 +170,27 @@ class WellbeingModel(val h: History) {
                 if (isHistoricalPeriod(p)) momentsCache[p] = moments
             }
         }
-        for ((p, ai) in previous.aiCache) {
-            if (isHistoricalPeriod(p)) aiCache[p] = ai
-        }
-        for ((key, interruptions) in previous.interruptionsCache) {
-            if (isHistoricalPeriod(key.period)) interruptionsCache[key] = interruptions
-        }
-        if (prevH.dailyGoalMin == h.dailyGoalMin) {
-            recapByWeekCache.putAll(previous.recapByWeekCache)
-        }
-        if (prevH.labels == h.labels) {
-            for ((key, apps) in previous.appsCache) {
-                if (isHistoricalPeriod(key.period)) appsCache[key] = apps
+        if (prevH.hiddenApps == h.hiddenApps) {
+            for ((p, ai) in previous.aiCache) {
+                if (isHistoricalPeriod(p)) aiCache[p] = ai
+            }
+            for ((key, interruptions) in previous.interruptionsCache) {
+                if (isHistoricalPeriod(key.period)) interruptionsCache[key] = interruptions
+            }
+            if (prevH.dailyGoalMin == h.dailyGoalMin) {
+                recapByWeekCache.putAll(previous.recapByWeekCache)
+            }
+            if (prevH.labels == h.labels) {
+                for ((key, apps) in previous.appsCache) {
+                    if (isHistoricalPeriod(key.period)) appsCache[key] = apps
+                }
             }
         }
     }
 
     /**
      * Whether [other] produces the same UI state as [h]: identical calendar day, clock format, week start,
-     * whole minute of the day, app labels, historical days, and today's [DaySummary].
+     * whole minute of the day, app labels, hidden apps, historical days, and today's [DaySummary].
      */
     fun hasEquivalentHistory(other: History): Boolean {
         if (h.today != other.today ||
@@ -194,6 +198,7 @@ class WellbeingModel(val h: History) {
             h.weekStart != other.weekStart ||
             h.zone != other.zone ||
             h.dailyGoalMin != other.dailyGoalMin ||
+            h.hiddenApps != other.hiddenApps ||
             h.nowMin.toInt() != other.nowMin.toInt() ||
             h.labels != other.labels
         ) return false
@@ -438,7 +443,7 @@ class WellbeingModel(val h: History) {
             )
         }
         fun none(label: String, v: Int, text: String, mark: Double? = null, caps: List<Caption> = emptyList(), gauge: Boolean = true): HeroModel {
-            val maxS = if (mark != null) max(mark, v.toDouble()) * 1.1 else max(3600.0, ceil((v + 60) / 3600.0) * 3600.0)
+            val maxS = if (mark != null) max(max(mark, v.toDouble()) * 1.1, 60.0) else max(3600.0, ceil((v + 60) / 3600.0) * 3600.0)
             return HeroModel(label, v, text, Dir.None, mark, null, maxS, wavy, caps, gauge)
         }
         val u = usual(usualFrom(p))
@@ -470,11 +475,13 @@ class WellbeingModel(val h: History) {
             val v = ids.sumOf { d(it).totalSec }
             return withGoal(none("So Far", v, "Your $unit has just started.", u?.sec, usualCap), isToday = true, hasValue = v >= 60)
         }
+        if (!cur && full == 0) {
+            return withGoal(none("Average Day", 0, "No full days on record ${whenWords(p)}.", gauge = false), isToday = false, hasValue = false)
+        }
         val v = (dayAvg(ids) ?: 0.0).roundToInt()
         if (u == null) {
             if (cur) return withGoal(none("Average Day", v, usualSoon(p)), isToday = false, hasValue = full > 0)
             // A past week or month from before there was a usual day: what it holds, not how the comparison works.
-            if (full == 0) return withGoal(none("Average Day", 0, "No full days on record ${whenWords(p)}.", gauge = false), isToday = false, hasValue = false)
             if (full == 1) {
                 val one = fullDays[0]
                 return withGoal(none(Fmt.weekday(one) + if (p.range == Range.Month) ", ${Fmt.shortDate(one)}" else "", v, "The only full day on record ${whenWords(p)}.", gauge = false), isToday = false, hasValue = true)
@@ -487,10 +494,10 @@ class WellbeingModel(val h: History) {
         if (ownUsual(p)) {
             // What the month holds so far, with your usual day beside it.
             val total = fullDays.sumOf { d(it).totalSec }
-            return withGoal(HeroModel("Average Day", v, "${Fmt.dur(total)} in all so far.", Dir.None, u.sec, null, max(u.sec, v.toDouble()) * 1.1, wavy, caps), isToday = false, hasValue = full > 0)
+            return withGoal(HeroModel("Average Day", v, "${Fmt.dur(total)} in all so far.", Dir.None, u.sec, null, max(max(u.sec, v.toDouble()) * 1.1, 60.0), wavy, caps), isToday = false, hasValue = full > 0)
         }
         val c = compare(v.toDouble(), u.sec, { "$it a day less than your usual day." }, { "$it a day more than your usual day." }, "About your usual day.")
-        return withGoal(HeroModel("Average Day", v, c.text, c.dir, u.sec, null, max(u.sec, v.toDouble()) * 1.1, wavy, caps), isToday = false, hasValue = full > 0)
+        return withGoal(HeroModel("Average Day", v, c.text, c.dir, u.sec, null, max(max(u.sec, v.toDouble()) * 1.1, 60.0), wavy, caps), isToday = false, hasValue = full > 0)
     }
 
     // ------------------------------------------------------------------ chart
@@ -552,7 +559,7 @@ class WellbeingModel(val h: History) {
                 s.inUseAtMidnight -> "In use since before midnight"
                 else -> s.firstUseMin?.let { "First use ${Fmt.clock(it, h.is24)}" }
             }
-            listOfNotNull(start, if (p.day == today) s.firstApp?.let { h.label(it) } else null)
+            listOfNotNull(start, if (p.day == today) s.firstApp?.takeIf { it !in h.hiddenApps }?.let { h.label(it) } else null)
                 .joinToString(" · ").ifEmpty { if (p.day == today) "Nothing on screen yet." else if (s.totalSec < 60) "Nothing on screen." else "" }
         }
         Range.Week -> {
@@ -690,11 +697,16 @@ class WellbeingModel(val h: History) {
         val rows: List<AppRow>
         var head = "Most Used"
         if (sel != null && p.range == Range.Day) {
-            rows = d(p.day).apps.mapNotNull { (k, a) -> val s = a.hours[sel]; if (s >= 60) AppRow(k, s) else null }
+            rows = d(p.day).apps.mapNotNull { (k, a) ->
+                if (k in h.hiddenApps) null else {
+                    val s = a.hours[sel]
+                    if (s >= 60) AppRow(k, s) else null
+                }
+            }
             head += " · ${Fmt.span(sel, 1, h.is24)}"
         } else if (sel != null) {
             val day = selectedDay(p, sel)
-            rows = h.days[day]?.apps?.mapNotNull { (k, a) -> if (a.totalSec >= 60) AppRow(k, a.totalSec) else null }.orEmpty()
+            rows = h.days[day]?.apps?.mapNotNull { (k, a) -> if (k !in h.hiddenApps && a.totalSec >= 60) AppRow(k, a.totalSec) else null }.orEmpty()
             head += " · ${Fmt.weekday(day)}"
         } else {
             val ids = periodDays(p)
@@ -702,6 +714,7 @@ class WellbeingModel(val h: History) {
             val totalByKey = HashMap<String, Int>()
             for (day in ids) {
                 for ((k, a) in d(day).apps) {
+                    if (k in h.hiddenApps) continue
                     totalByKey[k] = (totalByKey[k] ?: 0) + a.totalSec
                 }
             }
@@ -710,6 +723,7 @@ class WellbeingModel(val h: History) {
                 HashMap<String, Int>().also { map ->
                     for (day in full) {
                         for ((k, a) in d(day).apps) {
+                            if (k in h.hiddenApps) continue
                             map[k] = (map[k] ?: 0) + a.totalSec
                         }
                     }
@@ -898,7 +912,7 @@ class WellbeingModel(val h: History) {
 
     private fun aiWeekMin(week: List<LocalDate>): Double {
         val byApp = HashMap<String, Int>()
-        week.forEach { day -> d(day).apps.forEach { (k, a) -> if (AiApps.isAi(k)) byApp.merge(k, a.totalSec, Int::plus) } }
+        week.forEach { day -> d(day).apps.forEach { (k, a) -> if (k !in h.hiddenApps && AiApps.isAi(k)) byApp.merge(k, a.totalSec, Int::plus) } }
         return byApp.values.filter { it >= 60 }.sum() / 60.0
     }
 
@@ -912,7 +926,7 @@ class WellbeingModel(val h: History) {
     private fun computeAi(p: Period): Ai? {
         val ids = periodDays(p)
         val total = ids.sumOf { d(it).totalSec }
-        val rows = ids.flatMap { d(it).apps.keys }.toSet().filter { AiApps.isAi(it) }
+        val rows = ids.flatMap { d(it).apps.keys }.toSet().filter { it !in h.hiddenApps && AiApps.isAi(it) }
             .map { AppRow(it, appSec(ids, it)) }.filter { it.sec >= 60 }.sortedByDescending { it.sec }
         val ai = rows.sumOf { it.sec }
         if (ai < 60) return null
@@ -972,7 +986,7 @@ class WellbeingModel(val h: History) {
     // ------------------------------------------------------------------ interruptions
     fun senders(ids: List<LocalDate>): Map<String, Sender> {
         val r = HashMap<String, IntArray>()
-        for (day in ids) for ((k, a) in h.days[day]?.apps.orEmpty()) if (a.notifications > 0) {
+        for (day in ids) for ((k, a) in h.days[day]?.apps.orEmpty()) if (k !in h.hiddenApps && a.notifications > 0) {
             val x = r.getOrPut(k) { IntArray(2) }; x[0] += a.notifications; x[1] += a.followed
         }
         return r.mapValues { (k, v) -> Sender(k, v[0], v[1]) }
@@ -1034,7 +1048,7 @@ class WellbeingModel(val h: History) {
         val unlocks = ids.sumOf { d(it).unlockTotal }
         val after = ids.sumOf { d(it).unlocksAfterNotification }
         val tally = HashMap<String, Int>()
-        ids.forEach { day -> d(day).firstAfterOwnUnlock.forEach { (k, v) -> tally.merge(k, v, Int::plus) } }
+        ids.forEach { day -> d(day).firstAfterOwnUnlock.forEach { (k, v) -> if (k !in h.hiddenApps) tally.merge(k, v, Int::plus) } }
         val ownWithApp = tally.values.sum()
         val lead = tally.maxByOrNull { it.value }
         val n10 = if (lead != null && ownWithApp > 0) (lead.value * 10.0 / ownWithApp).roundToInt() else 0
@@ -1114,7 +1128,14 @@ class WellbeingModel(val h: History) {
         val lo = w.minBy { d(it).totalSec }
         val opens = HashMap<String, Int>()
         val time = HashMap<String, Int>()
-        w.forEach { day -> d(day).apps.forEach { (k, a) -> opens.merge(k, a.opens, Int::plus); time.merge(k, a.totalSec, Int::plus) } }
+        w.forEach { day ->
+            d(day).apps.forEach { (k, a) ->
+                if (k !in h.hiddenApps) {
+                    opens.merge(k, a.opens, Int::plus)
+                    time.merge(k, a.totalSec, Int::plus)
+                }
+            }
+        }
         val total = w.sumOf { d(it).totalSec }
         val aiRows = time.filterKeys { AiApps.isAi(it) }.map { AppRow(it.key, it.value) }.filter { it.sec >= 60 }.sortedByDescending { it.sec }
         val ai = aiRows.sumOf { it.sec }

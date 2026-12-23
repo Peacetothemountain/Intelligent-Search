@@ -174,45 +174,6 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
     var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val scenes = remember { HashMap<String, LayoutCoordinates>() }
     val bars = remember { HashMap<String, LayoutCoordinates>() }
-
-    // Android's wallpaper behind the window (and the offscreen compositing layer for BlendMode.Clear holes)
-    // only while a window that actually clears through to it is visible on screen: always outside LookWallpaper
-    // mode; in LookWallpaper mode only while a visible popup, active preview look/transition, or visible Hero/Yours
-    // section holds a look without its own wallpaper. Never when the mesh stands in behind.
-    val hasClearHoles by remember(backdrop, state, pv, listState) {
-        derivedStateOf {
-            if (backdrop != Backdrop.LookWallpaper) return@derivedStateOf true
-            val currentPop = pop
-            if (currentPop is Pop.Share && wallpaperOf(currentPop.look) == null) return@derivedStateOf true
-            if (currentPop is Pop.Dialog && currentPop.picks?.any { wallpaperOf(it) == null } == true) return@derivedStateOf true
-            if (pv.open) {
-                val activeLook = pv.look
-                if (activeLook != null && wallpaperOf(activeLook) == null) return@derivedStateOf true
-                val off = pv.pageOffset.value
-                if (off != 0f) {
-                    val neighborDir = if (off > 0f) -1 else 1
-                    val neighbor = pv.list.getOrNull(pv.index + neighborDir)
-                    if (neighbor != null && wallpaperOf(neighbor) == null) return@derivedStateOf true
-                }
-                if (pv.stack.any { wallpaperOf(it.look) == null }) return@derivedStateOf true
-                if (pv.covering) return@derivedStateOf false
-            }
-            val visibleItems = listState.layoutInfo.visibleItemsInfo
-            val heroVisible = visibleItems.isEmpty() || visibleItems.any { it.key == "hero" }
-            if (heroVisible && wallpaperOf(state.hero) == null) return@derivedStateOf true
-            val yoursVisible = visibleItems.isEmpty() || visibleItems.any { it.key == "yours" }
-            if (yoursVisible && (
-                    wallpaperOf(state.current) == null ||
-                        state.before?.let { wallpaperOf(it) == null } == true ||
-                        state.saved.any { wallpaperOf(it) == null }
-                    )
-            ) return@derivedStateOf true
-            false
-        }
-    }
-    val holes = !meshBehind && hasClearHoles
-    LaunchedEffect(holes) { chrome.showWallpaper(holes) }
-    ShowWallpaperBehindWindow(holes)
     // The pill stays away while anything is over the page: the full preview, a menu, a dialog or a sheet.
     LaunchedEffect(pv.open, pop != null) { chrome.setCovered(pv.open || pop != null) }
     // The preview or a popup opening (or preview buttons going away) takes focus off what is now covered, so Tab starts on what shows.
@@ -536,11 +497,61 @@ fun GalleryPage(chrome: PageChrome, modifier: Modifier = Modifier) {
             browseModeName = GalleryBrowseMode.Grid.name
         }
     }
-    val catalogLooks = remember { FAN_ORDER.map { fanLook(it) } }
+    val liveNow = GalleryLive.now
+    val catalogLooks = remember(liveNow) { FAN_ORDER.map { fanLook(it) } }
     val filteredLooks = remember(catalogLooks, filterState) { filterState.filterLooks(catalogLooks) }
     val showGrid = browseMode == GalleryBrowseMode.Grid || filterState.isActive
     val gridColumns = if (with(density) { windowSize.width.toDp() } >= 600.dp) 3 else 2
     val gridRows = remember(filteredLooks, gridColumns) { filteredLooks.chunked(gridColumns) }
+
+    // Android's wallpaper behind the window (and the offscreen compositing layer for BlendMode.Clear holes)
+    // only while a window that actually clears through to it is visible on screen: always outside LookWallpaper
+    // mode; in LookWallpaper mode only while a visible popup, active preview look/compare/transition, or visible
+    // Hero/Yours/Grid row holds a look without its own wallpaper. Never when the mesh stands in behind.
+    val hasClearHoles by remember(backdrop, state, pv, listState, gridRows) {
+        derivedStateOf {
+            if (backdrop != Backdrop.LookWallpaper) return@derivedStateOf true
+            val currentPop = pop
+            if (currentPop is Pop.Share && wallpaperOf(currentPop.look) == null) return@derivedStateOf true
+            if (currentPop is Pop.Dialog && currentPop.picks?.any { wallpaperOf(it) == null } == true) return@derivedStateOf true
+            if (pv.open) {
+                if (pv.comparing && wallpaperOf(state.current) == null) return@derivedStateOf true
+                val activeLook = pv.look
+                if (activeLook != null && wallpaperOf(activeLook) == null) return@derivedStateOf true
+                val off = pv.pageOffset.value
+                if (off != 0f) {
+                    val neighborDir = if (off > 0f) -1 else 1
+                    val neighbor = pv.list.getOrNull(pv.index + neighborDir)
+                    if (neighbor != null && wallpaperOf(neighbor) == null) return@derivedStateOf true
+                }
+                if (pv.stack.any { wallpaperOf(it.look) == null }) return@derivedStateOf true
+                if (pv.covering) return@derivedStateOf false
+            }
+            val visibleItems = listState.layoutInfo.visibleItemsInfo
+            val heroVisible = visibleItems.isEmpty() || visibleItems.any { it.key == "hero" }
+            if (heroVisible && wallpaperOf(state.hero) == null) return@derivedStateOf true
+            val yoursVisible = visibleItems.isEmpty() || visibleItems.any { it.key == "yours" }
+            if (yoursVisible && (
+                    wallpaperOf(state.current) == null ||
+                        state.before?.let { wallpaperOf(it) == null } == true ||
+                        state.saved.any { wallpaperOf(it) == null }
+                    )
+            ) return@derivedStateOf true
+            for (info in visibleItems) {
+                val itemKey = info.key as? String ?: continue
+                if (itemKey.startsWith("gridRow:")) {
+                    val rowIdx = itemKey.removePrefix("gridRow:").toIntOrNull() ?: continue
+                    if (gridRows.getOrNull(rowIdx)?.any { wallpaperOf(it) == null } == true) {
+                        return@derivedStateOf true
+                    }
+                }
+            }
+            false
+        }
+    }
+    val holes = !meshBehind && hasClearHoles
+    LaunchedEffect(holes) { chrome.showWallpaper(holes) }
+    ShowWallpaperBehindWindow(holes)
 
     // The tutorial's Gallery step: All Looks comes to the top, with the fan under it in the step's spotlight.
     val tourHere = TutorialManager.liveStep == TutorialManager.GALLERY_STEP

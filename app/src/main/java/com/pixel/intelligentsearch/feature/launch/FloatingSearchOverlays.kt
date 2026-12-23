@@ -650,12 +650,22 @@ object FloatingSearchOverlays {
                     fullScreen = nowFullScreen
                     applyVisibility()
                 }
-                val barInsets = insets.getInsetsIgnoringVisibility(safeAreaInsetTypes())
-                val imeInsetsBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
-                val newImeBottom = if (imeInsetsBottom > 0) {
-                    imeInsetsBottom
-                } else if (insets.isVisible(WindowInsets.Type.ime())) {
-                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.ime()).bottom
+                val metricsInsets = wm.currentWindowMetrics.windowInsets
+                val metricsBarInsets = metricsInsets.getInsetsIgnoringVisibility(safeAreaInsetTypes())
+                val listenerBarInsets = insets.getInsetsIgnoringVisibility(safeAreaInsetTypes())
+                // A 56dp overlay view receives view-frame-relative insets (all zeros when clear of system bars);
+                // prefer display-level WindowMetrics insets on real devices, falling back to listener insets
+                // only when WindowMetrics reports Insets.NONE (e.g. Robolectric unit tests).
+                val barInsets = if (metricsBarInsets != Insets.NONE) metricsBarInsets else listenerBarInsets
+                // Never call getInsetsIgnoringVisibility(Type.ime()): AOSP unconditionally throws IllegalArgumentException.
+                val metricsImeBottom = metricsInsets.getInsets(WindowInsets.Type.ime()).bottom
+                val listenerImeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+                val imeVisible = insets.isVisible(WindowInsets.Type.ime()) ||
+                    metricsInsets.isVisible(WindowInsets.Type.ime()) ||
+                    metricsImeBottom > 0 ||
+                    listenerImeBottom > 0
+                val newImeBottom = if (imeVisible) {
+                    if (metricsImeBottom > 0) metricsImeBottom else listenerImeBottom
                 } else {
                     0
                 }
@@ -1348,7 +1358,15 @@ object FloatingSearchOverlays {
             if (menu.attached) {
                 quickMenu = menu
                 mainHandler.removeCallbacks(quickMenuDismissRunnable)
-                mainHandler.postDelayed(quickMenuDismissRunnable, QUICK_MENU_AUTO_DISMISS_MS)
+                val dismissDelayMs = runCatching {
+                    val am = context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+                    am?.getRecommendedTimeoutMillis(
+                        QUICK_MENU_AUTO_DISMISS_MS.toInt(),
+                        android.view.accessibility.AccessibilityManager.FLAG_CONTENT_ICONS or
+                            android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS
+                    )?.toLong()?.coerceAtLeast(QUICK_MENU_AUTO_DISMISS_MS)
+                }.getOrNull() ?: QUICK_MENU_AUTO_DISMISS_MS
+                mainHandler.postDelayed(quickMenuDismissRunnable, dismissDelayMs)
             }
         }
 

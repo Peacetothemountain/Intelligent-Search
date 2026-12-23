@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -231,7 +232,7 @@ internal fun NumberPicker(pick: Pop.Picker, phoneDark: Boolean, onClose: () -> U
                 .height(IntrinsicSize.Min)
                 .shadow(12.dp, RoundedCornerShape(28.dp))
                 .background(scheme.surfaceContainerHigh, RoundedCornerShape(28.dp))
-                .clickable(remember { MutableInteractionSource() }, indication = null) { }
+                .pointerInput(Unit) { detectTapGestures { } }
                 .semantics { paneTitle = "Jump to a look" }
                 .padding(8.dp)
         ) {

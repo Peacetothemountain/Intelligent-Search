@@ -248,7 +248,7 @@ internal fun Gauge(
                 val w = size.width
                 val cy = size.height / 2
                 val maxV = max()
-                fun x(v: Double) = (4 * dp + (w - 8 * dp) * (v / maxV).coerceIn(0.0, 1.0)).toFloat()
+                fun x(v: Double) = (4 * dp + (w - 8 * dp) * (if (maxV <= 0.0) 0.0 else (v / maxV).coerceIn(0.0, 1.0))).toFloat()
                 val xa = x(value())
                 val amp = if (wavy) 3 * dp * waveScale().coerceIn(0f, 1.2f) else 0f
                 val ts = xa + 10 * dp

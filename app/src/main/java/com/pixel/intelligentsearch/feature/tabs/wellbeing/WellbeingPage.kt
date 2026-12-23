@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.provider.Settings
+import com.pixel.intelligentsearch.core.data.settings.get
 import com.pixel.intelligentsearch.core.util.resolveActivityCompat
 import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
@@ -107,9 +108,13 @@ internal class WellbeingSession(val scope: CoroutineScope) {
     }
 
     suspend fun refresh(app: Context, repo: WellbeingRepository, forceRefresh: Boolean = false): Boolean = mutex.withLock {
+        refreshLocked(app, repo, forceRefresh)
+    }
+
+    private suspend fun refreshLocked(app: Context, repo: WellbeingRepository, forceRefresh: Boolean = false): Boolean {
         if (!withContext(Dispatchers.IO) { repo.hasAccess() }) {
             load = Load.NoAccess
-            return@withLock false
+            return false
         }
         val before = load
         val latestDone = AtomicInteger(0)
@@ -140,10 +145,16 @@ internal class WellbeingSession(val scope: CoroutineScope) {
         // From here on the summary is kept up to date about once a day, opened or not (set up once; see WellbeingCatchUp).
         if (data == null) {
             load = Load.NoAccess
-            return@withLock false
+            return false
         }
         withContext(Dispatchers.IO) { WellbeingCatchUp.schedule(app) }
-        val dailyGoalMin = withContext(Dispatchers.IO) { WellbeingPrefs.dailyGoalMinutes(app) }
+        val (dailyGoalMin, hiddenApps) = withContext(Dispatchers.IO) {
+            val goal = WellbeingPrefs.dailyGoalMinutes(app)
+            val hidden = com.pixel.intelligentsearch.core.data.SettingsManager.storedPrefs(app)[
+                com.pixel.intelligentsearch.core.data.SettingsManager.HIDDEN_APPS
+            ]
+            goal to hidden
+        }
         val previousModel = (before as? Load.Ready)?.model
         val rawPeriod = view.period
         val lastToday = view.lastToday
@@ -156,7 +167,8 @@ internal class WellbeingSession(val scope: CoroutineScope) {
             // Today is always there to show, even before it has any record (just after midnight, or on a phone with none yet).
             val newHistory = History(
                 data.days.withToday(data.today), data.today, data.nowMin, data.labels, is24, weekStart, data.zone,
-                dailyGoalMin = dailyGoalMin
+                dailyGoalMin = dailyGoalMin,
+                hiddenApps = hiddenApps
             )
             if (previousModel != null && previousModel.hasEquivalentHistory(newHistory)) {
                 return@withContext null
@@ -178,7 +190,7 @@ internal class WellbeingSession(val scope: CoroutineScope) {
         if (updatedModel != null) {
             load = Load.Ready(updatedModel, fresh = before !is Load.Ready)
         }
-        true
+        return true
     }
 
     fun launchRefresh(app: Context, repo: WellbeingRepository, forceRefresh: Boolean = false): Job =
@@ -197,25 +209,31 @@ internal class WellbeingSession(val scope: CoroutineScope) {
     fun updateDailyGoal(app: Context, repo: WellbeingRepository, minutes: Int?) {
         val sanitized = WellbeingPrefs.sanitizeGoalMinutes(minutes)
         scope.launch {
-            withContext(Dispatchers.IO) { WellbeingPrefs.setDailyGoalMinutes(app, sanitized) }
-            val ready = load as? Load.Ready
-            if (ready != null) {
-                val prev = ready.model
-                val updated = withContext(Dispatchers.Default) {
-                    val h = prev.h
-                    val nextHistory = History(
-                        h.days, h.today, h.nowMin, h.labels, h.is24, h.weekStart, h.zone,
-                        dailyGoalMin = sanitized
-                    )
-                    WellbeingModel(nextHistory).also { m ->
-                        m.copyHistoricalCachesFrom(prev)
-                        val p = view.period ?: Period(Range.Day, m.today)
-                        m.warm(p, sel = view.sel, leastFollowed = view.leastFollowed)
+            mutex.withLock {
+                withContext(Dispatchers.IO) { WellbeingPrefs.setDailyGoalMinutes(app, sanitized) }
+                val ready = load as? Load.Ready
+                if (ready != null) {
+                    val prev = ready.model
+                    val rawPeriod = view.period
+                    val sel = view.sel
+                    val leastFollowed = view.leastFollowed
+                    val updated = withContext(Dispatchers.Default) {
+                        val h = prev.h
+                        val nextHistory = History(
+                            h.days, h.today, h.nowMin, h.labels, h.is24, h.weekStart, h.zone,
+                            dailyGoalMin = sanitized,
+                            hiddenApps = h.hiddenApps
+                        )
+                        WellbeingModel(nextHistory).also { m ->
+                            m.copyHistoricalCachesFrom(prev)
+                            val p = rawPeriod ?: Period(Range.Day, m.today)
+                            m.warm(p, sel = sel, leastFollowed = leastFollowed)
+                        }
                     }
+                    load = Load.Ready(updated, fresh = false)
+                } else {
+                    refreshLocked(app, repo)
                 }
-                load = Load.Ready(updated, fresh = false)
-            } else {
-                refresh(app, repo)
             }
             snack = if (sanitized != null) {
                 Snack("Daily screen time goal set to ${Fmt.dur(sanitized * 60)}.")

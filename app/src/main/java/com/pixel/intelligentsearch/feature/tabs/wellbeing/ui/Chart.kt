@@ -6,8 +6,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.indication
+import com.pixel.intelligentsearch.core.ui.expressive.expressivePress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -163,16 +166,27 @@ internal fun ChartCard(
                 CardTitle(if (p.range == Range.Day) "By Hour" else "By Day", Modifier.weight(1f))
                 if (p.range == Range.Week && weekUsual != null && goalSec != null) {
                     val toggleShape = RoundedCornerShape(16.dp)
+                    val toggleInteractions = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    val tick = rememberTick()
                     Box(
-                        Modifier.heightIn(min = 48.dp),
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable(
+                                interactionSource = toggleInteractions,
+                                indication = null,
+                                role = Role.Button,
+                                onClickLabel = "Toggle reference line"
+                            ) {
+                                tick()
+                                view.showGoalLine = !view.showGoalLine
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
                             Modifier
                                 .heightIn(min = 32.dp)
-                                .bouncyClickable(toggleShape, role = Role.Button, onClickLabel = "Toggle reference line") {
-                                    view.showGoalLine = !view.showGoalLine
-                                }
+                                .expressivePress(toggleInteractions, toggleShape, onPressDownTick = tick)
+                                .indication(toggleInteractions, androidx.compose.material3.ripple())
                                 .background(if (showGoalRef) c.secondaryContainer else c.surfaceContainerHigh, toggleShape)
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -384,7 +398,8 @@ private fun Readout(m: WellbeingModel, p: Period, view: ViewState, selectedSel: 
             } else if (p.range == Range.Day) {
                 val d = m.h.days[p.day] ?: DaySummary.empty(p.day)
                 // The apps the list below shows for the hour: a minute or more.
-                val top = d.apps.filter { it.value.hours.getOrElse(sel) { 0 } >= 60 }.entries.sortedByDescending { it.value.hours[sel] }.take(3).map { it.key }
+                val top = d.apps.filter { it.key !in m.h.hiddenApps && it.value.hours.getOrElse(sel) { 0 } >= 60 }
+                    .entries.sortedByDescending { it.value.hours[sel] }.take(3).map { it.key }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(Fmt.span(sel, 1, m.h.is24), style = WbType.title16)
                     HGap(10.dp)
@@ -765,7 +780,7 @@ private fun MonthPlot(
                         )
                     }
                     !m.h.has(d) -> Box(
-                        mod.semantics { contentDescription = "$name: no record" },
+                        mod.clearAndSetSemantics { contentDescription = "$name: no record" },
                         contentAlignment = Alignment.Center
                     ) {
                         Box(

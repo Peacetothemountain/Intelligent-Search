@@ -109,6 +109,14 @@ class WellbeingRepository(context: Context) {
         }
         cachedZone = zone
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val todayStartMs = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        cache?.let { existing ->
+            if (nowMs < existing.readTo || todayStartMs < existing.readFrom) {
+                cache = null
+                phoneFilesCache = null
+                shortAfterRead.clear()
+            }
+        }
         val saved = stored ?: store.read().also { stored = it }
         // Only days before today can be whole. After a time zone or date change the summary can hold a "whole" day
         // that is today or later here: today is worked out again from the records instead of kept frozen, while entries

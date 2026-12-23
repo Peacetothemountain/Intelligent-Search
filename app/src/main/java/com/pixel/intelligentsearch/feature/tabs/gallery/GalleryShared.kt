@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -314,7 +315,7 @@ internal fun MorphButton(b: GroupButton, height: Dp, rest: List<Dp>, modifier: M
                 clip = true
             }
             .background(b.bg)
-            .clickable(interactionSource = src, indication = ripple()) { tick(); b.onClick() }
+            .clickable(interactionSource = src, indication = ripple(), role = Role.Button) { tick(); b.onClick() }
             .then(if (b.description != null) Modifier.semantics(mergeDescendants = true) { contentDescription = b.description } else Modifier)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center

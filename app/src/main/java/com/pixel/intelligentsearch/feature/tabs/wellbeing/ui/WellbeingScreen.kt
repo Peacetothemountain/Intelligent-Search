@@ -63,6 +63,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -672,7 +673,17 @@ private fun SheetLayer(view: ViewState, model: WellbeingModel?, actions: Wellbei
                 SheetButtons { PreviewButton("Done", ButtonKind.Filled, onClick = { view.sheet = null }) }
             }
             Sheet.Goal -> {
-                val existing = model?.h?.dailyGoalMin
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val storedGoal by androidx.compose.runtime.produceState<Int?>(
+                    initialValue = model?.h?.dailyGoalMin,
+                    key1 = model,
+                    key2 = context
+                ) {
+                    value = model?.h?.dailyGoalMin ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        WellbeingPrefs.dailyGoalMinutes(context)
+                    }
+                }
+                val existing = model?.h?.dailyGoalMin ?: storedGoal
                 var draftMin by remember(existing) { mutableIntStateOf(existing ?: WellbeingPrefs.DEFAULT_DAILY_GOAL_MIN) }
                 SheetTitle("Daily Screen Time Goal")
                 SheetText(
@@ -702,7 +713,11 @@ private fun SheetLayer(view: ViewState, model: WellbeingModel?, actions: Wellbei
                             Fmt.dur(draftMin * 60),
                             style = WbType.headline28,
                             color = c.onSurface,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.semantics {
+                                liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
+                                contentDescription = Fmt.say(Fmt.dur(draftMin * 60))
+                            }
                         )
                         PreviewIconButton(
                             Symbols.Add,

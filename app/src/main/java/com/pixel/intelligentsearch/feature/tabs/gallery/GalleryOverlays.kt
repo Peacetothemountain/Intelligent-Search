@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -187,12 +189,13 @@ internal fun PopLayer(pop: Pop?, phoneDark: Boolean, onClose: () -> Unit, snack:
     }
     if (pop == null || pop is Pop.Share || pop is Pop.Wallpaper || pop is Pop.Info) return
     BackHandler { onClose() }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .then(if (pop is Pop.Dialog) Modifier.background(scrimColor()) else Modifier)
-            .clickable(remember { MutableInteractionSource() }, indication = null) { onClose() }
-    ) {
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (pop is Pop.Dialog) Modifier.background(scrimColor()) else Modifier)
+                .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Close") { onClose() }
+        )
         when (pop) {
             is Pop.Picker -> NumberPicker(pop, phoneDark, onClose)
             is Pop.Menu -> MenuPopup(pop, onClose)
@@ -234,7 +237,7 @@ private fun MenuPopup(menu: Pop.Menu, onClose: () -> Unit) {
                 .widthIn(min = 200.dp, max = 300.dp)
                 .shadow(10.dp, RoundedCornerShape(20.dp))
                 .background(scheme.surfaceContainerHigh, RoundedCornerShape(20.dp))
-                .clickable(remember { MutableInteractionSource() }, indication = null) { }
+                .pointerInput(Unit) { detectTapGestures { } }
                 .semantics { paneTitle = menu.title ?: "Menu" }
                 .padding(4.dp)
         ) {
@@ -502,8 +505,10 @@ private fun HintSwitchLine(shape: Shape) {
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    fun set(next: Boolean) {
-        runCatching { com.pixel.intelligentsearch.core.haptics.TactileSonicEngine.get(context).toggle(view) }
+    fun set(next: Boolean, playHaptic: Boolean) {
+        if (playHaptic) {
+            runCatching { com.pixel.intelligentsearch.core.haptics.TactileSonicEngine.get(context).toggle(view) }
+        }
         prefs.edit {
             if (next) put(SettingsManager.GALLERY_HINT_TURNS, 0)
             put(SettingsManager.GALLERY_HINTS, next)
@@ -516,7 +521,7 @@ private fun HintSwitchLine(shape: Shape) {
             .heightIn(min = 60.dp)
             .clip(shape)
             .background(scheme.surfaceContainerHighest)
-            .toggleable(value = on, role = Role.Switch, onValueChange = ::set)
+            .toggleable(value = on, role = Role.Switch, onValueChange = { set(it, playHaptic = true) })
             .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -526,9 +531,13 @@ private fun HintSwitchLine(shape: Shape) {
             Text("Gesture Hints", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
             Text("Show the arrow that teaches the swipe.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         }
-        // The row is the switch for TalkBack; the switch itself still takes taps and drags.
+        // The row is the switch for TalkBack; GoogleMessagesSwitch plays its own toggle haptic on tap/drag.
         Box(Modifier.clearAndSetSemantics { }) {
-            com.pixel.intelligentsearch.core.ui.expressive.GoogleMessagesSwitch(checked = on, onCheckedChange = ::set, label = "Gesture Hints")
+            com.pixel.intelligentsearch.core.ui.expressive.GoogleMessagesSwitch(
+                checked = on,
+                onCheckedChange = { set(it, playHaptic = false) },
+                label = "Gesture Hints"
+            )
         }
     }
 }

@@ -391,7 +391,7 @@ private fun recapSlides(m: WellbeingModel, weekStartDate: LocalDate, view: ViewS
     } else null
     val topOpenKey = r.topOpen
     val topOpenOpens = topOpenKey?.let { r.opens[it] ?: 0 } ?: 0
-    val ldAiSec = ld.apps.filterKeys { com.pixel.intelligentsearch.core.wellbeing.AiApps.isAi(it) }
+    val ldAiSec = ld.apps.filterKeys { it !in m.h.hiddenApps && com.pixel.intelligentsearch.core.wellbeing.AiApps.isAi(it) }
         .values.filter { it.totalSec >= 60 }.sumOf { it.totalSec }
     val ldDetails = listOf(
         Fmt.pl(ld.unlockTotal, "unlock"),

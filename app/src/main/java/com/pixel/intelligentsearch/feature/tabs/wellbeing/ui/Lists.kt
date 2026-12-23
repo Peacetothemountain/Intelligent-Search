@@ -583,25 +583,35 @@ internal fun InterruptionsCard(m: WellbeingModel, p: Period, view: ViewState, ac
                 }
             }
             Gap(8.dp)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                it.top.forEachIndexed { i, s ->
-                    // The whole row opens the app's notification settings.
-                    val shape = segmentShape(i, it.top.size)
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 64.dp)
-                            .bouncyClickable(shape, onClickLabel = "Open notification settings") { actions.openNotifications(s.key) }
-                            .background(c.surfaceContainerHigh)
-                            .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppIcon(s.key, 40.dp)
-                        HGap(12.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text(m.h.label(s.key), style = WbType.name16)
-                            Text("${Fmt.num(s.received)}\u00A0received · ${openedAfterNote(s.followed).replace(' ', '\u00A0')}", style = WbType.body14, color = c.onSurfaceVariant)
+            if (view.leastFollowed && it.top.isEmpty()) {
+                val threshold = if (p.range == Range.Day) 5 else 20
+                Text(
+                    "No app sent $threshold or more notifications ${m.whenWords(p)}.",
+                    style = WbType.body14,
+                    color = c.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    it.top.forEachIndexed { i, s ->
+                        // The whole row opens the app's notification settings.
+                        val shape = segmentShape(i, it.top.size)
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                                .bouncyClickable(shape, onClickLabel = "Open notification settings") { actions.openNotifications(s.key) }
+                                .background(c.surfaceContainerHigh)
+                                .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AppIcon(s.key, 40.dp)
+                            HGap(12.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(m.h.label(s.key), style = WbType.name16)
+                                Text("${Fmt.num(s.received)}\u00A0received · ${openedAfterNote(s.followed).replace(' ', '\u00A0')}", style = WbType.body14, color = c.onSurfaceVariant)
+                            }
+                            HGap(8.dp)
+                            Icon(Symbols.ChevronRight, null, tint = c.onSurfaceVariant)
                         }
-                        HGap(8.dp)
-                        Icon(Symbols.ChevronRight, null, tint = c.onSurfaceVariant)
                     }
                 }
             }

@@ -5,7 +5,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.selection.toggleable
+import com.pixel.intelligentsearch.core.ui.expressive.expressivePress
+import com.pixel.intelligentsearch.feature.tabs.ui.rememberTick
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -785,16 +790,41 @@ private fun FacetTogglePill(
         else -> scheme.onSurfaceVariant
     }
     val pillShape = RoundedCornerShape(corner)
+    val interactions = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val tick = rememberTick()
+    val interactiveMod = if (accent) {
+        Modifier.clickable(
+            interactionSource = interactions,
+            indication = null,
+            role = Role.Button,
+            onClick = {
+                tick()
+                onClick()
+            }
+        )
+    } else {
+        Modifier.toggleable(
+            value = selected,
+            interactionSource = interactions,
+            indication = null,
+            role = Role.Checkbox,
+            onValueChange = {
+                tick()
+                onClick()
+            }
+        )
+    }
     Box(
         Modifier
             .heightIn(min = 48.dp)
-            .semantics { if (!accent) this.selected = selected },
+            .then(interactiveMod),
         contentAlignment = Alignment.Center
     ) {
         Row(
             Modifier
                 .heightIn(min = 34.dp)
-                .bouncyClickable(pillShape, role = if (accent) Role.Button else Role.Checkbox, onClick = onClick)
+                .expressivePress(interactions, pillShape, onPressDownTick = tick)
+                .indication(interactions, androidx.compose.material3.ripple())
                 .background(bg, pillShape)
                 .then(
                     if (!selected && !accent) Modifier.border(1.dp, scheme.outlineVariant, pillShape)
